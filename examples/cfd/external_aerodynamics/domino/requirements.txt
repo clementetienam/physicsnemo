@@ -1,0 +1,11 @@
+torchinfo
+tensorboard
+nvidia-ml-py
+einops
+tensorstore
+tabulate
+zarr
+vtk
+pyvista
+natsort
+numcodecs
