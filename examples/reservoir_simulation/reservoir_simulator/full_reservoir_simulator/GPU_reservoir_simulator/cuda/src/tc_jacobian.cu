@@ -80,7 +80,7 @@ static void run_tf32(const float* a, const float* b, float* c, int batch) {
 }
 #endif
 
-static bool device_has_tf32() {
+bool device_has_tf32() {
   int dev = 0, major = 0;
   if (cudaGetDevice(&dev) != cudaSuccess) return false;
   if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) !=
@@ -97,17 +97,14 @@ bool enabled() { return g_enabled; }
 
 const char* backend_name(int precision) {
   return precision == kPrecTF32
-             ? "TF32 Tensor Core with FP32 accumulation (CUTLASS)"
+             ? "3xTF32 Tensor Core with FP32 accumulation (WMMA; fill, product and scatter fused)"
              : "FP32 on CUDA cores";
 }
 
 void enable(int precision, int validate) {
   if (precision == kPrecTF32) {
-#if !defined(NVRS_HAVE_CUTLASS)
-    throw std::runtime_error(
-        "TCPRECISION TF32 needs CUTLASS. Rebuild with make TENSORCORE=1 "
-        "CUTLASS_DIR=<checkout>, or set TCPRECISION FP32.");
-#endif
+    // The TF32 product is a WMMA kernel (tc_assemble.inc); CUTLASS is no longer
+    // required for it, only compute capability 8.0.
     if (!device_has_tf32())
       throw std::runtime_error(
           "TCPRECISION TF32 needs compute capability 8.0 or newer and this "

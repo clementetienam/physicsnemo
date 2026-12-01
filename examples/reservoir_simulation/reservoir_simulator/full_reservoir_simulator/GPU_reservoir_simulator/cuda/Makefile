@@ -29,6 +29,12 @@ FP64_PRECOND ?= 0
 FP64 := $(filter 1,$(FP64_PRECOND))
 TENSORCORE ?= 0
 TC := $(filter 1,$(TENSORCORE))
+# FP64_PRECOND=1 links the FP64 HYPRE, so PrecReal must be double too.  Without this define
+# common.hpp defaults NVRS_FP32_PRECOND to 1 and cpr_solver.cu's static_assert
+# (sizeof(PrecReal) == sizeof(HYPRE_Complex)) stops every FP64 build.
+ifeq ($(FP64),1)
+  DEFS += -DNVRS_FP32_PRECOND=0
+endif
 HYPRE_DIR ?= $(if $(FP64),$(HYPRE_FP64_DIR),$(HYPRE_FP32_DIR))
 HYPRE_INC := $(HYPRE_DIR)/include
 # lib or lib64, whichever the HYPRE configure produced.
@@ -186,6 +192,15 @@ AMGX_HDR  := $(firstword $(wildcard $(AMGX_DIR)/include/amgx_c.h                
 AMGX_INC  := $(patsubst %/,%,$(dir $(AMGX_HDR)))
 AMGX_LIB  := $(firstword $(wildcard $(AMGX_DIR)/lib $(AMGX_DIR)/lib64))
 HAVE_AMGX := $(if $(AMGX_HDR),1,)
+# Base include path (project headers, HYPRE) and the AmgX compile flags.  The committed
+# Makefile computed HYPRE_INC, AMGX_INC and HAVE_AMGX but never applied them: no source
+# found its own headers, and a build with AmgX present would have compiled the AmgX
+# backend to stubs (NVRS_HAVE_AMGX undefined) and run HYPRE under the AmgX label.
+INCLUDES += -Iinclude -I$(HYPRE_INC)
+ifeq ($(HAVE_AMGX),1)
+  INCLUDES += -I$(AMGX_INC)
+  DEFS     += -DNVRS_HAVE_AMGX=1
+endif
 
 # --- Ginkgo (optional) -----------------------------------------------------
 # GINKGO_DIR points at a Ginkgo install (include/ginkgo/ginkgo.hpp and
@@ -296,7 +311,7 @@ DEPFLAGS   = -MMD -MP -MF $(@:.o=.d)
 SRC := src/main.cu src/halo.cu src/sequential.cu src/physics_host.cu src/assemble_blackoil.cu \
        src/assemble_compositional.cu src/cpr_solver.cu src/io.cu \
        src/amgx_backend.cu src/field_model.cu src/halo_conn.cu src/pvt_upload.cu \
-       src/well_report.cu src/ginkgo_kernels.cu src/nccl_comm.cu
+       src/well_report.cu src/ginkgo_kernels.cu src/nccl_comm.cu src/pressure_prior.cu src/online_prior.cu
 CPPSRC := src/ginkgo_backend.cpp src/deck.cpp src/ecl_io.cpp src/cpgrid.cpp src/schedule.cpp src/equil.cpp src/field_partition.cpp src/units_field.cpp src/pvt_tables.cpp
 SRC += $(if $(TC),src/tc_jacobian.cu,)
 OBJDIR := $(if $(or $(FP64),$(TC)),build$(if $(FP64),_fp64,)$(if $(TC),_tc,)/,)

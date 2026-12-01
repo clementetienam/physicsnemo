@@ -620,7 +620,10 @@ for repo in "${MODULES[@]}"; do
   else
     echo "== cloning $repo =="
     rm -rf "$repo"
-    git clone --quiet "https://github.com/OPM/$repo.git"
+    # Shallow at the release tag: the build checks out $TAG and nothing else, and the full
+    # histories of opm-common/opm-grid/opm-simulators are slow to fetch on a modest link.
+    git clone --quiet --depth 1 --branch "$TAG" "https://github.com/OPM/$repo.git" \
+      || git clone --quiet "https://github.com/OPM/$repo.git"
   fi
   git -C "$repo" checkout --quiet "$TAG" || {
     echo "WARNING: $repo has no tag $TAG; staying on the default branch" >&2

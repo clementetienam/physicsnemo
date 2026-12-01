@@ -139,6 +139,17 @@ custom:
     RHOO: 1.0                  # oil   [g/cc]
     RHOG: 1.0                  # gas   [g/cc]
 
+    # ── Physics residual (forward/tpfa_residual.py) ──────────────────────────
+    # The PINO residual reads PVTO/PVTG/PVTW/DENSITY/ROCK from this include
+    # (METRIC: bar, sm3, day) and uses these cell sizes [m] (medians of
+    # FULLNORNE2.EGRID). The BO/BW/UO/UW/CFO/PB/PATM values above are no
+    # longer used by the residual.
+    PVT_INCLUDE: simulator_data/PVT-WET-GAS.INC
+    DX: 91.76
+    DY: 95.54
+    DZ: 8.647
+    KVKH: 1.0                  # PERMZ/PERMX for the single predicted permeability
+
     # ── Reservoir grid dimensions [grid blocks] ──────────────────────────────
     nx: 46                     # cells in X
     ny: 112                    # cells in Y

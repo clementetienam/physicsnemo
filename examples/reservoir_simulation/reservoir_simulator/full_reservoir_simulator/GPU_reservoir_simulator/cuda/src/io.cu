@@ -187,6 +187,8 @@ void Writer::snapshot(Reservoir& r, int step, Real t_days) {
   gather_field(r.u, r.bs, 1, SW);
   if (r.bs == 3) gather_field(r.u, r.bs, 2, SG);
   if (r.gas_primary) gather_field(r.gas_primary, 1, 0, gas_meaning);
+  // The raw third primary (Sg, Rs or Rv by cell), before SG is rewritten below.
+  const std::vector<float> xprim3 = (r.bs == 3) ? SG : std::vector<float>{};
 
   if (mpi_rank_ == 0) {
     // What came back from the gather, which on several ranks is the whole
@@ -343,7 +345,11 @@ void Writer::snapshot(Reservoir& r, int step, Real t_days) {
         ecl_->write_init(perm_global_, permz_global_, poro_global_);
       }
       // ECLIPSE report steps are 1-based; step 0 is the initial condition.
-      ecl_->write_restart_step(step, (double)t_days, P, SW, SG, SO);
+      if (!xprim3.empty() && gas_meaning.size() == xprim3.size())
+        ecl_->write_restart_step(step, (double)t_days, P, SW, SG, SO, &xprim3,
+                                 &gas_meaning);
+      else
+        ecl_->write_restart_step(step, (double)t_days, P, SW, SG, SO);
     }
   }
   (void)cells;

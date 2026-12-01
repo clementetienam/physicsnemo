@@ -218,13 +218,18 @@ fi
 command -v nvcc >/dev/null || { echo "ERROR: nvcc not found; set CUDA_HOME"; exit 1; }
 
 if [[ -d "$HYPRE_SRC/.git" ]]; then
-  echo "==> updating HYPRE checkout: $HYPRE_SRC"
-  git -C "$HYPRE_SRC" fetch --all --tags --quiet
-  git -C "$HYPRE_SRC" checkout --quiet "$HYPRE_REF"
-  git -C "$HYPRE_SRC" pull --quiet --ff-only || true
+  if [[ -f "$HYPRE_SRC/.git/shallow" ]]; then
+    echo "==> using shallow HYPRE checkout: $HYPRE_SRC"
+  else
+    echo "==> updating HYPRE checkout: $HYPRE_SRC"
+    git -C "$HYPRE_SRC" fetch --all --tags --quiet
+    git -C "$HYPRE_SRC" checkout --quiet "$HYPRE_REF"
+    git -C "$HYPRE_SRC" pull --quiet --ff-only || true
+  fi
 else
-  echo "==> cloning HYPRE ($HYPRE_REF) into $HYPRE_SRC"
-  git clone --branch "$HYPRE_REF" https://github.com/hypre-space/hypre.git "$HYPRE_SRC"
+  # Shallow: only the build needs the tree, and the full history is slow to fetch.
+  echo "==> cloning HYPRE ($HYPRE_REF, shallow) into $HYPRE_SRC"
+  git clone --depth 1 --branch "$HYPRE_REF" https://github.com/hypre-space/hypre.git "$HYPRE_SRC"
 fi
 
 build_one() {

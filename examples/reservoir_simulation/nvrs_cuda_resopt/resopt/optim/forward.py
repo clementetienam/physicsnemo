@@ -1,0 +1,173 @@
+"""Forward models for the well optimiser.
+
+``nvrs_forward``  splices the candidate SCHEDULE into a base deck and runs
+                  NVRS-CUDA (inside WSL on Windows), then reads field rates
+                  from the ECLIPSE-format RSM summary it writes.
+``crm_forward``   a capacitance-resistance proxy (Sayarpour et al. 2009) whose
+                  inter-well connectivities come from the permeability field.
+                  Seconds per evaluation, for screening and for tests.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+
+import numpy as np
+
+from .npv import Profile
+from .wells import Plan
+
+
+# --------------------------------------------------------------------------- CRM
+class CRMProxy:
+    """q_j(t) = q_j(t0) e^{-dt/tau_j} + (1 - e^{-dt/tau_j}) sum_i f_ij I_i  (CRMP),
+    fractional flow f_o = 1 / (1 + a W_i^b)  (Gentil power law on cumulative injection).
+    Connectivity f_ij proportional to harmonic-mean permeability along the line
+    i -> j divided by distance, normalised so sum_j f_ij <= 1 per injector."""
+
+    def __init__(self, perm: np.ndarray, actnum: np.ndarray, t_end=3650.0, n_steps=40,
+                 tau=60.0, primary_rate=8000.0, a=4e-10, b=1.4, pv_scale=1.0):
+        # a: f_o = 1/(1 + a W^b) reaches 0.5 at W = a^(-1/b) ~ 5e6 sm3 of water routed
+        # to the producer, about one Norne producer-drainage pore volume.
+        self.perm = np.where(actnum, perm, np.nan)
+        self.t = np.linspace(t_end / n_steps, t_end, n_steps)
+        self.tau, self.q0, self.a, self.b = tau, primary_rate, a, b
+        self.pv = pv_scale
+
+    def _kline(self, p, q, n=24):
+        ii = np.linspace(p[0], q[0], n).round().astype(int)
+        jj = np.linspace(p[1], q[1], n).round().astype(int)
+        col = np.nanmean(self.perm[ii, jj, :], axis=1)
+        col = col[np.isfinite(col)]
+        return 0.0 if col.size == 0 else len(col) / np.sum(1.0 / np.maximum(col, 1e-3))
+
+    def __call__(self, plan: Plan) -> Profile:
+        prods = [w for w in plan.wells if w.kind == "PROD"]
+        injs = [w for w in plan.wells if w.kind == "INJ"]
+        K = len(self.t)
+        dt = np.diff(np.concatenate([[0.0], self.t]))
+        F = np.zeros((len(injs), len(prods)))
+        for a_, w in enumerate(injs):
+            for b_, p in enumerate(prods):
+                d = np.hypot(w.i - p.i, w.j - p.j) + 1.0
+                F[a_, b_] = self._kline((w.i - 1, w.j - 1), (p.i - 1, p.j - 1)) / d
+            s = F[a_].sum()
+            if s > 0:
+                F[a_] *= min(1.0, 0.95) / s
+        inj = np.array([w.rate for w in injs])
+        # producer quality: mean completed-interval permeability
+        qual = np.array([np.nanmean(self.perm[p.i - 1, p.j - 1, p.k1 - 1:p.k2]) for p in prods])
+        qual = np.nan_to_num(qual / np.nanmean(self.perm), nan=0.1)
+        q_liq = self.q0 * qual
+        qo = np.zeros(K); qw = np.zeros(K)
+        Wi = np.zeros(len(prods))
+        for k in range(K):
+            e = np.exp(-dt[k] / self.tau)
+            supported = inj @ F if len(injs) else np.zeros(len(prods))
+            q_liq = q_liq * e + (1 - e) * (supported + 0.15 * self.q0 * qual)
+            Wi += supported * dt[k]
+            fo = 1.0 / (1.0 + self.a * Wi ** self.b)
+            qo[k] = np.sum(q_liq * fo)
+            qw[k] = np.sum(q_liq * (1 - fo))
+        return Profile(self.t, qo, 0.5 * qo, qw, np.full(K, inj.sum()), len(prods), len(injs))
+
+
+# ------------------------------------------------------------------------- NVRS
+_SCHED = re.compile(r"^\s*SCHEDULE\b", re.M)
+
+
+def _wsl_path(p: Path) -> str:
+    p = p.resolve()
+    return f"/mnt/{p.drive[0].lower()}{p.as_posix()[2:]}"
+
+
+class NVRSForward:
+    """Run NVRS-CUDA on ``base_deck`` with the candidate's wells.
+
+    The base deck's SCHEDULE is replaced by the plan's WELSPECS/COMPDAT/controls
+    followed by a TSTEP block covering ``t_end`` in ``n_report`` steps.  Runs are
+    pinned round-robin to the visible GPUs (CUDA_VISIBLE_DEVICES), so a
+    population of size 2N keeps two GPUs busy.
+    """
+
+    def __init__(self, base_deck: Path, nvrs_bin: str = "nvrs_cuda", t_end=3650.0, n_report=40,
+                 prod_bhp=150.0, inj_bhp_max=450.0, gpus=(0, 1), extra_keywords: str = "",
+                 use_wsl: bool | None = None, workdir: Path | None = None):
+        self.base = Path(base_deck)
+        self.bin = nvrs_bin
+        self.t_end, self.n = t_end, n_report
+        self.prod_bhp, self.inj_bhp = prod_bhp, inj_bhp_max
+        self.gpus = list(gpus)
+        self.extra = extra_keywords
+        self.use_wsl = (os.name == "nt") if use_wsl is None else use_wsl
+        self.workdir = Path(workdir or tempfile.gettempdir()) / "resopt_runs"
+        self._next = 0
+
+    def deck_text(self, plan: Plan) -> str:
+        base = self.base.read_text(errors="replace")
+        m = _SCHED.search(base)
+        head = base[: m.start()] if m else base
+        step = self.t_end / self.n
+        tstep = f"TSTEP\n  {self.n}*{step:g} /\n"
+        return f"{head}\n{self.extra}\nSCHEDULE\n{plan.schedule(self.prod_bhp, self.inj_bhp)}\n{tstep}END\n"
+
+    def __call__(self, plan: Plan) -> Profile:
+        run = self.workdir / uuid.uuid4().hex[:10]
+        run.mkdir(parents=True, exist_ok=True)
+        for f in self.base.parent.iterdir():  # INCLUDE files resolve relative to the deck
+            if f.is_file() and f != self.base:
+                dst = run / f.name
+                if not dst.exists():
+                    try:
+                        os.link(f, dst)
+                    except OSError:
+                        shutil.copy2(f, dst)
+        deck = run / "CASE.DATA"
+        deck.write_text(self.deck_text(plan) + f"\nOUTDIR {run.name}_out\n")
+        gpu = self.gpus[self._next % len(self.gpus)]
+        self._next += 1
+        if self.use_wsl:
+            cmd = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-lc",
+                   f"cd {_wsl_path(run)} && CUDA_VISIBLE_DEVICES={gpu} {self.bin} CASE.DATA"]
+            env = None
+        else:
+            cmd, env = [self.bin, "CASE.DATA"], {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu)}
+        r = subprocess.run(cmd, cwd=run, env=env, capture_output=True, text=True)
+        (run / "nvrs.log").write_text(r.stdout + "\n" + r.stderr)
+        rsm = next((run / f"{run.name}_out").rglob("*.RSM"), None)
+        if r.returncode != 0 or rsm is None:
+            raise RuntimeError(f"NVRS failed in {run} (exit {r.returncode}); see nvrs.log")
+        return read_rsm_profile(rsm, plan)
+
+
+def read_rsm_profile(rsm: Path, plan: Plan) -> Profile:
+    """Parse an ECLIPSE RSM file for TIME, FOPR, FGPR, FWPR, FWIR."""
+    cols: dict[str, list[float]] = {}
+    lines = rsm.read_text(errors="replace").splitlines()
+    i = 0
+    while i < len(lines):
+        if lines[i].strip().startswith("TIME") or " TIME " in f" {lines[i]} ":
+            names = lines[i].split()
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or not re.match(r"^\s*-?\d", lines[j])):
+                j += 1
+            while j < len(lines) and re.match(r"^\s*-?\d", lines[j]):
+                vals = lines[j].split()
+                for n, v in zip(names, vals):
+                    try:
+                        cols.setdefault(n, []).append(float(v))
+                    except ValueError:
+                        pass
+                j += 1
+            i = j
+        else:
+            i += 1
+    get = lambda k: np.asarray(cols.get(k, [0.0] * len(cols.get("TIME", [0.0]))))  # noqa: E731
+    t = get("TIME")
+    return Profile(t, get("FOPR"), get("FGPR"), get("FWPR"), get("FWIR"), plan.n_prod, plan.n_inj)

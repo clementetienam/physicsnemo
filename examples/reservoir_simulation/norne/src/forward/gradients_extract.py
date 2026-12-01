@@ -1251,77 +1251,59 @@ def Black_oil_peacemann(
     N_pr,
     lenwels,
 ):
-    in_var = input_var["X"].clone()
+    # Peaceman inflow, q_a = WI * (b_a k_ra / mu_a) * (p_cell - p_wf), METRIC units.
+    # Feature layout from Get_data_FFNN: [perm x N_pr | mean field p | So x N_pr |
+    # Sg x N_pr | Sw x N_pr | time]; the data carry the field-mean pressure only.
+    # Fixed: r_w was 200 m, no Darcy constant, one pressure averaged over all
+    # times, abs() on the rate, field-unit PVT, and a batch min-max on the output.
+    from forward.tpfa_residual import C_DARCY_METRIC, state, stone2_tables
+
+    pvt, geom = state()
+    dx = float(torch.as_tensor(geom.dx).float().mean())
+    dy = float(torch.as_tensor(geom.dy).float().mean())
+    r0 = 0.14 * (dx * dx + dy * dy) ** 0.5  # Peaceman, isotropic
+    rw = 0.1
+    skin = 0.0
+    pwf_producer = 100.0  # bar
+    geom_fac = 2.0 * torch.pi * C_DARCY_METRIC * float(DZ) / (torch.log(torch.tensor(r0 / rw)) + skin)
+
+    in_var = input_var["X"].clone().clamp(min=0.0)
     out_var = input_var["Y"].clone()
-    out_var = out_var.clamp(1e-6, 1)
-    in_var = in_var.clamp(1e-6, 1)
-    skin = 0
-    rwell = 200
-    spit = torch.zeros(0, lenwels * N_pr, steppi).to(
-        device
-    )  # ✅ Initialize empty tensor
-    N = in_var.shape[0]
-    pwf_producer = 100
-    for i in range(N):
-        inn = in_var[i, :, :].T * max_inn_fcn
-        outt = out_var[i, :, :].T * max_out_fcn
-        oil_rate = outt[:, :N_pr]
-        water_rate = outt[:, N_pr : 2 * N_pr]
-        gas_rate = outt[:, 2 * N_pr : 3 * N_pr]
-        permeability = inn[:, :N_pr]
-        pressure = inn[:, N_pr : N_pr + 1]
-        gas = inn[:, 2 * N_pr + 1 : 3 * N_pr + 1]
-        water = inn[:, 3 * N_pr + 1 : 4 * N_pr + 1]
-        # ✅ Avoid in-place operations
-        gas = gas.clamp(1e-6, 1)
-        water = water.clamp(1e-6, 1)
-        # Compute relative permeability
-        if Relperm == 1:
-            one_minus_swi_swr = 1 - (SWI + SWR)
-            soa = (1 - (water + gas) - SWR) / one_minus_swi_swr
-            swa = (water - SWI) / one_minus_swi_swr
-            sga = gas / one_minus_swi_swr
-            soa = replace_with_mean(soa)
-            swa = replace_with_mean(swa)
-            sga = replace_with_mean(sga)
-            KROW = predict_with_params(water, params1_swow)
-            krw = predict_with_params(water, params2_swow)
-            KROG = predict_with_params(gas, params1_swog)
-            krg = predict_with_params(gas, params2_swog)
-            kro = (KROW / (1 - swa)) * (KROG / (1 - sga)) * soa
-        else:
-            krw, kro, krg = StoneIIModel(paramz, device, gas, water)
-        krw = replace_with_mean(krw)
-        kro = replace_with_mean(kro)
-        krg = replace_with_mean(krg)
-        BO = calc_bo(p_bub, p_atm, CFO, pressure.mean())
-        up = UO * BO
-        down = 2 * torch.pi * permeability * kro * DZ
-        right = torch.log(RE / rwell) + skin
-        J = down / (up * right)
-        drawdown = pressure.mean() - pwf_producer
-        qoil = torch.abs(-(drawdown * J))
-        loss_oil = (qoil - oil_rate) / N
-        up = UW * BW
-        down = 2 * torch.pi * permeability * krw * DZ
-        right = torch.log(RE / rwell) + skin
-        J = down / (up * right)
-        drawdown = pressure.mean() - pwf_producer
-        qwater = torch.abs(-(drawdown * J))
-        loss_water = (qwater - water_rate) / N
-        UG = calc_mu_g(pressure.mean())
-        BG = calc_bg(p_bub, p_atm, pressure.mean())
-        up = UG * BG
-        down = 2 * torch.pi * permeability * krg * DZ
-        right = torch.log(RE / rwell) + skin
-        J = down / (up * right)
-        drawdown = pressure.mean() - pwf_producer
-        qgas = torch.abs(-(drawdown * J))
-        loss_gas = (qgas - gas_rate) / N
-        overall_loss = torch.cat((loss_oil, loss_water, loss_gas), dim=1).T
-        spit = torch.cat((spit, overall_loss.unsqueeze(0)), dim=0)
-    output_var = {"peacemanned": spit}
-    return normalize_tensors_adjusted(output_var)
+    max_inn = torch.as_tensor(max_inn_fcn, dtype=torch.float32, device=in_var.device)
+    max_out = torch.as_tensor(max_out_fcn, dtype=torch.float32, device=in_var.device)
+    inn = in_var.transpose(1, 2) * max_inn  # (N, steppi, features)
+    outt = out_var.transpose(1, 2) * max_out
+    perm = inn[..., :N_pr]
+    pressure = inn[..., N_pr : N_pr + 1]  # per time step, broadcast over wells
+    gas = inn[..., 2 * N_pr + 1 : 3 * N_pr + 1].clamp(0.0, 1.0)
+    water = inn[..., 3 * N_pr + 1 : 4 * N_pr + 1].clamp(0.0, 1.0)
+
+    if Relperm == 1:
+        krw, kro, krg = stone2_tables(water, gas, torch.as_tensor(SWOW), torch.as_tensor(SWOG))
+    else:
+        krw, kro, krg = StoneIIModel(paramz, device, gas, water)
+
+    pr = pvt(pressure)
+    wi = geom_fac * perm
+    dp = (pressure - pwf_producer).clamp(min=0.0)  # producers only flow out
+    q = {
+        "o": wi * pr["bo"] * kro / pr["mu_o"] * dp,
+        "w": wi * pr["bw"] * krw / pr["mu_w"] * dp,
+    }
+    q["g"] = wi * (pr["bg"] * krg / pr["mu_g"] + pr["rs"] * pr["bo"] * kro / pr["mu_o"]) * dp
+
+    res = torch.cat(
+        (
+            q["o"] - outt[..., :N_pr],
+            q["w"] - outt[..., N_pr : 2 * N_pr],
+            q["g"] - outt[..., 2 * N_pr : 3 * N_pr],
+        ),
+        dim=-1,
+    )
+    # back to the normalised rate units the data loss uses (fixed, not per batch)
+    scale = max_out.reshape(-1)[: res.shape[-1]] if max_out.numel() > 1 else max_out
+    res = res / scale.clamp(min=1e-12)
+    return {"peacemanned": res.transpose(1, 2)}
 
 
 def pdeinp(input_var, neededM):

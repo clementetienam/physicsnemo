@@ -228,7 +228,7 @@ do_build() {
     echo "  [install_all] neither backend is in the environment; the build" >&2
     echo "  [install_all] will fall back to its own search." >&2
   fi
-  ( cd "$CUDA_DIR" && make -j"$(nproc)" ) || return $?
+  ( cd "$CUDA_DIR" && make -j"$(nproc)" TENSORCORE=0 ) || return $?
   # The all-FP64 comparison binary, nvrs_cuda_fp64: the CPR preconditioner in
   # FP64 (AmgX dDDI) against the FP64 HYPRE, objects in build_fp64/.  It is
   # what the mixed-precision runs are measured against; SKIP_FP64=1 skips it.
@@ -238,7 +238,7 @@ do_build() {
     echo "  nvrs_cuda_fp64 : skipped, no FP64 HYPRE (HYPRE_VARIANTS must include fp64)" >&2
   else
     echo "  HYPRE_FP64_DIR : $HYPRE_FP64_DIR"
-    ( cd "$CUDA_DIR" && make -j"$(nproc)" FP64_PRECOND=1 ) || return $?
+    ( cd "$CUDA_DIR" && make -j"$(nproc)" FP64_PRECOND=1 TENSORCORE=0 ) || return $?
   fi
   # The optional Tensor Core binary, only when asked for.  CUTLASS is header
   # only, so fetching it is all the installing it needs.

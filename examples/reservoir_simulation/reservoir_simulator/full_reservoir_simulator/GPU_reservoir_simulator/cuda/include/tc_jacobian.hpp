@@ -39,6 +39,9 @@ void report();
 
 const char* backend_name(int precision);
 
+// Compute capability 8.0 or newer: TF32 Tensor Core instructions are available.
+bool device_has_tf32();
+
 // c[q] = a[q] * b[q] for `batch` row-major 16x16 tiles with stride 256.
 void batched_operator_product(const float* a, const float* b, float* c,
                               int batch, int precision);

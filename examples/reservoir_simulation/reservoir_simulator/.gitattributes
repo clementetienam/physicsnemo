@@ -1,0 +1,15 @@
+# Shell scripts, Makefiles and decks run inside Linux (containers, WSL, clusters) and must keep LF
+# line endings even when the repository is checked out on Windows: a CRLF script fails in a Linux
+# container with "/bin/bash^M: bad interpreter" and make rejects CRLF recipes.
+*.sh       text eol=lf
+Makefile   text eol=lf
+*.mk       text eol=lf
+Dockerfile text eol=lf
+*.cu       text eol=lf
+*.cuh      text eol=lf
+*.cpp      text eol=lf
+*.hpp      text eol=lf
+*.h        text eol=lf
+*.py       text eol=lf
+*.DATA     text eol=lf
+*.INC      text eol=lf

@@ -1,0 +1,12 @@
+# torch is installed separately with the CUDA index (see startup.sh / startup.ps1)
+numpy
+scipy
+pandas
+scikit-learn
+matplotlib
+pyyaml
+ruamel.yaml
+fastapi
+uvicorn[standard]
+anthropic
+pytest

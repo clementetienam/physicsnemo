@@ -232,7 +232,7 @@ TENSORCORE=1 ./nvrs.sh install      # also fetches CUTLASS and builds nvrs_cuda_
 | Deck keyword | Values | Meaning |
 |---|---|---|
 | `JACOBIAN` | `TENSORCORE` | connection blocks by a batched operator product |
-| `TCPRECISION` | `TF32` (default), `FP32` | Tensor Core GEMM, or the same product on CUDA cores |
+| `TCPRECISION` | `TF32` (default), `FP32` | 3xTF32 Tensor Core product (compute capability 8.0+), or the same product on CUDA cores |
 | `TCVALIDATE` | `0` (default), `1` | report the difference from the analytic blocks |
 
 It covers two-phase and three-phase black oil on Cartesian and corner-point grids.
@@ -280,21 +280,94 @@ $$
 \underbrace{\frac{\partial z}{\partial x_{ij}}}_{L_{\mathrm{props}} \in \mathbb{R}^{11 \times 2 b_s}} .
 $$
 
-Both factors are padded to $16 \times 16$ tiles and all connections are issued as
-one strided batched GEMM in TF32 with FP32 accumulation. The analytic kernel still
-runs first and supplies the residual, accumulation, wells and CPR weights;
-neighbour blocks are replaced by the product and the self block is corrected,
+Both factors are padded to $16 \times 16$ tiles and multiplied with WMMA `m16n16k8`
+TF32 instructions, FP32 accumulation, in the error-compensated 3xTF32 form
+($ab \approx a_{hi} b_{hi} + a_{hi} b_{lo} + a_{lo} b_{hi}$, CUTLASS's
+`OpMultiplyAddFastF32`), which keeps the product at FP32 accuracy. With TF32 and
+without `TCVALIDATE` one kernel does everything per connection: each lane builds its
+connection's two factors in shared memory, the warp multiplies them on the Tensor
+Cores and writes the blocks into the Jacobian, so no operand tiles exist in global
+memory. Each connection's self-block share goes to its own slot and the slots of a
+cell are added in connection order, so the run is bit-for-bit reproducible. The
+analytic kernel still runs first and supplies the residual, accumulation, wells and
+CPR weights; neighbour blocks are replaced by the product and the self block is
+corrected,
 
 $$
 J_{ii} \leftarrow J_{ii} + \sum_{\mathrm{conn}}
 \bigl(J^{\mathrm{product}}_{\mathrm{conn},i} - J^{\mathrm{FP64}}_{\mathrm{conn},i}\bigr).
 $$
 
-**Status.** `test_tc_jacobian` passes on all five assembly cases with the FP32
-product: the factorisation matches the analytic kernels to FP64 round-off, and the
-product matches them to FP32 round-off. TF32 and full simulations have not been
-measured yet. Because the analytic kernel still runs, this path adds to the assembly
-time; each run reports analytic, fill, product and scatter seconds separately.
+**Status.** `test_tc_jacobian` passes on all five assembly cases with TF32 and FP32:
+the factorisation matches the analytic kernels to FP64 round-off, the product matches
+them to FP32 round-off (3xTF32 neighbour blocks within 3e-7), and the fused
+production kernel reproduces the validated path exactly.
+
+Norne with AmgX on one RTX 6000 Ada (sm_89), runs back to back:
+
+| Arm | Wall | Newton per substep |
+|---|---|---|
+| mixed precision (`MIXED 1`) | 50.2 s | 2.704 |
+| Tensor Core, separate fill + batched GEMM + scatter (first version) | 79.4 s | 2.934 |
+| Tensor Core, product fused with the scatter | 70.0 s | 3.071 |
+| Tensor Core, fill + product + scatter fused, deterministic | 56.3 s, 57.8 s (two runs) | 2.862, 2.862 |
+
+On a connection-list grid the analytic kernel now forms only the fluxes (the
+residual) and skips the connection derivatives the product replaces; the Tensor Core
+path completes the self block and rebuilds the CPR weights. Norne's adaptive
+timestep path is chaotic (FP64 takes 3.54 Newton per substep, mixed 2.70), so a
+single run mostly measures which chop path it fell on. On the same imposed substep
+sequence (`DTSEQFILE`, 507 substeps from the mixed run):
+
+| Arm, same 507 substeps | Wall | Newton per substep | chops |
+|---|---|---|---|
+| mixed precision | 57.2 s | 3.014 | 9 |
+| Tensor Core, analytic skips connection terms | 53.2 s | 2.663 | 4 |
+
+Per Newton iteration over the adaptive runs: mixed 35.9 ms, Tensor Core 32.0 ms. Set `NVRS_TC_PROFILE=1` to have each run
+report analytic, fill, product and scatter seconds (this synchronises the device at
+every stage, so it lengthens the run).
+
+---
+
+## Learned Newton start (on by default)
+
+Black-oil fully implicit runs on one rank learn the Newton initial iterate **during
+the run**, from their own accepted substeps; there is no training run and no file.
+For pressure, Sw and the third primary (Sg or Rs where its meaning has not switched)
+
+$$
+\Delta u_{n+1} \approx a\, r\, \Delta u_n + b\, r\, \Delta u_{n-1}, \qquad r = \Delta t_{n+1}/\Delta t_n ,
+$$
+
+with $(a, b)$ refitted after every accepted substep by recursive least squares with
+forgetting. The whole state moves together: a pressure-only start, inconsistent with
+the saturations and Rs it sits on, made Norne slower. The first substep after a report
+boundary is left alone (its change comes from the new well controls, which the past
+cannot predict) and is not learned from; the second uses $\Delta u_n$ only. A
+prediction that turned out worse than no prediction rests the prior for 3 substeps.
+Per-block partial sums are added in a fixed order, so runs stay bit-for-bit
+reproducible. With it, inexact-Newton forcing (`LINFORCINGMAX 1e-2`) is switched on
+unless the deck sets `LINFORCINGMAX`: without it the saved Newton iterations do not
+reach the wall, because each solve still has to reach the same relative tolerance.
+
+| Deck keyword | Default | Meaning |
+|---|---|---|
+| `ONLINEPRIOR` | `1` | `0` turns it off (also off for compositional, `SCHEME` sequential, several ranks, or a `PRESSUREPRIOR` file) |
+| `ONLINEPRIORCOOLDOWN` | `3` | accepted substeps without a prior after one that hurt |
+| `ONLINEPRIORFORGET` | `0.9` | RLS forgetting factor per accepted substep |
+| `ONLINEPRIORMAXDP` | `300` | per-cell cap on the predicted pressure change [psi] |
+
+Norne, AmgX, mixed precision, one RTX 6000 Ada, first run of the deck:
+
+| Run | Wall | Newton per substep | chops | FOPT / FWPT vs `ONLINEPRIOR 0` |
+|---|---|---|---|---|
+| `ONLINEPRIOR 0` (previous default) | 49.9 s | 2.704 | 3 | |
+| default (learned start + forcing) | 43.0 s | 3.162 | 9 | +0.03 % / -0.40 % |
+
+A prior learned beforehand from a run of the same deck (`PRESSUREPRIOR` with
+`PRIORMODE DELTA`, plus a `DTSEQFILE` timestep sequence, `DTSEQFALLBACK`) reaches
+33.2 s on a re-run; the difference is the first substep after each control change.
 
 ---
 

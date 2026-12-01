@@ -216,7 +216,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "NEWTONTOL") S(d.newton_tol);
     else if (k == "LINESEARCH") I(d.line_search);
     else if (k == "LINEBEST") I(d.line_best);
-    else if (k == "LINFORCINGMAX") S(d.lin_forcing_max);
+    else if (k == "LINFORCINGMAX") { S(d.lin_forcing_max); d.lin_forcing_set = 1; }
     else if (k == "DPMAX") S(d.dp_max);
     else if (k == "DPMAXREL") S(d.dp_max_rel);
     else if (k == "METRIC") d.metric_input = 1;
@@ -358,6 +358,16 @@ Deck parse_deck(const std::string& path) {
     }
     else if (k == "DRSEPS") S(d.drs_eps);
     else if (k == "DTSEQFILE") d.dt_seq_file = v;
+    else if (k == "PRESSUREPRIOR") d.pressure_prior_file = v;
+    else if (k == "PRIORBLEND") S(d.prior_blend);
+    else if (k == "PRIORMAXDP") S(d.prior_max_dp);
+    else if (k == "DTSEQFALLBACK") d.dt_seq_fallback = toI(v);
+    else if (k == "PRIORMODE") d.prior_mode = (v == "DELTA" || v == "1") ? 1 : 0;
+    else if (k == "ONLINEPRIOR") d.online_prior = toI(v);
+    else if (k == "ONLINEPRIORFORGET") S(d.online_forget);
+    else if (k == "ONLINEPRIORCOOLDOWN") d.online_cooldown = toI(v);
+    else if (k == "ONLINEPRIORMAXDP") S(d.online_max_dp);
+    else if (k == "ONLINEPRIORSTART") d.online_start = toI(v);
     // Anything not named above is a solver, timestep, well or schedule
     // control; see set_scalar_ctl.
     else set_scalar_ctl(k, v);

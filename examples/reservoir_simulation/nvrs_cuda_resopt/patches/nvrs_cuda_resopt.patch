@@ -1,0 +1,1247 @@
+diff --git a/.gitattributes b/.gitattributes
+new file mode 100644
+index 0000000..eaf35a2
+--- /dev/null
++++ b/.gitattributes
+@@ -0,0 +1,15 @@
++# Shell scripts, Makefiles and decks run inside Linux (containers, WSL, clusters) and must keep LF
++# line endings even when the repository is checked out on Windows: a CRLF script fails in a Linux
++# container with "/bin/bash^M: bad interpreter" and make rejects CRLF recipes.
++*.sh       text eol=lf
++Makefile   text eol=lf
++*.mk       text eol=lf
++Dockerfile text eol=lf
++*.cu       text eol=lf
++*.cuh      text eol=lf
++*.cpp      text eol=lf
++*.hpp      text eol=lf
++*.h        text eol=lf
++*.py       text eol=lf
++*.DATA     text eol=lf
++*.INC      text eol=lf
+diff --git a/README.md b/README.md
+index 173bcf4..8941188 100644
+--- a/README.md
++++ b/README.md
+@@ -232,7 +232,7 @@ TENSORCORE=1 ./nvrs.sh install      # also fetches CUTLASS and builds nvrs_cuda_
+ | Deck keyword | Values | Meaning |
+ |---|---|---|
+ | `JACOBIAN` | `TENSORCORE` | connection blocks by a batched operator product |
+-| `TCPRECISION` | `TF32` (default), `FP32` | Tensor Core GEMM, or the same product on CUDA cores |
++| `TCPRECISION` | `TF32` (default), `FP32` | 3xTF32 Tensor Core product (compute capability 8.0+), or the same product on CUDA cores |
+ | `TCVALIDATE` | `0` (default), `1` | report the difference from the analytic blocks |
+ 
+ It covers two-phase and three-phase black oil on Cartesian and corner-point grids.
+@@ -280,21 +280,43 @@ $$
+ \underbrace{\frac{\partial z}{\partial x_{ij}}}_{L_{\mathrm{props}} \in \mathbb{R}^{11 \times 2 b_s}} .
+ $$
+ 
+-Both factors are padded to $16 \times 16$ tiles and all connections are issued as
+-one strided batched GEMM in TF32 with FP32 accumulation. The analytic kernel still
+-runs first and supplies the residual, accumulation, wells and CPR weights;
+-neighbour blocks are replaced by the product and the self block is corrected,
++Both factors are padded to $16 \times 16$ tiles and multiplied with WMMA `m16n16k8`
++TF32 instructions, FP32 accumulation, in the error-compensated 3xTF32 form
++($ab \approx a_{hi} b_{hi} + a_{hi} b_{lo} + a_{lo} b_{hi}$, CUTLASS's
++`OpMultiplyAddFastF32`), which keeps the product at FP32 accuracy. With TF32 and
++without `TCVALIDATE` one kernel does everything per connection: each lane builds its
++connection's two factors in shared memory, the warp multiplies them on the Tensor
++Cores and writes the blocks into the Jacobian, so no operand tiles exist in global
++memory. Each connection's self-block share goes to its own slot and the slots of a
++cell are added in connection order, so the run is bit-for-bit reproducible. The
++analytic kernel still runs first and supplies the residual, accumulation, wells and
++CPR weights; neighbour blocks are replaced by the product and the self block is
++corrected,
+ 
+ $$
+ J_{ii} \leftarrow J_{ii} + \sum_{\mathrm{conn}}
+ \bigl(J^{\mathrm{product}}_{\mathrm{conn},i} - J^{\mathrm{FP64}}_{\mathrm{conn},i}\bigr).
+ $$
+ 
+-**Status.** `test_tc_jacobian` passes on all five assembly cases with the FP32
+-product: the factorisation matches the analytic kernels to FP64 round-off, and the
+-product matches them to FP32 round-off. TF32 and full simulations have not been
+-measured yet. Because the analytic kernel still runs, this path adds to the assembly
+-time; each run reports analytic, fill, product and scatter seconds separately.
++**Status.** `test_tc_jacobian` passes on all five assembly cases with TF32 and FP32:
++the factorisation matches the analytic kernels to FP64 round-off, the product matches
++them to FP32 round-off (3xTF32 neighbour blocks within 3e-7), and the fused
++production kernel reproduces the validated path exactly.
++
++Norne with AmgX on one RTX 6000 Ada (sm_89), runs back to back:
++
++| Arm | Wall | Newton per substep |
++|---|---|---|
++| mixed precision (`MIXED 1`) | 50.2 s | 2.704 |
++| Tensor Core, separate fill + batched GEMM + scatter (first version) | 79.4 s | 2.934 |
++| Tensor Core, product fused with the scatter | 70.0 s | 3.071 |
++| Tensor Core, fill + product + scatter fused, deterministic | 56.3 s, 57.8 s (two runs) | 2.862, 2.862 |
++
++Because the analytic kernel still runs in full, this path adds about 0.7 ms per
++assembly to it; it cannot beat `MIXED 1` until the analytic kernel stops computing
++the neighbour blocks the product replaces. Set `NVRS_TC_PROFILE=1` to have each run
++report analytic, fill, product and scatter seconds (this synchronises the device at
++every stage, so it lengthens the run).
+ 
+ ---
+ 
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/Makefile b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/Makefile
+index f3bb5ca..9b6810a 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/Makefile
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/Makefile
+@@ -29,6 +29,12 @@ FP64_PRECOND ?= 0
+ FP64 := $(filter 1,$(FP64_PRECOND))
+ TENSORCORE ?= 0
+ TC := $(filter 1,$(TENSORCORE))
++# FP64_PRECOND=1 links the FP64 HYPRE, so PrecReal must be double too.  Without this define
++# common.hpp defaults NVRS_FP32_PRECOND to 1 and cpr_solver.cu's static_assert
++# (sizeof(PrecReal) == sizeof(HYPRE_Complex)) stops every FP64 build.
++ifeq ($(FP64),1)
++  DEFS += -DNVRS_FP32_PRECOND=0
++endif
+ HYPRE_DIR ?= $(if $(FP64),$(HYPRE_FP64_DIR),$(HYPRE_FP32_DIR))
+ HYPRE_INC := $(HYPRE_DIR)/include
+ # lib or lib64, whichever the HYPRE configure produced.
+@@ -186,6 +192,15 @@ AMGX_HDR  := $(firstword $(wildcard $(AMGX_DIR)/include/amgx_c.h
+ AMGX_INC  := $(patsubst %/,%,$(dir $(AMGX_HDR)))
+ AMGX_LIB  := $(firstword $(wildcard $(AMGX_DIR)/lib $(AMGX_DIR)/lib64))
+ HAVE_AMGX := $(if $(AMGX_HDR),1,)
++# Base include path (project headers, HYPRE) and the AmgX compile flags.  The committed
++# Makefile computed HYPRE_INC, AMGX_INC and HAVE_AMGX but never applied them: no source
++# found its own headers, and a build with AmgX present would have compiled the AmgX
++# backend to stubs (NVRS_HAVE_AMGX undefined) and run HYPRE under the AmgX label.
++INCLUDES += -Iinclude -I$(HYPRE_INC)
++ifeq ($(HAVE_AMGX),1)
++  INCLUDES += -I$(AMGX_INC)
++  DEFS     += -DNVRS_HAVE_AMGX=1
++endif
+ 
+ # --- Ginkgo (optional) -----------------------------------------------------
+ # GINKGO_DIR points at a Ginkgo install (include/ginkgo/ginkgo.hpp and
+@@ -296,7 +311,7 @@ DEPFLAGS   = -MMD -MP -MF $(@:.o=.d)
+ SRC := src/main.cu src/halo.cu src/sequential.cu src/physics_host.cu src/assemble_blackoil.cu \
+        src/assemble_compositional.cu src/cpr_solver.cu src/io.cu \
+        src/amgx_backend.cu src/field_model.cu src/halo_conn.cu src/pvt_upload.cu \
+-       src/well_report.cu src/ginkgo_kernels.cu src/nccl_comm.cu
++       src/well_report.cu src/ginkgo_kernels.cu src/nccl_comm.cu src/pressure_prior.cu
+ CPPSRC := src/ginkgo_backend.cpp src/deck.cpp src/ecl_io.cpp src/cpgrid.cpp src/schedule.cpp src/equil.cpp src/field_partition.cpp src/units_field.cpp src/pvt_tables.cpp
+ SRC += $(if $(TC),src/tc_jacobian.cu,)
+ OBJDIR := $(if $(or $(FP64),$(TC)),build$(if $(FP64),_fp64,)$(if $(TC),_tc,)/,)
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_all.sh b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_all.sh
+index 1df59d1..afae433 100755
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_all.sh
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_all.sh
+@@ -228,7 +228,7 @@ do_build() {
+     echo "  [install_all] neither backend is in the environment; the build" >&2
+     echo "  [install_all] will fall back to its own search." >&2
+   fi
+-  ( cd "$CUDA_DIR" && make -j"$(nproc)" ) || return $?
++  ( cd "$CUDA_DIR" && make -j"$(nproc)" TENSORCORE=0 ) || return $?
+   # The all-FP64 comparison binary, nvrs_cuda_fp64: the CPR preconditioner in
+   # FP64 (AmgX dDDI) against the FP64 HYPRE, objects in build_fp64/.  It is
+   # what the mixed-precision runs are measured against; SKIP_FP64=1 skips it.
+@@ -238,7 +238,7 @@ do_build() {
+     echo "  nvrs_cuda_fp64 : skipped, no FP64 HYPRE (HYPRE_VARIANTS must include fp64)" >&2
+   else
+     echo "  HYPRE_FP64_DIR : $HYPRE_FP64_DIR"
+-    ( cd "$CUDA_DIR" && make -j"$(nproc)" FP64_PRECOND=1 ) || return $?
++    ( cd "$CUDA_DIR" && make -j"$(nproc)" FP64_PRECOND=1 TENSORCORE=0 ) || return $?
+   fi
+   # The optional Tensor Core binary, only when asked for.  CUTLASS is header
+   # only, so fetching it is all the installing it needs.
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_opm_gpu.sh b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_opm_gpu.sh
+index 455e4d3..a1a1e8d 100755
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_opm_gpu.sh
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/install_opm_gpu.sh
+@@ -620,7 +620,10 @@ for repo in "${MODULES[@]}"; do
+   else
+     echo "== cloning $repo =="
+     rm -rf "$repo"
+-    git clone --quiet "https://github.com/OPM/$repo.git"
++    # Shallow at the release tag: the build checks out $TAG and nothing else, and the full
++    # histories of opm-common/opm-grid/opm-simulators are slow to fetch on a modest link.
++    git clone --quiet --depth 1 --branch "$TAG" "https://github.com/OPM/$repo.git" \
++      || git clone --quiet "https://github.com/OPM/$repo.git"
+   fi
+   git -C "$repo" checkout --quiet "$TAG" || {
+     echo "WARNING: $repo has no tag $TAG; staying on the default branch" >&2
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/deck.hpp b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/deck.hpp
+index a797a77..4b16669 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/deck.hpp
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/deck.hpp
+@@ -412,6 +412,13 @@ struct Deck {
+   // benchmark/opm_timesteps.py from a Flow log.  A substep that fails to
+   // converge is still chopped, and the chop is counted.
+   std::string dt_seq_file;
++  // PRESSUREPRIOR file: learned pressure snapshots used as the Newton initial
++  // iterate's pressure (see pressure_prior.hpp).  PRIORBLEND w in [0,1] mixes
++  // it with p^n; PRIORMAXDP caps |p_prior - p^n| per cell (0 = no cap).  Off by
++  // default: no published number depends on it.
++  std::string pressure_prior_file;
++  Real prior_blend = 1.0;
++  Real prior_max_dp = 0.0;
+   // DUMPOP step newton: write the Jacobian (CSR, FP64) and the CPR pressure
+   // matrix A_p at that report step and Newton iteration to OUTDIR/op_*.bin,
+   // for the kernel micro-benchmark and the condition estimate.  -1 = off.
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/pressure_prior.hpp b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/pressure_prior.hpp
+new file mode 100644
+index 0000000..293ce4c
+--- /dev/null
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/pressure_prior.hpp
+@@ -0,0 +1,58 @@
++// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
++// SPDX-License-Identifier: Apache-2.0
++//
++// Learned pressure prior for the Newton initial iterate (PRESSUREPRIOR).
++//
++// Newton starts every substep from the converged state u^n.  Over a long step
++// the pressure moves far from u^n near wells and fronts, and the first Newton
++// iterations are spent recovering that move.  A surrogate (resopt.ml.pressure_prior)
++// predicts p^{n+1}; this module replaces the pressure slot of the initial
++// iterate by
++//
++//     p0 = p^n + w * clamp(p_pred(t^{n+1}) - p^n, -DPMAX, +DPMAX)
++//
++// with w = PRIORBLEND (default 1) and DPMAX = PRIORMAXDP (default 0 = no clamp).
++// u_old (the accumulation term's u^n) is not touched, so the discrete equations
++// and the converged answer are unchanged: only the starting point moves.  The
++// saturations are left at u^n, where the Appleyard chop already handles them.
++//
++// The multigrid sees the prior through the Newton residual: the first CPR
++// solve is for the *correction* from p0, which is smaller and smoother than the
++// correction from p^n when the prior is good, so the FP32 AMG cycle needs fewer
++// Krylov iterations to reach the inexact-Newton forcing tolerance.
++//
++// File format (little-endian):
++//   int32 ncell, int32 nt, float64 t[nt] (days, increasing),
++//   float64 p[nt][ncell]   (deck pressure units, active cells in NVRS order)
++// Single rank only for now: with several ranks the module disables itself and
++// says so, because the local-to-global map belongs to the partitioner.
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "common.hpp"
++
++namespace nvrs {
++
++struct PressurePrior {
++  bool enabled = false;
++  int ncell = 0;
++  std::vector<double> t;     // nt
++  std::vector<double> p;     // nt * ncell
++  double blend = 1.0;
++  double max_dp = 0.0;
++  Real* d_buf = nullptr;     // device scratch, ncell
++  long long applied = 0;
++
++  // Returns false (and prints why) if the file is absent, malformed or the
++  // cell count does not match.
++  bool load(const std::string& path, int n_local_cells, int nranks, int rank);
++  // Overwrite the pressure slot of u (bs-interleaved) with the blended prior
++  // interpolated to time t_target.  No-op when disabled or t_target is outside
++  // the prior's time range by more than one interval.
++  void apply(Real* u, int bs, double t_target);
++  void release();
++};
++
++}  // namespace nvrs
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/tc_jacobian.hpp b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/tc_jacobian.hpp
+index 8e04acb..b287d9c 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/tc_jacobian.hpp
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/include/tc_jacobian.hpp
+@@ -39,6 +39,9 @@ void report();
+ 
+ const char* backend_name(int precision);
+ 
++// Compute capability 8.0 or newer: TF32 Tensor Core instructions are available.
++bool device_has_tf32();
++
+ // c[q] = a[q] * b[q] for `batch` row-major 16x16 tiles with stride 256.
+ void batched_operator_product(const float* a, const float* b, float* c,
+                               int batch, int precision);
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/deck.cpp b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/deck.cpp
+index 532d3c7..cf50505 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/deck.cpp
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/deck.cpp
+@@ -358,6 +358,9 @@ Deck parse_deck(const std::string& path) {
+     }
+     else if (k == "DRSEPS") S(d.drs_eps);
+     else if (k == "DTSEQFILE") d.dt_seq_file = v;
++    else if (k == "PRESSUREPRIOR") d.pressure_prior_file = v;
++    else if (k == "PRIORBLEND") S(d.prior_blend);
++    else if (k == "PRIORMAXDP") S(d.prior_max_dp);
+     // Anything not named above is a solver, timestep, well or schedule
+     // control; see set_scalar_ctl.
+     else set_scalar_ctl(k, v);
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/main.cu b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/main.cu
+index 67ea568..032bd24 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/main.cu
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/main.cu
+@@ -20,6 +20,7 @@
+ #include "well_report.hpp"
+ #include "linear_solver.hpp"
+ #include "physics.hpp"
++#include "pressure_prior.hpp"
+ #include "sequential.hpp"
+ 
+ #include <HYPRE.h>
+@@ -1715,6 +1716,11 @@ int main(int argc, char** argv) {
+         std::printf("  [warn] DTSEQFILE %s gave no substeps; the adaptive "
+                     "controller is used instead\n", deck.dt_seq_file.c_str());
+     }
++    // PRESSUREPRIOR: learned pressure for the Newton initial iterate.
++    PressurePrior prior;
++    prior.blend = deck.prior_blend;
++    prior.max_dp = deck.prior_max_dp;
++    prior.load(deck.pressure_prior_file, sys.cells, nranks, rank);
+     // Every accepted substep, as (start day, length).  Written at the end as
+     // OUTDIR/dt_sequence.txt, which DTSEQFILE reads back.
+     std::vector<std::pair<double, double>> accepted_dt;
+@@ -2307,6 +2313,13 @@ int main(int argc, char** argv) {
+             aim_update_flags(res, sub == 1 ? 1 : 0);
+           }
+           refresh_pvt(res);
++          // Learned initial iterate: u_old is already frozen, so only Newton's
++          // starting point moves (see pressure_prior.hpp).
++          if (prior.enabled) {
++            const double t_sub0 = (double)t_days +
++                (dt_keep ? (double)t_done : (double)sub * (double)res.dt);
++            prior.apply(res.u, res.bs, t_sub0 + (double)res.dt);
++          }
+ 
+           bool converged = false;
+           // The last iteration's state, kept so a failure can say what it was
+@@ -3330,6 +3343,10 @@ int main(int argc, char** argv) {
+ 
+     cudaFree(du);
+     cudaFree(u_save);
++    if (prior.enabled && rank == 0)
++      std::printf("  Prior    : pressure prior applied to %lld substep start(s)\n",
++                  prior.applied);
++    prior.release();
+     cudaFree(u_sub);
+     cudaFree(u_newton);
+     if (gp_save) cudaFree(gp_save);
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/pressure_prior.cu b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/pressure_prior.cu
+new file mode 100644
+index 0000000..9bb762f
+--- /dev/null
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/pressure_prior.cu
+@@ -0,0 +1,102 @@
++// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
++// SPDX-License-Identifier: Apache-2.0
++#include "pressure_prior.hpp"
++
++#include <cuda_runtime.h>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <fstream>
++
++namespace nvrs {
++namespace {
++
++__global__ void k_apply_prior(Real* __restrict__ u, int bs, int n,
++                              const Real* __restrict__ pp, Real w, Real maxdp) {
++  const int c = blockIdx.x * blockDim.x + threadIdx.x;
++  if (c >= n) return;
++  const Real p0 = u[(size_t)bs * c];
++  Real d = pp[c] - p0;
++  if (maxdp > 0) d = fmax(-maxdp, fmin(maxdp, d));
++  if (isfinite(d)) u[(size_t)bs * c] = p0 + w * d;
++}
++
++}  // namespace
++
++bool PressurePrior::load(const std::string& path, int n_local_cells, int nranks,
++                         int rank) {
++  enabled = false;
++  if (path.empty()) return false;
++  if (nranks > 1) {
++    if (rank == 0)
++      std::printf("  [prior] PRESSUREPRIOR is single-rank only; ignored on %d ranks\n",
++                  nranks);
++    return false;
++  }
++  std::ifstream f(path, std::ios::binary);
++  if (!f) {
++    std::printf("  [prior] cannot open %s; running without a prior\n", path.c_str());
++    return false;
++  }
++  int32_t hdr[2] = {0, 0};
++  f.read(reinterpret_cast<char*>(hdr), sizeof hdr);
++  ncell = hdr[0];
++  const int nt = hdr[1];
++  if (!f || nt < 1 || ncell != n_local_cells) {
++    std::printf("  [prior] %s: %d cells x %d times, simulator has %d cells; "
++                "running without a prior\n",
++                path.c_str(), ncell, nt, n_local_cells);
++    return false;
++  }
++  t.resize(nt);
++  p.resize((size_t)nt * ncell);
++  f.read(reinterpret_cast<char*>(t.data()), sizeof(double) * nt);
++  f.read(reinterpret_cast<char*>(p.data()), sizeof(double) * p.size());
++  if (!f || !std::is_sorted(t.begin(), t.end())) {
++    std::printf("  [prior] %s is truncated or its times are not increasing\n",
++                path.c_str());
++    return false;
++  }
++  cudaMalloc(&d_buf, sizeof(Real) * ncell);
++  enabled = true;
++  std::printf("  [prior] pressure prior: %d snapshots over %.1f..%.1f days, "
++              "blend %.2f, max |dp| %s\n",
++              nt, t.front(), t.back(), blend,
++              max_dp > 0 ? std::to_string(max_dp).c_str() : "unlimited");
++  return true;
++}
++
++void PressurePrior::apply(Real* u, int bs, double t_target) {
++  if (!enabled) return;
++  const int nt = (int)t.size();
++  const double span = nt > 1 ? (t.back() - t.front()) / (nt - 1) : 1.0;
++  if (t_target < t.front() - span || t_target > t.back() + span) return;
++  // Linear interpolation in time, constant extrapolation inside one interval.
++  int k = (int)(std::upper_bound(t.begin(), t.end(), t_target) - t.begin());
++  std::vector<Real> h(ncell);
++  if (k <= 0 || nt == 1) {
++    for (int c = 0; c < ncell; ++c) h[c] = (Real)p[c];
++  } else if (k >= nt) {
++    const double* last = &p[(size_t)(nt - 1) * ncell];
++    for (int c = 0; c < ncell; ++c) h[c] = (Real)last[c];
++  } else {
++    const double a = (t_target - t[k - 1]) / (t[k] - t[k - 1]);
++    const double* p0 = &p[(size_t)(k - 1) * ncell];
++    const double* p1 = &p[(size_t)k * ncell];
++    for (int c = 0; c < ncell; ++c) h[c] = (Real)((1 - a) * p0[c] + a * p1[c]);
++  }
++  cudaMemcpy(d_buf, h.data(), sizeof(Real) * ncell, cudaMemcpyHostToDevice);
++  const int nb = (ncell + 255) / 256;
++  k_apply_prior<<<nb, 256>>>(u, bs, ncell, d_buf, (Real)blend, (Real)max_dp);
++  ++applied;
++}
++
++void PressurePrior::release() {
++  if (d_buf) cudaFree(d_buf);
++  d_buf = nullptr;
++  enabled = false;
++}
++
++}  // namespace nvrs
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_assemble.inc b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_assemble.inc
+index efec448..4436cb5 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_assemble.inc
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_assemble.inc
+@@ -32,6 +32,9 @@
+ // wells therefore keep FP64 and only the connection part carries the rounding
+ // of the product.
+ 
++#include <cstdlib>  // getenv (NVRS_TC_PROFILE)
++#include <mma.h>  // WMMA fragments for the fused TF32 product (k_tc_product_scatter_tf32)
++
+ namespace {
+ 
+ enum TcFeature : int {
+@@ -59,7 +62,7 @@ struct TcView {
+   const AssemblyCellProps* props;
+   SatTables T; BOParams P;
+   float* lflux; float* lprops; const float* prod;
+-  Real* dself; Real* aval; PrecReal* pval; PrecReal* dinv;
++  Real* dself; Real* dconn; Real* aval; PrecReal* pval; PrecReal* dinv;
+   const PrecReal* pweight;
+   Real* stats; unsigned long long* worst;
+ };
+@@ -80,9 +83,27 @@ __device__ __forceinline__ void tc_flux(TcOps& L, Real T, Real Mw, Real Mo,
+   L.f[2][TZ_BG] = -Fg;  L.f[2][TZ_BO] = -rs * Fo;  L.f[2][TZ_RS] = -bo * Fo;
+ }
+ 
++// The connection's FP64 contribution to its owner's self block, subtracted here
++// and added back from the product, so the self block is exact up to the product.
++//
++// Each connection owns a slot of bs*bs values (dconn[m]); k_tc_finish adds a cell's
++// slots in connection order.  No atomics, so the self block, and with it the whole
++// Newton path, is bit-for-bit reproducible.  (FP64 atomicAdd made the summation
++// order, hence the rounding, vary between runs; on Norne that alone moved the run
++// between 2.7 and 3.4 Newton iterations per substep.)
++__device__ __forceinline__ void tc_self(const TcOps& L, int bs, long long m,
++                                        const TcView& V) {
++  for (int a = 0; a < bs; ++a)
++    for (int v = 0; v < bs; ++v) {
++      Real s = 0;
++      for (int z = 0; z < TZ_COUNT; ++z) s += L.f[a][z] * L.p[z][v];
++      V.dconn[m * bs * bs + a * bs + v] = -s;
++    }
++}
++
+ // Write both tiles in FP32 and subtract the FP64 self contribution.  The tiles
+ // were cleared by the host, so only physical lanes are stored.
+-__device__ __forceinline__ void tc_emit(const TcOps& L, int bs, int q, int cell,
++__device__ __forceinline__ void tc_emit(const TcOps& L, int bs, int q, long long m,
+                                         const TcView& V) {
+   const size_t off = (size_t)q * tc::kTile * tc::kTile;
+   for (int a = 0; a < bs; ++a)
+@@ -91,21 +112,14 @@ __device__ __forceinline__ void tc_emit(const TcOps& L, int bs, int q, int cell,
+   for (int z = 0; z < TZ_COUNT; ++z)
+     for (int c = 0; c < 2 * bs; ++c)
+       V.lprops[off + z * tc::kTile + c] = (float)L.p[z][c];
+-  for (int a = 0; a < bs; ++a)
+-    for (int v = 0; v < bs; ++v) {
+-      Real s = 0;
+-      for (int z = 0; z < TZ_COUNT; ++z) s += L.f[a][z] * L.p[z][v];
+-      atomicAdd(V.dself + (long long)cell * bs * bs + a * bs + v, -s);
+-    }
++  tc_self(L, bs, m, V);
+ }
+ 
+ // --- two-phase, connection list (k_assemble_bo2_analytic_conn) ---------------
+-__global__ void k_tc_fill_bo2_conn(TcView V, long long first, int count) {
+-  const int q = blockIdx.x * blockDim.x + threadIdx.x;
+-  if (q >= count) return;
+-  const long long m = first + q;
++__device__ __forceinline__ bool tc_fill_bo2_conn(const TcView& V, long long m,
++                                           TcOps& L, int& cell_out) {
+   const Real trans = V.conn_trans[m];
+-  if (!(trans > 0)) return;
++  if (!(trans > 0)) return false;
+   const BOParams& P = V.P;
+   const int cell = V.conn_owner[m], nc = V.conn_nbr[m];
+   const Real bo = (Real)1 / P.bo, bw = (Real)1 / P.bw;
+@@ -135,25 +149,32 @@ __global__ void k_tc_fill_bo2_conn(TcView V, long long first, int count) {
+   if (!flow_o) mo.Mo = mo.dMo = 0;
+   if (!flow_w) mw.Mw = mw.dMw = 0;
+ 
+-  TcOps L = {};
++  L = TcOps{};
+   tc_flux(L, trans, mw.Mw, mo.Mo, 0, dpw, dpo, 0, bw, bo, 0, 0, 0);
+   L.p[TZ_DPO][0] = -1;  L.p[TZ_DPO][2] = 1;
+   L.p[TZ_DPW][0] = -1;  L.p[TZ_DPW][2] = 1;
+   if (!ex_o) L.p[TZ_MO][upo_j ? 3 : 1] = mo.dMo;
+   if (!ex_w) L.p[TZ_MW][upw_j ? 3 : 1] = mw.dMw;
+-  tc_emit(L, 2, q, cell, V);
++  cell_out = cell;
++  return true;
+ }
+ 
+-// --- two-phase, fixed stencil (k_assemble_bo_analytic) -----------------------
+-__global__ void k_tc_fill_bo2_cart(TcView V, long long first, int count) {
++__global__ void k_tc_fill_bo2_conn(TcView V, long long first, int count) {
+   const int q = blockIdx.x * blockDim.x + threadIdx.x;
+   if (q >= count) return;
+-  const long long m = first + q;
++  TcOps L;
++  int cell;
++  if (tc_fill_bo2_conn(V, first + q, L, cell)) tc_emit(L, 2, q, first + q, V);
++}
++
++// --- two-phase, fixed stencil (k_assemble_bo_analytic) -----------------------
++__device__ __forceinline__ bool tc_fill_bo2_cart(const TcView& V, long long m,
++                                           TcOps& L, int& cell_out) {
+   const int cell = (int)(m / 6), f = (int)(m % 6);
+   const int nc = V.nbr[7 * cell + 1 + f];
+-  if (nc < 0) return;
++  if (nc < 0) return false;
+   const Real Tg = V.tface[6 * cell + f];
+-  if (Tg <= 0) return;
++  if (Tg <= 0) return false;
+   const BOParams& P = V.P;
+   const Real bo = 1.0 / P.bo, bw = 1.0 / P.bw;
+   const Real p_i = V.u[2 * cell], Sw_i = V.u[2 * cell + 1];
+@@ -173,25 +194,32 @@ __global__ void k_tc_fill_bo2_cart(TcView V, long long first, int count) {
+   const Mob2 mo = relperm2_table(Sw_uo, V.T, P.uw, P.uo, 1.0, 1.0, P.swi, P.swr);
+   const Mob2 mw = relperm2_table(Sw_uw, V.T, P.uw, P.uo, 1.0, 1.0, P.swi, P.swr);
+ 
+-  TcOps L = {};
++  L = TcOps{};
+   tc_flux(L, Tg, mw.Mw, mo.Mo, 0, dPw, dPo, 0, bw, bo, 0, 0, 0);
+   L.p[TZ_DPO][0] = -1;  L.p[TZ_DPO][2] = 1;
+   L.p[TZ_DPW][0] = -1;  L.p[TZ_DPW][2] = 1;
+   if (!ex_o) L.p[TZ_MO][upo_j ? 3 : 1] = mo.dMo;
+   if (!ex_w) L.p[TZ_MW][upw_j ? 3 : 1] = mw.dMw;
+-  tc_emit(L, 2, q, cell, V);
++  cell_out = cell;
++  return true;
+ }
+ 
+-// --- three-phase, fixed stencil (k_assemble_bo3_analytic) --------------------
+-__global__ void k_tc_fill_bo3_cart(TcView V, long long first, int count) {
++__global__ void k_tc_fill_bo2_cart(TcView V, long long first, int count) {
+   const int q = blockIdx.x * blockDim.x + threadIdx.x;
+   if (q >= count) return;
+-  const long long m = first + q;
++  TcOps L;
++  int cell;
++  if (tc_fill_bo2_cart(V, first + q, L, cell)) tc_emit(L, 2, q, first + q, V);
++}
++
++// --- three-phase, fixed stencil (k_assemble_bo3_analytic) --------------------
++__device__ __forceinline__ bool tc_fill_bo3_cart(const TcView& V, long long m,
++                                           TcOps& L, int& cell_out) {
+   const int cell = (int)(m / 6), f = (int)(m % 6);
+   const int nc = V.nbr[7 * cell + 1 + f];
+-  if (nc < 0) return;
++  if (nc < 0) return false;
+   const Real Tg = V.tface[6 * cell + f];
+-  if (Tg <= 0) return;
++  if (Tg <= 0) return false;
+   const BOParams& P = V.P;
+   const Real bo = 1.0 / P.bo, bw = 1.0 / P.bw, bg = 1.0 / P.bg, rs = P.rs;
+   const Real p_i = V.u[3 * cell], Sw_i = V.u[3 * cell + 1], Sg_i = V.u[3 * cell + 2];
+@@ -216,7 +244,7 @@ __global__ void k_tc_fill_bo3_cart(TcView V, long long first, int count) {
+   const Mob3 A = relperm3(SwU, SgU, V.T, P.uw, P.uo, P.ug, 1.0, 1.0, 1.0, P.swi, P.swr);
+   const Mob3 B = relperm3(SwO, SgO, V.T, P.uw, P.uo, P.ug, 1.0, 1.0, 1.0, P.swi, P.swr);
+ 
+-  TcOps L = {};
++  L = TcOps{};
+   tc_flux(L, Tg, A.Mw, B.Mo, A.Mg, dPw, dPo, dPg, bw, bo, bg, rs, 0);
+   L.p[TZ_DPW][0] = -1;  L.p[TZ_DPW][3] = 1;
+   L.p[TZ_DPO][0] = -1;  L.p[TZ_DPO][3] = 1;
+@@ -227,16 +255,23 @@ __global__ void k_tc_fill_bo3_cart(TcView V, long long first, int count) {
+   }
+   if (!ex_w) L.p[TZ_MW][wj ? 4 : 1] = A.dMw_dSw;
+   if (!ex_g) L.p[TZ_MG][gj ? 5 : 2] = A.dMg_dSg;
+-  tc_emit(L, 3, q, cell, V);
++  cell_out = cell;
++  return true;
+ }
+ 
+-// --- three-phase, connection list (k_assemble_bo3_analytic_conn) -------------
+-__global__ void k_tc_fill_bo3_conn(TcView V, long long first, int count) {
++__global__ void k_tc_fill_bo3_cart(TcView V, long long first, int count) {
+   const int q = blockIdx.x * blockDim.x + threadIdx.x;
+   if (q >= count) return;
+-  const long long m = first + q;
++  TcOps L;
++  int cell;
++  if (tc_fill_bo3_cart(V, first + q, L, cell)) tc_emit(L, 3, q, first + q, V);
++}
++
++// --- three-phase, connection list (k_assemble_bo3_analytic_conn) -------------
++__device__ __forceinline__ bool tc_fill_bo3_conn(const TcView& V, long long m,
++                                           TcOps& L, int& cell_out) {
+   const Real Tg = V.conn_trans[m];
+-  if (Tg <= 0) return;
++  if (Tg <= 0) return false;
+   const BOParams& P = V.P;
+   const SatTables& T = V.T;
+   const int cell = V.conn_owner[m], nc = V.conn_nbr[m];
+@@ -346,7 +381,7 @@ __global__ void k_tc_fill_bo3_conn(TcView V, long long first, int count) {
+   if (!flow_g) A.Mg = A.dMg_dSw = A.dMg_dSg = 0;
+   if (!flow_o) B.Mo = B.dMo_dSw = B.dMo_dSg = 0;
+ 
+-  TcOps L = {};
++  L = TcOps{};
+   tc_flux(L, Tg, A.Mw, B.Mo, A.Mg, dPw, dPo, dPg, bw_u, bo_u, bg_u, rs_u, rv_u);
+ 
+   // Pressure column of both cells.
+@@ -437,7 +472,16 @@ __global__ void k_tc_fill_bo3_conn(TcView V, long long first, int count) {
+     L.p[TZ_RS][oj ? 5 : 2] = Uo.drs_dx;
+     L.p[TZ_RV][gj ? 5 : 2] = Ug.drv_dx;
+   }
+-  tc_emit(L, 3, q, cell, V);
++  cell_out = cell;
++  return true;
++}
++
++__global__ void k_tc_fill_bo3_conn(TcView V, long long first, int count) {
++  const int q = blockIdx.x * blockDim.x + threadIdx.x;
++  if (q >= count) return;
++  TcOps L;
++  int cell;
++  if (tc_fill_bo3_conn(V, first + q, L, cell)) tc_emit(L, 3, q, first + q, V);
+ }
+ 
+ // The owning cell of each connection, so a connection can be its own thread.
+@@ -493,14 +537,201 @@ __global__ void k_tc_scatter(TcView V, long long first, int count, int bs) {
+   const float* tile = V.prod + (size_t)q * tc::kTile * tc::kTile;
+   for (int a = 0; a < bs; ++a)
+     for (int v = 0; v < bs; ++v) {
+-      atomicAdd(V.dself + (long long)cell * bs * bs + a * bs + v,
+-                (Real)tile[a * tc::kTile + v]);
++      V.dconn[(first + q) * bs * bs + a * bs + v] += (Real)tile[a * tc::kTile + v];
+       if (off >= 0)
+         V.aval[V.rowptr[bs * cell + a] + off + v] =
+             (Real)tile[a * tc::kTile + bs + v];
+     }
+ }
+ 
++// TF32: product and scatter fused, one warp per connection.  The two operand tiles
++// are read once from the fill buffers, multiplied with Tensor Core WMMA fragments
++// (m16n16k8, TF32 inputs, FP32 accumulation), staged in shared memory and written
++// straight into the Jacobian.  Compared with a batched GEMM followed by a scatter
++// pass, this drops the product buffer round trip, a kernel launch per batch, and
++// the 64x64 threadblock tile a library GEMM schedules for a 16x16 problem.  Under
++// TCVALIDATE the kernel only stores the product (`scatter` = 0): k_tc_validate
++// then compares it with the analytic blocks still in place, and k_tc_scatter
++// writes it, so validation measures exactly the product the run uses.
++constexpr int kTcWarpsPerBlock = 8;
++
++__global__ void __launch_bounds__(32 * kTcWarpsPerBlock)
++k_tc_product_scatter_tf32(TcView V, float* prod, long long first, int count,
++                          int bs, int scatter) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
++  using namespace nvcuda;
++  __shared__ __align__(32) float stage[kTcWarpsPerBlock][tc::kTile * tc::kTile];
++  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
++  const int q = blockIdx.x * kTcWarpsPerBlock + warp;
++  if (q >= count) return;  // uniform within the warp
++  int cell, off;
++  if (!tc_locate(V, first + q, cell, off)) return;  // uniform within the warp
++  const size_t base = (size_t)q * tc::kTile * tc::kTile;
++  // 3xTF32: each FP32 operand is split as x = big + small, both representable in
++  // TF32, and a*b ~ big_a*big_b + big_a*small_b + small_a*big_b (the small*small
++  // term is below FP32 rounding).  This is the error-compensated scheme CUTLASS
++  // calls OpMultiplyAddFastF32: Tensor Core throughput at close to FP32 accuracy,
++  // instead of TF32's 10-bit mantissa, which raised the Newton count and put the
++  // stage-2 inverse three orders of magnitude further from the analytic blocks.
++  using FragA = wmma::fragment<wmma::matrix_a, 16, 16, 8, wmma::precision::tf32, wmma::row_major>;
++  using FragB = wmma::fragment<wmma::matrix_b, 16, 16, 8, wmma::precision::tf32, wmma::row_major>;
++  FragA a_big, a_small;
++  FragB b_big, b_small;
++  wmma::fragment<wmma::accumulator, 16, 16, 8, float> fc;
++  wmma::fill_fragment(fc, 0.0f);
++#pragma unroll
++  for (int k = 0; k < tc::kTile; k += 8) {
++    wmma::load_matrix_sync(a_big, V.lflux + base + k, tc::kTile);
++    wmma::load_matrix_sync(b_big, V.lprops + base + (size_t)k * tc::kTile, tc::kTile);
++#pragma unroll
++    for (int t = 0; t < a_big.num_elements; ++t) {
++      const float x = a_big.x[t], hi = wmma::__float_to_tf32(x);
++      a_big.x[t] = hi;
++      a_small.x[t] = wmma::__float_to_tf32(x - hi);
++    }
++#pragma unroll
++    for (int t = 0; t < b_big.num_elements; ++t) {
++      const float x = b_big.x[t], hi = wmma::__float_to_tf32(x);
++      b_big.x[t] = hi;
++      b_small.x[t] = wmma::__float_to_tf32(x - hi);
++    }
++    wmma::mma_sync(fc, a_small, b_big, fc);  // small terms first, then the large one
++    wmma::mma_sync(fc, a_big, b_small, fc);
++    wmma::mma_sync(fc, a_big, b_big, fc);
++  }
++  float* tile = stage[warp];
++  wmma::store_matrix_sync(tile, fc, tc::kTile, wmma::mem_row_major);
++  __syncwarp();
++  if (!scatter) {
++    for (int e = lane; e < tc::kTile * tc::kTile; e += 32) prod[base + e] = tile[e];
++    return;
++  }
++  if (lane < bs * bs) {
++    const int a = lane / bs, v = lane % bs;
++    V.dconn[(first + q) * bs * bs + a * bs + v] += (Real)tile[a * tc::kTile + v];
++    if (off >= 0)
++      V.aval[V.rowptr[bs * cell + a] + off + v] = (Real)tile[a * tc::kTile + bs + v];
++  }
++#else
++  (void)V; (void)prod; (void)first; (void)count; (void)bs; (void)scatter;
++#endif
++}
++
++// TF32, fill fused as well: one kernel per batch, no operand tiles in global memory.
++// Each lane assembles one connection's operators (the same device functions the
++// fill kernels use) into a compact shared-memory record; the warp then expands
++// each record into zero-padded 16x16 tiles in shared memory, multiplies them with
++// the same 3xTF32 WMMA sequence, and scatters.  The two global tile buffers, their
++// one-time memset and the ~0.5 GB written and read back per assembly on Norne are
++// gone; the arithmetic, operands and rounding are exactly those of the split path.
++constexpr int kTcFusedWarps = 2;  // 31 KB of static shared memory per block
++
++struct TcCompact {
++  float f[3][TZ_COUNT];  // L_flux rows
++  float p[TZ_COUNT][6];  // L_props columns
++};
++
++template <int BS>
++__device__ __forceinline__ bool tc_fill_any(const TcView& V, long long m, TcOps& L,
++                                            int& cell) {
++  if (BS == 2) return V.conn ? tc_fill_bo2_conn(V, m, L, cell) : tc_fill_bo2_cart(V, m, L, cell);
++  return V.conn ? tc_fill_bo3_conn(V, m, L, cell) : tc_fill_bo3_cart(V, m, L, cell);
++}
++
++template <int BS>
++__global__ void __launch_bounds__(32 * kTcFusedWarps)
++k_tc_fill_product_scatter_tf32(TcView V, long long first, int count) {
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
++  using namespace nvcuda;
++  __shared__ TcCompact ops[kTcFusedWarps][32];
++  __shared__ __align__(32) float ta[kTcFusedWarps][tc::kTile * tc::kTile];
++  __shared__ __align__(32) float tb[kTcFusedWarps][tc::kTile * tc::kTile];
++  __shared__ __align__(32) float tcc[kTcFusedWarps][tc::kTile * tc::kTile];
++  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
++  // Padding lanes are zeroed once; every connection writes the same physical lanes.
++  for (int e = lane; e < tc::kTile * tc::kTile; e += 32) {
++    ta[warp][e] = 0.0f;
++    tb[warp][e] = 0.0f;
++  }
++  const long long q = (long long)(blockIdx.x * kTcFusedWarps + warp) * 32 + lane;
++  int cell = -1, off = -1;
++  bool ok = false;
++  if (q < count) {
++    TcOps L;
++    ok = tc_fill_any<BS>(V, first + q, L, cell);
++    if (ok) {
++      int owner;
++      tc_locate(V, first + q, owner, off);
++      tc_self(L, BS, first + q, V);
++      TcCompact& o = ops[warp][lane];
++#pragma unroll
++      for (int a = 0; a < BS; ++a)
++#pragma unroll
++        for (int z = 0; z < TZ_COUNT; ++z) o.f[a][z] = (float)L.f[a][z];
++#pragma unroll
++      for (int z = 0; z < TZ_COUNT; ++z)
++#pragma unroll
++        for (int c = 0; c < 2 * BS; ++c) o.p[z][c] = (float)L.p[z][c];
++    }
++  }
++  unsigned todo = __ballot_sync(0xffffffffu, ok);
++  __syncwarp();
++  using FragA = wmma::fragment<wmma::matrix_a, 16, 16, 8, wmma::precision::tf32, wmma::row_major>;
++  using FragB = wmma::fragment<wmma::matrix_b, 16, 16, 8, wmma::precision::tf32, wmma::row_major>;
++  float* A = ta[warp];
++  float* B = tb[warp];
++  float* C = tcc[warp];
++  while (todo) {
++    const int j = __ffs(todo) - 1;
++    todo &= todo - 1;
++    const int cjj = __shfl_sync(0xffffffffu, cell, j);
++    const long long mj = (long long)(blockIdx.x * kTcFusedWarps + warp) * 32 + j + first;
++    const int oj = __shfl_sync(0xffffffffu, off, j);
++    const TcCompact& o = ops[warp][j];
++    for (int e = lane; e < BS * TZ_COUNT; e += 32)
++      A[(e / TZ_COUNT) * tc::kTile + e % TZ_COUNT] = o.f[e / TZ_COUNT][e % TZ_COUNT];
++    for (int e = lane; e < TZ_COUNT * 2 * BS; e += 32)
++      B[(e / (2 * BS)) * tc::kTile + e % (2 * BS)] = o.p[e / (2 * BS)][e % (2 * BS)];
++    __syncwarp();
++    FragA a_big, a_small;
++    FragB b_big, b_small;
++    wmma::fragment<wmma::accumulator, 16, 16, 8, float> fc;
++    wmma::fill_fragment(fc, 0.0f);
++#pragma unroll
++    for (int k = 0; k < tc::kTile; k += 8) {
++      wmma::load_matrix_sync(a_big, A + k, tc::kTile);
++      wmma::load_matrix_sync(b_big, B + k * tc::kTile, tc::kTile);
++#pragma unroll
++      for (int t = 0; t < a_big.num_elements; ++t) {
++        const float x = a_big.x[t], hi = wmma::__float_to_tf32(x);
++        a_big.x[t] = hi;
++        a_small.x[t] = wmma::__float_to_tf32(x - hi);
++      }
++#pragma unroll
++      for (int t = 0; t < b_big.num_elements; ++t) {
++        const float x = b_big.x[t], hi = wmma::__float_to_tf32(x);
++        b_big.x[t] = hi;
++        b_small.x[t] = wmma::__float_to_tf32(x - hi);
++      }
++      wmma::mma_sync(fc, a_small, b_big, fc);
++      wmma::mma_sync(fc, a_big, b_small, fc);
++      wmma::mma_sync(fc, a_big, b_big, fc);
++    }
++    wmma::store_matrix_sync(C, fc, tc::kTile, wmma::mem_row_major);
++    __syncwarp();
++    if (lane < BS * BS) {
++      const int a = lane / BS, v = lane % BS;
++      V.dconn[mj * BS * BS + a * BS + v] += (Real)C[a * tc::kTile + v];
++      if (oj >= 0)
++        V.aval[V.rowptr[BS * cjj + a] + oj + v] = (Real)C[a * tc::kTile + BS + v];
++    }
++    __syncwarp();
++  }
++#else
++  (void)V; (void)first; (void)count;
++#endif
++}
++
+ // Apply the self correction and rebuild what depends on the blocks: the stage-2
+ // inverse and the pressure row.  The CPR weights stay as the analytic kernel
+ // chose them, which is what the DRS decoupling and true-IMPES paths need.
+@@ -509,7 +740,14 @@ __global__ void k_tc_finish(TcView V, int cells, int bs, int validate) {
+   if (cell >= cells) return;
+   const int soff = V.conn ? V.self_bcol[cell] : V.bcol[7 * cell];
+   const int spc = V.conn ? V.self_pcol[cell] : V.pcolpos[7 * cell];
+-  const Real* d = V.dself + (long long)cell * bs * bs;
++  // The cell's connections are contiguous: conn_ptr[cell].. or 6*cell..6*cell+5.
++  Real d[9] = {};
++  {
++    const long long m0 = V.conn ? V.conn_ptr[cell] : 6LL * cell;
++    const long long m1 = V.conn ? V.conn_ptr[cell + 1] : 6LL * cell + 6;
++    for (long long m = m0; m < m1; ++m)
++      for (int e = 0; e < bs * bs; ++e) d[e] += V.dconn[m * bs * bs + e];
++  }
+   Real wgt[3] = {0, 0, 0};
+   for (int a = 0; a < bs; ++a) wgt[a] = (Real)V.pweight[bs * cell + a];
+ 
+@@ -562,21 +800,47 @@ __global__ void k_tc_finish(TcView V, int cells, int bs, int validate) {
+ struct TcState {
+   int* conn_owner = nullptr;
+   float* lflux = nullptr; float* lprops = nullptr; float* prod = nullptr;
+-  Real* dself = nullptr; Real* stats = nullptr;
++  Real* dself = nullptr; Real* dconn = nullptr; Real* stats = nullptr;
+   unsigned long long* worst = nullptr;
+   long long nconn = 0;
+   int capacity = 0;
++  // The operand tiles are cleared once: the fill kernels rewrite every physical
++  // lane of every connection they assemble, the padding lanes are never written,
++  // and a connection the fill skips is skipped by the scatter too.  Clearing them
++  // on every assembly was half a gigabyte of memset per Newton iteration on Norne.
++  const float* tiles_cleared_for = nullptr;  // the lflux buffer last cleared
++  bool fused = false;  // TF32 product fused with the scatter (k_tc_product_scatter_tf32)
++  bool fill_fused = false;  // ... and with the fill (k_tc_fill_product_scatter_tf32)
+   long long assemblies = 0, products = 0;
+   double t_analytic = 0, t_fill = 0, t_product = 0, t_scatter = 0;
+   double v_neighbour = 0, v_self = 0, v_worst_neighbour = 0, v_worst_self = 0;
+ } g_tc;
+ 
++// The per-stage seconds in the report need a device synchronisation at every
++// stage boundary, four per assembly, which serialises the host against the GPU.
++// They are taken only with NVRS_TC_PROFILE=1 or TCVALIDATE; otherwise the stages
++// run back to back and the report gives counts only.
++bool tc_profiling() {
++  static const int on = [] {
++    const char* e = std::getenv("NVRS_TC_PROFILE");
++    return e && *e && *e != '0' ? 1 : 0;
++  }();
++  return on || tc::g_validate;
++}
++
+ double tc_clock() {
++  if (!tc_profiling()) return 0.0;
+   NVRS_CHECK_CUDA(cudaDeviceSynchronize());
+   using namespace std::chrono;
+   return duration<double>(steady_clock::now().time_since_epoch()).count();
+ }
+ 
++// TF32 on this device and no validation: fill, product and scatter in one kernel,
++// with no operand tiles in global memory.
++bool tc_fill_fusable() {
++  return tc::g_precision == tc::kPrecTF32 && tc::device_has_tf32() && !tc::g_validate;
++}
++
+ // How many connections fit: three 16x16 FP32 tiles each, within a share of the
+ // free memory, so a large field runs in several batches instead of failing.
+ int tc_capacity(long long nconn) {
+@@ -605,7 +869,7 @@ TcView tc_view(const Reservoir& r, DeviceLinearSystem& sys, const BOParams& P,
+   V.rowptr = sys.rowptr; V.prowptr = sys.prowptr;
+   V.props = props; V.T = r.tables; V.P = P;
+   V.lflux = g_tc.lflux; V.lprops = g_tc.lprops; V.prod = g_tc.prod;
+-  V.dself = g_tc.dself; V.aval = sys.aval64; V.pval = sys.pval; V.dinv = sys.dinv;
++  V.dself = g_tc.dself; V.dconn = g_tc.dconn; V.aval = sys.aval64; V.pval = sys.pval; V.dinv = sys.dinv;
+   V.pweight = sys.pweight;
+   V.stats = g_tc.stats; V.worst = g_tc.worst;
+   return V;
+@@ -621,12 +885,18 @@ void tc_allocate(const Reservoir& r, int cells) {
+     k_tc_owner<<<grid1d(cells), 256>>>(r.conn_ptr, g_tc.conn_owner, cells);
+   }
+   g_tc.nconn = n;
+-  g_tc.capacity = tc_capacity(n);
+-  const size_t tile_b = (size_t)g_tc.capacity * tc::kTile * tc::kTile * sizeof(float);
+-  NVRS_CHECK_CUDA(cudaMalloc(&g_tc.lflux, tile_b));
+-  NVRS_CHECK_CUDA(cudaMalloc(&g_tc.lprops, tile_b));
+-  NVRS_CHECK_CUDA(cudaMalloc(&g_tc.prod, tile_b));
++  if (tc_fill_fusable()) {
++    // No operand tiles: one batch covers every connection.
++    g_tc.capacity = (int)std::min<long long>(n, 1LL << 30);
++  } else {
++    g_tc.capacity = tc_capacity(n);
++    const size_t tile_b = (size_t)g_tc.capacity * tc::kTile * tc::kTile * sizeof(float);
++    NVRS_CHECK_CUDA(cudaMalloc(&g_tc.lflux, tile_b));
++    NVRS_CHECK_CUDA(cudaMalloc(&g_tc.lprops, tile_b));
++    NVRS_CHECK_CUDA(cudaMalloc(&g_tc.prod, tile_b));
++  }
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.dself, sizeof(Real) * (size_t)cells * r.bs * r.bs));
++  NVRS_CHECK_CUDA(cudaMalloc(&g_tc.dconn, sizeof(Real) * (size_t)n * r.bs * r.bs));
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.stats, sizeof(Real) * 4));
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.worst, sizeof(unsigned long long) * 2));
+ }
+@@ -636,16 +906,45 @@ void tc_allocate(const Reservoir& r, int cells) {
+ void tc_run_connections(const TcView& V, int cells, int bs) {
+   const size_t tile_b = (size_t)g_tc.capacity * tc::kTile * tc::kTile * sizeof(float);
+   double t = tc_clock();
+-  NVRS_CHECK_CUDA(cudaMemset(g_tc.dself, 0, sizeof(Real) * (size_t)cells * bs * bs));
++  // Connections the fill skips (no transmissibility, no neighbour) keep a zero slot.
++  NVRS_CHECK_CUDA(cudaMemset(V.dconn, 0, sizeof(Real) * (size_t)g_tc.nconn * bs * bs));
+   if (tc::g_validate) {
+     NVRS_CHECK_CUDA(cudaMemset(g_tc.stats, 0, sizeof(Real) * 4));
+     NVRS_CHECK_CUDA(cudaMemset(g_tc.worst, 0, sizeof(unsigned long long) * 2));
+   }
++  g_tc.fill_fused = tc_fill_fusable();
++  if (g_tc.fill_fused) {
++    for (long long first = 0; first < g_tc.nconn; first += g_tc.capacity) {
++      const int count = (int)std::min<long long>(g_tc.capacity, g_tc.nconn - first);
++      const int per_block = 32 * kTcFusedWarps;
++      const int blocks = (count + per_block - 1) / per_block;
++      if (bs == 2)
++        k_tc_fill_product_scatter_tf32<2><<<blocks, per_block>>>(V, first, count);
++      else
++        k_tc_fill_product_scatter_tf32<3><<<blocks, per_block>>>(V, first, count);
++      NVRS_CHECK_CUDA(cudaGetLastError());
++      g_tc.products += count;
++    }
++    const double t1 = tc_clock();
++    g_tc.t_product += t1 - t;  // fill + product + scatter, one kernel
++    t = t1;
++    k_tc_finish<<<grid1d(cells), 256>>>(V, cells, bs, 0);
++    NVRS_CHECK_CUDA(cudaGetLastError());
++    g_tc.t_scatter += tc_clock() - t;
++    return;
++  }
++  // Clear once per buffer (not per assembly).  Keyed to the buffer itself, so a
++  // caller that allocates new tiles (the unit test does, once per case) gets them
++  // cleared too; uncleared padding would leak into the product.
++  if (g_tc.tiles_cleared_for != g_tc.lflux) {
++    NVRS_CHECK_CUDA(cudaMemset(g_tc.lflux, 0, tile_b));
++    NVRS_CHECK_CUDA(cudaMemset(g_tc.lprops, 0, tile_b));
++    g_tc.tiles_cleared_for = g_tc.lflux;
++  }
++  g_tc.fused = tc::g_precision == tc::kPrecTF32 && tc::device_has_tf32();
+   for (long long first = 0; first < g_tc.nconn; first += g_tc.capacity) {
+     const int count = (int)std::min<long long>(g_tc.capacity, g_tc.nconn - first);
+     const dim3 grid = grid1d(count);
+-    NVRS_CHECK_CUDA(cudaMemset(g_tc.lflux, 0, tile_b));
+-    NVRS_CHECK_CUDA(cudaMemset(g_tc.lprops, 0, tile_b));
+     if (bs == 2 && V.conn)  k_tc_fill_bo2_conn<<<grid, 256>>>(V, first, count);
+     else if (bs == 2)       k_tc_fill_bo2_cart<<<grid, 256>>>(V, first, count);
+     else if (V.conn)        k_tc_fill_bo3_conn<<<grid, 256>>>(V, first, count);
+@@ -654,8 +953,21 @@ void tc_run_connections(const TcView& V, int cells, int bs) {
+     const double t1 = tc_clock();
+     g_tc.t_fill += t1 - t;
+ 
+-    tc::batched_operator_product(g_tc.lflux, g_tc.lprops, g_tc.prod, count,
+-                                 tc::g_precision);
++    if (g_tc.fused) {
++      const int blocks = (count + kTcWarpsPerBlock - 1) / kTcWarpsPerBlock;
++      k_tc_product_scatter_tf32<<<blocks, 32 * kTcWarpsPerBlock>>>(
++          V, g_tc.prod, first, count, bs, tc::g_validate ? 0 : 1);
++      NVRS_CHECK_CUDA(cudaGetLastError());
++      if (!tc::g_validate) {  // product and scatter done in one pass
++        t = tc_clock();
++        g_tc.t_product += t - t1;
++        g_tc.products += count;
++        continue;
++      }
++    } else {
++      tc::batched_operator_product(g_tc.lflux, g_tc.lprops, g_tc.prod, count,
++                                   tc::g_precision);
++    }
+     NVRS_CHECK_CUDA(cudaGetLastError());
+     t = tc_clock();
+     g_tc.t_product += t - t1;
+@@ -696,7 +1008,7 @@ void tc_replace_connection_blocks(const Reservoir& r, DeviceLinearSystem& sys,
+     throw std::runtime_error("JACOBIAN TENSORCORE covers two- and three-phase "
+                              "black oil only");
+   const int cells = r.grid.n_local();
+-  if (!g_tc.lflux) tc_allocate(r, cells);
++  if (!g_tc.dself) tc_allocate(r, cells);
+   g_tc.t_analytic += tc_clock() - t0;
+   ++g_tc.assemblies;
+   tc_run_connections(tc_view(r, sys, P, props), cells, P.bs);
+@@ -709,10 +1021,19 @@ void tc::report() {
+   std::printf("\n  [tc] Jacobian product : %s\n", tc::backend_name(tc::g_precision));
+   std::printf("  [tc] assemblies %lld, connections %lld, tiles per batch %d, "
+               "buffers %.2f GB\n", g_tc.assemblies, g_tc.nconn, g_tc.capacity,
+-              3.0 * g_tc.capacity * tc::kTile * tc::kTile * sizeof(float) / 1e9);
++              g_tc.lflux ? 3.0 * g_tc.capacity * tc::kTile * tc::kTile * sizeof(float) / 1e9
++                         : 0.0);
++  if (g_tc.fill_fused)
++    std::printf("  [tc] fill, product and scatter fused in one kernel (operands in "
++                "shared memory)\n");
++  if (!tc_profiling()) {
++    std::printf("  [tc] stage seconds not measured (set NVRS_TC_PROFILE=1)\n");
++    std::fflush(stdout);
++    return;
++  }
+   std::printf("  [tc] seconds  analytic kernel %.3f  fill %.3f  product %.3f  "
+-              "scatter %.3f\n", g_tc.t_analytic, g_tc.t_fill, g_tc.t_product,
+-              g_tc.t_scatter);
++              "scatter %.3f%s\n", g_tc.t_analytic, g_tc.t_fill, g_tc.t_product,
++              g_tc.t_scatter, g_tc.fill_fused ? "  (fill is inside product)" : "");
+   if (g_tc.t_product > 0)
+     std::printf("  [tc] product rate %.3g tiles/s\n",
+                 (double)g_tc.products / g_tc.t_product);
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_jacobian.cu b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_jacobian.cu
+index 5e5da1f..e121cb2 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_jacobian.cu
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/src/tc_jacobian.cu
+@@ -80,7 +80,7 @@ static void run_tf32(const float* a, const float* b, float* c, int batch) {
+ }
+ #endif
+ 
+-static bool device_has_tf32() {
++bool device_has_tf32() {
+   int dev = 0, major = 0;
+   if (cudaGetDevice(&dev) != cudaSuccess) return false;
+   if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) !=
+@@ -97,17 +97,14 @@ bool enabled() { return g_enabled; }
+ 
+ const char* backend_name(int precision) {
+   return precision == kPrecTF32
+-             ? "TF32 Tensor Core with FP32 accumulation (CUTLASS)"
++             ? "3xTF32 Tensor Core with FP32 accumulation (WMMA; fill, product and scatter fused)"
+              : "FP32 on CUDA cores";
+ }
+ 
+ void enable(int precision, int validate) {
+   if (precision == kPrecTF32) {
+-#if !defined(NVRS_HAVE_CUTLASS)
+-    throw std::runtime_error(
+-        "TCPRECISION TF32 needs CUTLASS. Rebuild with make TENSORCORE=1 "
+-        "CUTLASS_DIR=<checkout>, or set TCPRECISION FP32.");
+-#endif
++    // The TF32 product is a WMMA kernel (tc_assemble.inc); CUTLASS is no longer
++    // required for it, only compute capability 8.0.
+     if (!device_has_tf32())
+       throw std::runtime_error(
+           "TCPRECISION TF32 needs compute capability 8.0 or newer and this "
+diff --git a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/tests/test_tc_jacobian.cu b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/tests/test_tc_jacobian.cu
+index de56c8b..0ff275e 100644
+--- a/full_reservoir_simulator/GPU_reservoir_simulator/cuda/tests/test_tc_jacobian.cu
++++ b/full_reservoir_simulator/GPU_reservoir_simulator/cuda/tests/test_tc_jacobian.cu
+@@ -295,6 +295,7 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.lprops, tile_b));
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.prod, tile_b));
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.dself, sizeof(Real) * (size_t)cells * bs * bs));
++  NVRS_CHECK_CUDA(cudaMalloc(&g_tc.dconn, sizeof(Real) * (size_t)g_tc.nconn * bs * bs));
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.stats, sizeof(Real) * 4));
+   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.worst, sizeof(unsigned long long) * 2));
+   g_tc.v_neighbour = g_tc.v_self = g_tc.v_worst_neighbour = g_tc.v_worst_self = 0;
+@@ -307,12 +308,12 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
+   V.tface = d_tf; V.nbr = d_nbr; V.cellk = d_k; V.bcol = d_bcol; V.pcolpos = d_pcp;
+   V.rowptr = d_row; V.prowptr = d_prow; V.props = d_props; V.T = T; V.P = P;
+   V.lflux = g_tc.lflux; V.lprops = g_tc.lprops; V.prod = g_tc.prod;
+-  V.dself = g_tc.dself; V.aval = d_a; V.pval = d_pv; V.dinv = d_di; V.pweight = d_pw;
++  V.dself = g_tc.dself; V.dconn = g_tc.dconn; V.aval = d_a; V.pval = d_pv; V.dinv = d_di; V.pweight = d_pw;
+   V.stats = g_tc.stats; V.worst = g_tc.worst;
+ 
+   // 1. The factorisation itself, in FP64: accumulation + sum of L_flux L_props
+   //    must equal the full analytic self block.  Fill only, no product.
+-  NVRS_CHECK_CUDA(cudaMemset(g_tc.dself, 0, sizeof(Real) * (size_t)cells * bs * bs));
++  NVRS_CHECK_CUDA(cudaMemset(g_tc.dconn, 0, sizeof(Real) * (size_t)g_tc.nconn * bs * bs));
+   for (long long first = 0; first < g_tc.nconn; first += g_tc.capacity) {
+     const int count = (int)std::min<long long>(g_tc.capacity, g_tc.nconn - first);
+     const dim3 grid = grid1d(count);
+@@ -322,7 +323,13 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
+     else                    k_tc_fill_bo3_cart<<<grid, 256>>>(V, first, count);
+     NVRS_CHECK_CUDA(cudaDeviceSynchronize());
+   }
+-  const auto dself = host(g_tc.dself, (size_t)cells * bs * bs);
++  // Sum each cell's per-connection slots (what k_tc_finish does on the device).
++  const auto dconn = host(g_tc.dconn, (size_t)g_tc.nconn * bs * bs);
++  std::vector<double> dself((size_t)cells * bs * bs, 0.0);
++  for (long long m = 0; m < g_tc.nconn; ++m) {
++    const int c = C.conn ? owner[m] : (int)(m / 6);
++    for (int e = 0; e < bs * bs; ++e) dself[(size_t)c * bs * bs + e] += dconn[m * bs * bs + e];
++  }
+   double worst_fp64 = 0, norm = 0;
+   for (int c = 0; c < cells; ++c)
+     for (int a = 0; a < bs; ++a)
+@@ -389,8 +396,34 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
+     for (int c = 0; c < tc::kTile; ++c) pad = std::max(pad, (double)std::fabs(tile[r * tc::kTile + c]));
+   check(pad == 0, "padding lanes of the product are zero");
+ 
++  // 3. The production path (no TCVALIDATE): with TF32 this is the kernel that
++  //    fuses the fill with the product and the scatter.  It must reproduce the
++  //    validated path, which multiplies the same FP32 operands the same way.
++  analytic(d_tf, d_ct);
++  tc::g_validate = 0;
++  tc_run_connections(V, cells, bs);
++  tc::g_validate = 1;
++  const auto a_prod = host(d_a, B.nnz);
++  const auto pv_prod = host(d_pv, B.pnnz);
++  const auto di_prod = host(d_di, bs * bs * cells);
++  double worst_a = 0, amax = 0, worst_pv2 = 0, worst_di2 = 0;
++  for (int e = 0; e < B.nnz; ++e) {
++    worst_a = std::max(worst_a, std::fabs(a_prod[e] - a_tc[e]));
++    amax = std::max(amax, std::fabs(a_tc[e]));
++  }
++  for (int e = 0; e < B.pnnz; ++e)
++    worst_pv2 = std::max(worst_pv2, (double)std::fabs(pv_prod[e] - pv_tc[e]));
++  for (size_t e = 0; e < di_prod.size(); ++e)
++    worst_di2 = std::max(worst_di2, (double)std::fabs(di_prod[e] - di_tc[e]));
++  std::snprintf(buf, sizeof buf,
++                "production path%s equals the validated path: Jacobian %.2e, "
++                "pressure row %.2e, stage-2 %.2e (relative)",
++                g_tc.fill_fused ? " (fill fused)" : "", worst_a / amax,
++                worst_pv2 / pvmax, worst_di2 / dimax);
++  check(worst_a <= 1e-6 * amax && worst_pv2 <= 1e-5 * pvmax && worst_di2 <= 1e-5 * dimax, buf);
++
+   cudaFree(g_tc.lflux); cudaFree(g_tc.lprops); cudaFree(g_tc.prod);
+-  cudaFree(g_tc.dself); cudaFree(g_tc.stats); cudaFree(g_tc.worst);
++  cudaFree(g_tc.dself); cudaFree(g_tc.dconn); cudaFree(g_tc.stats); cudaFree(g_tc.worst);
+   cudaFree(g_tc.conn_owner);
+   g_tc.lflux = nullptr;
+ }
+diff --git a/full_reservoir_simulator/Mixed_precision/hypre_env.sh b/full_reservoir_simulator/Mixed_precision/hypre_env.sh
+index 692fccd..be29613 100644
+--- a/full_reservoir_simulator/Mixed_precision/hypre_env.sh
++++ b/full_reservoir_simulator/Mixed_precision/hypre_env.sh
+@@ -82,7 +82,12 @@ if [ -z "$_hy_mpi" ]; then
+   unset _hy_arch _hy_c
+ fi
+ if [ -n "$_hy_mpi" ] && [ -d "$_hy_mpi" ]; then
+-  export OPAL_PREFIX="$_hy_mpi"
++  # OPAL_PREFIX relocates an OpenMPI that was moved after installation (HPC-X in the HPC SDK,
++  # /opt/openmpi).  A distribution OpenMPI (prefix /usr, libraries under /usr/lib/<triplet>/openmpi)
++  # is not relocatable: pointing OPAL_PREFIX at its library directory makes the wrappers report
++  # include paths under a prefix that does not exist.  Set it only where the prefix holds the
++  # wrapper data.
++  [ -d "$_hy_mpi/share/openmpi" ] && export OPAL_PREFIX="$_hy_mpi"
+   export PATH="$_hy_mpi/bin:${PATH:-}"
+   [ -d "$_hy_mpi/lib" ]   && export LD_LIBRARY_PATH="$_hy_mpi/lib:${LD_LIBRARY_PATH:-}"
+   [ -d "$_hy_mpi/lib64" ] && export LD_LIBRARY_PATH="$_hy_mpi/lib64:${LD_LIBRARY_PATH:-}"
+diff --git a/full_reservoir_simulator/Mixed_precision/scripts/docker/install_hypre_sm100.sh b/full_reservoir_simulator/Mixed_precision/scripts/docker/install_hypre_sm100.sh
+index 7f6c442..73c57b7 100755
+--- a/full_reservoir_simulator/Mixed_precision/scripts/docker/install_hypre_sm100.sh
++++ b/full_reservoir_simulator/Mixed_precision/scripts/docker/install_hypre_sm100.sh
+@@ -218,13 +218,18 @@ fi
+ command -v nvcc >/dev/null || { echo "ERROR: nvcc not found; set CUDA_HOME"; exit 1; }
+ 
+ if [[ -d "$HYPRE_SRC/.git" ]]; then
+-  echo "==> updating HYPRE checkout: $HYPRE_SRC"
+-  git -C "$HYPRE_SRC" fetch --all --tags --quiet
+-  git -C "$HYPRE_SRC" checkout --quiet "$HYPRE_REF"
+-  git -C "$HYPRE_SRC" pull --quiet --ff-only || true
++  if [[ -f "$HYPRE_SRC/.git/shallow" ]]; then
++    echo "==> using shallow HYPRE checkout: $HYPRE_SRC"
++  else
++    echo "==> updating HYPRE checkout: $HYPRE_SRC"
++    git -C "$HYPRE_SRC" fetch --all --tags --quiet
++    git -C "$HYPRE_SRC" checkout --quiet "$HYPRE_REF"
++    git -C "$HYPRE_SRC" pull --quiet --ff-only || true
++  fi
+ else
+-  echo "==> cloning HYPRE ($HYPRE_REF) into $HYPRE_SRC"
+-  git clone --branch "$HYPRE_REF" https://github.com/hypre-space/hypre.git "$HYPRE_SRC"
++  # Shallow: only the build needs the tree, and the full history is slow to fetch.
++  echo "==> cloning HYPRE ($HYPRE_REF, shallow) into $HYPRE_SRC"
++  git clone --depth 1 --branch "$HYPRE_REF" https://github.com/hypre-space/hypre.git "$HYPRE_SRC"
+ fi
+ 
+ build_one() {
+diff --git a/run_compar_tensor_core.sh b/run_compar_tensor_core.sh
+index d549b9d..85327ca 100755
+--- a/run_compar_tensor_core.sh
++++ b/run_compar_tensor_core.sh
+@@ -43,12 +43,16 @@ die() { echo "ERROR: $*" >&2; exit 1; }
+ [[ -f "$CUDA/decks/$DECK.DATA" ]] || die "no deck decks/$DECK.DATA"
+ 
+ # --- build what is missing ----------------------------------------------------
+-if [[ ! -x "$CUDA/nvrs_cuda" || ! -x "$CUDA/nvrs_cuda_tc" ]]; then
++# All three arms need their own binary.  nvrs_cuda_fp64 is checked too: the
++# install skips it when HYPRE has no FP64 variant, and without this check the
++# "Fully FP64" row would silently read "no result".
++if [[ ! -x "$CUDA/nvrs_cuda" || ! -x "$CUDA/nvrs_cuda_tc" || ! -x "$CUDA/nvrs_cuda_fp64" ]]; then
+   echo "=== Building: TENSORCORE=1 ./nvrs.sh install"
+   ( cd "$BENCH" && TENSORCORE=1 ./nvrs.sh install ) || die "the install failed; see above"
+ fi
+-[[ -x "$CUDA/nvrs_cuda" ]]    || die "nvrs_cuda did not build; see the install output"
+-[[ -x "$CUDA/nvrs_cuda_tc" ]] || die "nvrs_cuda_tc did not build; see the install output"
++[[ -x "$CUDA/nvrs_cuda" ]]      || die "nvrs_cuda did not build; see the install output"
++[[ -x "$CUDA/nvrs_cuda_tc" ]]   || die "nvrs_cuda_tc did not build; see the install output"
++[[ -x "$CUDA/nvrs_cuda_fp64" ]] || echo "WARNING: nvrs_cuda_fp64 did not build (no FP64 HYPRE?); the fully FP64 arm will be skipped" >&2
+ 
+ # --- decks with their own data ------------------------------------------------
+ case "$DECK" in

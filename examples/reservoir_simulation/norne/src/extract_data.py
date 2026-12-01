@@ -605,6 +605,7 @@ def main(cfg: DictConfig) -> None:
         Qga = []
         Qoa = []
         Qwa = []
+        pini_states, sini_states = [], []  # restart report 0, when available
 
         permeability = np.zeros((N, 1, nx, ny, nz))
         porosity = np.zeros((N, 1, nx, ny, nz))
@@ -646,6 +647,10 @@ def main(cfg: DictConfig) -> None:
             Time = return_values.get("Time")  # Mandatory value
             # actnum = return_values.get("actnum", None)  # Uncomment if needed
             QG = return_values.get("QG")  # Extract gas rates
+            if return_values.get("PINI_STATE") is not None:
+                pini_states.append(np.asarray(return_values["PINI_STATE"], dtype=np.float32))
+            if return_values.get("SINI_STATE") is not None:
+                sini_states.append(np.asarray(return_values["SINI_STATE"], dtype=np.float32))
             QW = return_values.get("QW")  # Extract water rates
             QO = return_values.get("QO")  # Extract oil rates
 
@@ -719,6 +724,12 @@ def main(cfg: DictConfig) -> None:
             (N, 1, nx, ny, nz), dtype=np.float32
         )
         ini_sat = cfg.custom.PROPS.S1 * np.ones((N, 1, nx, ny, nz), dtype=np.float32)
+        # PROPS.P1/S1 are field-unit placeholders (3000 psi) while the decks are
+        # METRIC (~270 bar): use the simulator's own initial state when we have it.
+        if len(pini_states) == N:
+            ini_pressure = np.stack(pini_states, axis=0)[:, None]
+        if len(sini_states) == N:
+            ini_sat = np.stack(sini_states, axis=0)[:, None]
 
         maxP1 = np.max(ini_pressure)
 

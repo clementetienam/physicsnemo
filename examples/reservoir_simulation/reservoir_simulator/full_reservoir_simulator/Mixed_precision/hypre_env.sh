@@ -82,7 +82,12 @@ if [ -z "$_hy_mpi" ]; then
   unset _hy_arch _hy_c
 fi
 if [ -n "$_hy_mpi" ] && [ -d "$_hy_mpi" ]; then
-  export OPAL_PREFIX="$_hy_mpi"
+  # OPAL_PREFIX relocates an OpenMPI that was moved after installation (HPC-X in the HPC SDK,
+  # /opt/openmpi).  A distribution OpenMPI (prefix /usr, libraries under /usr/lib/<triplet>/openmpi)
+  # is not relocatable: pointing OPAL_PREFIX at its library directory makes the wrappers report
+  # include paths under a prefix that does not exist.  Set it only where the prefix holds the
+  # wrapper data.
+  [ -d "$_hy_mpi/share/openmpi" ] && export OPAL_PREFIX="$_hy_mpi"
   export PATH="$_hy_mpi/bin:${PATH:-}"
   [ -d "$_hy_mpi/lib" ]   && export LD_LIBRARY_PATH="$_hy_mpi/lib:${LD_LIBRARY_PATH:-}"
   [ -d "$_hy_mpi/lib64" ] && export LD_LIBRARY_PATH="$_hy_mpi/lib64:${LD_LIBRARY_PATH:-}"

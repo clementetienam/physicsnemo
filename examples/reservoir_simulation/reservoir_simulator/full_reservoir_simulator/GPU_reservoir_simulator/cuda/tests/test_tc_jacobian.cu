@@ -281,6 +281,7 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
   analytic(d_tf, d_ct);
   const auto a_full = host(d_a, B.nnz);
   const auto pv_full = host(d_pv, B.pnnz);
+  const auto pw_full = host(d_pw, bs * cells);
   const auto di_full = host(d_di, bs * bs * cells);
   std::vector<int> owner(B.conn_nbr.size());
   for (int c = 0; c < cells; ++c)
@@ -295,6 +296,7 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.lprops, tile_b));
   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.prod, tile_b));
   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.dself, sizeof(Real) * (size_t)cells * bs * bs));
+  NVRS_CHECK_CUDA(cudaMalloc(&g_tc.dconn, sizeof(Real) * (size_t)g_tc.nconn * bs * bs));
   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.stats, sizeof(Real) * 4));
   NVRS_CHECK_CUDA(cudaMalloc(&g_tc.worst, sizeof(unsigned long long) * 2));
   g_tc.v_neighbour = g_tc.v_self = g_tc.v_worst_neighbour = g_tc.v_worst_self = 0;
@@ -307,12 +309,14 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
   V.tface = d_tf; V.nbr = d_nbr; V.cellk = d_k; V.bcol = d_bcol; V.pcolpos = d_pcp;
   V.rowptr = d_row; V.prowptr = d_prow; V.props = d_props; V.T = T; V.P = P;
   V.lflux = g_tc.lflux; V.lprops = g_tc.lprops; V.prod = g_tc.prod;
-  V.dself = g_tc.dself; V.aval = d_a; V.pval = d_pv; V.dinv = d_di; V.pweight = d_pw;
+  V.dself = g_tc.dself; V.dconn = g_tc.dconn; V.aval = d_a; V.pval = d_pv; V.dinv = d_di; V.pweight = d_pw;
   V.stats = g_tc.stats; V.worst = g_tc.worst;
+  V.analytic_conn = 1;  // the analytic kernel above formed the connection terms
+  V.rn = nullptr;
 
   // 1. The factorisation itself, in FP64: accumulation + sum of L_flux L_props
   //    must equal the full analytic self block.  Fill only, no product.
-  NVRS_CHECK_CUDA(cudaMemset(g_tc.dself, 0, sizeof(Real) * (size_t)cells * bs * bs));
+  NVRS_CHECK_CUDA(cudaMemset(g_tc.dconn, 0, sizeof(Real) * (size_t)g_tc.nconn * bs * bs));
   for (long long first = 0; first < g_tc.nconn; first += g_tc.capacity) {
     const int count = (int)std::min<long long>(g_tc.capacity, g_tc.nconn - first);
     const dim3 grid = grid1d(count);
@@ -322,7 +326,13 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
     else                    k_tc_fill_bo3_cart<<<grid, 256>>>(V, first, count);
     NVRS_CHECK_CUDA(cudaDeviceSynchronize());
   }
-  const auto dself = host(g_tc.dself, (size_t)cells * bs * bs);
+  // Sum each cell's per-connection slots (what k_tc_finish does on the device).
+  const auto dconn = host(g_tc.dconn, (size_t)g_tc.nconn * bs * bs);
+  std::vector<double> dself((size_t)cells * bs * bs, 0.0);
+  for (long long m = 0; m < g_tc.nconn; ++m) {
+    const int c = C.conn ? owner[m] : (int)(m / 6);
+    for (int e = 0; e < bs * bs; ++e) dself[(size_t)c * bs * bs + e] += dconn[m * bs * bs + e];
+  }
   double worst_fp64 = 0, norm = 0;
   for (int c = 0; c < cells; ++c)
     for (int a = 0; a < bs; ++a)
@@ -389,8 +399,65 @@ void run_case(const Case& C, int precision, std::mt19937& g) {
     for (int c = 0; c < tc::kTile; ++c) pad = std::max(pad, (double)std::fabs(tile[r * tc::kTile + c]));
   check(pad == 0, "padding lanes of the product are zero");
 
+  // 3. The production path (no TCVALIDATE): with TF32 this is the kernel that
+  //    fuses the fill with the product and the scatter.  It must reproduce the
+  //    validated path, which multiplies the same FP32 operands the same way.
+  analytic(d_tf, d_ct);
+  tc::g_validate = 0;
+  tc_run_connections(V, cells, bs);
+  tc::g_validate = 1;
+  const auto a_prod = host(d_a, B.nnz);
+  const auto pv_prod = host(d_pv, B.pnnz);
+  const auto di_prod = host(d_di, bs * bs * cells);
+  double worst_a = 0, amax = 0, worst_pv2 = 0, worst_di2 = 0;
+  for (int e = 0; e < B.nnz; ++e) {
+    worst_a = std::max(worst_a, std::fabs(a_prod[e] - a_tc[e]));
+    amax = std::max(amax, std::fabs(a_tc[e]));
+  }
+  for (int e = 0; e < B.pnnz; ++e)
+    worst_pv2 = std::max(worst_pv2, (double)std::fabs(pv_prod[e] - pv_tc[e]));
+  for (size_t e = 0; e < di_prod.size(); ++e)
+    worst_di2 = std::max(worst_di2, (double)std::fabs(di_prod[e] - di_tc[e]));
+  std::snprintf(buf, sizeof buf,
+                "production path%s equals the validated path: Jacobian %.2e, "
+                "pressure row %.2e, stage-2 %.2e (relative)",
+                g_tc.fill_fused ? " (fill fused)" : "", worst_a / amax,
+                worst_pv2 / pvmax, worst_di2 / dimax);
+  check(worst_a <= 1e-6 * amax && worst_pv2 <= 1e-5 * pvmax && worst_di2 <= 1e-5 * dimax, buf);
+
+  // 4. The analytic kernel skipping the connection derivatives (what the run does
+  //    under JACOBIAN TENSORCORE on a connection list): the product then supplies
+  //    the whole connection part, and k_tc_finish rebuilds the CPR weights.  The
+  //    Jacobian and weights must match the full path to the product's accuracy.
+  if (C.conn) {
+    P.skip_conn_jac = 1;
+    analytic(d_tf, d_ct);
+    P.skip_conn_jac = 0;
+    V.analytic_conn = 0;
+    tc::g_validate = 0;
+    tc_run_connections(V, cells, bs);
+    tc::g_validate = 1;
+    V.analytic_conn = 1;
+    const auto a_skip = host(d_a, B.nnz);
+    const auto pw_skip = host(d_pw, bs * cells);
+    const auto di_skip = host(d_di, bs * bs * cells);
+    double wa = 0, wpw = 0, pwmax = 0, wdi = 0;
+    for (int e = 0; e < B.nnz; ++e) wa = std::max(wa, std::fabs(a_skip[e] - a_full[e]));
+    for (int e = 0; e < bs * cells; ++e) {
+      wpw = std::max(wpw, (double)std::fabs(pw_skip[e] - pw_full[e]));
+      pwmax = std::max(pwmax, (double)std::fabs(pw_full[e]));
+    }
+    for (size_t e = 0; e < di_skip.size(); ++e)
+      wdi = std::max(wdi, (double)std::fabs(di_skip[e] - di_full[e]));
+    std::snprintf(buf, sizeof buf,
+                  "analytic skips connection terms: Jacobian %.2e, CPR weights %.2e, "
+                  "stage-2 %.2e (relative to the full analytic path)",
+                  wa / amax, wpw / pwmax, wdi / dimax);
+    check(wa <= tol * amax && wpw <= 2e3 * tol * pwmax && wdi <= 2e3 * tol * dimax, buf);
+  }
+
   cudaFree(g_tc.lflux); cudaFree(g_tc.lprops); cudaFree(g_tc.prod);
-  cudaFree(g_tc.dself); cudaFree(g_tc.stats); cudaFree(g_tc.worst);
+  cudaFree(g_tc.dself); cudaFree(g_tc.dconn); cudaFree(g_tc.stats); cudaFree(g_tc.worst);
   cudaFree(g_tc.conn_owner);
   g_tc.lflux = nullptr;
 }

@@ -759,6 +759,13 @@ def get_all_properties(
     for var in resized_states:
         if var in ["SGAS", "SWAT", "PRESSURE"]:
             resized_states[var] = np.stack(resized_states[var], axis=0)
+    # Report 0 of the restart is the equilibrated initial state: keep it as the
+    # true Pini/Sini instead of the constant PROPS.P1/S1 placeholders.
+    initial_states = {
+        var: resized_states[var][0]
+        for var in ("PRESSURE", "SWAT", "SGAS")
+        if var in resized_states and len(resized_states[var]) > 0
+    }
     for var in resized_states:
         if var in ["SGAS", "SWAT", "PRESSURE"]:
             resized_states[var] = resized_states[var][1:, :, :, :]
@@ -811,6 +818,9 @@ def get_all_properties(
         return_values["SOIL"] = soil
     return_values["Time"] = Time
     return_values["actnum"] = actnum
+    for var, key in (("PRESSURE", "PINI_STATE"), ("SWAT", "SINI_STATE"), ("SGAS", "SGINI_STATE")):
+        if var in initial_states:
+            return_values[key] = initial_states[var]
     return_values["QG"] = agas
     return_values["QW"] = awater
     return_values["QO"] = aoil

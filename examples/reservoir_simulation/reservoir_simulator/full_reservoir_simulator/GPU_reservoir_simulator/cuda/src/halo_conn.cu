@@ -10,6 +10,12 @@
 #include "nccl_comm.hpp"
 
 #include <mpi.h>
+#if defined(OMPI_MAJOR_VERSION) && defined(__has_include)
+#if __has_include(<mpi-ext.h>)
+#include <mpi-ext.h>  // MPIX_CUDA_AWARE_SUPPORT / MPIX_Query_cuda_support
+#endif
+#endif
+#include <cstdlib>
 
 #include <algorithm>
 #include <cstdio>
@@ -45,12 +51,18 @@ inline int blocks(int n, int threads = 256) {
 
 // ---------------------------------------------------------------------------
 bool halo_conn_cuda_aware() {
+  // NVRS_CUDA_AWARE_MPI=1/0 forces the choice (as for the structured halo).
+  if (const char* e = std::getenv("NVRS_CUDA_AWARE_MPI")) return e[0] == '1';
 #if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
   return MPIX_Query_cuda_support() == 1;
 #elif defined(OMPI_MAJOR_VERSION)
-  // Open MPI without the query macro: assume support, which has been the
-  // default in every release that matters for this simulator.
-  return true;
+  // Open MPI that cannot be asked.  This used to assume CUDA support, but the
+  // distribution packages (Ubuntu's Open MPI 4.1, for one) are built without
+  // it, and a device pointer handed to them segfaults inside MPI_Isend at the
+  // first halo exchange -- every multi-rank corner-point run on such a host.
+  // Staging through pinned host memory is correct everywhere; set
+  // NVRS_CUDA_AWARE_MPI=1 for a CUDA-aware build that lacks mpi-ext.h.
+  return false;
 #else
   // Unknown implementation.  Staging through pinned host memory is correct
   // everywhere; guessing wrong the other way is a segmentation fault inside
