@@ -20,6 +20,8 @@
 #include "well_report.hpp"
 #include "linear_solver.hpp"
 #include "physics.hpp"
+#include "pressure_prior.hpp"
+#include "online_prior.hpp"
 #include "sequential.hpp"
 
 #include <HYPRE.h>
@@ -1693,6 +1695,10 @@ int main(int argc, char** argv) {
     // a Flow log), and how every rank count of a scaling study is given the
     // same steps.
     std::vector<double> dtseq_ends;
+    // DTSEQFALLBACK: accepted substeps still to be left to the adaptive
+    // controller after an imposed substep failed; and what each side ran.
+    int dtseq_fallback_left = 0;
+    long long dtseq_subs_imposed = 0, dtseq_subs_adaptive = 0, dtseq_fallbacks = 0;
     if (!deck.dt_seq_file.empty()) {
       std::ifstream f(deck.dt_seq_file);
       std::string line;
@@ -1714,6 +1720,45 @@ int main(int argc, char** argv) {
       if (dtseq_ends.empty() && rank == 0)
         std::printf("  [warn] DTSEQFILE %s gave no substeps; the adaptive "
                     "controller is used instead\n", deck.dt_seq_file.c_str());
+    }
+    // PRESSUREPRIOR: learned pressure for the Newton initial iterate.
+    PressurePrior prior;
+    prior.blend = deck.prior_blend;
+    prior.max_dp = deck.prior_max_dp;
+    prior.delta = deck.prior_mode;
+    prior.load(deck.pressure_prior_file, sys.cells, nranks, rank);
+    // ONLINEPRIOR: the same idea learned live from this run's own substeps.
+    OnlinePrior online;
+    online.forget = deck.online_forget;
+    online.cooldown_len = deck.online_cooldown;
+    online.start_model = deck.online_start;
+    online.max_dp = deck.online_max_dp;
+    online.blend = deck.prior_blend;
+    {
+      // It models a black-oil state (p, Sw, Sg/Rs) under the fully implicit
+      // Newton loop; elsewhere u means something else, so it stays off.
+      const char* why = !deck.online_prior                  ? nullptr
+                        : prior.enabled                     ? "a PRESSUREPRIOR file is given"
+                        : sequential                        ? "SCHEME is sequential"
+                        : deck.model == Model::Compositional ? "the model is compositional"
+                        : (res.bs != 2 && res.bs != 3)      ? "the block size is not 2 or 3"
+                                                            : "";
+      if (why && !*why) {
+        online.init(res.bs, sys.cells, nranks, rank);
+        // The prior removes Newton iterations; with a fixed relative linear
+        // tolerance each remaining solve still costs as much from a start that
+        // is closer, and Norne ran slower (55.7 s against 51.6 s).  With the
+        // inexact-Newton forcing on, the saving reaches the wall (44.3 s).  So the
+        // default pairs them, unless the deck chose its own LINFORCINGMAX.
+        if (online.enabled && !deck.lin_forcing_set && deck.lin_forcing_max <= deck.lin_tol) {
+          deck.lin_forcing_max = (Real)1e-2;
+          if (rank == 0)
+            std::printf("  [online-prior] LINFORCINGMAX 1e-2 (inexact Newton) set with it; "
+                        "give LINFORCINGMAX in the deck to choose otherwise\n");
+        }
+      }
+      else if (why && rank == 0)
+        std::printf("  [online-prior] off: %s\n", why);
     }
     // Every accepted substep, as (start day, length).  Written at the end as
     // OUTDIR/dt_sequence.txt, which DTSEQFILE reads back.
@@ -1770,7 +1815,7 @@ int main(int argc, char** argv) {
     Real* u_newton = nullptr;
     NVRS_CHECK_CUDA(cudaMalloc(&u_newton, sizeof(Real) * sys.n_ext));
     Real *gp_save = nullptr, *gp_sub = nullptr, *gp_newton = nullptr;
-    const size_t gp_bytes = sizeof(Real) * (size_t)res.grid.n_local_ext();
+    const size_t gp_bytes = sizeof(Real) * (size_t)res.n_ext_cells();
     if (res.gas_primary) {
       NVRS_CHECK_CUDA(cudaMalloc(&gp_save, gp_bytes));
       NVRS_CHECK_CUDA(cudaMalloc(&gp_sub, gp_bytes));
@@ -1782,9 +1827,9 @@ int main(int argc, char** argv) {
     // sink for oil the field never actually lost.
     Real *cd_save = nullptr, *cd_sub = nullptr, *cd_newton = nullptr;
     if (res.clamp_dso) {
-      NVRS_CHECK_CUDA(cudaMalloc(&cd_save, sizeof(Real) * (size_t)res.grid.n_local_ext()));
-      NVRS_CHECK_CUDA(cudaMalloc(&cd_sub, sizeof(Real) * (size_t)res.grid.n_local_ext()));
-      NVRS_CHECK_CUDA(cudaMalloc(&cd_newton, sizeof(Real) * (size_t)res.grid.n_local_ext()));
+      NVRS_CHECK_CUDA(cudaMalloc(&cd_save, sizeof(Real) * (size_t)res.n_ext_cells()));
+      NVRS_CHECK_CUDA(cudaMalloc(&cd_sub, sizeof(Real) * (size_t)res.n_ext_cells()));
+      NVRS_CHECK_CUDA(cudaMalloc(&cd_newton, sizeof(Real) * (size_t)res.n_ext_cells()));
     }
     // Accepted-step histories are part of the nonlinear state even though
     // they are not primary unknowns.  A dyadic retry rolls the primary state
@@ -1792,7 +1837,7 @@ int main(int argc, char** argv) {
     // extrema from a discarded future trajectory corrupts Carlson scanning
     // curves and VAPPARS on every subsequent retry.
     const size_t hist_bytes =
-        sizeof(Real) * (size_t)res.grid.n_local_ext();
+        sizeof(Real) * (size_t)res.n_ext_cells();
     Real *rs_save = nullptr, *so_save = nullptr;
     Real *sg_hy_save = nullptr, *sw_ow_hy_save = nullptr;
     auto alloc_history_shadow = [&](Real* history, Real** shadow) {
@@ -1925,7 +1970,7 @@ int main(int argc, char** argv) {
       // report interval.
       // ---------------------------------------------------------------------
       if (cd_save)
-        NVRS_CHECK_CUDA(cudaMemcpy(cd_save, res.clamp_dso, sizeof(Real) * (size_t)res.grid.n_local_ext(),
+        NVRS_CHECK_CUDA(cudaMemcpy(cd_save, res.clamp_dso, sizeof(Real) * (size_t)res.n_ext_cells(),
                                    cudaMemcpyDeviceToDevice));
       NVRS_CHECK_CUDA(cudaMemcpy(u_save, res.u, sizeof(Real) * sys.n_ext,
                                  cudaMemcpyDeviceToDevice));
@@ -2026,6 +2071,14 @@ int main(int argc, char** argv) {
         auto on_success = [&](int iters_used, Real state_error,
                               Real controller_dt) {
           ++nsub_accepted;
+          // Learn from the substep just accepted: u is converged, u_old its start.
+          if (online.enabled)
+            online.learn(res.u, res.u_old, res.gas_primary, (double)res.dt,
+                         nsubs_done, static_cast<const WellCell*>(res.wellcells));
+          if (!dtseq_ends.empty()) {
+            if (dtseq_fallback_left > 0) { --dtseq_fallback_left; ++dtseq_subs_adaptive; }
+            else ++dtseq_subs_imposed;
+          }
           if (dt_keep) {
             accepted_dt.emplace_back((double)t_days + (double)t_done,
                                      (double)res.dt);
@@ -2141,7 +2194,7 @@ int main(int argc, char** argv) {
             NVRS_CHECK_CUDA(cudaMemcpy(res.gas_primary, gp_sub, gp_bytes,
                                        cudaMemcpyDeviceToDevice));
           if (dt_keep && cd_sub)
-            NVRS_CHECK_CUDA(cudaMemcpy(res.clamp_dso, cd_sub, sizeof(Real) * (size_t)res.grid.n_local_ext(),
+            NVRS_CHECK_CUDA(cudaMemcpy(res.clamp_dso, cd_sub, sizeof(Real) * (size_t)res.n_ext_cells(),
                                        cudaMemcpyDeviceToDevice));
           if (!itercount) return false;
           // The hierarchy was built for a pressure matrix this state no longer
@@ -2174,6 +2227,12 @@ int main(int argc, char** argv) {
           }
           dt_try = res.dt * deck.dt_restart;
           ++nfail;
+          if (!dtseq_ends.empty() && deck.dt_seq_fallback > 0) {
+            // The imposed length failed here: let the adaptive controller run
+            // the next few substeps, then return to the sequence.
+            if (dtseq_fallback_left == 0) ++dtseq_fallbacks;
+            dtseq_fallback_left = deck.dt_seq_fallback;
+          }
           const bool again = (nfail <= deck.max_chop) && (dt_try > (Real)1e-8);
           if (rank == 0)
             std::printf("  [chop] step %d: %g days did not converge; %s "
@@ -2200,7 +2259,7 @@ int main(int argc, char** argv) {
           if (!dt_keep)
             restore_history();
           if (!dt_keep && cd_save)
-            NVRS_CHECK_CUDA(cudaMemcpy(res.clamp_dso, cd_save, sizeof(Real) * (size_t)res.grid.n_local_ext(),
+            NVRS_CHECK_CUDA(cudaMemcpy(res.clamp_dso, cd_save, sizeof(Real) * (size_t)res.n_ext_cells(),
                                        cudaMemcpyDeviceToDevice));
           // The rollback throws the state away, so any AMG hierarchy held over
           // from the failed attempt was built for a pressure matrix that no
@@ -2262,7 +2321,7 @@ int main(int argc, char** argv) {
             if (left - res.dt < (Real)0.1 * res.dt) res.dt = left;
             // DTSEQFILE: run to the next imposed end.  After a failure keep
             // the chopped length, but never step past that end.
-            if (!dtseq_ends.empty() && dt_keep) {
+            if (!dtseq_ends.empty() && dt_keep && dtseq_fallback_left == 0) {
               const double tnow = (double)t_days + (double)t_done;
               const auto it = std::upper_bound(dtseq_ends.begin(),
                                                dtseq_ends.end(), tnow + 1e-7);
@@ -2284,7 +2343,7 @@ int main(int argc, char** argv) {
             NVRS_CHECK_CUDA(cudaMemcpy(gp_sub, res.gas_primary, gp_bytes,
                                        cudaMemcpyDeviceToDevice));
           if (dt_keep && cd_sub)
-            NVRS_CHECK_CUDA(cudaMemcpy(cd_sub, res.clamp_dso, sizeof(Real) * (size_t)res.grid.n_local_ext(),
+            NVRS_CHECK_CUDA(cudaMemcpy(cd_sub, res.clamp_dso, sizeof(Real) * (size_t)res.n_ext_cells(),
                                        cudaMemcpyDeviceToDevice));
           // advance one sub-step: freeze u^n and refresh pressure-dependent PVT
           NVRS_CHECK_CUDA(cudaMemcpy(res.u_old, res.u, sizeof(Real) * sys.n,
@@ -2307,6 +2366,17 @@ int main(int argc, char** argv) {
             aim_update_flags(res, sub == 1 ? 1 : 0);
           }
           refresh_pvt(res);
+          // Learned initial iterate: u_old is already frozen, so only Newton's
+          // starting point moves (see pressure_prior.hpp).
+          if (prior.enabled) {
+            const double t_sub0 = (double)t_days +
+                (dt_keep ? (double)t_done : (double)sub * (double)res.dt);
+            prior.apply(res.u, res.bs, t_sub0 + (double)res.dt, t_sub0,
+                        res.gas_primary);
+          }
+          if (online.enabled)
+            online.predict(res.u, res.gas_primary, (double)res.dt, nsubs_done,
+                           static_cast<const WellCell*>(res.wellcells));
 
           bool converged = false;
           // The last iteration's state, kept so a failure can say what it was
@@ -2692,7 +2762,7 @@ int main(int argc, char** argv) {
               if (cd_newton)
                 NVRS_CHECK_CUDA(cudaMemcpy(
                     cd_newton, res.clamp_dso,
-                    sizeof(Real) * (size_t)res.grid.n_local_ext(),
+                    sizeof(Real) * (size_t)res.n_ext_cells(),
                     cudaMemcpyDeviceToDevice));
 
               Real alpha = 1.0;
@@ -2712,7 +2782,7 @@ int main(int argc, char** argv) {
                 if (cd_newton)
                   NVRS_CHECK_CUDA(cudaMemcpy(
                       res.clamp_dso, cd_newton,
-                      sizeof(Real) * (size_t)res.grid.n_local_ext(),
+                      sizeof(Real) * (size_t)res.n_ext_cells(),
                       cudaMemcpyDeviceToDevice));
                 newton_update(res, du, alpha * update_relaxation);
                 // A line-search residual must use the well controls belonging to
@@ -2804,7 +2874,7 @@ int main(int argc, char** argv) {
                 if (cd_newton)
                   NVRS_CHECK_CUDA(cudaMemcpy(
                       res.clamp_dso, cd_newton,
-                      sizeof(Real) * (size_t)res.grid.n_local_ext(),
+                      sizeof(Real) * (size_t)res.n_ext_cells(),
                       cudaMemcpyDeviceToDevice));
                 newton_update(res, du, alpha * update_relaxation);
               }
@@ -3212,6 +3282,11 @@ int main(int argc, char** argv) {
                   sim_days > 0 ? (double)(nnewt_acc + nnewt_lost) / sim_days
                                : 0.0,
                   nsub_accepted ? sim_days / (double)nsub_accepted : 0.0);
+      if (!dtseq_ends.empty())
+        std::printf("  [dtseq] %lld substeps on the imposed sequence, %lld on the "
+                    "adaptive controller after %lld fallback(s) (DTSEQFALLBACK %d)\n",
+                    dtseq_subs_imposed, dtseq_subs_adaptive, dtseq_fallbacks,
+                    deck.dt_seq_fallback);
       // The accepted substeps, for DTSEQFILE: impose this run's steps on
       // another (a different rank count, backend or operator arm).
       if (!accepted_dt.empty()) {
@@ -3330,6 +3405,12 @@ int main(int argc, char** argv) {
 
     cudaFree(du);
     cudaFree(u_save);
+    if (prior.enabled && rank == 0)
+      std::printf("  Prior    : pressure prior applied to %lld substep start(s)\n",
+                  prior.applied);
+    prior.release();
+    online.report(rank);
+    online.release();
     cudaFree(u_sub);
     cudaFree(u_newton);
     if (gp_save) cudaFree(gp_save);

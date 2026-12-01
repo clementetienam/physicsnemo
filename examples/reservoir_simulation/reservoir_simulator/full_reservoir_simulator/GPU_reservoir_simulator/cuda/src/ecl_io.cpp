@@ -338,7 +338,9 @@ void EclipseWriter::write_restart_step(int seqnum, double t_days,
                                        const std::vector<float>& pressure,
                                        const std::vector<float>& swat,
                                        const std::vector<float>& sgas,
-                                       const std::vector<float>& soil) {
+                                       const std::vector<float>& soil,
+                                       const std::vector<float>* xprim3,
+                                       const std::vector<float>* xmean) {
   // The first step truncates, subsequent steps append — that is what makes it
   // a *unified* restart rather than one file per step.
   UnformattedFile f(path(".UNRST"), unrst_started_);
@@ -354,6 +356,11 @@ void EclipseWriter::write_restart_step(int seqnum, double t_days,
   f.real("SWAT", swat);
   if (deck_.model != Model::BlackOil2P) f.real("SGAS", sgas);
   f.real("SOIL", soil);
+  if (xprim3 && xmean && xprim3->size() == pressure.size() &&
+      xmean->size() == pressure.size()) {
+    f.real("XPRIM3", *xprim3);
+    f.real("XMEAN", *xmean);
+  }
   f.mess("ENDSOL");
 }
 

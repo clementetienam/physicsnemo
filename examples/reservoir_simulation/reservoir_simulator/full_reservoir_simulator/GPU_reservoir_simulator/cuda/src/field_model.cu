@@ -242,6 +242,7 @@ Reservoir make_reservoir_field(const Deck& d, FieldModel& fm) {
   const int cells_ext = P.n_local_ext();
 
   Reservoir r;
+  r.cells_ext = cells_ext;
   // Fluid and solver settings come from the simulator's own deck keywords.
   // A corner-point deck states these in tables this reader does not
   // interpret, so they are taken from the run deck instead.

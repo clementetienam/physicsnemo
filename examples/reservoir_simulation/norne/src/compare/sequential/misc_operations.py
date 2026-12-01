@@ -63,7 +63,10 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.cluster import MiniBatchKMeans
 from sklearn.metrics import r2_score
 from kneed import KneeLocator
-from pyDOE import lhs
+try:  # pyDOE >= 1.8 renamed its module to lowercase "pydoe"
+    from pydoe import lhs
+except ImportError:  # older releases
+    from pyDOE import lhs
 import mpslib as mps
 
 # 📦 Local Modules

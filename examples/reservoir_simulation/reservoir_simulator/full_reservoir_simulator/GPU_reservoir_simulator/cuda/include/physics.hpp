@@ -249,6 +249,17 @@ struct Reservoir {
   // left first stranded the others in the next collective.  Guard on these
   // instead; they are the truth on both paths.
   int mpi_rank = 0, mpi_nranks = 1;
+  // Cells this rank holds INCLUDING ghosts.  On a corner-point field the
+  // ghosts are the connection-list halo's, and `grid` is only a 1-D run of the
+  // owned cells (grid.n_local_ext() == owned), so every per-cell array a
+  // kernel may read at a neighbour index must be sized from this instead.  The
+  // assembly reads the neighbour's PVT cache, switching flags and AIM flag;
+  // sized to the owned cells they were read past their end at every face that
+  // crosses to another rank, which turned the first multi-rank Norne residual
+  // into NaN on exactly those cells.  Zero on a structured grid: use
+  // n_ext_cells().
+  int cells_ext = 0;
+  int n_ext_cells() const { return cells_ext > 0 ? cells_ext : grid.n_local_ext(); }
 
   Real res_eq[3] = {0, 0, 0};
   // Signed global residual sums from the last assembly [surface units/day].

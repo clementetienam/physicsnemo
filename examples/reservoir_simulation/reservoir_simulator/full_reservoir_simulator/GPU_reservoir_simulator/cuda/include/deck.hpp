@@ -412,6 +412,34 @@ struct Deck {
   // benchmark/opm_timesteps.py from a Flow log.  A substep that fails to
   // converge is still chopped, and the chop is counted.
   std::string dt_seq_file;
+  // DTSEQFALLBACK n: when a substep of the imposed (e.g. ML-predicted) sequence
+  // fails, hand the next n accepted substeps to the adaptive controller, then
+  // return to the sequence.  0 (default) keeps the old behaviour: retry the
+  // chopped length and stay on the sequence.
+  int dt_seq_fallback = 0;
+  // PRESSUREPRIOR file: learned pressure snapshots used as the Newton initial
+  // iterate's pressure (see pressure_prior.hpp).  PRIORBLEND w in [0,1] mixes
+  // it with p^n; PRIORMAXDP caps |p_prior - p^n| per cell (0 = no cap).  Off by
+  // default: no published number depends on it.
+  std::string pressure_prior_file;
+  Real prior_blend = 1.0;
+  Real prior_max_dp = 0.0;
+  // PRIORMODE ABSOLUTE (default): the file holds pressures and the Newton start
+  // moves towards them.  DELTA: the file holds a learned trajectory and the start
+  // moves by its CHANGE over the substep, p_start = p^n + w (pp(t1) - pp(t0)),
+  // which transfers to cases whose absolute pressures differ (other geology).
+  int prior_mode = 0;
+  // ONLINEPRIOR: learn the Newton start during the run from its own accepted
+  // substeps (online_prior.hpp); no file, no earlier run.  ON BY DEFAULT for
+  // black-oil fully implicit runs on one rank; ONLINEPRIOR 0 turns it off, and a
+  // PRESSUREPRIOR file replaces it.  ONLINEPRIORFORGET is the RLS forgetting
+  // factor, ONLINEPRIORCOOLDOWN the accepted substeps the prior rests after a
+  // prediction that hurt, ONLINEPRIORMAXDP its per-cell pressure cap [psi].
+  int  online_prior = 1;
+  Real online_forget = 0.9;
+  int  online_cooldown = 3;
+  Real online_max_dp = 300.0;
+  int  online_start = 0;   // ONLINEPRIORSTART 1: also predict report-step starts
   // DUMPOP step newton: write the Jacobian (CSR, FP64) and the CPR pressure
   // matrix A_p at that report step and Newton iteration to OUTDIR/op_*.bin,
   // for the kernel micro-benchmark and the condition estimate.  -1 = off.
@@ -635,6 +663,7 @@ struct Deck {
   // Maximum adaptive inexact-Newton linear tolerance. Zero disables forcing;
   // otherwise the tolerance varies between LINTOL and this value.
   Real lin_forcing_max = 0;
+  int  lin_forcing_set = 0;  // LINFORCINGMAX given in the deck
   // Newton safeguarding, mirroring the CuPy reference's line search and
   // timestep chopping.  Without these a fully-implicit step takes the raw
   // Newton update however large it is, and a strongly nonlinear step diverges.

@@ -74,7 +74,10 @@ import scipy.optimize.lbfgsb as lbfgsb
 from scipy.fftpack import dct, idct
 from scipy.linalg import norm
 from sklearn.preprocessing import MinMaxScaler
-from pyDOE import lhs
+try:  # pyDOE >= 1.8 renamed its module to lowercase "pydoe"
+    from pydoe import lhs
+except ImportError:  # older releases
+    from pyDOE import lhs
 from hydra.utils import to_absolute_path
 from imresize import imresize
 from FyeldGenerator import generate_field

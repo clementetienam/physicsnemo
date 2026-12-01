@@ -307,6 +307,14 @@ def load_and_setup_training_data(
     maxQw = _safe_max(X_data1.get("Qw", 1.0))
     maxQg = _safe_max(X_data1.get("Qg", 1.0))
     maxT = _safe_max(time_values)
+    _pini = np.asarray(X_data1.get("Pini", np.zeros(1)))
+    _pini_placeholder = bool(_pini.size > 1 and np.ptp(_pini) == 0.0)
+    if _pini_placeholder:
+        logging.getLogger(__name__).warning(
+            "Pini is a constant placeholder (PROPS.P1); using the first report's "
+            "pressure as the initial state. Re-run extract_data.py to store the "
+            "restart's initial state."
+        )
     if "PERM" in input_variables:
         cPerm = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Permeability
     if "PORO" in input_variables:
@@ -349,6 +357,11 @@ def load_and_setup_training_data(
         cSato = np.zeros(
             (N_ens, steppi, nz, nx, ny), dtype=np.float32
         )  # oil saturation
+    # Producer completions carry only a -1 flag (no per-cell rate); remember them
+    # before the clip so the physics residual can mask them instead of seeing q = 0.
+    prod_mask_np = (
+        (np.asarray(X_data1["Qo"])[0] < 0).any(axis=0).transpose(2, 0, 1)[None, None]
+    ).astype(np.float32)
     X_data1["Q"][X_data1["Q"] <= 0] = 0
     X_data1["Qw"][X_data1["Qw"] <= 0] = 0
     X_data1["Qg"][X_data1["Qg"] <= 0] = 0
@@ -396,6 +409,7 @@ def load_and_setup_training_data(
     }
     for key in neededM:
         neededM[key] = replace_nans_and_infs(neededM[key])
+    neededM["prod_mask"] = torch.from_numpy(prod_mask_np).to(device, torch.float32)
     cQ = cQ / maxQ
     cQw = cQw / maxQw
     cQg = cQg / maxQg
@@ -427,6 +441,10 @@ def load_and_setup_training_data(
                 cPini[kk, 0, i, :, :] = (
                     clip_and_convert_to_float3(X_data1["Pini"][kk, 0, :, :, i])
                 )
+                if _pini_placeholder and "Pressure" in X_data1:
+                    # data extracted before the fix: Pini = PROPS.P1 placeholder
+                    # (3000 vs ~270 bar). The first report (t = 8 d) is the closest state.
+                    cPini[kk, 0, i, :, :] = X_data1["Pressure"][kk, 0, :, :, i]
             if "Sini" in X_data1:
                 cSini[kk, 0, i, :, :] = clip_and_convert_to_float3(
                     X_data1["Sini"][kk, 0, :, :, i]

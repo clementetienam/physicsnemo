@@ -1607,6 +1607,10 @@ def main(cfg: DictConfig) -> None:
             "|-----------------------------------------------------------------|"
         )
     # Extract fluid properties
+    # Physics residual: deck PVT (METRIC) and cell geometry, see forward/tpfa_residual.py
+    from forward.tpfa_residual import configure_from_cfg
+
+    configure_from_cfg(cfg)
     BO = float(cfg.custom.PROPS.BO)
     BW = float(cfg.custom.PROPS.BW)
     UW = float(cfg.custom.PROPS.UW)

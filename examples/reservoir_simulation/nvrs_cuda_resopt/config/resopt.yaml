@@ -1,0 +1,107 @@
+# NVRS_CUDA_RESOPT workflow configuration.
+# Every value below is a clickable control in the app (Workflow tab).
+# The Norne surrogate's own settings stay in norne/src/conf/DECK_CONFIG.yaml
+# (Norne tab); this file only holds what the end-to-end workflow adds.
+
+workflow:
+  # Case the workflow runs on: a deck under reservoir_simulator/.../cuda/decks
+  case: NORNE
+  # Forward engine used to build labelled pairs and in history matching
+  forward_engine: NVRS-CUDA
+  # GPUs to use (runs are spread round-robin, one simulation per GPU)
+  gpus: [0, 1]
+
+solver:
+  # Stage-1 multigrid inside CPR
+  linsolver: AMGX
+  # 1 = FP32 AMG preconditioner inside the FP64 Krylov (mixed precision), 0 = FP64 AMG
+  mixed: 1
+  # Connection-block Jacobian by Tensor Core GEMM (needs the TENSORCORE=1 build)
+  tensorcore: No
+  # Tensor Core precision: 32 = TF32 GEMM, 0 = FP32 on CUDA cores
+  tcprecision: 32
+
+priors:
+  # Prior geostatistics: two-point (Gaussian random fields, as in Norne), multiple-point
+  # (built-in Direct Sampling) or mpslib (SNESIM / GENESIM via scikit-mps)
+  prior_method: two-point
+  # mpslib algorithm when prior_method is mpslib
+  mpslib_method: mps_snesim_tree
+  # Number of prior realisations to simulate
+  ensemble_size: 200
+  # Correlation range of the Gaussian fields, in cells
+  range_cells: 26.0
+  # Porosity / log-permeability correlation
+  poro_perm_corr: 0.7
+  # Multiple-point only: neighbours in a data event, acceptance threshold, max scanned fraction
+  ds_neighbours: 24
+  ds_threshold: 0.05
+  ds_scan_fraction: 0.3
+  seed: 1
+
+ml:
+  # Timestep predictor written as DTSEQFILE: none, QuantileGBM (simple) or FNO1d
+  dt_model: QuantileGBM
+  # Quantile of the safe log-timestep to predict (lower = fewer chops, more substeps)
+  dt_quantile: 0.2
+  # Pressure prior for the Newton initial iterate: none, Extrapolate, PODRidge or FNO3d
+  prior_model: PODRidge
+  # Blend of the prior into the initial iterate (PRIORBLEND) and cap on |dp| (PRIORMAXDP, 0 = none)
+  prior_blend: 1.0
+  prior_max_dp: 0.0
+  fno_epochs: 300
+
+history_matching:
+  # Inversion method: aREKI, ESMDA or DDPM-DSI
+  assimilation: aREKI
+  # ES-MDA assimilation count, and alpha-REKI iteration cap
+  n_assim: 4
+  max_iter: 20
+  # Observation noise as a percentage of the data value
+  noise_percent: 10.0
+  # Gaspari-Cohn localisation radius in cells (0 = off)
+  localisation_radius: 0
+  # Forward map: NVRS-CUDA (exact) or the trained surrogate (fast)
+  use_surrogate: No
+  # DDPM-DSI: PCA rank of the parameter field, diffusion steps, training epochs, guidance
+  ddpm_rank: 64
+  ddpm_steps: 400
+  ddpm_epochs: 3000
+  ddpm_guidance: 1.0
+
+optimisation:
+  # GA, PSO, EnOpt (StoSAG: robust expected NPV over the posterior/prior realisations),
+  # or GA+EnOpt (GA places the wells, then EnOpt tunes the rates robustly)
+  optimiser: GA
+  # EnOpt: number of geological realisations in the expectation
+  enopt_realisations: 10
+  population: 24
+  generations: 30
+  n_producers: 4
+  n_injectors: 2
+  # All rates and prices are in the deck's units. Norne is METRIC: sm3/day and $/sm3
+  # (1 sm3 = 6.29 stb; 1 sm3 gas = 0.0353 Mscf).
+  # Water injection rate bounds per injector, sm3/day
+  rate_min: 500.0
+  rate_max: 8000.0
+  # Forward model: CRM proxy for screening, NVRS-CUDA for the final ranking
+  use_proxy: Yes
+  horizon_days: 3650.0
+  # Proxy calibration: liquid rate of an average producer at the start, sm3/day
+  # (Norne peak ~227k stb/day over 22 producers ~ 1650 sm3/day per well)
+  proxy_primary_rate: 1650.0
+  # Economics, $/sm3 ($70/stb oil, $3/Mscf gas, $6/stb produced water, $2/stb injected)
+  oil_price: 440.0
+  gas_price: 0.106
+  water_prod_cost: 37.7
+  water_inj_cost: 12.6
+  discount_rate: 0.10
+  # Water treatment and injection capacities (field, sm3/day); exceeding them is penalised
+  water_treatment_capacity: 9500.0
+  injection_capacity: 14300.0
+  # Exact-penalty weight per sm3 above capacity. It must exceed the marginal revenue of
+  # the water, oil_price * f_o/(1 - f_o), at every water cut the plan can reach: 25x the
+  # oil price covers water cuts down to 4 %.
+  penalty: 11000.0
+  capex_producer: 30000000.0
+  capex_injector: 25000000.0

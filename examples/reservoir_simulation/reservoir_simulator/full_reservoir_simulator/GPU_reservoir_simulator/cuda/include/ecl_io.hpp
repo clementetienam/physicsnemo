@@ -153,11 +153,16 @@ class EclipseWriter {
                   const std::vector<float>& poro);
 
   // One report step appended to CASE.UNRST.  Fields are global natural order.
+  // xprim3/xmean (optional, three-phase black oil): the raw third primary and
+  // what it means per cell (0 Sg, 1 Rs, 2 Rv), written as XPRIM3 / XMEAN so a
+  // learned prior can carry Rs as well (other readers skip unknown keywords).
   void write_restart_step(int seqnum, double t_days,
                           const std::vector<float>& pressure,
                           const std::vector<float>& swat,
                           const std::vector<float>& sgas,
-                          const std::vector<float>& soil);
+                          const std::vector<float>& soil,
+                          const std::vector<float>* xprim3 = nullptr,
+                          const std::vector<float>* xmean = nullptr);
 
   // Time series — CASE.SMSPEC + CASE.UNSMRY + CASE.RSM.
   void write_summary(const std::vector<double>& times,

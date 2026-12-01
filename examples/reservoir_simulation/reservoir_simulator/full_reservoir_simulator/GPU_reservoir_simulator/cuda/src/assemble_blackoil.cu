@@ -66,6 +66,12 @@ struct BOParams {
   Real cnv_tol;
   // CPR stage-1 decoupling: 0 quasi-IMPES, 1 dynamic row sum, 2 row sum.
   int  cpr_decouple;
+  // Set per assembly by JACOBIAN TENSORCORE (without TCVALIDATE) on the
+  // connection-list kernels: the analytic kernel then forms the connection
+  // fluxes (the residual) but not their derivatives, which the Tensor Core
+  // product supplies; tc_assemble.inc completes the self block and the CPR
+  // weights from it.
+  int  skip_conn_jac = 0;
   Real drs_eps;
   // Total compressibility [1/psi]: rock plus fluid, deck keyword CT.
   //
@@ -927,7 +933,7 @@ __global__ static void k_region_average(
 
 static AssemblyCellProps* prepare_assembly_props(Reservoir& r,
                                                   const BOParams& P) {
-  const int cells_ext = r.grid.n_local_ext();
+  const int cells_ext = r.n_ext_cells();
   if (cells_ext > r.assembly_pvt_capacity) {
     if (r.assembly_pvt_cache) cudaFree(r.assembly_pvt_cache);
     NVRS_CHECK_CUDA(cudaMalloc(&r.assembly_pvt_cache,
@@ -1070,6 +1076,7 @@ __global__ void k_assemble_bo2_analytic_conn(
     const Real fw = trans * mw.Mw * dpw;
     R_oil -= bo * fo;
     R_wat -= bw * fw;
+    if (P.skip_conn_jac) continue;  // derivatives from the Tensor Core product
 
     Real nJ[2][2] = {};
     sJ[0][0] += bo * trans * mo.Mo;
@@ -1508,6 +1515,7 @@ __global__ void k_assemble_bo3_analytic_conn(
     R_oil -= (bo_u * Fo + rv_u * bg_u * Fg);
     R_wat -= bw_u * Fw;
     R_gas -= (bg_u * Fg + rs_u * bo_u * Fo);
+    if (P.skip_conn_jac) continue;  // derivatives from the Tensor Core product
 
     // The upstream b-factor depends on pressure too, and on WHOSE pressure
     // depends on which way the phase is flowing.  These slopes land on the
@@ -2140,6 +2148,84 @@ __global__ void k_assemble_bo3_analytic_conn(
 #include "tc_assemble.inc"
 #endif
 
+
+// ---------------------------------------------------------------------------
+// NVRS_NANCHECK=1: on the first assembly, count non-finite values in every
+// input the kernel reads and in the residual it writes, owned and ghost cells
+// apart, per rank.  A diagnostic for multi-rank set-up faults.
+namespace {
+__global__ void k_nan_count(const Real* a, long long n, int stride, int owned,
+                            unsigned long long* cnt) {
+  const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  if (!isfinite(a[i])) {
+    const long long cell = i / stride;
+    atomicAdd(cnt + (cell < owned ? 0 : 1), 1ULL);
+    atomicMin(cnt + 2, (unsigned long long)i);
+  }
+}
+__global__ void k_nan_wells(const Real* b, int bs, const WellCell* w, int n,
+                            unsigned long long* cnt) {
+  // cnt: [nan cells that are wells, nan cells that are not, wells with a
+  //       non-finite parameter, first such well cell]
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= n) return;
+  bool nan = false;
+  for (int v = 0; v < bs; ++v) nan |= !isfinite(b[(size_t)bs * c + v]);
+  const bool is_well = w && (w[c].is_inj || w[c].is_prod);
+  if (nan) atomicAdd(cnt + (is_well ? 0 : 1), 1ULL);
+  if (is_well) {
+    const WellCell& q = w[c];
+    const bool bad = !isfinite(q.wi) || !isfinite(q.pwf) || !isfinite(q.bhp) ||
+                     !isfinite(q.qw_inj) || !isfinite(q.qo_inj) || !isfinite(q.qg_inj) ||
+                     !isfinite(q.mix_o) || !isfinite(q.mix_w) || !isfinite(q.mix_g);
+    if (bad) { atomicAdd(cnt + 2, 1ULL); atomicMin(cnt + 3, (unsigned long long)c); }
+  }
+}
+__global__ void k_nan_boundary(const Real* b, int bs, const int* cptr,
+                               const int* cnbr, int n, unsigned long long* cnt) {
+  // cnt: [nan & has ghost nbr, nan & interior, cells with ghost nbr]
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= n) return;
+  bool ghost_nbr = false;
+  for (int m = cptr[c]; m < cptr[c + 1]; ++m) ghost_nbr |= cnbr[m] >= n;
+  bool nan = false;
+  for (int v = 0; v < bs; ++v) nan |= !isfinite(b[(size_t)bs * c + v]);
+  if (nan) atomicAdd(cnt + (ghost_nbr ? 0 : 1), 1ULL);
+  if (ghost_nbr) atomicAdd(cnt + 2, 1ULL);
+}
+__global__ void k_nan_props(const AssemblyCellProps* p, int n, int owned,
+                            unsigned long long* cnt) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= n) return;
+  const PvtCell& F = p[c].pvt;
+  const Mob3& m = p[c].mob;
+  const bool bad = !isfinite(F.bo) || !isfinite(F.bw) || !isfinite(F.bg) ||
+                   !isfinite(F.rs) || !isfinite(F.rv) || !isfinite(F.muo) ||
+                   !isfinite(F.muw) || !isfinite(F.mug) || !isfinite(m.Mo) ||
+                   !isfinite(m.Mw) || !isfinite(m.Mg);
+  if (bad) {
+    atomicAdd(cnt + (c < owned ? 0 : 1), 1ULL);
+    atomicMin(cnt + 2, (unsigned long long)c);
+  }
+}
+void nan_report(const char* what, const Real* a, long long n, int stride,
+                int owned, int rank) {
+  if (!a || n <= 0) { std::printf("  [nancheck r%d] %-14s (null)\n", rank, what); return; }
+  unsigned long long* d = nullptr;
+  cudaMalloc(&d, sizeof(unsigned long long) * 3);
+  unsigned long long init[3] = {0, 0, ~0ULL};
+  cudaMemcpy(d, init, sizeof(init), cudaMemcpyHostToDevice);
+  k_nan_count<<<(unsigned)((n + 255) / 256), 256>>>(a, n, stride, owned, d);
+  unsigned long long h[3];
+  cudaMemcpy(h, d, sizeof(h), cudaMemcpyDeviceToHost);
+  cudaFree(d);
+  std::printf("  [nancheck r%d] %-14s len %lld: non-finite owned %llu ghost %llu%s",
+              rank, what, n, h[0], h[1], (h[0] + h[1]) ? "" : "\n");
+  if (h[0] + h[1]) std::printf(", first at entry %llu (cell %llu)\n", h[2], h[2] / stride);
+}
+}  // namespace
+
 // Host launcher: fills J and rhs=-R for the current state; returns global ||R||.
 Real assemble_blackoil(Reservoir& r, DeviceLinearSystem& sys) {
   sys.well_schur = r.well_schur_enabled ? r.well_schur : nullptr;
@@ -2209,8 +2295,54 @@ Real assemble_blackoil(Reservoir& r, DeviceLinearSystem& sys) {
         "ANALYTIC, or run a structured grid.");
   }
 
+  static bool nan_checked = false;
+  const bool nan_check = !nan_checked && std::getenv("NVRS_NANCHECK") &&
+                         std::getenv("NVRS_NANCHECK")[0] == '1';
+  if (nan_check) {
+    const int rk = r.mpi_rank;
+    const int owned = cells, ext = sys.n_ext / P.bs;
+    std::printf("  [nancheck r%d] owned %d, with ghosts %d, bs %d, conn list %d\n",
+                rk, owned, ext, P.bs, (int)(r.use_conn_list && r.conn_ptr));
+    nan_report("u", r.u, (long long)ext * P.bs, P.bs, owned, rk);
+    nan_report("u_old", r.u_old, (long long)ext * P.bs, P.bs, owned, rk);
+    nan_report("poro", r.poro, ext, 1, owned, rk);
+    nan_report("perm", r.perm, ext, 1, owned, rk);
+    nan_report("cellvol", r.cellvol, ext, 1, owned, rk);
+    nan_report("aimflag", r.aimflag, ext, 1, owned, rk);
+    if (r.use_conn_list && r.conn_ptr) {
+      int nconn = 0;
+      cudaMemcpy(&nconn, r.conn_ptr + owned, sizeof(int), cudaMemcpyDeviceToHost);
+      nan_report("conn_trans", r.conn_trans, nconn, 1, nconn, rk);
+      nan_report("conn_dz", r.conn_dz, nconn, 1, nconn, rk);
+      int* nbr = (int*)malloc(sizeof(int) * (size_t)nconn);
+      cudaMemcpy(nbr, r.conn_nbr, sizeof(int) * (size_t)nconn, cudaMemcpyDeviceToHost);
+      int mx = -1, mn = 1 << 30;
+      for (int i = 0; i < nconn; ++i) { mx = std::max(mx, nbr[i]); mn = std::min(mn, nbr[i]); }
+      free(nbr);
+      std::printf("  [nancheck r%d] conn_nbr range [%d, %d] (owned %d, ext %d)\n",
+                  rk, mn, mx, owned, ext);
+    }
+    if (cell_props) {
+      unsigned long long* d = nullptr;
+      cudaMalloc(&d, sizeof(unsigned long long) * 3);
+      unsigned long long init[3] = {0, 0, ~0ULL};
+      cudaMemcpy(d, init, sizeof(init), cudaMemcpyHostToDevice);
+      k_nan_props<<<(ext + 255) / 256, 256>>>(cell_props, ext, owned, d);
+      unsigned long long h[3];
+      cudaMemcpy(h, d, sizeof(h), cudaMemcpyDeviceToHost);
+      cudaFree(d);
+      std::printf("  [nancheck r%d] cell_props     non-finite owned %llu ghost %llu first cell %lld\n",
+                  rk, h[0], h[1], (h[0] + h[1]) ? (long long)h[2] : -1LL);
+    }
+  }
 #ifdef NVRS_HAVE_TENSORCORE
   const double tc_t0 = tc::enabled() ? tc_clock() : 0.0;
+  // Under JACOBIAN TENSORCORE the connection derivatives the analytic kernel
+  // would form are exactly the blocks the product replaces.  The connection-list
+  // kernels skip them; TCVALIDATE keeps them, since it compares against them.
+  P.skip_conn_jac = (tc::enabled() && !tc::g_validate && r.jacobian == 1 &&
+                     r.use_conn_list && r.conn_ptr && (P.bs == 2 || P.bs == 3))
+                        ? 1 : 0;
 #endif
   // Analytic paths are exact for two- and three-phase black oil; the numerical
   // (finite-difference) assembly is the fallback and covers all block sizes.
@@ -2252,6 +2384,35 @@ Real assemble_blackoil(Reservoir& r, DeviceLinearSystem& sys) {
   if (tc::enabled())
     tc_replace_connection_blocks(r, sys, P, cell_props, tc_t0);
 #endif
+  if (nan_check) {
+    nan_checked = true;
+    nan_report("residual b", sys.b, (long long)cells * P.bs, P.bs, cells, r.mpi_rank);
+    {
+      unsigned long long* d = nullptr;
+      cudaMalloc(&d, sizeof(unsigned long long) * 4);
+      unsigned long long init[4] = {0, 0, 0, ~0ULL};
+      cudaMemcpy(d, init, sizeof(init), cudaMemcpyHostToDevice);
+      k_nan_wells<<<(cells + 255) / 256, 256>>>(sys.b, P.bs, well, cells, d);
+      unsigned long long h[4];
+      cudaMemcpy(h, d, sizeof(h), cudaMemcpyDeviceToHost);
+      cudaFree(d);
+      if (r.use_conn_list && r.conn_ptr) {
+        unsigned long long* e = nullptr;
+        cudaMalloc(&e, sizeof(unsigned long long) * 3);
+        cudaMemset(e, 0, sizeof(unsigned long long) * 3);
+        k_nan_boundary<<<(cells + 255) / 256, 256>>>(sys.b, P.bs, r.conn_ptr, r.conn_nbr, cells, e);
+        unsigned long long g[3];
+        cudaMemcpy(g, e, sizeof(g), cudaMemcpyDeviceToHost);
+        cudaFree(e);
+        std::printf("  [nancheck r%d] NaN cells with a ghost neighbour %llu, interior %llu; "
+                    "cells with a ghost neighbour %llu\n", r.mpi_rank, g[0], g[1], g[2]);
+      }
+      std::printf("  [nancheck r%d] NaN residual cells: %llu completion cells, %llu others; "
+                  "completions with a non-finite parameter: %llu (first cell %lld)\n",
+                  r.mpi_rank, h[0], h[1], h[2], h[2] ? (long long)h[3] : -1LL);
+    }
+    std::fflush(stdout);
+  }
 
   Real rn2 = 0;
   Real rn_all[23] = {};
@@ -2600,7 +2761,7 @@ __global__ static void k_aim_all_implicit(Real* flag, int cells) {
 // describe a state that was rolled back.
 void aim_reset_implicit(Reservoir& r) {
   if (!r.aimflag) return;
-  const int cells_ext = r.grid.n_local_ext();
+  const int cells_ext = r.n_ext_cells();
   k_aim_all_implicit<<<grid1d(cells_ext), 256>>>(r.aimflag, cells_ext);
   NVRS_CHECK_CUDA(cudaGetLastError());
   r.aim_have_rate = 0;
@@ -2875,7 +3036,7 @@ __global__ static void k_pvswitch_adapt(Real* u, int bs, BOParams P,
 
 void blackoil_pvswitch_initialize(Reservoir& r) {
   if (!r.pv_switch || r.bs != 3 || !r.pvt.valid || r.gas_primary) return;
-  const int ext = r.grid.n_local_ext();
+  const int ext = r.n_ext_cells();
   NVRS_CHECK_CUDA(cudaMalloc(&r.gas_primary, sizeof(Real) * (size_t)ext));
   NVRS_CHECK_CUDA(cudaMalloc(&r.gas_primary_old, sizeof(Real) * (size_t)ext));
   BOParams P = make_bo_params(r);

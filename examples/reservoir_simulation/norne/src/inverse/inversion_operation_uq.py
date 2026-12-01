@@ -43,7 +43,10 @@ from matplotlib.colors import LinearSegmentedColormap
 from skimage.transform import resize as rzz
 
 # Optimization and Sampling
-from pyDOE import lhs
+try:  # pyDOE >= 1.8 renamed its module to lowercase "pydoe"
+    from pydoe import lhs
+except ImportError:  # older releases
+    from pyDOE import lhs
 from utils.array_utils import (
     find_first_numeric_row,
 )

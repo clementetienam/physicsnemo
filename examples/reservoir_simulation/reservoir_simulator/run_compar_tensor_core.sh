@@ -43,12 +43,16 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [[ -f "$CUDA/decks/$DECK.DATA" ]] || die "no deck decks/$DECK.DATA"
 
 # --- build what is missing ----------------------------------------------------
-if [[ ! -x "$CUDA/nvrs_cuda" || ! -x "$CUDA/nvrs_cuda_tc" ]]; then
+# All three arms need their own binary.  nvrs_cuda_fp64 is checked too: the
+# install skips it when HYPRE has no FP64 variant, and without this check the
+# "Fully FP64" row would silently read "no result".
+if [[ ! -x "$CUDA/nvrs_cuda" || ! -x "$CUDA/nvrs_cuda_tc" || ! -x "$CUDA/nvrs_cuda_fp64" ]]; then
   echo "=== Building: TENSORCORE=1 ./nvrs.sh install"
   ( cd "$BENCH" && TENSORCORE=1 ./nvrs.sh install ) || die "the install failed; see above"
 fi
-[[ -x "$CUDA/nvrs_cuda" ]]    || die "nvrs_cuda did not build; see the install output"
-[[ -x "$CUDA/nvrs_cuda_tc" ]] || die "nvrs_cuda_tc did not build; see the install output"
+[[ -x "$CUDA/nvrs_cuda" ]]      || die "nvrs_cuda did not build; see the install output"
+[[ -x "$CUDA/nvrs_cuda_tc" ]]   || die "nvrs_cuda_tc did not build; see the install output"
+[[ -x "$CUDA/nvrs_cuda_fp64" ]] || echo "WARNING: nvrs_cuda_fp64 did not build (no FP64 HYPRE?); the fully FP64 arm will be skipped" >&2
 
 # --- decks with their own data ------------------------------------------------
 case "$DECK" in

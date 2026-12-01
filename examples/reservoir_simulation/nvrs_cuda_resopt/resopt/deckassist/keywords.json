@@ -1,0 +1,2810 @@
+{
+ "source": "..\\reservoir_simulator\\full_reservoir_simulator\\GPU_reservoir_simulator\\cuda",
+ "count": 217,
+ "keywords": {
+  "ACTNUM": {
+   "keyword": "ACTNUM",
+   "kind": "eclipse",
+   "syntax": "ACTNUM\n  0|1 ... /",
+   "description": "Active-cell flag per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "AGGLEVELS": {
+   "keyword": "AGGLEVELS",
+   "fields": [
+    "agg_num_levels"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "BoomerAMG: number of coarse levels built by aggressive coarsening (HYPRE agg_num_levels).",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AGGLEVELS <value>"
+  },
+  "AGGPMAX": {
+   "keyword": "AGGPMAX",
+   "fields": [
+    "agg_pmax"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "BoomerAMG: maximum interpolation elements per row on aggressively coarsened levels (0 = no limit).",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AGGPMAX <value>"
+  },
+  "AGGTRUNC": {
+   "keyword": "AGGTRUNC",
+   "fields": [
+    "agg_trunc_factor"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "BoomerAMG: truncation factor for interpolation on aggressively coarsened levels (0 = none).",
+   "default": "0.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "AGGTRUNC <value>"
+  },
+  "AIM": {
+   "keyword": "AIM",
+   "fields": [
+    "aim"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Implicitness (deck keyword AIM 0|1, or IMPLICIT FIM|AIM).  DEFAULT ON.  Adaptive implicit: a cell whose throughput CFL over the coming substep is below AIMCFL runs explicit in saturation (its face mobilities are frozen at t^n and contribute no saturation couplings), while wells and every cell at or near a front stay fully implicit.  The accumulation term is implicit everywhere, so each row stays well posed and the Newton loop, the residual test and the CPR solve are unchanged.  Measured on SPE10 model 2, 2000 days on one GB200: 402.6 s fully implicit against 342.1 s adaptive, at a lower Newton count (1984 -> 1789) and a lower Krylov count (203k -> 176k).  AIM 0 restores FIM.  Black-oil only, and it needs the analytic Jacobian, since the residual it forms is the one those kernels differentiate.  Both conditions fall back to FIM in main.cu -- silently when AIM was merely the default, with a warning when the deck asked for it (aim_explicit).",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AIM <value>"
+  },
+  "AIMCFL": {
+   "keyword": "AIMCFL",
+   "fields": [
+    "aim_cfl"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Adaptive implicit (AIM): throughput-CFL threshold below which a cell's saturation is treated explicitly.",
+   "default": "0.5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "AIMCFL <value>"
+  },
+  "AMGCOARSERELAX": {
+   "keyword": "AMGCOARSERELAX",
+   "fields": [
+    "amg_coarse_relax"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "AMGCOARSERELAX 18 keeps the coarsest grid on the GPU; 9 is HYPRE's host-side Gaussian elimination.  See linear_solver.hpp.",
+   "default": "9",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGCOARSERELAX <value>"
+  },
+  "AMGFAST": {
+   "keyword": "AMGFAST",
+   "fields": [
+    "amg_fast"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "AMGFAST: turn on the multi-GPU coarse-level bundle in one keyword -- gather tiny coarse grids onto one rank, drop small entries from the coarse operators, and keep interpolation sparse on the aggressive levels.  Off by default: it changes the preconditioner, so it should be measured rather than assumed.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGFAST <value>"
+  },
+  "AMGLIB": {
+   "keyword": "AMGLIB",
+   "fields": [
+    "backend"
+   ],
+   "values": [
+    "0",
+    "1",
+    "2",
+    "AMGX",
+    "GINKGO",
+    "Ginkgo",
+    "HYPRE",
+    "amgx",
+    "ginkgo",
+    "hypre"
+   ],
+   "errors": [
+    "LINSOLVER must be AMGX, HYPRE or GINKGO, got '"
+   ],
+   "description": "PRECOND: 0 = hand-rolled CPR, 1 = HYPRE MGR.  See linear_solver.hpp. LINSOLVER: AMGX (default), HYPRE or GINKGO.  See linear_solver.hpp -- this selects the stage-1 multigrid only; the outer FP64 Krylov, the operator and stage 2 are identical either way.  A binary built without the requested library falls back and says so. 1 = AmgX, 0 = HYPRE, 2 = Ginkgo",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGLIB 0|1|2|AMGX|GINKGO|Ginkgo|HYPRE|amgx|ginkgo|hypre"
+  },
+  "AMGMAXCOARSE": {
+   "keyword": "AMGMAXCOARSE",
+   "fields": [
+    "amg_max_coarse"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "BoomerAMG coarse-grid cutoff (AMGMAXCOARSE); 0 = rank-aware default, 64 on one rank and 2000 on several.  See linear_solver.hpp.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGMAXCOARSE <value>"
+  },
+  "AMGNONGALERKIN": {
+   "keyword": "AMGNONGALERKIN",
+   "fields": [
+    "amg_nongalerkin_tol"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "BoomerAMG: drop tolerance for non-Galerkin coarse operators (0 = exact Galerkin RAP).",
+   "default": "0.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "AMGNONGALERKIN <value>"
+  },
+  "AMGPRINT": {
+   "keyword": "AMGPRINT",
+   "fields": [
+    "amg_print_level"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "AMGPRINT 1 dumps HYPRE's hierarchy once, for comparing rank counts.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGPRINT <value>"
+  },
+  "AMGREUSE": {
+   "keyword": "AMGREUSE",
+   "fields": [
+    "amg_reuse"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "How many consecutive BoomerAMG setups may be skipped by reusing the hierarchy built for an earlier Newton iterate (AMGREUSE; 0 rebuilds every iteration, which is what every run before this keyword did).  A stale hierarchy is abandoned early if it starts costing AMGREUSEGROWTH times the Krylov iterations a fresh one needed.  See SolverConfig in linear_solver.hpp for why this matters so much on multiple GPUs.",
+   "default": "4",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGREUSE <value>"
+  },
+  "AMGREUSEGROWTH": {
+   "keyword": "AMGREUSEGROWTH",
+   "fields": [
+    "amg_reuse_growth"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Rebuild the reused AMG hierarchy when the Krylov count grows by more than this factor over the count at build time.",
+   "default": "1.3",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "AMGREUSEGROWTH <value>"
+  },
+  "AMGSEQTHRESH": {
+   "keyword": "AMGSEQTHRESH",
+   "fields": [
+    "amg_seq_threshold"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "BoomerAMG: below this many rows the coarse levels are set up sequentially on the host.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AMGSEQTHRESH <value>"
+  },
+  "APPLEYARD": {
+   "keyword": "APPLEYARD",
+   "fields": [
+    "appleyard"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Modified Appleyard chop in the Newton update (APPLEYARD 1): saturation updates that cross a relperm endpoint are truncated at the endpoint, the classic fully-implicit enabler for large timesteps on hard fields.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "APPLEYARD <value>"
+  },
+  "AUTOPLOT": {
+   "keyword": "AUTOPLOT",
+   "fields": [
+    "autoplot"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "0 \u2192 skip the end-of-run Python plotting (HM inner loop)",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "AUTOPLOT <value>"
+  },
+  "BG": {
+   "keyword": "BG",
+   "fields": [
+    "bg"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "FVFs",
+   "default": "0.005",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "BG <value>"
+  },
+  "BLOCKSPMV": {
+   "keyword": "BLOCKSPMV",
+   "fields": [
+    "block_spmv"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Operator storage for the Krylov SpMV.  1 applies the coupled Jacobian block by block: one cell-level column index per bs x bs block instead of one per scalar entry, four lanes per row (include/block_spmv.cuh).  0 is the scalar CSR path (one thread per row for df64, cuSPARSE for FP64), which reproduces earlier runs bit for bit.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "BLOCKSPMV <value>"
+  },
+  "BO": {
+   "keyword": "BO",
+   "fields": [
+    "bo"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "FVFs",
+   "default": "1.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "BO <value>"
+  },
+  "BW": {
+   "keyword": "BW",
+   "fields": [
+    "bw"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "FVFs",
+   "default": "1.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "BW <value>"
+  },
+  "CASENAME": {
+   "keyword": "CASENAME",
+   "fields": [
+    "case_name"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Base name of the ECLIPSE-format output files (EGRID, INIT, UNRST, SMSPEC, UNSMRY, RSM).",
+   "default": "\"NVRS\"",
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "CASENAME <value>"
+  },
+  "CFO": {
+   "keyword": "CFO",
+   "fields": [
+    "cfo"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "compressibilities [1/psi]",
+   "default": "1e-5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CFO <value>"
+  },
+  "CFW": {
+   "keyword": "CFW",
+   "fields": [
+    "cfw"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "compressibilities [1/psi]",
+   "default": "1e-5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CFW <value>"
+  },
+  "CNVRELAXED": {
+   "keyword": "CNVRELAXED",
+   "fields": [
+    "cnv_relaxed"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "OPM ToleranceCnvRelaxed default",
+   "default": "1.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CNVRELAXED <value>"
+  },
+  "CNVRELAXPV": {
+   "keyword": "CNVRELAXPV",
+   "fields": [
+    "cnv_relax_pv"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "RelaxedMaxPvFraction",
+   "default": "0.03",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CNVRELAXPV <value>"
+  },
+  "CNVTOL": {
+   "keyword": "CNVTOL",
+   "fields": [
+    "cnv_tol"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "CNV: the worst single cell, as a fraction of its own contents.  MB is a sum over the field, so one badly wrong cell can hide behind every cell that is right -- exactly the cell a gas injector is filling.  Flow tests both and so does this in OPMCONV mode. Flow's default is 1e-2 and this matches it.",
+   "default": "1e-2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CNVTOL <value>"
+  },
+  "COMPDAT": {
+   "keyword": "COMPDAT",
+   "kind": "eclipse",
+   "syntax": "COMPDAT\n  'W' I J K1 K2 'OPEN' satnum CF diam Kh skin /",
+   "description": "Well connections (completions).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "COORD": {
+   "keyword": "COORD",
+   "kind": "eclipse",
+   "syntax": "COORD\n  x1 y1 z1 x2 y2 z2 ... /",
+   "description": "Corner-point pillar coordinates, (NX+1)(NY+1) pillars.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "COPY": {
+   "keyword": "COPY",
+   "kind": "eclipse",
+   "syntax": "COPY\n  'FROM' 'TO' box /",
+   "description": "Copy one array to another over a box.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "CPRDECOUPLE": {
+   "keyword": "CPRDECOUPLE",
+   "fields": [
+    "cpr_decouple"
+   ],
+   "values": [
+    "1",
+    "2",
+    "DRS",
+    "ROWSUM",
+    "SUM"
+   ],
+   "errors": [],
+   "description": "CPR stage-1 decoupling (CPRDECOUPLE), three-phase connection-list assembly only: 0 QUASI  quasi-IMPES: the first row of the inverse cell block (default, the published runs) 1 DRS    dynamic row sum after Gries, Stueben et al. (SPE J. 2014): the pressure row is the sum of those component equations whose pressure row is diagonally dominant to within DRSEPS (a_ii >= DRSEPS * sum_j |a_ij|); quasi-IMPES where none is 2 SUM    plain row sum of the component equations",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "CPRDECOUPLE 1|2|DRS|ROWSUM|SUM"
+  },
+  "CPRW": {
+   "keyword": "CPRW",
+   "fields": [
+    "use_cprw"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "CPRW includes the low-rank, eliminated well/control Jacobian in the global pressure preconditioner (currently supported by AmgX).",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "CPRW <value>"
+  },
+  "CT": {
+   "keyword": "CT",
+   "fields": [
+    "ct"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "compressibilities [1/psi]",
+   "default": "2e-5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CT <value>"
+  },
+  "CUDAGRAPH": {
+   "keyword": "CUDAGRAPH",
+   "fields": [
+    "cuda_graph"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "CUDA graphs for the part of each Arnoldi step after the AMG apply: the second CPR stage, the Arnoldi SpMV and the Gram-Schmidt projections are captured once per basis column and replayed.  On several ranks the tail's halo exchanges and reductions go through NCCL, which is stream-ordered and capturable, so the whole tail replays there too; a build without NCCL, or NVRS_NCCL=0, keeps several ranks on MPI and uncaptured.  A capture that fails turns graphs off for the run and says so.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "CUDAGRAPH <value>"
+  },
+  "CUDAGRAPHGUARDAFTER": {
+   "keyword": "CUDAGRAPHGUARDAFTER",
+   "fields": [
+    "graph_guard_after"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Number of CUDA graph captures after which the CUDAGRAPHMINREUSE guard is evaluated.",
+   "default": "192",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "CUDAGRAPHGUARDAFTER <value>"
+  },
+  "CUDAGRAPHMINREUSE": {
+   "keyword": "CUDAGRAPHMINREUSE",
+   "fields": [
+    "graph_min_reuse"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "CUDAGRAPHMINREUSE r: stop capturing once graphs are reused fewer than r times per capture (after CUDAGRAPHGUARDAFTER captures).  0 = never stop.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "CUDAGRAPHMINREUSE <value>"
+  },
+  "DARCY": {
+   "keyword": "DARCY",
+   "fields": [
+    "darcy_const"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "field-unit transmissibility constant (DARCY)",
+   "default": "1.127e-3",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DARCY <value>"
+  },
+  "DATES": {
+   "keyword": "DATES",
+   "kind": "eclipse",
+   "syntax": "DATES\n  DAY 'MON' YEAR /",
+   "description": "Advance to these report dates.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "DENSITY": {
+   "keyword": "DENSITY",
+   "kind": "eclipse",
+   "syntax": "DENSITY\n  rho_o rho_w rho_g /",
+   "description": "Surface densities.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "DIMENS": {
+   "keyword": "DIMENS",
+   "kind": "eclipse",
+   "syntax": "DIMENS\n  NX NY NZ /",
+   "description": "Grid dimensions for a Cartesian or corner-point grid.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "DISGAS": {
+   "keyword": "DISGAS",
+   "kind": "eclipse",
+   "syntax": "DISGAS",
+   "description": "Dissolved gas in oil (R_s) is active.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "DPMAX": {
+   "keyword": "DPMAX",
+   "fields": [
+    "dp_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Newton safeguarding, mirroring the CuPy reference's line search and timestep chopping.  Without these a fully-implicit step takes the raw Newton update however large it is, and a strongly nonlinear step diverges. absolute max |dp| [psi], if dp_max_rel <= 0",
+   "default": "500.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DPMAX <value>"
+  },
+  "DPMAXREL": {
+   "keyword": "DPMAXREL",
+   "fields": [
+    "dp_max_rel"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "relative max |dp|/p; Flow default is 0.3",
+   "default": "0.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DPMAXREL <value>"
+  },
+  "DRSEPS": {
+   "keyword": "DRSEPS",
+   "fields": [
+    "drs_eps"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "CPRDECOUPLE DRS: an equation enters the pressure row when a_ii >= DRSEPS * sum_j |a_ij|.",
+   "default": "0.1",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DRSEPS <value>"
+  },
+  "DSMAX": {
+   "keyword": "DSMAX",
+   "fields": [
+    "ds_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "max |dS| per cell per Newton iteration [-]",
+   "default": "0.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DSMAX <value>"
+  },
+  "DTCAPGROW": {
+   "keyword": "DTCAPGROW",
+   "fields": [
+    "dt_cap_grow"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTCAPGROW.  The controller still climbs, but has to earn its way back rather than jumping over the cliff it just fell off.  DTFAILCAP 0 turns the ceiling off and gives the unmodified iteration-count rule. Convergence, OPM's way.  0  the strict test: cnv < CNVTOL for every phase, every cell, and the mb+cnv pair consulted only once Newton has stalled. 1  OPM's BlackoilModel::getReservoirConvergence: a component passes when its worst cell is under CNVTOL, OR when the cells that violate hold less than CNVRELAXPV of the pore volume and the worst of them is still under CNVRELAXED.  Tested at every Newton iteration, as in Flow; the legacy relative-L2 exit is not used in this mode.  This is what separates a 7-day step from a 0.9-day one.  A single cell beside a gas injector is over tolerance at any step length worth taking, and the strict test throws away the whole step for it while Flow carries on.  No timestep controller can recover a length the convergence test refuses, which is why tuning the controller alone did nothing.",
+   "default": "1.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTCAPGROW <value>"
+  },
+  "DTCAPPROBE": {
+   "keyword": "DTCAPPROBE",
+   "fields": [
+    "dt_cap_probe"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Optional cautious reopening of a learned failure ceiling. After this many consecutive cheap accepted substeps, raise it by dt_cap_probe_factor. Zero preserves the fixed ceiling. A failed probe restores the last proven ceiling rather than ratcheting the run down.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTCAPPROBE <value>"
+  },
+  "DTCAPPROBEFACTOR": {
+   "keyword": "DTCAPPROBEFACTOR",
+   "fields": [
+    "dt_cap_probe_factor"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Factor by which a learned dt failure ceiling is raised on a probe.",
+   "default": "1.25",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTCAPPROBEFACTOR <value>"
+  },
+  "DTCAPPROBEITERS": {
+   "keyword": "DTCAPPROBEITERS",
+   "fields": [
+    "dt_cap_probe_iters"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "A substep counts as cheap for ceiling probing when it converges in at most this many Newton iterations.",
+   "default": "2",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTCAPPROBEITERS <value>"
+  },
+  "DTCONTROL": {
+   "keyword": "DTCONTROL",
+   "fields": [
+    "dt_control"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "How the step length is chosen at all.  0  the dyadic scheme above: dt_rep / 2^chop, a failure raises chop. 1  OPM Flow's controller: a continuous dt carried across report steps, scaled after every converged sub-step by how many Newton iterations it took, and restarted at DTRESTART of its length when one fails.  The lattice is the problem the second option exists to remove.  With 2^-k lengths a failure can drop six levels at once while recovery climbs one level per DTGROW clean steps, so the run settles far below the length it could carry and never comes back.  A continuous dt has no levels to fall through: the same information (Newton iterations used against the target) moves it both ways, by the same rule, immediately.  DTCONTROL 1 implies DTKEEP.  A controller that adjusts dt continuously is meaningless if a failure throws away the interval it was controlling.  Defaults below are Flow's own, so DTCONTROL 1 alone reproduces its scheme rather than a variant of it.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTCONTROL <value>"
+  },
+  "DTDECAYDAMP": {
+   "keyword": "DTDECAYDAMP",
+   "fields": [
+    "dt_decay_damp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "TimeStepControlDecayDampingFactor",
+   "default": "1.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTDECAYDAMP <value>"
+  },
+  "DTFAILCAP": {
+   "keyword": "DTFAILCAP",
+   "fields": [
+    "dt_fail_cap"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "On a convergence failure the dt ceiling drops to DTFAILCAP times the length that failed; 0 turns the ceiling off.",
+   "default": "0.75",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTFAILCAP <value>"
+  },
+  "DTGROW": {
+   "keyword": "DTGROW",
+   "fields": [
+    "dt_grow"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTGROW: consecutive first-attempt successes required before the step length is doubled.  1 reproduces the original behaviour, which relaxed after every success including ones that only converged because they had just been chopped -- so dt doubled, overshot, chopped back, and doubled again.  On BENCH3P that oscillation wasted an attempt on 11 of 20 steps.",
+   "default": "2",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTGROW <value>"
+  },
+  "DTGROWDAMP": {
+   "keyword": "DTGROWDAMP",
+   "fields": [
+    "dt_grow_damp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "TimeStepControlGrowthDampingFactor",
+   "default": "3.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTGROWDAMP <value>"
+  },
+  "DTKEEP": {
+   "keyword": "DTKEEP",
+   "fields": [
+    "dt_keep"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTRELAX: how many halvings the step may recover in one go, and DTTARGET: the Newton count per sub-step that counts as comfortable.  The descent is geometric and the ascent was not. One hard report step drops the step length by six or eight halvings at once and holds it, while recovery was one halving per DTGROW clean steps: from eight halvings down, sixteen consecutive clean steps to get back. On Norne, with 85 chops across 247 report steps, a clean run that long does not occur, and the run spends its life six or seven halvings below the report step. The median step there is 0.219 days against Flow's 7.2, and almost all of it is inherited rather than required: only 85 steps chopped, the rest converged first try at a length some earlier step imposed.  With DTRELAX above 1, a step that converged in far fewer Newton iterations than DTTARGET recovers proportionally, floor(log2(target/achieved)) halvings, capped at DTRELAX. A step that took two Newton iterations against a target of eight is saying the length is four times shorter than it needs to be, and that signal was being discarded.  DTRELAX = 1 is the old behaviour exactly, and is the default, so no existing result moves without being asked to. DTKEEP: on a convergence failure, roll back to the start of the sub-step that failed rather than to the start of the report step.  Today a failure discards the whole report step and retries it at half the length, so sub-steps that already converged are computed again. The cost of an overshoot is therefore the entire step, which is why the timestep cannot be allowed to grow quickly: measured on Norne, relaxing up to four halvings made the next step chop 65% of the time against 28% at one halving, and the extra chops ate the gain. Flow can afford to grow because its mistakes cost one sub-step.  With DTKEEP 1 the converged sub-steps are kept, the failed one is retried at half the length, and only the remaining interval is re-planned. This changes the sequence of states the simulator visits, so it is off by default and every published number stands.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTKEEP <value>"
+  },
+  "DTMAX": {
+   "keyword": "DTMAX",
+   "fields": [
+    "dt_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTMAX: upper bound on the *internal* timestep, independent of the reporting interval.  0 disables it, which makes every report step a single jump of dt_report.  That is stable -- a fully implicit scheme is stable at any CFL -- but not accurate: on the benchmark deck a 100-day step pushes ~32 cell pore volumes out of each injector, and the saturation front becomes numerical diffusion.  The chop loop in main.cu only shortens dt when Newton *fails*, and Newton converges happily on a badly under-resolved step, so it is no substitute. [days] 0 = no limit",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTMAX <value>"
+  },
+  "DTMAXGROW": {
+   "keyword": "DTMAXGROW",
+   "fields": [
+    "dt_max_grow"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "SolverMaxGrowth: cap on one step's growth",
+   "default": "3.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTMAXGROW <value>"
+  },
+  "DTPID": {
+   "keyword": "DTPID",
+   "fields": [
+    "dt_pid"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "also apply Flow's relative-change PID limiter",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTPID <value>"
+  },
+  "DTPIDTOL": {
+   "keyword": "DTPIDTOL",
+   "fields": [
+    "dt_pid_tol"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "TimeStepControlTolerance",
+   "default": "0.1",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTPIDTOL <value>"
+  },
+  "DTRELAX": {
+   "keyword": "DTRELAX",
+   "fields": [
+    "dt_relax"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTRELAX: how many halvings the step may recover in one go, and DTTARGET: the Newton count per sub-step that counts as comfortable.  The descent is geometric and the ascent was not. One hard report step drops the step length by six or eight halvings at once and holds it, while recovery was one halving per DTGROW clean steps: from eight halvings down, sixteen consecutive clean steps to get back. On Norne, with 85 chops across 247 report steps, a clean run that long does not occur, and the run spends its life six or seven halvings below the report step. The median step there is 0.219 days against Flow's 7.2, and almost all of it is inherited rather than required: only 85 steps chopped, the rest converged first try at a length some earlier step imposed.  With DTRELAX above 1, a step that converged in far fewer Newton iterations than DTTARGET recovers proportionally, floor(log2(target/achieved)) halvings, capped at DTRELAX. A step that took two Newton iterations against a target of eight is saying the length is four times shorter than it needs to be, and that signal was being discarded.  DTRELAX = 1 is the old behaviour exactly, and is the default, so no existing result moves without being asked to. DTKEEP: on a convergence failure, roll back to the start of the sub-step that failed rather than to the start of the report step.  Today a failure discards the whole report step and retries it at half the length, so sub-steps that already converged are computed again. The cost of an overshoot is therefore the entire step, which is why the timestep cannot be allowed to grow quickly: measured on Norne, relaxing up to four halvings made the next step chop 65% of the time against 28% at one halving, and the extra chops ate the gain. Flow can afford to grow because its mistakes cost one sub-step.  With DTKEEP 1 the converged sub-steps are kept, the failed one is retried at half the length, and only the remaining interval is re-planned. This changes the sequence of states the simulator visits, so it is off by default and every published number stands.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTRELAX <value>"
+  },
+  "DTREPORT": {
+   "keyword": "DTREPORT",
+   "fields": [
+    "dt_report"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- SCHEDULE / TIME -------------------------------------------------- [days] report/output interval",
+   "default": "100",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTREPORT <value>"
+  },
+  "DTRESTART": {
+   "keyword": "DTRESTART",
+   "fields": [
+    "dt_restart"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "SolverRestartFactor: failed sub-step retries here",
+   "default": "0.33",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DTRESTART <value>"
+  },
+  "DTSEQFILE": {
+   "keyword": "DTSEQFILE",
+   "fields": [
+    "dt_seq_file"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTSEQFILE: impose an accepted-substep sequence instead of the adaptive controller.  One \"t_start dt\" pair (days) per line; lines starting with # are comments.  Written by any run as dt_sequence.txt and by benchmark/opm_timesteps.py from a Flow log.  A substep that fails to converge is still chopped, and the chop is counted.",
+   "default": null,
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "DTSEQFILE <value>"
+  },
+  "DTTARGET": {
+   "keyword": "DTTARGET",
+   "fields": [
+    "dt_target"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Newton iterations per substep regarded as comfortable; the step-length controller steers towards it.",
+   "default": "8",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTTARGET <value>"
+  },
+  "DX": {
+   "keyword": "DX",
+   "fields": [
+    "dx"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "[ft] uniform cell sizes",
+   "default": "50",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DX <value>"
+  },
+  "DY": {
+   "keyword": "DY",
+   "fields": [
+    "dy"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "[ft] uniform cell sizes",
+   "default": "50",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DY <value>"
+  },
+  "DZ": {
+   "keyword": "DZ",
+   "fields": [
+    "dz"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "[ft] uniform cell sizes",
+   "default": "20",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "DZ <value>"
+  },
+  "ECLOUT": {
+   "keyword": "ECLOUT",
+   "fields": [
+    "ecl_out"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "ECLIPSE / OPM Flow compatible output (EGRID, INIT, UNRST, SMSPEC, UNSMRY, RSM).  ECLOUT 0 disables it; CASENAME sets the ECLIPSE base name.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ECLOUT <value>"
+  },
+  "EDIT": {
+   "keyword": "EDIT",
+   "kind": "section",
+   "syntax": "EDIT",
+   "description": "Section: edits to the computed pore volumes and transmissibilities.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "EMULATE": {
+   "keyword": "EMULATE",
+   "fields": [
+    "emulate_fp64"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Default ON: the FP64 operator is evaluated in double-word (df64, Dekker / QD error-free-transform) arithmetic on FP32 ALUs, while the CPR preconditioner (AMG + stage-2) runs in FP32.  This is the default mixed-precision CPR variant.  Set EMULATE 0 for a native-FP64 operator. 0 native FP64, 1 df64 (default), 2 FP32-stored operator in the Krylov matvec with the FP64 master used for every residual that decides convergence (see SolverConfig::operator_mode). 1 \u2192 double-word df64 emulated FP64 operator",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "EMULATE <value>"
+  },
+  "END": {
+   "keyword": "END",
+   "kind": "eclipse",
+   "syntax": "END",
+   "description": "End of the deck; anything after it is ignored.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "EQLDIMS": {
+   "keyword": "EQLDIMS",
+   "kind": "eclipse",
+   "syntax": "EQLDIMS\n  NTEQUL ... /",
+   "description": "Number of equilibration regions.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "EQLNUM": {
+   "keyword": "EQLNUM",
+   "kind": "eclipse",
+   "syntax": "EQLNUM\n  n ... /",
+   "description": "Equilibration region per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "EQUALS": {
+   "keyword": "EQUALS",
+   "kind": "eclipse",
+   "syntax": "EQUALS\n  'ARRAY' value I1 I2 J1 J2 K1 K2 /",
+   "description": "Set an array to a value over a box.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "EQUIL": {
+   "keyword": "EQUIL",
+   "kind": "eclipse",
+   "syntax": "EQUIL\n  D_ref p_ref D_owc Pc_owc D_goc Pc_goc ... /",
+   "description": "Hydrostatic equilibration: datum, contacts, capillary pressure at the contacts.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "FAULTS": {
+   "keyword": "FAULTS",
+   "kind": "eclipse",
+   "syntax": "FAULTS\n  'NAME' I1 I2 J1 J2 K1 K2 'FACE' /",
+   "description": "Fault traces by cell range and face.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "FDEPS": {
+   "keyword": "FDEPS",
+   "fields": [
+    "fd_eps"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "numerical-Jacobian FD step scale (FDEPS)",
+   "default": "1e-7",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "FDEPS <value>"
+  },
+  "FIELD": {
+   "keyword": "FIELD",
+   "fields": [
+    "metric_input"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- Physical constants (deck-overridable; nothing hard-wired) -------- Unit system the RUN DECK is written in (keyword METRIC or FIELD).  The solver works in field units, so a metric deck is converted once, on load, by to_field_units() below.  `metric_input` records what it was written in, for reporting; every value in this struct is in field units by the time parse_deck() returns. ECLIPSE: Field units: psia, ft, stb/day and Mscf/day, cP, mD.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "FIELD <value>"
+  },
+  "FIELDDECK": {
+   "keyword": "FIELDDECK",
+   "fields": [
+    "field_deck"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "--- field deck (corner-point) ----------------------------------------- FIELDDECK names an ECLIPSE-format corner-point deck.  When given, the grid, the wells and the initial state come from it, and the keywords in this deck supply only the fluid and solver settings.  See field_model.hpp.",
+   "default": null,
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "FIELDDECK <value>"
+  },
+  "FIELDSATFUNC": {
+   "keyword": "FIELDSATFUNC",
+   "fields": [
+    "field_satfunc"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Take SWOF and SGOF from the FIELD deck rather than this one (FIELDSATFUNC 1, the default).  decks/NORNE.DATA carries a hand-written 10-row SWOF and 8-row SGOF, and that placeholder is what every NVRS run of Norne used, while OPM Flow read Equinor's SCAL_NORNE.INC -- around 19 rows, different curves.  The two simulators were being compared on different rock, which is not a benchmark.  Set to 0 to go back to the run deck's own tables.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "FIELDSATFUNC <value>"
+  },
+  "FIPNUM": {
+   "keyword": "FIPNUM",
+   "kind": "eclipse",
+   "syntax": "FIPNUM\n  n ... /",
+   "description": "Fluid-in-place region per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "GAS": {
+   "keyword": "GAS",
+   "kind": "eclipse",
+   "syntax": "GAS",
+   "description": "Gas phase present.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "GCONINJE": {
+   "keyword": "GCONINJE",
+   "kind": "eclipse",
+   "syntax": "GCONINJE\n  'G' 'PHASE' 'CTRL' RATE ... /",
+   "description": "Group injection controls.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "GINKGOPREC": {
+   "keyword": "GINKGOPREC",
+   "fields": [
+    "ginkgo_precision"
+   ],
+   "values": [
+    "16",
+    "32",
+    "FP16",
+    "FP32",
+    "HALF",
+    "SINGLE",
+    "fp16",
+    "fp32",
+    "half",
+    "single"
+   ],
+   "errors": [
+    "GINKGOPREC must be 16 or 32, got '"
+   ],
+   "description": "GINKGOPREC 16 (default) or 32: the precision of the Ginkgo multigrid.",
+   "default": "16",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "GINKGOPREC 16|32|FP16|FP32|HALF|SINGLE|fp16|fp32|half|single"
+  },
+  "GRADGAS": {
+   "keyword": "GRADGAS",
+   "fields": [
+    "grad_gas"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Phase pressure gradients for equilibration, in the field deck's own pressure and length units.  They cannot be derived without PVT tables and are never guessed, so equilibration is skipped unless these are given.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "GRADGAS <value>"
+  },
+  "GRADOIL": {
+   "keyword": "GRADOIL",
+   "fields": [
+    "grad_oil"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Phase pressure gradients for equilibration, in the field deck's own pressure and length units.  They cannot be derived without PVT tables and are never guessed, so equilibration is skipped unless these are given.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "GRADOIL <value>"
+  },
+  "GRADWATER": {
+   "keyword": "GRADWATER",
+   "fields": [
+    "grad_water"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Phase pressure gradients for equilibration, in the field deck's own pressure and length units.  They cannot be derived without PVT tables and are never guessed, so equilibration is skipped unless these are given.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "GRADWATER <value>"
+  },
+  "GRAVGRAD": {
+   "keyword": "GRAVGRAD",
+   "fields": [
+    "grav_grad"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "psi/ft per (g/cc) fluid density (GRAVGRAD)",
+   "default": "0.4335",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "GRAVGRAD <value>"
+  },
+  "GRAVITY": {
+   "keyword": "GRAVITY",
+   "fields": [
+    "gravity"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "1 includes gravity in the phase potentials, 0 ignores it.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "GRAVITY <value>"
+  },
+  "GRID": {
+   "keyword": "GRID",
+   "kind": "section",
+   "syntax": "GRID",
+   "description": "Section: grid geometry (COORD/ZCORN or DX/DY/DZ/TOPS), PERMX/Y/Z, PORO, NTG, ACTNUM, faults.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "IMPLICIT": {
+   "keyword": "IMPLICIT",
+   "fields": [
+    "aim"
+   ],
+   "values": [
+    "0",
+    "1",
+    "AIM",
+    "FIM",
+    "FULL"
+   ],
+   "errors": [],
+   "description": "Implicitness (deck keyword AIM 0|1, or IMPLICIT FIM|AIM).  DEFAULT ON.  Adaptive implicit: a cell whose throughput CFL over the coming substep is below AIMCFL runs explicit in saturation (its face mobilities are frozen at t^n and contribute no saturation couplings), while wells and every cell at or near a front stay fully implicit.  The accumulation term is implicit everywhere, so each row stays well posed and the Newton loop, the residual test and the CPR solve are unchanged.  Measured on SPE10 model 2, 2000 days on one GB200: 402.6 s fully implicit against 342.1 s adaptive, at a lower Newton count (1984 -> 1789) and a lower Krylov count (203k -> 176k).  AIM 0 restores FIM.  Black-oil only, and it needs the analytic Jacobian, since the residual it forms is the one those kernels differentiate.  Both conditions fall back to FIM in main.cu -- silently when AIM was merely the default, with a warning when the deck asked for it (aim_explicit).",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "IMPLICIT 0|1|AIM|FIM|FULL"
+  },
+  "INCLUDE": {
+   "keyword": "INCLUDE",
+   "kind": "eclipse",
+   "syntax": "INCLUDE\n  'path' /",
+   "description": "Read keywords from another file at this point.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "INJBHP": {
+   "keyword": "INJBHP",
+   "fields": [
+    "inj_bhp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Pressure ceiling for an injector whose deck record defaults one.  Without a ceiling the injector is a constant source: the kernel's injectivity cap is gated on pwf > 0, so a defaulted limit disables it and the well delivers its full stated rate whatever the cell pressure does.  The residual then contains a term independent of the unknowns and Newton freezes on it -- |R| identical to five digits for sixty iterations while |du| bounces, which is what Norne's step 49 does at 9.1e7, the size of the gas rate C-4H is being given.  0 leaves such a well uncapped.  [psia]",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "INJBHP <value>"
+  },
+  "JACOBIAN": {
+   "keyword": "JACOBIAN",
+   "fields": [
+    "jacobian"
+   ],
+   "values": [
+    "0",
+    "1",
+    "2",
+    "ANALYTIC",
+    "NUMERICAL",
+    "TC",
+    "TENSORCORE"
+   ],
+   "errors": [
+    "JACOBIAN must be NUMERICAL, ANALYTIC or TENSORCORE, got '"
+   ],
+   "description": "JACOBIAN: 0 = NUMERICAL (finite differences, any block size), 1 = ANALYTIC (exact derivatives, two- and three-phase), 2 = TENSORCORE (the operator-product assembly; see tc_jacobian.hpp).",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "JACOBIAN 0|1|2|ANALYTIC|NUMERICAL|TC|TENSORCORE"
+  },
+  "KRYLOV": {
+   "keyword": "KRYLOV",
+   "fields": [
+    "krylov"
+   ],
+   "values": [
+    "0",
+    "1",
+    "BICG",
+    "BICGSTAB",
+    "FGMRES",
+    "GMRES"
+   ],
+   "errors": [],
+   "description": "---- SOLVER ----------------------------------------------------------- Primary solver is always CPR (constrained pressure residual).  `krylov` selects the outer accelerator wrapped around the CPR preconditioner: 0 = FGMRES (default),  1 = BiCGSTAB.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "KRYLOV 0|1|BICG|BICGSTAB|FGMRES|GMRES"
+  },
+  "KZMULT": {
+   "keyword": "KZMULT",
+   "fields": [
+    "kz_mult"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Kz = kz_mult * Kx",
+   "default": "0.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "KZMULT <value>"
+  },
+  "LINEBEST": {
+   "keyword": "LINEBEST",
+   "fields": [
+    "line_best"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "When no line-search trial strictly descends, retain the least-bad trial rather than blindly taking the smallest alpha. Opt-in for A/B testing.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "LINEBEST <value>"
+  },
+  "LINESEARCH": {
+   "keyword": "LINESEARCH",
+   "fields": [
+    "line_search"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Maximum alpha halvings used to find a residual-reducing fully implicit Newton update.  Zero preserves the undamped update.  This is separate from the sequential solver's saturation line search.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "LINESEARCH <value>"
+  },
+  "LINFORCINGMAX": {
+   "keyword": "LINFORCINGMAX",
+   "fields": [
+    "lin_forcing_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Maximum adaptive inexact-Newton linear tolerance. Zero disables forcing; otherwise the tolerance varies between LINTOL and this value.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "LINFORCINGMAX <value>"
+  },
+  "LINMAXIT": {
+   "keyword": "LINMAXIT",
+   "fields": [
+    "lin_maxit"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Maximum outer Krylov (FGMRES/BiCGSTAB) iterations per linear solve.",
+   "default": "100",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "LINMAXIT <value>"
+  },
+  "LINSOLVER": {
+   "keyword": "LINSOLVER",
+   "fields": [
+    "backend"
+   ],
+   "values": [
+    "0",
+    "1",
+    "2",
+    "AMGX",
+    "GINKGO",
+    "Ginkgo",
+    "HYPRE",
+    "amgx",
+    "ginkgo",
+    "hypre"
+   ],
+   "errors": [
+    "LINSOLVER must be AMGX, HYPRE or GINKGO, got '"
+   ],
+   "description": "PRECOND: 0 = hand-rolled CPR, 1 = HYPRE MGR.  See linear_solver.hpp. LINSOLVER: AMGX (default), HYPRE or GINKGO.  See linear_solver.hpp -- this selects the stage-1 multigrid only; the outer FP64 Krylov, the operator and stage 2 are identical either way.  A binary built without the requested library falls back and says so. 1 = AmgX, 0 = HYPRE, 2 = Ginkgo",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "LINSOLVER 0|1|2|AMGX|GINKGO|Ginkgo|HYPRE|amgx|ginkgo|hypre"
+  },
+  "LINTOL": {
+   "keyword": "LINTOL",
+   "fields": [
+    "lin_tol"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Relative residual tolerance of the outer Krylov solve.",
+   "default": "1e-6",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "LINTOL <value>"
+  },
+  "MAKECSV": {
+   "keyword": "MAKECSV",
+   "fields": [
+    "make_csv"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- SUMMARY ----------------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MAKECSV <value>"
+  },
+  "MAKEGASSMANN": {
+   "keyword": "MAKEGASSMANN",
+   "fields": [
+    "make_gassmann"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- SUMMARY ----------------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MAKEGASSMANN <value>"
+  },
+  "MAKESUMMARY": {
+   "keyword": "MAKESUMMARY",
+   "fields": [
+    "make_summary"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- SUMMARY ----------------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MAKESUMMARY <value>"
+  },
+  "MAKEVTK": {
+   "keyword": "MAKEVTK",
+   "fields": [
+    "make_vtk"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- SUMMARY ----------------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MAKEVTK <value>"
+  },
+  "MAXCHOP": {
+   "keyword": "MAXCHOP",
+   "fields": [
+    "max_chop"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "halvings of dt before a report step is abandoned",
+   "default": "6",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MAXCHOP <value>"
+  },
+  "MBTOL": {
+   "keyword": "MBTOL",
+   "fields": [
+    "mb_tol"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Material-balance tolerance, adapted from OPM Flow's MB criterion.  newton_tol alone is a RATIO to the residual this step happened to start with, and that is a moving target: a sub-step that starts close to its answer has a small R0, so 1e-3 of it is a very small absolute residual, and eventually Newton is asked to chase round-off.  The first sub-step of a chopped step converges in four iterations and a later one cannot converge at all, which looks like the physics getting harder and is really the target getting harder.  |sum R|.dt/(pore volume . b) is the field material-balance error used by Flow.  It means the same thing on every step.  In OPMCONV mode it is a required criterion; the relative L2 ratio must never bypass it.  0 disables the MB criterion only for the legacy convergence mode.",
+   "default": "1e-6",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "MBTOL <value>"
+  },
+  "MBTOLRELAXED": {
+   "keyword": "MBTOLRELAXED",
+   "fields": [
+    "mb_tol_relaxed"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Flow's ToleranceMbRelaxed: on the last Newton iteration (NEWTONMAX) Flow accepts MB below this and CNV below CNVRELAXED in every cell.  Without it a strict MBTOL of 1e-7 is tighter than the reference it is meant to match.  0 (default) keeps the published behaviour: no final relaxation.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "MBTOLRELAXED <value>"
+  },
+  "METRIC": {
+   "keyword": "METRIC",
+   "fields": [
+    "metric_input"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- Physical constants (deck-overridable; nothing hard-wired) -------- Unit system the RUN DECK is written in (keyword METRIC or FIELD).  The solver works in field units, so a metric deck is converted once, on load, by to_field_units() below.  `metric_input` records what it was written in, for reporting; every value in this struct is in field units by the time parse_deck() returns. ECLIPSE: Metric units: bar, m, sm3/day, cP, mD.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "METRIC <value>"
+  },
+  "MGRINTERP": {
+   "keyword": "MGRINTERP",
+   "fields": [
+    "mgr_interp_type"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "HYPRE MGR: interpolation type.",
+   "default": "2",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MGRINTERP <value>"
+  },
+  "MGRRELAX": {
+   "keyword": "MGRRELAX",
+   "fields": [
+    "mgr_relax_type"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "HYPRE MGR: relaxation type on the F-points.",
+   "default": "18",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MGRRELAX <value>"
+  },
+  "MGRSMOOTH": {
+   "keyword": "MGRSMOOTH",
+   "fields": [
+    "mgr_global_smooth"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "0 = block Jacobi; 16 = ILU (not on GPU)",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MGRSMOOTH <value>"
+  },
+  "MGRSMOOTHITS": {
+   "keyword": "MGRSMOOTHITS",
+   "fields": [
+    "mgr_global_sweeps"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "HYPRE MGR: global smoother sweeps.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MGRSMOOTHITS <value>"
+  },
+  "MGRSWEEPS": {
+   "keyword": "MGRSWEEPS",
+   "fields": [
+    "mgr_relax_sweeps"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "HYPRE MGR: F-relaxation sweeps per level.",
+   "default": "2",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MGRSWEEPS <value>"
+  },
+  "MIXED": {
+   "keyword": "MIXED",
+   "fields": [
+    "mixed_precision"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "1 \u2192 FP32 AMG preconditioner (mixed), 0 \u2192 FP64",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "MIXED <value>"
+  },
+  "MODEL": {
+   "keyword": "MODEL",
+   "fields": [
+    "model"
+   ],
+   "values": [
+    "BLACKOIL",
+    "BO",
+    "COMP",
+    "COMPOSITIONAL"
+   ],
+   "errors": [],
+   "description": "MODEL keyword selects the physics (BLACKOIL or COMPOSITIONAL) exactly as the `skill` brief requests.  The parser is deliberately small and dependency-free so the compiled executable can read a deck and start simulating immediately.",
+   "default": null,
+   "type": null,
+   "kind": "nvrs",
+   "syntax": "MODEL BLACKOIL|BO|COMP|COMPOSITIONAL"
+  },
+  "MULTFLT": {
+   "keyword": "MULTFLT",
+   "kind": "eclipse",
+   "syntax": "MULTFLT\n  'NAME' mult /",
+   "description": "Transmissibility multiplier applied across a named fault.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "MULTIPLY": {
+   "keyword": "MULTIPLY",
+   "kind": "eclipse",
+   "syntax": "MULTIPLY\n  'ARRAY' factor I1 I2 J1 J2 K1 K2 /",
+   "description": "Scale an array over a box.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "MULTX": {
+   "keyword": "MULTX",
+   "kind": "eclipse",
+   "syntax": "MULTX\n  m ... /",
+   "description": "Transmissibility multiplier on the +x face.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "MULTY": {
+   "keyword": "MULTY",
+   "kind": "eclipse",
+   "syntax": "MULTY\n  m ... /",
+   "description": "Transmissibility multiplier on the +y face.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "MULTZ": {
+   "keyword": "MULTZ",
+   "kind": "eclipse",
+   "syntax": "MULTZ\n  m ... /",
+   "description": "Transmissibility multiplier on the +z face.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "NCOMP": {
+   "keyword": "NCOMP",
+   "fields": [
+    "ncomp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "# black-oil phases OR # hydrocarbon comps",
+   "default": "3",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "NCOMP <value>"
+  },
+  "NEWTONMAX": {
+   "keyword": "NEWTONMAX",
+   "fields": [
+    "newton_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Maximum Newton iterations per substep before the substep is declared failed and chopped.",
+   "default": "20",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "NEWTONMAX <value>"
+  },
+  "NEWTONSTALL": {
+   "keyword": "NEWTONSTALL",
+   "fields": [
+    "newton_stall"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "How much an iteration must still be buying before the mb+cnv exit is allowed to end the step.  0.5 means \"while each iteration is at least halving the residual, keep going\".  Without it Newton stops the instant material balance is satisfied, which on Norne is around 1e-2 of the starting residual while the very next iteration would have reached 1e-4. 1.0 restores the old behaviour; 0 disables the mb+cnv exit entirely and leaves only the relative test.",
+   "default": "0.5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "NEWTONSTALL <value>"
+  },
+  "NEWTONSTALLMAX": {
+   "keyword": "NEWTONSTALLMAX",
+   "fields": [
+    "newton_stall_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Give up on a Newton solve that has stopped descending.  A failed sub-step costs the full NEWTONMAX, and on Norne that is sixty iterations spent watching mb sit at 1.3 times its tolerance while the relative residual stays around 1e-1.  The step is lost by iteration three or four and the rest is pure waste: 40,020 discarded Newton iterations over a run, about as much work as the whole baseline performs.  This many consecutive iterations that fail to reduce the residual by NEWTONSTALL, with the convergence tests still unmet, ends the attempt. The timestep controller then retries shorter, which is what was going to happen anyway, just fifty iterations later.  0 disables it.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "NEWTONSTALLMAX <value>"
+  },
+  "NEWTONTOL": {
+   "keyword": "NEWTONTOL",
+   "fields": [
+    "newton_tol"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Newton convergence tolerance: ratio of the current residual to the residual the substep started from (see the MB criterion).",
+   "default": "5e-3",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "NEWTONTOL <value>"
+  },
+  "NTG": {
+   "keyword": "NTG",
+   "kind": "eclipse",
+   "syntax": "NTG\n  ntg ... /",
+   "description": "Net-to-gross per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "NX": {
+   "keyword": "NX",
+   "fields": [
+    "nx"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- DIMENS / GRID ----------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "NX <value>"
+  },
+  "NY": {
+   "keyword": "NY",
+   "fields": [
+    "ny"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- DIMENS / GRID ----------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "NY <value>"
+  },
+  "NZ": {
+   "keyword": "NZ",
+   "fields": [
+    "nz"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- DIMENS / GRID ----------------------------------------------------",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "NZ <value>"
+  },
+  "OIL": {
+   "keyword": "OIL",
+   "kind": "eclipse",
+   "syntax": "OIL",
+   "description": "Oil phase present.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "OPMCONV": {
+   "keyword": "OPMCONV",
+   "fields": [
+    "opm_conv"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "A ceiling remembered from the last failure.  The iteration-count rule on its own oscillates: a sub-step converging in two Newton iterations against a target of eight is told to grow by 1.94, so two successes carry dt from 0.32 to 1.27 days and straight back into the 0.97 that had just failed.  Flow does not use that rule alone -- its default takes the smaller of it and a PID controller on the relative change in the solution, and near the stability limit the PID term collapses and stops the growth before the failure.  These two constants stand in for that term.  A failure drops the ceiling to DTFAILCAP of the length that failed; each success relaxes it by DTCAPGROW.  The controller still climbs, but has to earn its way back rather than jumping over the cliff it just fell off.  DTFAILCAP 0 turns the ceiling off and gives the unmodified iteration-count rule. Convergence, OPM's way.  0  the strict test: cnv < CNVTOL for every phase, every cell, and the mb+cnv pair consulted only once Newton has stalled. 1  OPM's BlackoilModel::getReservoirConvergence: a component passes when its worst cell is under CNVTOL, OR when the cells that violate hold less than CNVRELAXPV of the pore volume and the worst of them is still under CNVRELAXED.  Tested at every Newton iteration, as in Flow; the legacy relative-L2 exit is not used in this mode.  This is what separates a 7-day step from a 0.9-day one.  A single cell beside a gas injector is over tolerance at any step length worth taking, and the strict test throws away the whole step for it while Flow carries on.  No timestep controller can recover a length the convergence test refuses, which is why tuning the controller alone did nothing.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "OPMCONV <value>"
+  },
+  "ORTHOPASSES": {
+   "keyword": "ORTHOPASSES",
+   "fields": [
+    "ortho_passes"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Classical Gram-Schmidt passes in FGMRES (ORTHOPASSES, 1 or 2). CGS2 is the robust general default; a well-preconditioned large problem may use CGS1 to remove the second projection, global reduction, and update.",
+   "default": "2",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ORTHOPASSES <value>"
+  },
+  "OUTDIR": {
+   "keyword": "OUTDIR",
+   "fields": [
+    "out_dir"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Directory for all output: logs, ECLIPSE files, dt_sequence.txt, figures.",
+   "default": "\"OUTPUT\"",
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "OUTDIR <value>"
+  },
+  "PATM": {
+   "keyword": "PATM",
+   "fields": [
+    "p_atm"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Atmospheric (stock-tank) pressure.",
+   "default": "14.6959",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PATM <value>"
+  },
+  "PBUB": {
+   "keyword": "PBUB",
+   "fields": [
+    "p_bub"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Bubble-point pressure for the analytic black-oil PVT (ignored when PVT tables are read).",
+   "default": "3000",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PBUB <value>"
+  },
+  "PERMFILE": {
+   "keyword": "PERMFILE",
+   "fields": [
+    "perm_path"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "optional external permeability file",
+   "default": null,
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "PERMFILE <value>"
+  },
+  "PERMMAX": {
+   "keyword": "PERMMAX",
+   "fields": [
+    "perm_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "[mD] mapping range for synthetic K",
+   "default": "500",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PERMMAX <value>"
+  },
+  "PERMMIN": {
+   "keyword": "PERMMIN",
+   "fields": [
+    "perm_min"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "[mD] mapping range for synthetic K",
+   "default": "5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PERMMIN <value>"
+  },
+  "PERMX": {
+   "keyword": "PERMX",
+   "kind": "eclipse",
+   "syntax": "PERMX\n  k ... /",
+   "description": "Permeability in x, mD, one value per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PERMY": {
+   "keyword": "PERMY",
+   "kind": "eclipse",
+   "syntax": "PERMY\n  k ... /",
+   "description": "Permeability in y, mD.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PERMZ": {
+   "keyword": "PERMZ",
+   "kind": "eclipse",
+   "syntax": "PERMZ\n  k ... /",
+   "description": "Permeability in z, mD.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PERMZFILE": {
+   "keyword": "PERMZFILE",
+   "fields": [
+    "permz_path"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "File of vertical permeability values, one per cell.",
+   "default": null,
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "PERMZFILE <value>"
+  },
+  "PINIT": {
+   "keyword": "PINIT",
+   "fields": [
+    "p_init"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Initial reservoir pressure for a non-equilibrated start (ignored under EQUIL).",
+   "default": "3000",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PINIT <value>"
+  },
+  "PORO": {
+   "keyword": "PORO",
+   "kind": "eclipse",
+   "syntax": "PORO\n  phi ... /",
+   "description": "Porosity per cell, fraction.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "POROFILE": {
+   "keyword": "POROFILE",
+   "fields": [
+    "poro_path"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Optional per-cell rock files, same format and order as PERMFILE (one value per global cell, natural order).  POROFILE replaces the linear perm -> [poro_min, poro_max] map; PERMZFILE replaces Kz = KZMULT * Kx. SPE10 model 2 needs both: its porosity is an independent measurement and its vertical permeability is not a scalar multiple of the horizontal.",
+   "default": null,
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "POROFILE <value>"
+  },
+  "POROMAX": {
+   "keyword": "POROMAX",
+   "fields": [
+    "poro_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Upper clip on porosity read from file or generated.",
+   "default": "0.30",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "POROMAX <value>"
+  },
+  "POROMIN": {
+   "keyword": "POROMIN",
+   "fields": [
+    "poro_min"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Lower clip on porosity read from file or generated.",
+   "default": "0.05",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "POROMIN <value>"
+  },
+  "PRECOND": {
+   "keyword": "PRECOND",
+   "fields": [
+    "use_mgr"
+   ],
+   "values": [
+    "0",
+    "1",
+    "CPR",
+    "MGR"
+   ],
+   "errors": [],
+   "description": "PRECOND: 0 = hand-rolled CPR, 1 = HYPRE MGR.  See linear_solver.hpp. LINSOLVER: AMGX (default), HYPRE or GINKGO.  See linear_solver.hpp -- this selects the stage-1 multigrid only; the outer FP64 Krylov, the operator and stage 2 are identical either way.  A binary built without the requested library falls back and says so.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "PRECOND 0|1|CPR|MGR"
+  },
+  "PRODBHP": {
+   "keyword": "PRODBHP",
+   "fields": [
+    "prod_bhp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Flowing bottom-hole pressure for a producer whose schedule record does not state one, in the run deck's pressure units.  This is needed because of a genuine mismatch.  This simulator's producers are pressure-controlled; a history-matched deck's producers are rate controlled, and its WCONHIST records give observed rates and default the bottom-hole pressure entirely -- all 2,109 of Norne's do.  Without a value here such a well would be handed a BHP of zero and become a sink pulling the full reservoir pressure across every completion, which no timestep can survive.  Left unset, those wells stay shut and are reported.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PRODBHP <value>"
+  },
+  "PRODDRAW": {
+   "keyword": "PRODDRAW",
+   "fields": [
+    "prod_draw_max"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Largest drawdown allowed for a producer we are controlling ourselves -- one whose deck record defaults the bottom-hole pressure AND states no rate.  PRODBHP is then not the deck's instruction but our invention, and on Norne it is 2900 psi against 4100+ psi of reservoir: C-3H converts from gas injection to production and opens with 1200 psi of drawdown across every completion, into rock its neighbours have been filling with gas.  The gas residual arrives at 6.6e9 and no timestep chop settles it.  Capping the drawdown bounds an invented control; it does not touch a well the deck actually controls.  0 disables.  [psi]",
+   "default": "500",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PRODDRAW <value>"
+  },
+  "PROPS": {
+   "keyword": "PROPS",
+   "kind": "section",
+   "syntax": "PROPS",
+   "description": "Section: PVT (PVTO/PVDG/PVTW/DENSITY), rock (ROCK) and saturation functions (SWOF/SGOF).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PROPSARRAYS": {
+   "keyword": "PROPSARRAYS",
+   "fields": [
+    "props_arrays"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Read per-cell arrays from PROPS/REGIONS/SOLUTION (PROPSARRAYS 1).  Off by default because it changes more than it looks like it does: it is what makes ENDSCALE's endpoints visible, but it also hands equilibration the deck's own SWL and EQLNUM, and those set the initial saturations and which EQUIL record each cell uses.  Turning it on is choosing a different initial state, so it is a deliberate act rather than a side effect.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "PROPSARRAYS <value>"
+  },
+  "PVDG": {
+   "keyword": "PVDG",
+   "kind": "eclipse",
+   "syntax": "PVDG\n  p Bg mu_g /",
+   "description": "Dry-gas PVT table.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PVSWITCH": {
+   "keyword": "PVSWITCH",
+   "fields": [
+    "pv_switch"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "OPM-style black-oil composition switching.  In a cell containing free gas the third primary is Sg; after gas disappears it becomes Rs, and after oil disappears it becomes Rv. This is opt-in while the coupled implementation is benchmarked on field decks.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "PVSWITCH <value>"
+  },
+  "PVTCONST": {
+   "keyword": "PVTCONST",
+   "fields": [
+    "pvt_const"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "PVTCONST: hold B_o, B_g, R_s and mu_g fixed at the deck values instead of re-evaluating the correlations at the field-mean pressure every report step.  The correlations in pvt.hpp are a 1:1 port of the CuPy reference and are not a dimensionally consistent field-unit property set (they give B_g of order 1 RB/SCF and R_s of 5658 SCF/STB), so a deck that has to describe the same fluid to another simulator cannot use them.  With this set, the fluid is exactly the constants below and can be written into an ECLIPSE PVT table verbatim.  See benchmark/make_decks.py.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "PVTCONST <value>"
+  },
+  "PVTNUM": {
+   "keyword": "PVTNUM",
+   "kind": "eclipse",
+   "syntax": "PVTNUM\n  n ... /",
+   "description": "PVT region per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PVTO": {
+   "keyword": "PVTO",
+   "kind": "eclipse",
+   "syntax": "PVTO\n  Rs p Bo mu_o / ...",
+   "description": "Live-oil PVT: B_o and mu_o by R_s and pressure (saturated and undersaturated rows).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "PVTTABLES": {
+   "keyword": "PVTTABLES",
+   "fields": [
+    "pvt_tables"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Read PVTO/PVTG/PVTW out of the field deck's PROPS section.  -1 = do it whenever a field deck is given and carries them; 0 = never; 1 = require.  This is deliberately NOT pvt_const.  The two questions look like one and are not: pvt_const chooses between the deck's constants and the built-in correlations, while this chooses whether tabulated PVT replaces either. Conflating them once already cost a day.  Clearing pvt_const to enable the tables also handed r.rs, r.bo, r.bg and r.ug to the correlations and let refresh_pvt() rewrite them every step -- so the undersaturated anchor became the correlation's 5650 SCF/STB instead of the deck's 674, the cap in dev_rs_state() could never bind, every cell was pinned to the saturated line, and the oil came out with a NEGATIVE compressibility of -7.1e-5/psi. None of which is visible from the keyword's name.",
+   "default": "-1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "PVTTABLES <value>"
+  },
+  "PVTW": {
+   "keyword": "PVTW",
+   "kind": "eclipse",
+   "syntax": "PVTW\n  p_ref Bw cw mu_w c_mu /",
+   "description": "Water PVT, B_w = B_w,ref / (1 + x + x^2/2) with x = c_w (p - p_ref).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "REFACTOR": {
+   "keyword": "REFACTOR",
+   "fields": [
+    "re_factor"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Peaceman equivalent-radius / dx (REFACTOR)",
+   "default": "0.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "REFACTOR <value>"
+  },
+  "REGIONS": {
+   "keyword": "REGIONS",
+   "kind": "section",
+   "syntax": "REGIONS",
+   "description": "Section: region numbers (SATNUM, PVTNUM, EQLNUM, FIPNUM).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "REPORTDATES": {
+   "keyword": "REPORTDATES",
+   "fields": [
+    "report_dates"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Report at the field deck's own dates rather than every DTREPORT days. On by default, because a comparison against Flow -- which reports at those dates -- otherwise samples the two simulators at different times. 0 restores the uniform DTREPORT grid.  Ignored without a FIELDDECK.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "REPORTDATES <value>"
+  },
+  "RESTART": {
+   "keyword": "RESTART",
+   "fields": [
+    "gmres_restart"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "GMRES restart length (basis vectors kept before restarting).",
+   "default": "30",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "RESTART <value>"
+  },
+  "RHOG": {
+   "keyword": "RHOG",
+   "fields": [
+    "rhog"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "densities [g/cc]",
+   "default": "0.01",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "RHOG <value>"
+  },
+  "RHOO": {
+   "keyword": "RHOO",
+   "fields": [
+    "rhoo"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "densities [g/cc]",
+   "default": "0.8",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "RHOO <value>"
+  },
+  "RHOW": {
+   "keyword": "RHOW",
+   "fields": [
+    "rhow"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "densities [g/cc]",
+   "default": "1.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "RHOW <value>"
+  },
+  "ROCK": {
+   "keyword": "ROCK",
+   "kind": "eclipse",
+   "syntax": "ROCK\n  p_ref c_r /",
+   "description": "Rock compressibility at a reference pressure.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "RS": {
+   "keyword": "RS",
+   "fields": [
+    "rs_const"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Solution gas-oil ratio [SCF/STB].  Only consulted when pvt_const is set; otherwise Rs comes from the Standing correlation in pvt.hpp.",
+   "default": "500.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "RS <value>"
+  },
+  "RSVD": {
+   "keyword": "RSVD",
+   "kind": "eclipse",
+   "syntax": "RSVD\n  depth Rs /",
+   "description": "R_s versus depth for equilibration.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "RUNSPEC": {
+   "keyword": "RUNSPEC",
+   "kind": "section",
+   "syntax": "RUNSPEC",
+   "description": "Section: dimensions, phases, units and start date. Must come first.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SATNUM": {
+   "keyword": "SATNUM",
+   "kind": "eclipse",
+   "syntax": "SATNUM\n  n ... /",
+   "description": "Saturation-table region per cell.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SCHEDULE": {
+   "keyword": "SCHEDULE",
+   "kind": "section",
+   "syntax": "SCHEDULE",
+   "description": "Section: wells, controls and report times (WELSPECS, COMPDAT, WCONPROD, WCONINJE, DATES, TSTEP).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SCHEME": {
+   "keyword": "SCHEME",
+   "fields": [
+    "scheme"
+   ],
+   "values": [
+    "0",
+    "1",
+    "FIM",
+    "IMPES",
+    "IMPLICIT",
+    "SEQ",
+    "SEQUENTIAL"
+   ],
+   "errors": [],
+   "description": "Jacobian assembly: 0 = numerical (finite-difference, all block sizes), 1 = analytic (exact derivatives; black-oil 2-phase). Numerical scheme: 1 = SEQUENTIAL \u2014 the CuPy reference formulation: elliptic pressure solve with total mobility and fixed-rate well sources, then an implicit fractional-flow saturation update.  This is what produced RESULTS/. 0 = FIM \u2014 the fully-coupled block Newton in assemble_blackoil.cu. Both use the same mixed-precision CPR solver.  Defaults to FIM: that is the path with a completed 20-step run behind it. SEQUENTIAL is opt-in until it has one too.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "SCHEME 0|1|FIM|IMPES|IMPLICIT|SEQ|SEQUENTIAL"
+  },
+  "SGINIT": {
+   "keyword": "SGINIT",
+   "fields": [
+    "sg_init"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Initial gas saturation for a non-equilibrated start.",
+   "default": "0.02",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "SGINIT <value>"
+  },
+  "SGOF": {
+   "keyword": "SGOF",
+   "kind": "eclipse",
+   "syntax": "SGOF\n  Sg krg krog Pcog /",
+   "description": "Gas-oil saturation table.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SOINIT": {
+   "keyword": "SOINIT",
+   "fields": [
+    "so_init"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Initial oil saturation for a non-equilibrated start.",
+   "default": "0.78",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "SOINIT <value>"
+  },
+  "SOLUTION": {
+   "keyword": "SOLUTION",
+   "kind": "section",
+   "syntax": "SOLUTION",
+   "description": "Section: initial state, by EQUIL (equilibration) or explicit PRESSURE/SWAT/SGAS.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "STAGE2": {
+   "keyword": "STAGE2",
+   "fields": [
+    "stage2"
+   ],
+   "values": [
+    "0",
+    "1",
+    "2",
+    "ADAPTIVE",
+    "GINKGO",
+    "JACOBI",
+    "ZLINE"
+   ],
+   "errors": [
+    "STAGE2 must be JACOBI, ZLINE or GINKGO, got '"
+   ],
+   "description": "CPR stage 2: 0 = bs x bs block-Jacobi (default), 1 = ZLINE, the vertical block-tridiagonal line relaxation, 2 = Ginkgo's adaptive-precision block-Jacobi (deck keyword STAGE2 JACOBI | ZLINE | GINKGO).",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "STAGE2 0|1|2|ADAPTIVE|GINKGO|JACOBI|ZLINE"
+  },
+  "START": {
+   "keyword": "START",
+   "kind": "eclipse",
+   "syntax": "START\n  DAY 'MON' YEAR /",
+   "description": "Simulation start date.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SUBSTEPS": {
+   "keyword": "SUBSTEPS",
+   "fields": [
+    "newton_substeps"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Number of Newton substeps a report step is initially divided into.",
+   "default": "10",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "SUBSTEPS <value>"
+  },
+  "SUMMARY": {
+   "keyword": "SUMMARY",
+   "kind": "section",
+   "syntax": "SUMMARY",
+   "description": "Section: which summary vectors (FOPR, WOPR, WBHP, ...) to write.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SWCONNATE": {
+   "keyword": "SWCONNATE",
+   "fields": [
+    "connate_water"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Connate water for the hydrocarbon columns, where the field deck's grid carries no SWL array.",
+   "default": "0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "SWCONNATE <value>"
+  },
+  "SWI": {
+   "keyword": "SWI",
+   "fields": [
+    "swi"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Irreducible (connate) water saturation for analytic Corey curves.",
+   "default": "0.1",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "SWI <value>"
+  },
+  "SWINIT": {
+   "keyword": "SWINIT",
+   "fields": [
+    "sw_init"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Initial water saturation for a non-equilibrated start.",
+   "default": "0.2",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "SWINIT <value>"
+  },
+  "SWOF": {
+   "keyword": "SWOF",
+   "kind": "eclipse",
+   "syntax": "SWOF\n  Sw krw krow Pcow /",
+   "description": "Water-oil saturation table.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "SWR": {
+   "keyword": "SWR",
+   "fields": [
+    "swr"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Residual water saturation for analytic Corey curves.",
+   "default": "0.1",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "SWR <value>"
+  },
+  "TABDIMS": {
+   "keyword": "TABDIMS",
+   "kind": "eclipse",
+   "syntax": "TABDIMS\n  NTSFUN NTPVT NSSFUN NPPVT ... /",
+   "description": "Table dimensions for saturation and PVT tables.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "TCPRECISION": {
+   "keyword": "TCPRECISION",
+   "fields": [
+    "tc_precision"
+   ],
+   "values": [],
+   "errors": [
+    "TCPRECISION must be TF32 or FP32, got '"
+   ],
+   "description": "TCPRECISION: 32 = TF32 Tensor Core multiply with FP32 accumulation (needs SM80 or newer); 0 = FP32 on CUDA cores, which runs anywhere and is the fallback when the device has no TF32 datapath.",
+   "default": "32",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "TCPRECISION <value>"
+  },
+  "TCVALIDATE": {
+   "keyword": "TCVALIDATE",
+   "fields": [
+    "tc_validate"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- TENSOR-CORE JACOBIAN --------------------------------------------- TCVALIDATE 1: assemble the connection blocks both ways, analytic and operator-product, and report the block-wise difference before the run continues on the analytic path.  This is how a new factorisation is checked against the assembly that is already trusted, rather than by watching Newton misbehave later.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "TCVALIDATE <value>"
+  },
+  "TEMP": {
+   "keyword": "TEMP",
+   "fields": [
+    "temperature"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "reservoir T [R] (TEMP; \u2248 200 F)",
+   "default": "663.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "TEMP <value>"
+  },
+  "TEND": {
+   "keyword": "TEND",
+   "fields": [
+    "t_end"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "[days] active simulation period",
+   "default": "2000",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "TEND <value>"
+  },
+  "TITLE": {
+   "keyword": "TITLE",
+   "fields": [
+    "title"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Free-text run title printed in the banner and the report.",
+   "default": "\"NVRS-CUDA reservoir model\"",
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "TITLE <value>"
+  },
+  "TRANSDROP": {
+   "keyword": "TRANSDROP",
+   "fields": [
+    "trans_drop_rel"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Relative cutoff applied to corner-point connection transmissibilities. Zero preserves every positive connection (Flow-equivalent topology). The historical 1e-6 default remains for tuned cases such as Norne; high-contrast models can disable it with TRANSDROP 0.",
+   "default": "1e-6",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "TRANSDROP <value>"
+  },
+  "TSTEP": {
+   "keyword": "TSTEP",
+   "kind": "eclipse",
+   "syntax": "TSTEP\n  dt ... /",
+   "description": "Advance by these report-step lengths (days).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "TUNING": {
+   "keyword": "TUNING",
+   "kind": "eclipse",
+   "syntax": "TUNING\n  dt_init dt_max ... /",
+   "description": "Timestep and convergence tuning (ECLIPSE).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "UG": {
+   "keyword": "UG",
+   "fields": [
+    "ug"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- PROPS (fluid) ---------------------------------------------------- viscosities [cP]",
+   "default": "0.02",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "UG <value>"
+  },
+  "UNITS": {
+   "keyword": "UNITS",
+   "fields": [
+    "metric_input"
+   ],
+   "values": [
+    "METRIC",
+    "metric"
+   ],
+   "errors": [],
+   "description": "---- Physical constants (deck-overridable; nothing hard-wired) -------- Unit system the RUN DECK is written in (keyword METRIC or FIELD).  The solver works in field units, so a metric deck is converted once, on load, by to_field_units() below.  `metric_input` records what it was written in, for reporting; every value in this struct is in field units by the time parse_deck() returns.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "UNITS METRIC|metric"
+  },
+  "UO": {
+   "keyword": "UO",
+   "fields": [
+    "uo"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- PROPS (fluid) ---------------------------------------------------- viscosities [cP]",
+   "default": "2.5",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "UO <value>"
+  },
+  "USEENDSCALE": {
+   "keyword": "USEENDSCALE",
+   "fields": [
+    "use_endscale"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Endpoint scaling in the relative permeability (USEENDSCALE 1).  Off by default, and deliberately so.  Reading the arrays and USING them are separate decisions: on Norne the arrays also feed equilibration, which changes the initial state on their own, so a run that changes both at once cannot say which one moved the answer.  Turn this on to scale the curves; leave it off to get per-cell connate water in the initial state and nothing else.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "USEENDSCALE <value>"
+  },
+  "USESCHEDULE": {
+   "keyword": "USESCHEDULE",
+   "fields": [
+    "use_schedule"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Use the field deck's schedule to drive well controls at report steps.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "USESCHEDULE <value>"
+  },
+  "UW": {
+   "keyword": "UW",
+   "fields": [
+    "uw"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "---- PROPS (fluid) ---------------------------------------------------- viscosities [cP]",
+   "default": "1.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "UW <value>"
+  },
+  "VAPOIL": {
+   "keyword": "VAPOIL",
+   "fields": [
+    "vapoil"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "VAPOIL: 1 (default) keeps PVTG's saturated Rv, 0 removes vaporised oil. ECLIPSE: Vaporised oil in gas (R_v) is active.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "VAPOIL <value>"
+  },
+  "WATER": {
+   "keyword": "WATER",
+   "kind": "eclipse",
+   "syntax": "WATER",
+   "description": "Water phase present.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WCONHIST": {
+   "keyword": "WCONHIST",
+   "kind": "eclipse",
+   "syntax": "WCONHIST\n  'W' 'OPEN' 'CTRL' ORAT WRAT GRAT ... /",
+   "description": "Observed producer rates (history mode).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WCONINJE": {
+   "keyword": "WCONINJE",
+   "kind": "eclipse",
+   "syntax": "WCONINJE\n  'W' 'TYPE' 'OPEN' 'CTRL' RATE RESV BHP /",
+   "description": "Injector controls.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WCONINJH": {
+   "keyword": "WCONINJH",
+   "kind": "eclipse",
+   "syntax": "WCONINJH\n  'W' 'TYPE' 'OPEN' RATE BHP ... /",
+   "description": "Observed injector rates (history mode).",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WCONPROD": {
+   "keyword": "WCONPROD",
+   "kind": "eclipse",
+   "syntax": "WCONPROD\n  'W' 'OPEN' 'CTRL' ORAT WRAT GRAT LRAT RESV BHP /",
+   "description": "Producer controls.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WECON": {
+   "keyword": "WECON",
+   "kind": "eclipse",
+   "syntax": "WECON\n  'W' minORAT minGRAT maxWCT ... /",
+   "description": "Well economic limits.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WELLDIMS": {
+   "keyword": "WELLDIMS",
+   "kind": "eclipse",
+   "syntax": "WELLDIMS\n  NWMAX NCWMAX NGMAX NWGMAX /",
+   "description": "Maximum wells, connections per well, groups.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "WELLITER": {
+   "keyword": "WELLITER",
+   "fields": [
+    "well_iter"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Re-solve rate-controlled wells' flowing pressure every Newton iteration rather than once per report step.  1 (default) is closer to what OPM does, which carries the well equation in the coupled system; 0 restores the frozen-at-step-start behaviour for comparison.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "WELLITER <value>"
+  },
+  "WELLSCHUR": {
+   "keyword": "WELLSCHUR",
+   "fields": [
+    "well_schur"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Pressure part of eliminated rate-controlled well equations, applied as a matrix-free rank-one correction.  Opt-in while benchmarked against the established Norne trajectory.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "WELLSCHUR <value>"
+  },
+  "WELLXFLOW": {
+   "keyword": "WELLXFLOW",
+   "fields": [
+    "well_crossflow"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "WELLXFLOW -- may a producer's completion flow backwards into the formation?  0 (default): no.  A rate-controlled producer's flowing pressure is solved so that only the completions above it carry the target, and the rest are shut for the step.  This is OPM's own !allow_cf branch in StandardWell::computePerfRate.  1: the previous behaviour -- one division over every completion, letting the ones below the flowing pressure subtract from the total.  That is neither of OPM's two branches: OPM's reverse-flow path uses TOTAL mobility distributed by the wellbore mixture, so its reverse flow always carries the well's own composition, while this one applies each phase's local formation mobility and can take oil in at one completion while pushing gas out of another.  On Norne that is B-4H and D-4H reporting large negative oil beside large positive gas.  2: allow reverse completion flow, as WELSPECS defaults to, but carry the producer wellbore's mixture on that flow.  This is the physical OPM branch; unlike mode 1 it never injects a cell's local phase composition backwards through a common wellbore.  Kept as a switch so a run can be put back exactly as it was, which is the only way to attribute a change in the comparison to this and not to something else.  See include/well_control.hpp.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "WELLXFLOW <value>"
+  },
+  "WELSPECS": {
+   "keyword": "WELSPECS",
+   "kind": "eclipse",
+   "syntax": "WELSPECS\n  'W' 'G' I J D_ref 'PHASE' /",
+   "description": "Define a well: group, head location, reference depth, preferred phase.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "ZCORN": {
+   "keyword": "ZCORN",
+   "kind": "eclipse",
+   "syntax": "ZCORN\n  z ... /",
+   "description": "Corner-point corner depths, 8*NX*NY*NZ values.",
+   "values": [],
+   "default": null,
+   "fields": [],
+   "errors": [],
+   "type": null
+  },
+  "ZFACTOR": {
+   "keyword": "ZFACTOR",
+   "fields": [
+    "z_factor"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "gas compressibility factor (ZFACTOR)",
+   "default": "0.9",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "ZFACTOR <value>"
+  }
+ }
+}
