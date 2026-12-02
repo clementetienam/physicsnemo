@@ -368,6 +368,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "ONLINEPRIORCOOLDOWN") d.online_cooldown = toI(v);
     else if (k == "ONLINEPRIORMAXDP") S(d.online_max_dp);
     else if (k == "ONLINEPRIORSTART") d.online_start = toI(v);
+    else if (k == "ADJOINT") d.adjoint = toI(v);
     // Anything not named above is a solver, timestep, well or schedule
     // control; see set_scalar_ctl.
     else set_scalar_ctl(k, v);

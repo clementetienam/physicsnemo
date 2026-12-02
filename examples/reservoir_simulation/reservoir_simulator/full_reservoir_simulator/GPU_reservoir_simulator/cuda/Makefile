@@ -311,7 +311,7 @@ DEPFLAGS   = -MMD -MP -MF $(@:.o=.d)
 SRC := src/main.cu src/halo.cu src/sequential.cu src/physics_host.cu src/assemble_blackoil.cu \
        src/assemble_compositional.cu src/cpr_solver.cu src/io.cu \
        src/amgx_backend.cu src/field_model.cu src/halo_conn.cu src/pvt_upload.cu \
-       src/well_report.cu src/ginkgo_kernels.cu src/nccl_comm.cu src/pressure_prior.cu src/online_prior.cu
+       src/well_report.cu src/ginkgo_kernels.cu src/nccl_comm.cu src/pressure_prior.cu src/online_prior.cu src/adjoint.cu
 CPPSRC := src/ginkgo_backend.cpp src/deck.cpp src/ecl_io.cpp src/cpgrid.cpp src/schedule.cpp src/equil.cpp src/field_partition.cpp src/units_field.cpp src/pvt_tables.cpp
 SRC += $(if $(TC),src/tc_jacobian.cu,)
 OBJDIR := $(if $(or $(FP64),$(TC)),build$(if $(FP64),_fp64,)$(if $(TC),_tc,)/,)
