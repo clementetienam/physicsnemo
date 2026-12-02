@@ -440,6 +440,9 @@ struct Deck {
   int  online_cooldown = 3;
   Real online_max_dp = 300.0;
   int  online_start = 0;   // ONLINEPRIORSTART 1: also predict report-step starts
+  // ADJOINT 1: record the trajectory and run the discrete adjoint after the
+  // forward run (adjoint.hpp); gradient in OUTDIR/adjoint_gradient.txt.
+  int  adjoint = 0;
   // DUMPOP step newton: write the Jacobian (CSR, FP64) and the CPR pressure
   // matrix A_p at that report step and Newton iteration to OUTDIR/op_*.bin,
   // for the kernel micro-benchmark and the condition estimate.  -1 = off.

@@ -22,6 +22,7 @@
 #include "physics.hpp"
 #include "pressure_prior.hpp"
 #include "online_prior.hpp"
+#include "adjoint.hpp"
 #include "sequential.hpp"
 
 #include <HYPRE.h>
@@ -1760,6 +1761,22 @@ int main(int argc, char** argv) {
       else if (why && rank == 0)
         std::printf("  [online-prior] off: %s\n", why);
     }
+    // ADJOINT: the layer of every local cell (for per-layer parameters), the
+    // finite-difference check's perturbation, and the trajectory recorder.
+    std::vector<int> adj_layer;
+    if (field) {
+      const int nc = res.n_ext_cells();
+      adj_layer.assign(nc, -1);
+      const int nxy = field->grid.nx * field->grid.ny;
+      for (int c = 0; c < nc && c < (int)field->part.active_of_local.size(); ++c) {
+        const int a = field->part.active_of_local[c];
+        if (a >= 0 && a < field->grid.n_active() && nxy > 0)
+          adj_layer[c] = field->grid.global_of_active(a) / nxy;
+      }
+    }
+    adjoint_apply_perturbation(res, adj_layer, rank);
+    Adjoint adj;
+    if (deck.adjoint) adj.init(res, sys, adj_layer, nranks, rank);
     // Every accepted substep, as (start day, length).  Written at the end as
     // OUTDIR/dt_sequence.txt, which DTSEQFILE reads back.
     std::vector<std::pair<double, double>> accepted_dt;
@@ -2075,6 +2092,8 @@ int main(int argc, char** argv) {
           if (online.enabled)
             online.learn(res.u, res.u_old, res.gas_primary, (double)res.dt,
                          nsubs_done, static_cast<const WellCell*>(res.wellcells));
+          if (adj.enabled)
+            adj.record(res, (double)t_days + (double)t_done, (double)res.dt);
           if (!dtseq_ends.empty()) {
             if (dtseq_fallback_left > 0) { --dtseq_fallback_left; ++dtseq_subs_adaptive; }
             else ++dtseq_subs_imposed;
@@ -3410,6 +3429,8 @@ int main(int argc, char** argv) {
                   prior.applied);
     prior.release();
     online.report(rank);
+    if (adj.enabled) adj.backward(res, sys, solver, deck.out_dir, rank);
+    if (adj.enabled) adj.tangent(res, sys, solver, deck.out_dir, rank);
     online.release();
     cudaFree(u_sub);
     cudaFree(u_newton);

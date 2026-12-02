@@ -60,6 +60,21 @@ def main(argv=None):
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
 
+    # Multi-GPU: launched by torchrun (WORLD_SIZE > 1), one process per GPU.
+    # Training runs are sharded round-robin and gradients are averaged with an
+    # NCCL all-reduce after every backward pass; validation, logging and the
+    # checkpoint are rank 0's.  One process behaves exactly as before.
+    import os
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    dist = None
+    if world > 1:
+        import torch.distributed as dist
+        local = int(os.environ.get("LOCAL_RANK", "0"))
+        torch.cuda.set_device(local)
+        dist.init_process_group("nccl")
+        a.device = f"cuda:{local}"
+
     dirs = list(a.runs) + sorted(glob.glob(a.runs_glob)) if a.runs_glob else list(a.runs)
     runs = []
     for d in dirs:
@@ -81,6 +96,11 @@ def main(argv=None):
                 torch.tensor(run.static[-1:], device=dev))
 
     data = [(r, *tens(r), pairs(r, s, a.J)[2]) for r in train_runs]
+    if world > 1:
+        # equal shards (padded by wrapping) so every rank takes the same steps
+        per = -(-len(data) // world)
+        data = [data[(rank + world * i) % len(data)] for i in range(per)]
+        np.random.seed(rank)
     vdata = [(r, *tens(r)) for r in val_runs]
     dt_max = max(p[2] for *_, ps in data for p in ps)
     net = FlowMap(train_runs[0].static.shape[0], 2, width=a.width).to(dev)
@@ -135,15 +155,31 @@ def main(argv=None):
                 R = torch.tensor(np.stack([run.rates[w][kk] for w, _ in run.wells]), device=dev, dtype=torch.float32)
                 l_well = ((head(F) - R / rscale) ** 2).mean()
             loss = l_pair + a.w_unroll * l_un + a.w_semi * l_semi + a.w_well * l_well
-            if not torch.isfinite(loss):
-                continue
+            ok = bool(torch.isfinite(loss))
             opt.zero_grad()
-            loss.backward()
+            if ok:
+                loss.backward()
+            if dist is not None:
+                # every rank reduces, finite loss or not, so none can deadlock
+                params = list(net.parameters()) + list(head.parameters())
+                for p_ in params:
+                    if p_.grad is None:
+                        p_.grad = torch.zeros_like(p_)
+                cnt = torch.tensor([1.0 if ok else 0.0], device=dev)
+                dist.all_reduce(cnt)
+                for p_ in params:
+                    dist.all_reduce(p_.grad)
+                    p_.grad /= max(float(cnt), 1.0)
+                ok = float(cnt) > 0
+            if not ok:
+                continue
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
             sch.step()
             tot["pair"] += float(l_pair); tot["unroll"] += float(l_un); tot["semi"] += float(l_semi); tot["well"] += float(l_well)
         # validation: full rollout from the initial state with the run's own schedule
+        if rank != 0:
+            continue
         with torch.no_grad():
             verr = []
             for run, st, u, q, m in vdata:
@@ -158,12 +194,19 @@ def main(argv=None):
             print(f"  ep {ep:4d}  pair {h['pair']:.3e}  unroll {h['unroll']:.3e}  semi {h['semi']:.3e}  "
                   f"well {h['well']:.3e}  val rollout RMSE {h['val_rollout_rmse']:.4f}  ({time.time() - t0:.0f}s)", flush=True)
 
+    if rank != 0:
+        if dist is not None:
+            dist.destroy_process_group()
+        return
     torch.save({"net": net.state_dict(), "head": head.state_dict(), "scales": s.to_dict(), "dt_max": dt_max,
                 "n_static": train_runs[0].static.shape[0], "width": a.width,
                 "grid": [train_runs[0].grid.nx, train_runs[0].grid.ny, train_runs[0].grid.nz],
                 "history": hist}, a.out)
     Path(a.out).with_suffix(".json").write_text(json.dumps(hist, indent=1))
-    print(f"  saved {a.out}; dt_max trained = {dt_max:.3g} days (longer steps are substepped)")
+    print(f"  saved {a.out}; dt_max trained = {dt_max:.3g} days (longer steps are substepped)"
+          + (f"; {world} GPUs" if world > 1 else ""))
+    if dist is not None:
+        dist.destroy_process_group()
 
 
 if __name__ == "__main__":

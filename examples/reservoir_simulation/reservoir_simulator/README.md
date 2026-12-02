@@ -371,6 +371,12 @@ A prior learned beforehand from a run of the same deck (`PRESSUREPRIOR` with
 
 ---
 
+## Gradients (experimental)
+
+`ADJOINT 1` records the trajectory and, after the run, computes a discrete adjoint (and, with `NVRS_ADJ_TL`, tangent-linear sensitivities) for per-layer transmissibility and pore-volume multipliers. The recording, the transposed CPR solve and the parameter derivatives work; the backward recursion is not yet stable on Norne, so the gradients are not usable yet. Off by default; forward runs are unaffected. Status and next steps: `../nvrs_cuda_resopt/docs/nvrs_adjoint_status.md`.
+
+---
+
 ## Headline
 
 The published **Norne field deck**, 44,431 active cells over 3312 days and 247

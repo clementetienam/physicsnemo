@@ -379,6 +379,9 @@ class CprSolver {
   // hierarchy and matrix are untouched, so Newton may set a forcing term per
   // iteration without rebuilding anything extra.
   void set_tolerance(Real tol) { cfg_.tol = tol; }
+  // Iteration budget (LINMAXIT); the adjoint's transposed solves need more.
+  void set_max_iters(int m) { cfg_.max_iters = m; }
+  int max_iters() const { return cfg_.max_iters; }
 
  private:
   Grid grid_;
