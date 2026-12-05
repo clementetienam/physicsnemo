@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 # Small NVRS-CUDA Norne ensemble for the ML timestep / pressure-prior experiment.
 #
 #   bash scripts/norne_ensemble.sh N GPU_LIST          e.g.  bash scripts/norne_ensemble.sh 10 "0 1"
 #
 # Member k multiplies PERMX/PERMY/PERMZ by a log-normal factor f_k (sigma 0.35) and PORO by
-# g_k (sigma 0.08) through MULTIPLY records added to the GRID section of a copy of the OPM
-# Norne deck, written beside the original so its INCLUDE paths still resolve.  Each member
+# g_k (sigma 0.08) through MULTIPLY records added to the GRID section of a copy of the Equinor
+# Norne deck ($RESOPT_HOME/data/NORNE, ./install.sh data), written beside the original so its INCLUDE paths still resolve.  Each member
 # runs the full 3312-day history with the default solver (AmgX, mixed precision); runs are
 # spread round-robin over the GPUs.  Output: runs/ensemble/M<k>/ (log, dt_sequence.txt, UNRST).
 set -uo pipefail
@@ -13,16 +31,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "$HERE/nvrs_env.sh"
 N="${1:-10}"; GPUS=(${2:-0 1})
-CUDA="$NVRS_CUDA_DIR"; DS="$CUDA/benchmark/../dataset/NORNE"
+CUDA="$NVRS_CUDA_DIR"; DS="$RESOPT_HOME/data/NORNE"; RESOPT="$(cd "$HERE/.." && pwd)"
 OUT="$(cd "$HERE/.." && pwd)/runs/ensemble"; mkdir -p "$OUT"
-[[ -f "$DS/NORNE_ATW2013.DATA" ]] || { echo "Norne dataset missing: run nvrs.sh get NORNE"; exit 1; }
+[[ -f "$DS/NORNE_ATW2013.DATA" ]] || { echo "Norne data missing: ./install.sh data"; exit 1; }
 
-python3 - "$N" "$DS" "$CUDA" "$OUT" <<'PY'
+python3 - "$N" "$DS" "$RESOPT" "$OUT" <<'PY'
 import math, random, re, sys, pathlib
-N, ds, cuda, out = int(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4])
+N, ds, resopt, out = int(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4])
 rng = random.Random(7)
 base = (ds / "NORNE_ATW2013.DATA").read_text(errors="replace")
-nvrs = (cuda / "decks" / "NORNE.DATA").read_text(errors="replace")
+nvrs = (resopt / "decks" / "NORNE.DATA").read_text(errors="replace")
 m = re.search(r"^EDIT\s*$", base, re.M) or re.search(r"^PROPS\s*$", base, re.M)
 rows = []
 for k in range(N):

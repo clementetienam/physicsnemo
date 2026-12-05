@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """History matching with gradients from NVRS-CUDA itself (adjoint or tangent linear).
 
 The simulator records its trajectory (deck keyword ``ADJOINT 1``) and, after the
@@ -58,7 +76,7 @@ class NvrsCase:
         if self.dtseq:
             txt += f"DTSEQFILE {self.dtseq}\n"
         deck.write_text(txt)
-        env = dict(os.environ, NVRS_AUTOPLOT="0", CUDA_VISIBLE_DEVICES=self.gpu, **self.env)
+        env = dict(os.environ, NVRS_AUTOPLOT="0", CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=self.gpu, **self.env)
         if mult:
             mf = self.work / f"{tag}.mult"
             mf.write_text("".join(f"{k} {l} {v:.12g}\n" for (k, l), v in mult.items()))
@@ -130,6 +148,259 @@ def write_observations(truth_out: Path, cells: list[int], path: Path, sigma: flo
             n += 1
     Path(path).write_text("\n".join(lines) + "\n")
     return n
+
+
+# ----------------------------------------------------------------- per-cell, well data
+# NVRS_ADJ_CELLS=1 + NVRS_ADJ_WELLOBS=<file>: F = 1/2 sum ((y - d)/sigma)^2 over producer well
+# data (WOPR WWPR WGPR WWCT WGOR) and dF/dlog T for every connection pair, dF/dlog WI and
+# dF/dlog PV for every cell, from one forward + one backward run (adjoint.cu).
+WELL_KIND = {"WOPR": 0, "WWPR": 1, "WGPR": 2, "WWCT": 3, "WGOR": 4}
+
+
+def write_wellobs(path: Path, lay, d, sd, mask, cells: dict, scale=(1, 1, 1, 1, 1)) -> int:
+    """The NVRS_ADJ_WELLOBS file for the data ``d`` (layout ``lay``, observation sd ``sd``,
+    ``mask`` the data matched).  ``cells``: well -> local active completion cells.  ``scale``:
+    simulator rate unit -> observation unit per kind (``calibrate_scale``).  Injector data
+    (WBHP) are left out: the adjoint's objective covers producer data only."""
+    wells = sorted({w for q, w in lay.rows if q in WELL_KIND})
+    wid = {w: i for i, w in enumerate(wells)}
+    lines = ["# NVRS_ADJ_WELLOBS (resopt.hm.nvrs_adjoint)"]
+    lines += [f"W {wid[w]} {len(cells[w])} " + " ".join(str(c) for c in cells[w]) for w in wells]
+    lines += [f"S {k} {s:.12g}" for k, s in enumerate(scale)]
+    nt, n = len(lay.times), 0
+    for r, (q, w) in enumerate(lay.rows):
+        if q not in WELL_KIND:
+            continue
+        for k, t in enumerate(lay.times):
+            i = r * nt + k
+            if mask[i]:
+                lines.append(f"O {t:.10g} {wid[w]} {WELL_KIND[q]} {d[i]:.10g} {sd[i]:.10g}")
+                n += 1
+    Path(path).write_text("\n".join(lines) + "\n")
+    return n
+
+
+def read_wellobs(out: Path) -> np.ndarray:
+    """adjoint_wellobs.txt -> rows (t, well, kind, simulated, observed, sigma)."""
+    return np.loadtxt(Path(out) / "adjoint_wellobs.txt", comments="#", ndmin=2)
+
+
+def read_cell_gradient(out: Path, n_cells: int):
+    """-> F, pairs (n_p, 2) int, dF/dlog T per pair, dF/dlog WI per cell, dF/dlog PV per cell."""
+    F, _ = read_gradient(out)
+    a = np.loadtxt(Path(out) / "adjoint_gradient_conn.txt", comments="#", ndmin=2)
+    b = np.loadtxt(Path(out) / "adjoint_gradient_cells.txt", comments="#", ndmin=2)
+    gwi, gpv = np.zeros(n_cells), np.zeros(n_cells)
+    c = b[:, 0].astype(int)
+    gwi[c], gpv[c] = b[:, 1], b[:, 2]
+    return F, a[:, :2].astype(int), a[:, 2], gwi, gpv
+
+
+def chain_to_lnk(k, pairs, gT, gWI, gPV, dlnpv_dlnk):
+    """dF/dln k per active cell from the simulator's parameter gradients.  Two-point flux with
+    half transmissibilities proportional to k (uniform geometry; kv/kh is a constant factor):
+    T_ij = k_i k_j / (k_i + k_j) a  ->  dln T / dln k_i = k_j / (k_i + k_j).  Peaceman WI with
+    k_x = k_y = k: dln WI / dln k = 1.  Pore volume through the porosity-permeability relation."""
+    k = np.asarray(k, float)
+    i, j = pairs[:, 0], pairs[:, 1]
+    s = k[i] + k[j]
+    g = np.zeros(k.size)
+    np.add.at(g, i, gT * k[j] / s)
+    np.add.at(g, j, gT * k[i] / s)
+    return g + gWI + gPV * dlnpv_dlnk
+
+
+def calibrate_scale(out: Path, lay, summary_data) -> tuple:
+    """Simulator-unit -> observation-unit factor per kind: the adjoint's own y (run with unit
+    factors) against the same run's summary at the same report times."""
+    w = read_wellobs(out)
+    wells = sorted({w_ for q, w_ in lay.rows if q in WELL_KIND})
+    nt = len(lay.times)
+    ratios = {k: [] for k in range(5)}
+    for t, wi, kind, ysim, _o, _s in w:
+        if not np.isfinite(ysim) or abs(ysim) < 1e-12:
+            continue
+        q = [q_ for q_, k_ in WELL_KIND.items() if k_ == int(kind)][0]
+        r = lay.rows.index((q, wells[int(wi)]))
+        kt = int(np.argmin(np.abs(lay.times - t)))
+        v = summary_data[r * nt + kt]
+        if abs(v) > 1e-9:
+            ratios[int(kind)].append(v / ysim)
+    s = [float(np.median(ratios[k])) if ratios[k] else 1.0 for k in range(5)]
+    return tuple(s), {k: (float(np.min(v)), float(np.max(v))) for k, v in ratios.items() if v}
+
+
+class CellAdjoint:
+    """The data misfit of producer well data and its gradient in ln k of every cell, from one
+    NVRS-CUDA forward + adjoint run of a member deck (study's case, history schedule up to
+    ``tend``).  Imposes no learned dt: NVRS's own controller, Newton to ``newton_tol`` (the
+    adjoint assumes converged steps; 1e-4 by default: 1e-6 chopped steps on a hard field)."""
+
+    def __init__(self, study, lay, d, sd, mask, work: Path, tend: float, gpu=None, kv_kh: float = 0.1, log=print,
+                 newton_tol: float = 1e-4, online_ml: bool = False):
+        # online_ml: NVRS-CUDA's in-run ML time step and ML Newton prior (ONLINEDT / ONLINEPRIOR,
+        # on in every other study run).  The prior changes only the Newton start and the learned
+        # dt only which substeps are taken; the discrete adjoint differentiates the steps taken
+        ml = "" if online_ml else "ONLINEDT 0\nONLINEPRIOR 0\n"
+        self.base_extra = f"{ml}NEWTONTOL {newton_tol:g}\n"
+        self.EXTRA = "ADJOINT 1\n" + self.base_extra
+        from resopt.case import Ensemble, nvrs_env, _linux
+        self.st, self.lay, self.work, self.tend, self.log = study, lay, Path(work), float(tend), log
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.d, self.sd, self.mask = np.asarray(d, float), np.asarray(sd, float), np.asarray(mask, bool)
+        self.prod_mask = self.mask & np.concatenate([np.full(len(lay.times), q in WELL_KIND) for q, _ in lay.rows])
+        self.n_d = int(self.prod_mask.sum())
+        nx, ny, _ = study.dims
+        act = np.asarray(study.case.actnum, bool)
+        self.act = act
+        local = np.full(act.size, -1)
+        local[act] = np.arange(int(act.sum()))
+        from resopt.generic_ar.eclio import read_compdat
+        self.cells = {}
+        for c in read_compdat(study.case.field):
+            for kk in range(c.k1, c.k2 + 1):
+                g = (c.i - 1) + nx * (c.j - 1) + nx * ny * (kk - 1)
+                if 0 <= g < act.size and local[g] >= 0:
+                    self.cells.setdefault(c.well, []).append(int(local[g]))
+        # NVRS's internal rates: oil and water stb/day, gas scf/day; the summary's WGPR is
+        # Mscf/day (FIELD), so gas and GOR carry 1e-3.  Measured on SMALL3P with ``calibrate``:
+        # every ratio within 1e-7 of these
+        self.scale = (1.0, 1.0, 1.0e-3, 1.0, 1.0e-3)
+        self.kv_kh, self.n, self._linux = kv_kh, 0, _linux
+        self.gpu = gpu if gpu is not None else study.gpus[0]
+        self._env = nvrs_env()
+        self.Ens = Ensemble
+        self.last = {}
+        self._memo = {}
+
+    def _run(self, x, tag, scale, adjoint=True, dtseq: Path | None = None, obsf: Path | None = None, poro=None):
+        """``obsf``: an NVRS_ADJ_WELLOBS file written by the caller (any linear objective in the
+        well data, ``resopt.hm.nvrs_torch``); default: the study's data and sd.  ``poro``: the
+        porosity of every cell; default the prior's porosity-ln k fit of x."""
+        st = self.st
+        if obsf is None:
+            obsf = self.work / f"{tag}.wellobs"
+            write_wellobs(obsf, self.lay, self.d, self.sd, self.prod_mask, self.cells, scale)
+        extra = self.EXTRA if adjoint else self.base_extra
+        if dtseq is not None:  # replay a run's accepted substeps (finite-difference checks)
+            extra += f"DTSEQFILE {self._linux(dtseq)}\nDTSEQFALLBACK 100\nDTKEEP 1\n"
+        deck = st.case.member(self.work, tag, np.exp(x), st.poro_of(x) if poro is None else np.asarray(poro, float),
+                              schedule=st.hist_schedule(),
+                              tend=self.tend, extra=extra, kv_kh=self.kv_kh)
+        env = self._env + (f"export NVRS_ADJ_CELLS=1 NVRS_ADJ_WELLOBS={self._linux(obsf)}; " if adjoint else "")
+        rc = self.Ens([self.gpu], 1, env=env).run([deck])[0]
+        out = deck.parent / "OUTPUT"
+        if rc != 0:
+            raise RuntimeError(f"NVRS adjoint run {tag} failed (rc {rc}); see {deck.parent / 'nvrs.log'}")
+        return out
+
+    def calibrate(self, x):
+        """Run once with unit factors and set the unit factors from the run's own summary."""
+        from resopt.hm import observations as obs
+        out = self._run(x, "calib", (1.0,) * 5)
+        layc = obs.Layout(self.lay.times[self.lay.times <= self.tend], self.lay.rows, self.lay.producers, self.lay.injectors)
+        self.scale, rng = calibrate_scale(out, layc, obs.data(out, layc))
+        self.log(f"  NVRS adjoint units (simulator -> observation, per kind OPR WPR GPR WCT GOR): "
+                 + " ".join(f"{s:.6g}" for s in self.scale) + f"; spread {rng}")
+        return self.scale
+
+    def grad_lnk(self, out: Path, x):
+        """(F, dF/d ln k on the full grid) from an adjoint run's output at the field x."""
+        x = np.asarray(x, float)
+        F, pairs, gT, gWI, gPV = read_cell_gradient(out, int(self.act.sum()))
+        k = np.exp(x[self.act])
+        phi = self.st.poro_of(x)[self.act]
+        a, b = self.st.state["poro_fit"]
+        raw = a + b * x[self.act]
+        dpv = np.where((raw > 0.02) & (raw < 0.35), b / np.maximum(phi, 1e-6), 0.0)
+        g = np.zeros(x.size)
+        g[self.act] = chain_to_lnk(k, pairs, gT, gWI, gPV, dpv)
+        return float(F), g
+
+    def grad_parts(self, out: Path, x):
+        """(F, [dF/d ln k at fixed porosity, dF/d ln phi]) on the full grid, concatenated: ln k
+        through the transmissibilities and well indices, porosity through the pore volume
+        (PV proportional to phi, so dF/d ln phi = dF/d ln PV)."""
+        x = np.asarray(x, float)
+        F, pairs, gT, gWI, gPV = read_cell_gradient(out, int(self.act.sum()))
+        gk, gp = np.zeros(x.size), np.zeros(x.size)
+        gk[self.act] = chain_to_lnk(np.exp(x[self.act]), pairs, gT, gWI, gPV, 0.0)
+        gp[self.act] = gPV
+        return float(F), np.concatenate([gk, gp])
+
+    GRAD_MAX = 1.0e4  # |dF/dlog parameter| above this (clean runs: < 20) is a broken adjoint
+
+    def run_grad(self, x, tag, obsf: Path | None = None, dtseq: Path | None = None, poro=None):
+        """One forward + adjoint run (Newton to the configured tolerance, 1e-4) -> (out, F,
+        gradient, bad).  The gradient: dF/d ln k with porosity tied to ln k (poro None), or
+        [dF/d ln k, dF/d ln phi] concatenated (porosity given: an independent field).
+
+        A few cells can carry gradients far out of line with the rest (seen on SMALL3P: 34 well
+        cells with |dF/d log WI| of 1e4-2e6 while the median cell is ~1e2; a rerun with Newton to
+        1e-6 gave the same numbers to 5 digits, at 5x the cost).  Those cells are winsorised -- the
+        gradient of every other voxel is kept -- and the run's own misfit F is returned, so a line
+        search can back off from a bad trial point instead of losing the whole point.  ``bad``
+        only when F itself is not finite."""
+        grad = (lambda o: self.grad_lnk(o, x)) if poro is None else (lambda o: self.grad_parts(o, x))
+        out = self._run(x, tag, self.scale, True, dtseq, obsf, poro)
+        F, g = grad(out)
+        if not np.isfinite(F):
+            self.log(f"    {tag}: misfit not finite: point rejected")
+            return out, F, np.zeros_like(g), True
+        g = np.where(np.isfinite(g), g, 0.0)
+        a = np.abs(g)
+        if a.max() > self.GRAD_MAX:
+            cap = max(self.GRAD_MAX, 10.0 * float(np.percentile(a[a > 0], 99.0)) if (a > 0).any() else self.GRAD_MAX)
+            n_out = int((a > cap).sum())
+            if n_out:
+                g = np.clip(g, -cap, cap)
+                self.log(f"    {tag}: {n_out} cell gradients out of line (max |g| {a.max():.3g}) winsorised to "
+                         f"|g| <= {cap:.3g}; the other {g.size - n_out} kept")
+        return out, F, g, False
+
+    def misfit_grad(self, x):
+        """x: ln k on the full grid (natural order) -> (F, dF/dx on the full grid)."""
+        x = np.asarray(x, float)
+        # the optimiser asks again for points it has seen (the start, each stage's result):
+        # one NVRS run per distinct point
+        key = hash(x.tobytes())
+        if key in self._memo:
+            return self._memo[key]
+        self.n += 1
+        t0 = __import__("time").time()
+        out, F, g, bad = self.run_grad(x, f"A{self.n:04d}")
+        if bad:
+            raise RuntimeError(f"NVRS adjoint run A{self.n:04d}: broken gradient")
+        self.last = {"out": out, "F": F}
+        self.log(f"    NVRS adjoint eval {self.n}: F {F:.6g} |g| {np.linalg.norm(g):.4g} "
+                 f"({__import__('time').time() - t0:.0f}s)")
+        self._memo = dict(list(self._memo.items())[-7:])  # the 8 latest points
+        self._memo[key] = (float(F), g)
+        return float(F), g
+
+    def misfit_summary(self, out: Path) -> float:
+        """F from a run's summary (the same producer data, the same sigma)."""
+        from resopt.hm import observations as obs
+        y = obs.data(out, self.lay)
+        r = (y - self.d)[self.prod_mask] / self.sd[self.prod_mask]
+        return 0.5 * float(r @ r)
+
+    def check(self, x, directions: dict, eps: float = 0.01) -> list[dict]:
+        """g . v from one adjoint run against central differences of full NVRS runs along each
+        direction v (ln k), the perturbed runs replaying the base run's substeps."""
+        F, g = self.misfit_grad(x)
+        base = self.last["out"]
+        Fs = self.misfit_summary(base)
+        self.log(f"  check: F adjoint {F:.8g}, F from the summary {Fs:.8g}")
+        rows = []
+        for name, v in directions.items():
+            Fp = self.misfit_summary(self._run(x + eps * v, f"fd_{name}_p", self.scale, False, base / "dt_sequence.txt"))
+            Fm = self.misfit_summary(self._run(x - eps * v, f"fd_{name}_m", self.scale, False, base / "dt_sequence.txt"))
+            fd, ad = (Fp - Fm) / (2 * eps), float(g @ v)
+            rows.append({"direction": name, "fd": fd, "adjoint": ad, "rel": abs(ad - fd) / max(abs(fd), 1e-30),
+                         "F+": Fp, "F-": Fm})
+            self.log(f"  check {name}: FD {fd:.6g}  adjoint {ad:.6g}  relative difference {rows[-1]['rel']:.3%}")
+        return rows
 
 
 # ----------------------------------------------------------------- inversion

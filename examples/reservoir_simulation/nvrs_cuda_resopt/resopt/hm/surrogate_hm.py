@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """History matching through the autoregressive surrogate: alpha-REKI vs adjoint-RML vs DGN.
 
     python -m resopt.hm.surrogate_hm --model runs/norne_ar/new.pt --truth 99 --gpu 1
@@ -43,7 +61,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from resopt.generic_ar.model import FlowMap, substeps
+from resopt.generic_ar.model import build_flowmap, initial_state, substeps
 from resopt.generic_ar.norne_experiment import NORNE_DATA, load
 from resopt.hm.ensemble import history_match
 
@@ -121,8 +139,7 @@ def main(argv=None):
     dev = torch.device(f"cuda:{a.gpu}" if torch.cuda.is_available() else "cpu")
 
     ck = torch.load(a.model, map_location=dev, weights_only=False)
-    net = FlowMap(ck["n_static"], 2, width=ck["width"]).to(dev).eval()
-    net.load_state_dict(ck["net"])
+    net = build_flowmap(ck, dev).eval()
     for p in net.parameters():
         p.requires_grad_(False)
     static, state, ctrl, t = load()
@@ -188,7 +205,7 @@ def main(argv=None):
         M = st[:, -1:]
         for k in range(T - 1):
             q = q_all[:, min(k + 1, T - 1)]
-            for h in substeps(float(t[k + 1] - t[k]), dt_max):
+            for h in substeps(float(t[k + 1] - t[k]), dt_max, t0=t[k]):
                 v = net.step(st, v, q, torch.full((Bn,), h, device=dev), M)
             P_.append(v[:, 0].reshape(Bn, -1)[:, widx] * p_scale + p_ref)
             W_.append(v[:, 1].reshape(Bn, -1)[:, widx])
@@ -205,7 +222,9 @@ def main(argv=None):
         lk, ph, lf = fields(X)
         st = st_tr[None].repeat(X.shape[0], 1, 1, 1, 1)
         st[:, 0], st[:, 1], st[:, 2] = lk, ph, lf
-        return rollout(st, U0[None].expand(X.shape[0], -1, -1, -1, -1), Q[None].expand(X.shape[0], *Q.shape))
+        # t = 0 from each member's own rock (initial-state model), else the truth run's
+        u0_ = initial_state(net, st, U0[None].expand(X.shape[0], -1, -1, -1, -1))
+        return rollout(st, u0_, Q[None].expand(X.shape[0], *Q.shape))
 
     def forward_np(X):
         out = []

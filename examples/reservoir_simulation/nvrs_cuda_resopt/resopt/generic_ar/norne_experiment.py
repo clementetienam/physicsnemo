@@ -1,9 +1,27 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Out-of-time test of the autoregressive formulation on the Norne training data.
 
     python -m resopt.generic_ar.norne_experiment --variant new    --gpu 0
     python -m resopt.generic_ar.norne_experiment --variant legacy --gpu 1
 
-Data: norne/data/data_train.pkl.gz (100 realisations x 10 snapshots, day 8 .. 2105,
+Data: surrogate/data/data_train.pkl.gz (100 realisations x 10 snapshots, day 8 .. 2105,
 grid 46 x 112 x 22).  Both variants use the same FNO and the same budget and differ
 only in the time treatment:
 
@@ -24,6 +42,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import pickle
 import time
 from pathlib import Path
@@ -34,7 +53,8 @@ import torch
 from .model import FlowMap, legacy_features, substeps
 
 ROOT = Path(__file__).resolve().parents[2]
-NORNE_DATA = ROOT.parent / "norne" / "data"
+# The Norne surrogate's training set (surrogate/data: data_train.pkl.gz, conversions.mat, static.pkl.gz)
+NORNE_DATA = Path(os.environ.get("RESOPT_NORNE_PKL", ROOT / "surrogate" / "data"))
 
 
 def load(n_max=100):
@@ -151,7 +171,7 @@ def main(argv=None):
                     v = step(i, v, k, float(t[k + 1] - t[k]), float(t[k]))
                 else:
                     tk = float(t[k])
-                    for h in substeps(float(t[k + 1] - t[k]), dt_max):
+                    for h in substeps(float(t[k + 1] - t[k]), dt_max, t0=t[k]):
                         v = step(i, v, k, h, tk)
                         tk += h
                 m = M[i, 0] > 0

@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Forward models for the well optimiser.
 
 ``nvrs_forward``  splices the candidate SCHEDULE into a base deck and runs
@@ -87,6 +105,12 @@ def _wsl_path(p: Path) -> str:
     return f"/mnt/{p.drive[0].lower()}{p.as_posix()[2:]}"
 
 
+def _deck_text(deck: Path) -> str:
+    """Deck text with a data-relative FIELDDECK made absolute (resopt decks/)."""
+    from resopt.paths import deck_text
+    return deck_text(deck)
+
+
 class NVRSForward:
     """Run NVRS-CUDA on ``base_deck`` with the candidate's wells.
 
@@ -110,7 +134,7 @@ class NVRSForward:
         self._next = 0
 
     def deck_text(self, plan: Plan) -> str:
-        base = self.base.read_text(errors="replace")
+        base = _deck_text(self.base)
         m = _SCHED.search(base)
         head = base[: m.start()] if m else base
         step = self.t_end / self.n
@@ -134,10 +158,10 @@ class NVRSForward:
         self._next += 1
         if self.use_wsl:
             cmd = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-lc",
-                   f"cd {_wsl_path(run)} && CUDA_VISIBLE_DEVICES={gpu} {self.bin} CASE.DATA"]
+                   f"cd {_wsl_path(run)} && CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} {self.bin} CASE.DATA"]
             env = None
         else:
-            cmd, env = [self.bin, "CASE.DATA"], {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu)}
+            cmd, env = [self.bin, "CASE.DATA"], {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": str(gpu)}
         r = subprocess.run(cmd, cwd=run, env=env, capture_output=True, text=True)
         (run / "nvrs.log").write_text(r.stdout + "\n" + r.stderr)
         rsm = next((run / f"{run.name}_out").rglob("*.RSM"), None)

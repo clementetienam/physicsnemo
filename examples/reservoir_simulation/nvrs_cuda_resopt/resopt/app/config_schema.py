@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Turn a commented YAML file into a schema of clickable controls, and save edits back.
 
 Every leaf becomes one control:
@@ -39,6 +57,11 @@ CHOICES = {
     "optimiser": ["GA", "PSO", "EnOpt", "GA+EnOpt"],
     "dt_model": ["none", "QuantileGBM", "FNO1d"],
     "prior_model": ["none", "Extrapolate", "PODRidge", "FNO3d"],
+    "binary": ["nvrs_cuda", "nvrs_cuda_tc", "nvrs_cuda_fp64"],
+    "jacobian": ["ANALYTIC", "TENSORCORE"],
+    "tc_precision": ["TF32", "FP32"],
+    "numerical_solver": ["nvrs", "flow"],
+    "mode": ["twin", "check"],
 }
 BOOL_PAIRS = [("Yes", "No"), ("TRUE", "FALSE"), ("True", "False"), ("true", "false"), ("yes", "no")]
 

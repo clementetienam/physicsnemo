@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Roll the generic surrogate over any schedule, including beyond the training horizon.
 
     python -m generic_ar.infer --model generic_ar.pt --run RUN_DIR --deck CASE.DATA \
@@ -17,16 +35,14 @@ import numpy as np
 import torch
 
 from .dataset import Scales, load_run, scaled
-from .model import FlowMap, WellHead, substeps
-from .train import well_features
+from .model import build_flowmap, build_head, initial_state, substeps
+from .train import head_physical, well_features
 
 
 def load(model_path, device):
     ck = torch.load(model_path, map_location=device, weights_only=False)
-    net = FlowMap(ck["n_static"], 2, width=ck["width"]).to(device)
-    net.load_state_dict(ck["net"])
-    head = WellHead().to(device)
-    head.load_state_dict(ck["head"])
+    net = build_flowmap(ck, device)  # PhysicsNeMo FNO (or a pre-port spectral checkpoint)
+    head = build_head(ck, device)
     return net.eval(), head.eval(), Scales.from_dict(ck["scales"]), float(ck["dt_max"])
 
 
@@ -35,20 +51,22 @@ def rollout(net, head, s, dt_max, run, times, device):
     u, q = scaled(run, s)
     st = torch.tensor(run.static, device=device)[None]
     m = st[:, -1:]
-    v = torch.tensor(u[:1], device=device)
+    v = initial_state(net, st, torch.tensor(u[:1], device=device))  # t = 0 from the rock
     qt = torch.tensor(q, device=device)
-    states, rates = [v[0].cpu().numpy()], []
+    states, Fs = [v[0].cpu().numpy()], []
     for k in range(len(times) - 1):
         kq = int(np.clip(np.searchsorted(run.t, times[k], side="right") - 1, 0, len(qt) - 1))
-        for h in substeps(float(times[k + 1] - times[k]), dt_max):
+        for h in substeps(float(times[k + 1] - times[k]), dt_max, t0=times[k]):
             v = net.step(st, v, qt[kq:kq + 1], torch.tensor([h], device=device), m)
         states.append(v[0].cpu().numpy())
         if run.wells:
-            F = well_features(v[0], st[0], run.wells, qt[kq], s)
-            rates.append(head(F).cpu().numpy() * s.r_scale)
+            Fs.append(well_features(v[0], st[0], run.wells, qt[kq], s, float(times[k + 1]),
+                                    float(times[k + 1] - times[k]), pm=head.pm))
+    # the well model over the whole schedule at once (Norne's 1D FNO is sequence to sequence)
+    rates = head_physical(head, torch.stack(Fs), s).cpu().numpy() if Fs else None  # oil, water, gas[, BHP]
     S = np.array(states)
     S[:, 0] = S[:, 0] * s.p_scale + s.p_ref  # back to pressure units
-    return S, (np.array(rates) if rates else None)
+    return S, rates
 
 
 def main(argv=None):

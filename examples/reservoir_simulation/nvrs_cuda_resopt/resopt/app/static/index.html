@@ -132,7 +132,7 @@ table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;back
     </div>
   </section>
 
-  <section id="workflow"><div class="row" style="margin-bottom:10px"><button class="btn" data-save="resopt">Save changes</button><span class="muted mono" id="cfgpath_resopt"></span></div><div id="cfg_resopt"></div></section>
+  <section id="workflow"><div class="row" style="margin-bottom:10px"><button class="btn" data-save="resopt">Save changes</button><button class="btn" data-stage="deck" title="Run every task switched on under run: (save first)">Run deck</button><span class="muted mono" id="cfgpath_resopt"></span></div><div id="cfg_resopt"></div></section>
   <section id="norne"><div class="row" style="margin-bottom:10px"><button class="btn" data-save="norne">Save changes</button><button class="btn ghost" data-stage="surrogate">Train surrogate</button><span class="muted mono" id="cfgpath_norne"></span></div><div id="cfg_norne"></div></section>
 
   <section id="jobs">
@@ -182,7 +182,7 @@ async function loadStatus(){
 // ---------------------------------------------------------- dashboard
 const STAGES = [
   ["check","Check","GPUs, WSL, binaries and Python packages."],
-  ["build","Build","HYPRE, AmgX, Ginkgo, OPM Flow, nvrs_cuda with Tensor Core and FP64 arms."],
+  ["build","Build","NVRS-CUDA from simulator/ with HYPRE, AmgX, Ginkgo, OPM Flow (source), Tensor Core and FP64 arms; Norne data."],
   ["regression","Precision regression","Norne with AmgX: mixed vs fully FP64 vs Tensor Core Jacobian."],
   ["solvers","Multigrid comparison","Norne on one GPU: AmgX vs HYPRE vs Ginkgo."],
   ["priors","Priors","Prior realisations by two-point or multiple-point statistics."],
@@ -191,13 +191,19 @@ const STAGES = [
   ["train-dt","Train dt model","Learn the timestep that avoids chopping; writes DTSEQFILE."],
   ["train-prior","Train pressure prior","Learn p(n+1) for the Newton initial iterate; writes PRESSUREPRIOR."],
   ["ml-check","ML check","Same case: adaptive dt, predicted dt, predicted dt + prior."],
-  ["surrogate","Surrogate","Norne autoregressive FNO/PINO training."],
+  ["surrogate","Norne surrogate","All six steps: NVRS-labelled data, PINO/FNO training, CCR, inference, alpha-REKI."],
+  ["sur-data","Surrogate data","Label the Norne ensemble with NVRS-CUDA (or Flow)."],
+  ["sur-train","Surrogate training","FNO/PINO, DDP over the ranks."],
+  ["sur-infer","Surrogate inference","CCR well model, then surrogate vs simulator."],
+  ["sur-hm","Surrogate HM","alpha-REKI history matching through the surrogate."],
+  ["ar","AR surrogate","Autoregressive flow map on any deck's forward runs."],
   ["hm","History matching","alpha-REKI, ES-MDA or DDPM-DSI (Workflow tab)."],
+  ["nvrs-hm","Adjoint HM","History matching with NVRS adjoint gradients (experimental)."],
   ["optimise","Well optimisation","Producer/injector ijk and injection rates by GA or PSO, maximising NPV."],
   ["report","Report","Tables and figures from every stage in one page."],
 ];
 $("#stages").innerHTML = STAGES.map(([s,t,d]) => `<div class="card"><h3>${t}</h3><p>${d}</p><button class="btn" data-stage="${s}">Run</button></div>`).join("")
-  + `<div class="card" style="border-color:var(--green)"><h3>Everything</h3><p>All stages in order, stopping at the first failure.</p><button class="btn" data-stage="all">Run all</button></div>`;
+  + `<div class="card" style="border-color:var(--green)"><h3>Run the deck</h3><p>Every task switched on under <span class="mono">run:</span> in the Workflow tab.</p><button class="btn" data-stage="deck">Run deck</button></div><div class="card" style="border-color:var(--green)"><h3>Everything</h3><p>All stages in order, stopping at the first failure.</p><button class="btn" data-stage="all">Run all</button></div>`;
 document.addEventListener("click", async e => {
   const s = e.target.dataset?.stage;
   if (s) { const j = await api("/api/run", {stage:s, args:{}}); openJob(j.id); show("jobs"); }
