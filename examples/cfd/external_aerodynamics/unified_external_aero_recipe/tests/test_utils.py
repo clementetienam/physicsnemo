@@ -250,6 +250,35 @@ def test_metrics_with_equal_measures_match_unweighted():
         torch.testing.assert_close(out[key], ref[key])
 
 
+def test_relative_metrics_are_invariant_to_uniform_measure_scale_near_zero():
+    """Metric epsilons must not make measure units change the answer."""
+    pred = TensorDict(
+        {"wss": torch.tensor([[1e-5, -2e-5], [-1e-5, 2e-5]])},
+        batch_size=[],
+    )
+    target = TensorDict({"wss": torch.zeros(2, 2)}, batch_size=[])
+    calculator = MetricCalculator(
+        {"wss": "vector"},
+        n_spatial_dims=2,
+        metrics=["l1", "l2"],
+    )
+
+    base = calculator(pred, target, torch.ones(2))
+    rescaled = calculator(pred, target, 880.0 * torch.ones(2))
+
+    for key in base.keys():
+        assert torch.equal(rescaled[key], base[key])
+
+
+def test_l2_metric_floors_the_squared_target_energy():
+    """The l2 metric is the library's relative L2: ``eps`` floors ``sum target^2``."""
+    pred = TensorDict({"pressure": torch.tensor([3e-5, 4e-5])}, batch_size=[])
+    target = TensorDict({"pressure": torch.zeros(2)}, batch_size=[])
+    out = MetricCalculator({"pressure": "scalar"}, metrics=["l2"])(pred, target)
+    ### ||diff|| / sqrt(eps) = 5e-5 / 1e-4.
+    assert out["pressure_l2"].item() == pytest.approx(0.5)
+
+
 ### ---------------------------------------------------------------------------
 ### Autocast precision contract
 ### ---------------------------------------------------------------------------
@@ -279,10 +308,20 @@ def test_get_autocast_context_rejects_unknown_precision():
 
 
 def test_resolve_dict():
-    """A populated key -> a plain dict; an empty or missing key -> None."""
-    cfg = OmegaConf.create({"a": {"b": 1}, "empty": {}})
+    """A populated key -> a plain dict; an empty, null or missing key -> None."""
+    cfg = OmegaConf.create(
+        {
+            "a": {"b": 1},
+            "empty": {},
+            "null": None,
+            "task": None,
+            "sets": "${oc.select:task.sets,null}",  # interpolation resolving to null
+        }
+    )
     assert resolve_dict(cfg, "a") == {"b": 1}
     assert resolve_dict(cfg, "empty") is None  # empty -> None
+    assert resolve_dict(cfg, "null") is None
+    assert resolve_dict(cfg, "sets") is None
     assert resolve_dict(cfg, "missing") is None
 
 
