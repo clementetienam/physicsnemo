@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
+# run_nvrs.sh -- run one realisation folder with NVRS-CUDA instead of OPM Flow.
+#
+#   cd RUNS/Realisation7 && bash run_nvrs.sh FULLNORNE.DATA [GPU]
+#
+# Called by extract_data.py and inference.py when DECK_CONFIG.yaml sets
+# numerical_solver: "nvrs".  The folder holds a copy of simulator_data/ with this
+# realisation's permx.dat / porosity.dat / multflt.dat.  NVRS reads that corner-point
+# deck through FIELDDECK, and its fluid, saturation and solver settings from resopt's
+# decks/NORNE.DATA; OUTDIR is the folder itself and CASENAME the deck's stem, so the
+# FULLNORNE.UNSMRY / .SMSPEC / .UNRST the extractor reads land where Flow would put them.
+#
+# GPU: the second argument, else NVRS_GPU, else realisation number modulo the GPU count.
+# The run learns its Newton start online (ONLINEPRIOR, on by default) and writes the
+# accepted substeps to dt_sequence.txt for the ML timestep model.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RESOPT="$(cd "$HERE/../.." && pwd)"
+DECK="${1:?usage: run_nvrs.sh DECK.DATA [GPU]}"
+# shellcheck source=/dev/null
+source "$RESOPT/scripts/nvrs_env.sh"
+[[ -x "$NVRS_CUDA_DIR/nvrs_cuda" ]] || { echo "nvrs_cuda not built: run ./install.sh nvrs" >&2; exit 1; }
+
+RUN="$(pwd)"
+STEM="$(basename "$DECK" .DATA)"
+if [[ -n "${2:-}" ]]; then GPU="$2"
+elif [[ -n "${NVRS_GPU:-}" ]]; then GPU="$NVRS_GPU"
+else
+  NG=$(nvidia-smi -L 2>/dev/null | wc -l); NG=$(( NG > 0 ? NG : 1 ))
+  K=$(basename "$RUN" | tr -dc '0-9'); GPU=$(( ${K:-0} % NG ))
+fi
+
+sed -e 's/\r$//' \
+    -e "s#^FIELDDECK .*#FIELDDECK  $RUN/$DECK#" \
+    -e "s#^OUTDIR .*#OUTDIR   $RUN#" \
+    -e "s#^CASENAME .*#CASENAME $STEM#" \
+    "$RESOPT/decks/NORNE.DATA" > "$RUN/NVRS_$STEM.DATA"
+printf '\n%s\n' "${NVRS_EXTRA:-}" >> "$RUN/NVRS_$STEM.DATA"
+
+export NVRS_AUTOPLOT=0
+CUDA_VISIBLE_DEVICES="$GPU" mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$RUN/nvrs.log" 2>&1
+rc=$?
+grep -a -o 'simulation finished in [0-9.]* s' "$RUN/nvrs.log" || echo "NVRS failed in $RUN (rc=$rc); see nvrs.log" >&2
+exit $rc

@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """NVRS_CUDA_RESOPT server: one page, a JSON API, background jobs with live logs.
 
     python -m resopt.app.server            # http://127.0.0.1:8770
@@ -134,7 +152,7 @@ def ask(req: AskReq):
 @app.get("/api/decks")
 def decks():
     out = []
-    for base in (paths.NVRS_DECKS, paths.NORNE / "simulator_data", paths.USER_DECKS):
+    for base in (paths.DECKS, paths.NORNE / "simulator_data", paths.USER_DECKS):
         if base.exists():
             out += [{"name": f.name, "path": str(f)} for f in sorted(base.glob("*.DATA"))]
     return out
@@ -288,8 +306,9 @@ def get_file(path: str):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8770)
+    # In the container the port is published to the host, which needs 0.0.0.0 inside.
+    ap.add_argument("--host", default="0.0.0.0" if os.environ.get("NVRS_IN_CONTAINER") else "127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765 if os.environ.get("NVRS_IN_CONTAINER") else 8770)
     a = ap.parse_args()
     import uvicorn
     print(f"NVRS_CUDA_RESOPT on http://{a.host}:{a.port}")

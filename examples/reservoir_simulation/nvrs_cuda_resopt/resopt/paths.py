@@ -1,37 +1,101 @@
-"""Where everything lives.  Override any of these with environment variables."""
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
+"""Where everything lives.  Override any of these with environment variables.
+
+resopt is self-contained: it needs nothing beside this folder.
+
+    simulator/   NVRS-CUDA source (mixed-precision CPR, AmgX/HYPRE/Ginkgo, Tensor Core path)
+    surrogate/   the Norne PINO/FNO surrogate: data, training, inference, history matching
+    decks/       NVRS run decks (NORNE.DATA)
+
+``./install.sh`` puts everything it builds or downloads under one directory, ``RESOPT_HOME``
+(default ``nvrs_cuda_resopt/.resopt``):
+
+    $RESOPT_HOME/nvrs/          ext4 build copy of simulator/ (scripts/install_nvrs.sh)
+    $RESOPT_HOME/data/NORNE/    Equinor's open Norne dataset (scripts/get_norne.sh)
+    $RESOPT_HOME/decks/         ready-to-run copies of decks/ with FIELDDECK made absolute
+
+These are Linux paths.  On Windows they are inside the WSL distro, and Python reads them
+through ``\\\\wsl.localhost\\<distro>`` (see ``local``).
+"""
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]  # NVRS_CUDA_RESOPT/
-SIBLINGS = ROOT.parent  # examples/reservoir_simulation/
-
-NVRS = Path(os.environ.get("RESOPT_NVRS", SIBLINGS / "reservoir_simulator"))
-NORNE = Path(os.environ.get("RESOPT_NORNE", SIBLINGS / "norne"))
-NVRS_CUDA = NVRS / "full_reservoir_simulator" / "GPU_reservoir_simulator" / "cuda"
-NVRS_DECKS = NVRS_CUDA / "decks"
-NVRS_BENCH = NVRS_CUDA / "benchmark"
-NORNE_CONFIG = NORNE / "src" / "conf" / "DECK_CONFIG.yaml"
-RESOPT_CONFIG = ROOT / "config" / "resopt.yaml"
-USER_DECKS = ROOT / "decks"
-RUNS = Path(os.environ.get("RESOPT_RUNS", ROOT / "runs"))
-REPOS = {"nvrs": NVRS, "norne": NORNE, "resopt": ROOT}
-WSL_DISTRO = os.environ.get("RESOPT_WSL_DISTRO", "Ubuntu-24.04")
-# The simulator is BUILT and RUN from a patched Linux-side copy (startup.sh step 3), so the
-# repository on G: stays exactly as cloned.  These are Linux paths inside WSL.
-NVRS_BUILD = os.environ.get("RESOPT_NVRS_BUILD", "/root/nvrs_build")
-NVRS_BUILD_CUDA = f"{NVRS_BUILD}/full_reservoir_simulator/GPU_reservoir_simulator/cuda"
-NVRS_BUILD_BENCH = f"{NVRS_BUILD_CUDA}/benchmark"
+ROOT = Path(__file__).resolve().parents[1]  # nvrs_cuda_resopt/
 ON_WINDOWS = os.name == "nt"
+WSL_DISTRO = os.environ.get("RESOPT_WSL_DISTRO", "Ubuntu-24.04")
+
+RESOPT_CONFIG = ROOT / "config" / "resopt.yaml"
+SIMULATOR = ROOT / "simulator"         # NVRS-CUDA source
+NORNE = ROOT / "surrogate"             # Norne surrogate (src/, data/, simulator_data/)
+NORNE_CONFIG = NORNE / "src" / "conf" / "DECK_CONFIG.yaml"
+DECKS = ROOT / "decks"                 # decks shipped with resopt (NORNE.DATA, ...)
+USER_DECKS = DECKS / "user"            # decks saved from the app
+RUNS = Path(os.environ.get("RESOPT_RUNS", ROOT / "runs"))
+
+# ---- install locations (Linux paths) --------------------------------------
+# Inside this folder (gitignored), except for a checkout on a Windows drive, which is built in
+# the WSL home for ext4 speed.  Must agree with the shell scripts' default.
+if os.environ.get("RESOPT_HOME"):
+    RESOPT_HOME = os.environ["RESOPT_HOME"]
+elif ON_WINDOWS:
+    RESOPT_HOME = "/root/.resopt"
+elif str(ROOT).startswith("/mnt/"):
+    RESOPT_HOME = str(Path.home() / ".resopt")
+else:
+    RESOPT_HOME = str(ROOT / ".resopt")
+# NVRS_HOME: the reservoir_simulator tree that holds the build.  RESOPT_NVRS_BUILD is the
+# older name for the same thing and is still honoured.
+NVRS_HOME = (os.environ.get("RESOPT_NVRS_HOME") or os.environ.get("RESOPT_NVRS_BUILD")
+             or f"{RESOPT_HOME}/nvrs")
+NVRS_BUILD = NVRS_HOME
+NVRS_BUILD_CUDA = f"{NVRS_HOME}/full_reservoir_simulator/GPU_reservoir_simulator/cuda"
+NVRS_BUILD_BENCH = f"{NVRS_BUILD_CUDA}/benchmark"
+DATA_HOME = f"{RESOPT_HOME}/data"
+NORNE_DATA = f"{DATA_HOME}/NORNE"
+RUN_DECKS = f"{RESOPT_HOME}/decks"
+
+REPOS = {"resopt": ROOT, "simulator": SIMULATOR, "surrogate": NORNE, "nvrs_build": NVRS_HOME, "data": DATA_HOME}
+
+
+def local(p: str | Path) -> Path:
+    """A Linux path from the install locations, as a path this Python process can open."""
+    p = str(p)
+    if ON_WINDOWS and p.startswith("/"):
+        if p.startswith("/mnt/") and len(p) > 6:
+            return Path(f"{p[5].upper()}:/{p[7:]}")
+        return Path(rf"\\wsl.localhost\{WSL_DISTRO}" + p.replace("/", "\\"))
+    return Path(p)
+
+
+NVRS_BENCH = local(NVRS_BUILD_BENCH)
 
 
 def RESULT_DIRS():
-    return [RUNS, NVRS_BENCH / "runs", NVRS / "results", NORNE / "RESULTS", ROOT / "docs"]
+    return [RUNS, NVRS_BENCH / "runs", NORNE / "RESULTS", ROOT / "docs"]
 
 
 def to_wsl(p: Path | str) -> str:
@@ -39,6 +103,37 @@ def to_wsl(p: Path | str) -> str:
     if not ON_WINDOWS:
         return str(p)
     return f"/mnt/{p.drive[0].lower()}{p.as_posix()[2:]}"
+
+
+_FIELDDECK = re.compile(r"^(FIELDDECK\s+)(\S+)", re.M)
+
+
+def deck_text(deck: Path | str) -> str:
+    """Text of a resopt deck, ready to run from any directory.
+
+    Decks under ``decks/`` name their corner-point data relative to ``RESOPT_HOME/data``
+    (``FIELDDECK NORNE/NORNE_ATW2013.DATA``); this makes that path absolute.  A deck whose
+    FIELDDECK is already absolute, or resolves next to the deck, is returned unchanged.
+    """
+    deck = Path(deck)
+    txt = deck.read_text(errors="replace")
+
+    def fix(m):
+        v = m.group(2).strip("'\"")
+        if v.startswith("/") or (deck.parent / v).exists():
+            return m.group(0)
+        return m.group(1) + f"{DATA_HOME}/{v}"
+
+    return _FIELDDECK.sub(fix, txt)
+
+
+def field_deck(deck: Path | str) -> Path | None:
+    """The corner-point deck a resopt deck names, as a path this process can read."""
+    m = _FIELDDECK.search(deck_text(deck))
+    if not m:
+        return None
+    v = m.group(2).strip("'\"")
+    return local(v) if v.startswith("/") else Path(deck).parent / v
 
 
 def shell(cmd: str) -> list[str]:
@@ -67,15 +162,8 @@ def wsl_status() -> dict:
         return {"needed": True, "distro": WSL_DISTRO, "installed": False, "error": str(e)}
 
 
-def _first_existing(cands):
-    for c in cands:
-        if Path(c).exists():
-            return str(c)
-    return None
-
-
 def build_exists(rel: str) -> bool:
-    """Does a file exist in the Linux build copy?"""
+    """Does an executable exist in the NVRS build?"""
     try:
         return subprocess.run(shell(f"test -x {NVRS_BUILD_CUDA}/{rel}"), timeout=20).returncode == 0
     except Exception:

@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """ML timestep + pressure prior for NVRS-CUDA, learned from the ORIGINAL Norne run.
 
     python3 scripts/ml_dt_prior_experiment.py [--run base,M09] [--gpu 0] [--no-run]
@@ -43,7 +61,9 @@ sys.path.insert(0, str(ROOT))
 from resopt.ml import dt_predictor as dp  # noqa: E402
 from resopt.ml import pressure_prior as pp  # noqa: E402
 
-NVRS_RUNS = "/root/nvrs_build/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/runs/amgx_compare"
+from resopt import paths  # noqa: E402
+
+NVRS_RUNS = f"{paths.NVRS_BUILD_BENCH}/runs/amgx_compare"
 
 
 def run_stats(log: Path) -> dict:
@@ -108,7 +128,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-out", default=f"{NVRS_RUNS}/OUTPUT_mixed_xr")
     ap.add_argument("--base-log", default=f"{NVRS_RUNS}/NORNE_mixed_xr.log")
-    ap.add_argument("--base-deck", default="/root/nvrs_build/full_reservoir_simulator/GPU_reservoir_simulator/cuda/decks/NORNE.DATA")
+    ap.add_argument("--base-deck", default=f"{paths.RUN_DECKS}/NORNE.DATA")
     ap.add_argument("--ens", default=str(ROOT / "runs" / "ensemble"))
     ap.add_argument("--tau", type=float, default=0.2)
     ap.add_argument("--blend", type=float, default=1.0)

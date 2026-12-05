@@ -1,0 +1,201 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
+"""Posterior sampling after an ensemble smoother: pCN-MCMC and SMC in the prior-ensemble subspace.
+
+Coordinates.  The prior ensemble Z_0 (N, n) gives the affine subspace z = zbar_0 + xi B, with
+B (r, n) the scaled principal anomalies (r = N - 1) and xi ~ N(0, I_r) its Gaussian prior.  Every
+Kalman-type update (aREKI, ES-MDA, iES) is a combination of ensemble anomalies, so an iES posterior
+lies in this subspace; ``Subspace.coords`` recovers its xi by least squares.
+
+    posterior   pi(xi) ~ N(xi; 0, I) exp(-Phi(xi)),   Phi = 0.5 ||(g(z(xi)) - d) / sd||^2
+
+pCN-MCMC (Cotter, Roberts, Stuart & White 2013): xi' = sqrt(1 - b^2) xi + b eta, accepted with
+    min(1, exp(Phi(xi) - Phi(xi'))) -- the prior is preserved exactly, so the step does not
+    degrade with dimension.  N chains in parallel (one batched forward per step), started from the
+    iES members; b adapted towards 25 % acceptance during burn-in, then fixed.
+
+SMC (Del Moral, Doucet & Jasra 2006; Beskos, Jasra, Kantas & Thiery 2016) bridging from the
+    Gaussian q fitted to the iES posterior to pi:  pi_phi ~ q^(1 - phi) (N(0, I) e^-Phi)^phi,
+    phi 0 -> 1, each increment chosen by bisection so the effective sample size stays at
+    ess_frac P; systematic resampling; mutation by Metropolis random walks with the particles'
+    covariance as the proposal (adaptive scale).  Starting from q (already close to pi) needs
+    few temperatures; the weights correct q's Gaussian error.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+
+class Subspace:
+    def __init__(self, Z0: np.ndarray):
+        Z0 = np.asarray(Z0, float)
+        self.mean = Z0.mean(0)
+        U, s, Vt = np.linalg.svd((Z0 - self.mean) / np.sqrt(len(Z0) - 1), full_matrices=False)
+        r = int(np.sum(s > s[0] * 1e-8))
+        self.B = s[:r, None] * Vt[:r]  # (r, n): z = mean + xi B, xi ~ N(0, I_r)
+        self.r = r
+
+    def z(self, Xi):
+        return self.mean + np.atleast_2d(Xi) @ self.B
+
+    def coords(self, Z):
+        return np.linalg.lstsq(self.B.T, (np.atleast_2d(Z) - self.mean).T, rcond=None)[0].T
+
+
+@dataclass
+class SampleResult:
+    Xi: np.ndarray                     # final samples (P, r)
+    Phi: np.ndarray                    # their data misfits
+    map_xi: np.ndarray                 # highest posterior density visited
+    map_logpost: float
+    history: list = field(default_factory=list)   # mean Phi per step
+    log: list = field(default_factory=list)
+    n_forward: int = 0
+
+
+def _logprior(Xi):
+    return -0.5 * np.sum(Xi ** 2, axis=1)
+
+
+def pcn(phi_fn, Xi0, n_steps=60, beta=0.2, target=0.25, burn=None, seed=0, callback=None) -> SampleResult:
+    """``phi_fn(Xi (P, r)) -> Phi (P,)`` batched.  Chains start at Xi0."""
+    rng = np.random.default_rng(seed)
+    X = np.array(Xi0, float)
+    F = phi_fn(X)
+    lp = _logprior(X) - F
+    k = int(np.argmax(lp))
+    res = SampleResult(X, F, X[k].copy(), float(lp[k]), [float(F.mean())], [], len(X))
+    burn = n_steps // 2 if burn is None else burn
+    for s in range(n_steps):
+        Xn = np.sqrt(1 - beta ** 2) * X + beta * rng.standard_normal(X.shape)
+        Fn = phi_fn(Xn)
+        res.n_forward += len(X)
+        acc = np.log(rng.uniform(size=len(X))) < (F - Fn)
+        X[acc], F[acc] = Xn[acc], Fn[acc]
+        lp = _logprior(X) - F
+        k = int(np.argmax(lp))
+        if lp[k] > res.map_logpost:
+            res.map_xi, res.map_logpost = X[k].copy(), float(lp[k])
+        rate = float(acc.mean())
+        msg = (f"pCN step {s + 1}/{n_steps}: acceptance {rate:.2f}, beta {beta:.3f}, mean Phi {F.mean():.5g}, "
+               f"min Phi {F.min():.5g}, best log posterior {res.map_logpost:.5g}")
+        if s < burn:
+            beta = float(np.clip(beta * np.exp(rate - target), 0.01, 1.0))
+        res.history.append(float(F.mean()))
+        res.log.append(msg)
+        if callback:
+            callback(msg)
+    res.Xi, res.Phi = X, F
+    return res
+
+
+def _systematic(w, rng):
+    P = len(w)
+    c = np.cumsum(w)
+    c[-1] = 1.0
+    return np.searchsorted(c, (rng.uniform() + np.arange(P)) / P)
+
+
+def smc(phi_fn, Xi_q, n_particles=40, ess_frac=0.5, n_mutate=3, seed=0, jitter=1e-3, max_temps=30,
+        callback=None, center=None) -> SampleResult:
+    """Tempered SMC from q = N(center, cov of ``Xi_q``) to the posterior (center: the mean of
+    ``Xi_q`` unless given, e.g. the previous stage's MAP)."""
+    rng = np.random.default_rng(seed)
+    Xi_q = np.atleast_2d(np.asarray(Xi_q, float))
+    r = Xi_q.shape[1]
+    mq = Xi_q.mean(0) if center is None else np.asarray(center, float)
+    Cq = np.cov(Xi_q.T) + jitter * np.eye(r) if len(Xi_q) > 1 else np.eye(r)
+    Cq = Cq + max(jitter, 1e-6 * np.trace(Cq) / r) * np.eye(r)
+    Lq = np.linalg.cholesky(Cq)
+    Lq_inv = np.linalg.inv(Lq)
+    _, logdet = np.linalg.slogdet(Cq)
+
+    def logq(X):
+        y = (X - mq) @ Lq_inv.T
+        return -0.5 * np.sum(y ** 2, 1) - 0.5 * logdet
+
+    X = mq + rng.standard_normal((n_particles, r)) @ Lq.T
+    F = phi_fn(X)
+    res = SampleResult(X, F, X[0].copy(), -np.inf, [float(F.mean())], [], n_particles)
+    lw = np.zeros(n_particles)
+    phi_t = 0.0
+
+    def ell(X, F):  # log of the target relative to q: log N(0, I) - Phi - log q
+        return _logprior(X) - F - logq(X)
+
+    def track(X, F):
+        lp = _logprior(X) - F
+        k = int(np.argmax(lp))
+        if lp[k] > res.map_logpost:
+            res.map_xi, res.map_logpost = X[k].copy(), float(lp[k])
+    track(X, F)
+    scale = 2.38 / np.sqrt(r)
+    for t in range(max_temps):
+        L = ell(X, F)
+
+        def ess(dphi):
+            a = lw + dphi * L
+            w = np.exp(a - a.max())
+            w /= w.sum()
+            return 1.0 / np.sum(w ** 2)
+        if ess(1.0 - phi_t) >= ess_frac * n_particles:
+            dphi = 1.0 - phi_t
+        else:
+            lo, hi = 0.0, 1.0 - phi_t
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if ess(mid) >= ess_frac * n_particles else (lo, mid)
+            dphi = max(lo, 1e-6)
+        phi_t = min(1.0, phi_t + dphi)
+        lw = lw + dphi * L
+        w = np.exp(lw - lw.max())
+        w /= w.sum()
+        e = 1.0 / np.sum(w ** 2)
+        idx = _systematic(w, rng)
+        X, F, lw = X[idx], F[idx], np.zeros(n_particles)
+
+        def logpi(X, F, p=phi_t):
+            return (1 - p) * logq(X) + p * (_logprior(X) - F)
+        C = np.cov(X.T) + 1e-9 * np.eye(r) if len(np.unique(idx)) > 1 else Cq
+        Lc = np.linalg.cholesky(C + 1e-9 * np.trace(C) / r * np.eye(r))
+        accs = []
+        for _ in range(n_mutate):
+            Xn = X + scale * rng.standard_normal(X.shape) @ Lc.T
+            Fn = phi_fn(Xn)
+            res.n_forward += n_particles
+            acc = np.log(rng.uniform(size=n_particles)) < logpi(Xn, Fn) - logpi(X, F)
+            X[acc], F[acc] = Xn[acc], Fn[acc]
+            track(X, F)
+            accs.append(acc.mean())
+        a = float(np.mean(accs))
+        scale = float(np.clip(scale * np.exp(a - 0.25), 0.05, 3.0))
+        msg = (f"SMC temperature {t + 1}: phi {phi_t:.4f} (ESS before resampling {e:.1f}/{n_particles}), "
+               f"{len(np.unique(idx))} distinct after resampling, acceptance {a:.2f}, mean Phi {F.mean():.5g}, "
+               f"min Phi {F.min():.5g}")
+        res.history.append(float(F.mean()))
+        res.log.append(msg)
+        if callback:
+            callback(msg)
+        if phi_t >= 1.0:
+            break
+    res.Xi, res.Phi = X, F
+    return res

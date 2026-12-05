@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Prior realisations of the static fields.
 
 Two-point statistics (the Norne workflow's generator, ported):
@@ -150,6 +168,56 @@ def channel_training_image(nx=120, ny=120, n_channels=8, width=4, seed=0):
             lo, hi = int(max(0, xc[j] - width)), int(min(nx, xc[j] + width))
             ti[lo:hi, j] = 1
     return ti
+
+
+def channel_ensemble(dims, actnum, n, seed=0, n_channels=(4, 8), width=(2.0, 4.5), thickness=(2, 5),
+                     amplitude=(3.0, 10.0), wavelength=(20.0, 60.0), levee=1.0,
+                     facies_props=None):
+    """Object-based (Boolean) fluvial channels: a non-Gaussian prior.
+
+    Each realisation drops a random number of sinuous 3-D channel bodies into shale:
+    random azimuth, sinuosity (amplitude, wavelength), width and thickness, each body
+    spanning a random band of layers.  A rim of ``levee`` cells around every channel
+    is levee/crevasse facies.  Facies: 0 shale, 1 levee, 2 channel sand.  Within a
+    facies perm is log-normal and poro normal, cell by cell (the spatial structure is
+    the channels', not a covariance).  Returns perm, poro (n, nx*ny*nz, natural order)
+    and facies."""
+    rng = np.random.default_rng(seed)
+    nx, ny, nz = dims
+    act = np.asarray(actnum).reshape(-1).astype(bool)
+    fp = facies_props or {0: (np.log(5.0), 0.5, 0.08, 0.02),
+                          1: (np.log(80.0), 0.4, 0.17, 0.02),
+                          2: (np.log(1200.0), 0.35, 0.27, 0.02)}
+    X, Y = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
+    perm = np.zeros((n, nx * ny * nz))
+    poro = np.zeros_like(perm)
+    facies = np.zeros((n, nx * ny * nz), np.int16)
+    for r in range(n):
+        F = np.zeros((nz, ny, nx), np.int16)  # natural order: k slowest, i fastest
+        for _ in range(rng.integers(n_channels[0], n_channels[1] + 1)):
+            th = rng.uniform(0, np.pi)
+            amp, lam = rng.uniform(*amplitude), rng.uniform(*wavelength)
+            w = rng.uniform(*width)
+            ph = rng.uniform(0, 2 * np.pi)
+            c0 = rng.uniform(0.15, 0.85) * np.array([nx, ny])
+            # distance from the sinuous centre line, in a frame along the azimuth
+            u = (X - c0[0]) * np.cos(th) + (Y - c0[1]) * np.sin(th)
+            v = -(X - c0[0]) * np.sin(th) + (Y - c0[1]) * np.cos(th)
+            d = np.abs(v - amp * np.sin(2 * np.pi * u / lam + ph))
+            k0 = rng.integers(0, nz)
+            kz = range(k0, min(nz, k0 + rng.integers(thickness[0], thickness[1] + 1)))
+            for k in kz:
+                sl = F[k].T  # (nx, ny) view
+                sl[(d <= w + levee) & (sl < 1)] = 1
+                sl[d <= w] = 2
+        f = F.reshape(-1).astype(int)
+        facies[r] = f
+        for code, (mk, sk, mp, sp) in fp.items():
+            m = f == code
+            perm[r, m] = np.exp(mk + sk * rng.standard_normal(m.sum()))
+            poro[r, m] = np.clip(mp + sp * rng.standard_normal(m.sum()), 0.02, 0.35)
+        perm[r, ~act], poro[r, ~act] = 0.0, 0.0
+    return perm, poro, facies
 
 
 # --------------------------------------------------------------- mpslib backend

@@ -1,0 +1,115 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+-- SPDX-FileCopyrightText: All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Author: Clement Etienam
+--
+-- ===========================================================================
+-- SMALL3P -- a small synthetic channelised field for testing the whole workflow.
+-- Written by `python -m resopt.cases.synthetic`; edit that, not this.
+--
+--   50 x 50 x 10 cells (100 x 100 x 20 ft), three-phase black oil with
+--   SPE1-style PVT tables.  Rock: sinuous fluvial sand channels and levees in
+--   shale -- one draw of resopt's object-based, non-Gaussian prior.
+--   Wells: an inverted five-spot -- I1 in the centre injecting 3,000 stb/day
+--   of water, P1-P4 at the corners on 1,800 psi BHP, below the 3,000 psi
+--   bubble point near the wells, so gas comes out of solution (GOR) and water
+--   breaks through (water cut).  History: 3,240 days, 27 report steps.
+--   The grid, rock, PVT, equilibration and schedule come from the ECLIPSE
+--   deck (FIELDDECK, METRIC); relative permeability, solver and outputs from
+--   this file.  Solver settings follow NORNE.DATA.
+-- ===========================================================================
+
+TITLE      SMALL3P SYNTHETIC CHANNEL FIELD
+FIELDDECK  SMALL3P/SMALL3P_FIELD.DATA
+USESCHEDULE 1
+REPORTDATES 1
+PVTTABLES  1
+-- Equilibration gradients in bar/m (this run deck is METRIC): reservoir oil
+-- (859.55 + 165.6 x 0.8538)/1.565 = 640 kg/m3, water 1033/1.029 = 1004 kg/m3,
+-- gas 0.8538/0.0058 = 147 kg/m3 at the datum, times g = 9.80665e-5 bar/(kg/m3 m).
+GRADOIL    0.0627
+GRADWATER  0.0985
+GRADGAS    0.0144
+-- Phase densities as specific gravities (DENSITY / 1000): the flow potentials
+-- use these, and NVRS's defaults (oil 0.8, gas 0.01) make the live oil heavier
+-- than water.
+RHOW       1.03303
+RHOO       0.85955
+RHOG       0.00085380
+SWCONNATE  0.15
+NCOMP      3
+MODEL      BLACKOIL
+OUTDIR     OUTPUT
+CASENAME   SMALL3P
+
+SWI      0.15
+SWR      0.15
+GRAVITY  1
+
+SWOF
+ 0.00  1.0000 0.0000
+ 0.15  1.0000 0.0000
+ 0.20  0.7000 0.0050
+ 0.30  0.4000 0.0300
+ 0.40  0.2000 0.0800
+ 0.50  0.0800 0.1500
+ 0.60  0.0200 0.2400
+ 0.70  0.0020 0.3500
+ 0.80  0.0000 0.4500
+ 1.00  0.0000 0.5000
+/
+
+SGOF
+ 0.00  1.0000 0.0000
+ 0.05  0.8000 0.0000
+ 0.10  0.5500 0.0300
+ 0.20  0.2800 0.1100
+ 0.30  0.1200 0.2300
+ 0.40  0.0400 0.3800
+ 0.50  0.0050 0.5600
+ 0.60  0.0000 0.7500
+ 0.85  0.0000 1.0000
+/
+
+JACOBIAN  ANALYTIC
+AIM       0
+CONNLIST  1
+WELLXFLOW 2
+WELLSCHUR 9
+PVSWITCH  1
+KRYLOV    FGMRES
+LINTOL    1e-4
+LINMAXIT  200
+RESTART   80
+MIXED     1              -- FP32 AmgX multigrid inside CPR (mixed precision)
+EMULATE   1              -- df64 operator
+LINSOLVER AMGX
+AMGFAST   1
+AMGREUSE  10
+AMGREUSEGROWTH 2.0
+NEWTONMAX 30
+NEWTONTOL 1e-3
+LINESEARCH 6
+NEWTONSTALLMAX 4
+DTKEEP    1
+DTCONTROL 1
+DTFAILCAP 0.75
+DTCAPGROW 1.1
+OPMCONV   1
+MBTOL     1e-4           -- signed material balance (channel contrasts of 1e4 need more than Norne's 3.5e-5)
+CNVRELAXED 10.0
+APPLEYARD 1
+DPMAX     1000
+DSMAX     0.15
+DTGROW    2
+DTREPORT  120
+DTMAX     30           -- substeps converge in ~3-5 Newton: 30 days is 17 % faster than 10 on a hard member
+TEND      3240
+
+-- outputs: ECLIPSE binary (EGRID/INIT/UNRST/SMSPEC/UNSMRY: ResInsight), RSM,
+-- VTK (ParaView), CSV, and the self-contained HTML report (AUTOPLOT)
+ECLOUT       1
+MAKECSV      1
+MAKEVTK      1
+MAKESUMMARY  1

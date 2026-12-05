@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Readers for the ECLIPSE-format output NVRS-CUDA writes (EGRID, INIT, UNRST, SMSPEC/UNSMRY)
 and for the COMPDAT records of the deck.  No dependency on the Norne-specific code.
 """
@@ -161,10 +179,44 @@ def _expand(path: Path, seen=None):
     return out
 
 
+def _nvrs_wells(lines) -> list[Completion]:
+    """NVRS-CUDA's own WELLS records (I J TYPE RATE RW SKIN PWF PERF NAME): a vertical
+    well over every layer (PERF all) or the bottom layer only (PERF last)."""
+    nz, out, k = 1, [], 0
+    for ln in lines:
+        s = ln.split("--", 1)[0].split()
+        if len(s) >= 2 and s[0].upper() == "NZ":
+            nz = int(float(s[1]))
+    while k < len(lines):
+        if lines[k].split("--", 1)[0].strip().upper() == "WELLS":
+            k += 1
+            while k < len(lines):
+                s = lines[k].split("--", 1)[0].split()
+                k += 1
+                if not s:
+                    continue
+                if s[0] == "/":
+                    break
+                try:
+                    i, j, typ = int(s[0]), int(s[1]), int(s[2])
+                except (ValueError, IndexError):
+                    break
+                perf = s[7].lower() if len(s) > 7 else "all"
+                name = s[8] if len(s) > 8 else ("I" if typ > 0 else "P") + str(len(out))
+                k1 = nz if perf == "last" else 1
+                out.append(Completion(name, i, j, k1, nz))
+        else:
+            k += 1
+    return out
+
+
 def read_compdat(deck: Path) -> list[Completion]:
     """COMPDAT records (1-based I J K1 K2) from the deck and its INCLUDEs.
-    I/J defaulted (1*, or 0) are taken from the WELSPECS head location."""
+    I/J defaulted (1*, or 0) are taken from the WELSPECS head location.  A native
+    NVRS deck (WELLS records, no COMPDAT) gives its vertical wells instead."""
     lines = _expand(Path(deck))
+    if not any(ln.split("--", 1)[0].strip().upper() == "COMPDAT" for ln in lines):
+        return _nvrs_wells(lines)
     heads, comps = {}, []
     k = 0
     while k < len(lines):
@@ -211,4 +263,101 @@ def find_outputs(run_dir: Path) -> dict:
         f = next(Path(run_dir).rglob(f"*.{ext}"), None)
         if f is not None:
             out[ext] = f
+    return out
+
+
+# ------------------------------------------------------------------ well controls (targets)
+BAR_TO_PSI = 14.5038
+SM3_TO_STB = 6.28981
+PROD_BHP_DEFAULT = 14.6959  # psia: ECLIPSE's default producer BHP limit (1 atm)
+INJ_BHP_DEFAULT = 1.0e5     # psia: ECLIPSE's default injector BHP limit
+
+
+@dataclass
+class WellCtl:
+    """One well's control for a schedule interval, in FIELD units (stb/day, psia) -- the
+    units NVRS-CUDA writes its summary in.  ``target`` is the rate the deck asks for
+    (liquid for an LRAT producer, oil for ORAT, surface water/gas for an injector; 0 on
+    BHP control); ``bhp`` is the BHP limit (or the BHP target on BHP control)."""
+    kind: str    # "PROD" | "INJ"
+    mode: str    # LRAT, ORAT, WRAT, GRAT, RESV, BHP (producers); RATE, RESV, BHP (injectors)
+    target: float
+    bhp: float
+    open: bool = True
+
+
+def _defaults(tok):
+    """Expand ECLIPSE n* defaults into explicit None entries."""
+    out = []
+    for t in tok:
+        m = re.fullmatch(r"(\d*)\*", t)
+        if m:
+            out += [None] * (int(m.group(1)) if m.group(1) else 1)
+        else:
+            out.append(t.strip("'\""))
+    return out
+
+
+def _fnum(x, d):
+    try:
+        return float(x) if x is not None else d
+    except ValueError:
+        return d
+
+
+def read_schedule(deck: Path):
+    """The deck's well controls per TSTEP interval: [(t0, t1, {well: WellCtl})] in days.
+
+    Controls carry over between TSTEP blocks until a WCONPROD/WCONINJE record changes them,
+    as in the simulator.  METRIC decks are converted to FIELD units (psia, stb/day).
+    DATES-only schedules are not handled (TSTEP is what resopt's decks use)."""
+    lines = _expand(Path(deck))
+    metric = any(ln.split("--", 1)[0].strip().upper() == "METRIC" for ln in lines)
+    fp, fq = (BAR_TO_PSI, SM3_TO_STB) if metric else (1.0, 1.0)
+    cur: dict[str, WellCtl] = {}
+    out, t = [], 0.0
+    k = 0
+    while k < len(lines):
+        kw = lines[k].split("--", 1)[0].strip().upper()
+        if kw in ("WCONPROD", "WCONINJE", "TSTEP", "WCONHIST", "WCONINJH"):
+            k += 1
+            vals = []
+            while k < len(lines):
+                s = lines[k].split("--", 1)[0].strip()
+                k += 1
+                if not s:
+                    continue
+                if s == "/":
+                    break
+                tok = _defaults(re.findall(r"'[^']*'|\S+", s.rstrip("/").strip()))
+                if kw == "TSTEP":
+                    for x in s.rstrip("/").split():
+                        n, _, v = x.partition("*")
+                        vals += [float(v)] * int(n) if v else [float(n)]
+                    if s.endswith("/"):
+                        break
+                    continue
+                if not tok:
+                    continue
+                name = tok[0]
+                g = lambda i: tok[i] if i < len(tok) else None  # noqa: E731
+                if kw in ("WCONPROD", "WCONHIST"):
+                    mode = (g(2) or "ORAT").upper()
+                    col = {"ORAT": 3, "WRAT": 4, "GRAT": 5, "LRAT": 6, "RESV": 7}.get(mode)
+                    tgt = _fnum(g(col), 0.0) * (fq if mode != "GRAT" else (0.0353147 if metric else 1.0)) if col else 0.0
+                    if kw == "WCONHIST":  # observed rates: liquid target = oil + water
+                        tgt = (_fnum(g(3), 0.0) + _fnum(g(4), 0.0)) * fq
+                        mode = "LRAT"
+                    cur[name] = WellCtl("PROD", mode, tgt, _fnum(g(8), PROD_BHP_DEFAULT / fp) * fp,
+                                        (g(1) or "OPEN").upper() == "OPEN")
+                else:
+                    mode = (g(3) or "RATE").upper()
+                    tgt = _fnum(g(4), 0.0) * fq if mode in ("RATE", "RESV") else 0.0
+                    cur[name] = WellCtl("INJ", mode, tgt, _fnum(g(6), INJ_BHP_DEFAULT / fp) * fp,
+                                        (g(2) or "OPEN").upper() == "OPEN")
+            for dt in vals:
+                out.append((t, t + dt, {w: WellCtl(**c.__dict__) for w, c in cur.items()}))
+                t += dt
+            continue
+        k += 1
     return out

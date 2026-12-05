@@ -1,5 +1,6 @@
 # Local environments and caches
 .venv/
+.resopt/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -11,8 +12,23 @@ runs_*.log
 *.pt
 *.npz
 
-# The paper stays local
+# Papers, LaTeX and other write-ups stay local
 paper/
+*.pdf
+*.tex
+*.bib
+simulator/**/document/
+
+# Large data: the Norne training tensors and deck are tracked (Git LFS) in ../norne;
+# scripts/get_surrogate_data.sh copies them here
+surrogate/data/
+surrogate/simulator_data/
+surrogate/RESULTS/
+
+# Simulator run outputs and benchmark logs
+simulator/**/runs_hypre_cusolver/
+simulator/**/benchmark/docs/logs/
+*.out
 
 # Local tool settings
 .claude/

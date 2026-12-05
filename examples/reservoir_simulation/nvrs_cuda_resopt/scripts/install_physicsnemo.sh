@@ -1,4 +1,22 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 # install_physicsnemo.sh — PhysicsNeMo environment for the Norne pipeline on x86_64 Linux / WSL.
 #
 #   bash scripts/install_physicsnemo.sh          # creates ~/physicsnemo_venv
@@ -9,14 +27,14 @@
 # and pins; Transformer Engine is replaced by the same shim that script falls back to
 # (the Norne models run with use_te=False), which avoids a long cuDNN-dependent build.
 set -euo pipefail
-VENV="${PHYSICSNEMO_VENV:-$HOME/physicsnemo_venv}"
+VENV="${PHYSICSNEMO_VENV:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.venv}"
 command -v nvidia-smi >/dev/null || { echo "no NVIDIA GPU visible"; exit 1; }
 [[ -d "$VENV" ]] || python3 -m venv "$VENV"
 # shellcheck source=/dev/null
 source "$VENV/bin/activate"
 pip install -q --upgrade pip setuptools wheel "typing-extensions>=4.12.2"
 pip install -q Cython numpy
-pip install -q --index-url https://download.pytorch.org/whl/cu128 torch torchvision torchaudio
+python -c "import torch" 2>/dev/null || pip install -q --index-url "${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}" torch torchvision torchaudio
 python - <<'PY'
 import pathlib, site
 p = pathlib.Path(site.getsitepackages()[0]) / "transformer_engine" / "pytorch"

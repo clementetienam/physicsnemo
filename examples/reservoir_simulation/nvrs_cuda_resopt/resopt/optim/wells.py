@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Well placement and rate optimisation: decision encoding, GA and PSO.
 
 Decision vector x in [0,1]^D, decoded to
@@ -121,6 +139,65 @@ class Space:
             wells.append(Well(name, kind, i + 1, j + 1, k1 + 1, k2 + 1, rate))
             p += 4 if kind == "PROD" else 5
         return Plan(wells)
+
+
+def encode(space: "Space", plan: Plan) -> np.ndarray:
+    """Decision vector for a plan (the inverse of Space.decode, up to snapping)."""
+    nx, ny, _ = space.actnum.shape
+    x = []
+    for w in plan.wells:
+        i, j = w.i - 1, w.j - 1
+        ks = np.flatnonzero(space.actnum[i, j]) if 0 <= i < nx and 0 <= j < ny else np.array([0])
+        ks = ks if len(ks) else np.array([0])
+        pos = lambda k: float(np.argmin(np.abs(ks - k)) / max(len(ks) - 1, 1))  # noqa: E731
+        x += [i / max(nx - 1, 1), j / max(ny - 1, 1), pos(w.k1 - 1), pos(w.k2 - 1)]
+        if w.kind == "INJ":
+            x.append((w.rate - space.rate_min) / max(space.rate_max - space.rate_min, 1e-9))
+    return np.clip(np.array(x, float), 0.0, 1.0)
+
+
+@dataclass
+class SubSpace:
+    """Optimise part of a Space: ``locations`` (rates held at ``fixed_rate``), ``rates``
+    (locations held at ``x_fixed``), or ``both`` (the whole Space)."""
+
+    base: "Space"
+    target: str = "both"
+    x_fixed: np.ndarray | None = None
+    fixed_rate: float = 4000.0
+
+    def __post_init__(self):
+        self._ri = self.base.rate_indices()
+        if self.target == "rates" and self.x_fixed is None:
+            raise ValueError("optimising rates alone needs fixed well locations")
+        if self.target == "locations":
+            self._free = np.setdiff1d(np.arange(self.base.dim), self._ri)
+        elif self.target == "rates":
+            self._free = self._ri
+        else:
+            self._free = np.arange(self.base.dim)
+
+    def __getattr__(self, k):  # n_prod, n_inj, actnum, rate_min, ... from the base space
+        return getattr(self.base, k)
+
+    @property
+    def dim(self) -> int:
+        return len(self._free)
+
+    def rate_indices(self) -> np.ndarray:
+        return np.flatnonzero(np.isin(self._free, self._ri))
+
+    def full(self, u) -> np.ndarray:
+        if self.x_fixed is not None:
+            x = np.array(self.x_fixed, float)
+        else:
+            x = np.full(self.base.dim, 0.5)
+            x[self._ri] = (self.fixed_rate - self.base.rate_min) / max(self.base.rate_max - self.base.rate_min, 1e-9)
+        x[self._free] = u
+        return x
+
+    def decode(self, u) -> Plan:
+        return self.base.decode(self.full(u))
 
 
 Forward = Callable[[Plan], Profile]

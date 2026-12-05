@@ -1,17 +1,36 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """The whole reservoir-characterisation workflow as named stages.
 
+    python -m resopt.pipeline deck [--config my.yaml]   # every task switched on in the deck's `run:`
     python -m resopt.pipeline <stage> [options]
     python -m resopt.pipeline all            # check -> ... -> report, stopping at the first failure
     python -m resopt.pipeline list           # what each stage does and whether it can run here
 
-Replaces norne/src/well_modeling.sh: the same sequence, one entry point, each stage
+One entry point for the whole sequence, each stage
 idempotent (it skips work whose outputs are newer than its inputs unless --force)
 and every stage callable from the app with the same arguments.
 
 Stage         What it does                                            Needs
 -----------   -----------------------------------------------------   ------------------
 check         GPUs, WSL, binaries, Python packages                     -
-build         HYPRE, AmgX, Ginkgo, OPM Flow, nvrs_cuda(+_tc,_fp64)     WSL / Linux + CUDA
+build         ./install.sh nvrs data: NVRS-CUDA + solvers, Norne data   Linux / WSL + CUDA
 regression    Norne, AmgX: mixed vs FP64 vs Tensor Core (table)        build
 solvers       Norne: AmgX vs HYPRE vs Ginkgo, one GPU, no OPM          build
 nvrs          one deck on one GPU with chosen backends                 build
@@ -21,10 +40,16 @@ dataset       pack runs into training tensors (states, rates, dt)      forward
 train-dt      timestep model -> DTSEQFILE                              forward
 train-prior   pressure-prior model -> PRESSUREPRIOR file                forward
 ml-check      run the case with/without dt + prior, compare cost        build, train-*
-surrogate     train the Norne autoregressive FNO/PINO (norne/train.py)  dataset
+surrogate     Norne PINO/FNO surrogate, all six steps (well_modeling)   build
+  sur-data      labelled ensemble, NVRS (or Flow) -> surrogate/data     build
+  sur-train     FNO/PINO training, DDP over --ranks GPUs                sur-data
+  sur-infer     CCR well model + surrogate vs simulator comparison      sur-train
+  sur-hm        alpha-REKI history matching through the surrogate       sur-train
+ar            autoregressive flow map on any deck's forward runs        forward
 hm            history matching: aREKI | ESMDA | DDPM-DSI                forward (or surrogate)
 optimise      well placement + rates: GA | PSO, NPV                     - (proxy) / build
 report        collect tables and figures into runs/report.html          any
+deck          the tasks switched on in config/resopt.yaml `run:`         -
 """
 
 from __future__ import annotations
@@ -42,7 +67,8 @@ import numpy as np
 from resopt import paths
 
 STAGES = ["check", "build", "regression", "solvers", "nvrs", "priors", "forward", "dataset",
-          "train-dt", "train-prior", "ml-check", "surrogate", "hm", "optimise", "report"]
+          "train-dt", "train-prior", "ml-check", "surrogate", "sur-data", "sur-train", "sur-infer",
+          "sur-hm", "ar", "hm", "nvrs-hm", "optimise", "report", "deck"]
 ALL_ORDER = ["check", "build", "regression", "solvers", "priors", "forward", "dataset", "train-dt",
              "train-prior", "ml-check", "hm", "optimise", "report"]
 
@@ -51,9 +77,17 @@ def banner(s):
     print(f"\n\033[1;32m=== {s} ===\033[0m", flush=True)
 
 
+CONFIG = [paths.RESOPT_CONFIG]  # --config replaces it
+
+
 def cfg() -> dict:
     from ruamel.yaml import YAML
-    return YAML(typ="safe").load(paths.RESOPT_CONFIG.read_text())
+    return YAML(typ="safe").load(Path(CONFIG[0]).read_text())
+
+
+def sec(name: str) -> dict:
+    """One section of the deck, empty if the deck predates it."""
+    return cfg().get(name) or {}
 
 
 def yes(v) -> bool:
@@ -103,9 +137,9 @@ def st_check(a):
 
 
 def st_build(a):
-    banner("build: HYPRE, AmgX, Ginkgo, OPM Flow, nvrs_cuda (+tc, +fp64) in the patched Linux copy")
+    banner(f"build: NVRS-CUDA, HYPRE, AmgX, Ginkgo, OPM Flow and the Norne data under {paths.RESOPT_HOME}")
     env = {"FORCE": "1"} if a.force else None
-    return sh("bash scripts/build_nvrs.sh", cwd=paths.ROOT, env=env)
+    return sh("bash install.sh nvrs data", cwd=paths.ROOT, env=env)
 
 
 def st_regression(a):
@@ -126,7 +160,7 @@ def st_solvers(a):
     return rc
 
 
-def _nvrs_cmd(deck: Path, gpu: int, binary="nvrs_cuda") -> str:
+def _nvrs_cmd(deck: Path, gpu, binary="nvrs_cuda", ranks: int = 1, autoplot: bool = True) -> str:
     exe = f"{paths.NVRS_BUILD_CUDA}/{binary}"
     env = ""
     for e in ("full_reservoir_simulator/Mixed_precision/hypre_env.sh",
@@ -134,7 +168,9 @@ def _nvrs_cmd(deck: Path, gpu: int, binary="nvrs_cuda") -> str:
               "full_reservoir_simulator/ginkgo-install/ginkgo_env.sh"):
         f = f"{paths.NVRS_BUILD}/{e}"
         env += f"[ -f {f} ] && source {f} >/dev/null 2>&1; "
-    return f"{env}CUDA_VISIBLE_DEVICES={gpu} mpirun -n 1 {exe} {paths.to_wsl(deck)}"
+    plot = "" if autoplot else "NVRS_AUTOPLOT=0 "
+    return (f"{env}{plot}CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} mpirun -n {ranks} -x NVRS_AUTOPLOT -x CUDA_DEVICE_ORDER {exe} "
+            f"{paths.to_wsl(deck)}")
 
 
 def st_nvrs(a):
@@ -143,13 +179,15 @@ def st_nvrs(a):
     for be in a.backends.split(","):
         out = run_dir(f"nvrs/{Path(a.deck).stem}_{be}")
         deck = out / "CASE.DATA"
-        text = Path(a.deck).read_text(errors="replace")
+        text = paths.deck_text(a.deck)
         deck.write_text(text + f"\nOUTDIR {paths.to_wsl(out / 'OUTPUT')}\nLINSOLVER {be.upper()}\n"
                         + (a.extra.replace("\\n", "\n") + "\n" if a.extra else ""))
         for f in Path(a.deck).parent.iterdir():  # INCLUDE files
             if f.is_file() and f.suffix.upper() != ".DATA" and not (out / f.name).exists():
                 shutil.copy2(f, out / f.name)
-        rc |= sh(_nvrs_cmd(deck, a.gpu) + f" 2>&1 | tee {paths.to_wsl(out / 'nvrs.log')}", cwd=out)
+        cmd = _nvrs_cmd(deck, a.gpu, getattr(a, "binary", "nvrs_cuda"), getattr(a, "ranks_sim", 1),
+                        getattr(a, "autoplot", True))
+        rc |= sh(cmd + f" 2>&1 | tee {paths.to_wsl(out / 'nvrs.log')}", cwd=out)
     return rc
 
 
@@ -186,7 +224,7 @@ def st_priors(a):
 
 
 def _norne_array(name, n):
-    """Read a Norne property file (ECLIPSE keyword data, possibly with n*v repeats)."""
+    """Read a Norne property file of surrogate/simulator_data (keyword data, possibly with n*v repeats)."""
     vals = []
     for f in (paths.NORNE / "simulator_data").rglob(name):
         for ln in f.read_text(errors="replace").splitlines():
@@ -217,7 +255,7 @@ def _member_deck(base: Path, k: int, perm, poro, flt, out: Path) -> Path:
 
     (d / "MEMBER.INC").write_text(arr("PERMX", perm) + arr("PERMY", perm) + arr("PERMZ", 0.1 * perm)
                                   + arr("PORO", poro))
-    txt = base.read_text(errors="replace")
+    txt = paths.deck_text(base)
     txt = txt.replace("\nEDIT", "\nINCLUDE\n 'MEMBER.INC' /\n\nEDIT", 1)
     (d / "CASE.DATA").write_text(txt + f"\nOUTDIR {paths.to_wsl(d / 'OUTPUT')}\n")
     return d / "CASE.DATA"
@@ -228,7 +266,7 @@ def st_forward(a):
     gpus = c["workflow"]["gpus"]
     banner(f"forward: NVRS-CUDA on every prior member, GPUs {gpus}")
     pr = np.load(paths.RUNS / "priors" / "prior.npz")
-    base = paths.NVRS_DECKS / f"{c['workflow']['case']}.DATA"
+    base = paths.DECKS / f"{c['workflow']['case']}.DATA"
     out = run_dir("forward")
     n = pr["perm"].shape[0] if a.limit <= 0 else min(a.limit, pr["perm"].shape[0])
     act = pr["actnum"]
@@ -272,9 +310,9 @@ def st_train_dt(a):
     c = cfg()["ml"]
     banner(f"train-dt: {c['dt_model']}, quantile {c['dt_quantile']}")
     from resopt.ml import dt_predictor as dp
-    deck = paths.NVRS_DECKS / f"{cfg()['workflow']['case']}.DATA"
-    if not deck.exists():
-        deck = next((paths.NORNE / "simulator_data").glob("FULLNORNE.DATA"))
+    deck = paths.DECKS / f"{cfg()['workflow']['case']}.DATA"
+    if paths.field_deck(deck) is not None:  # the schedule is in the corner-point deck
+        deck = paths.field_deck(deck)
     steps = dp.schedule_steps(deck)
     X = dp.feature_matrix(steps)
     runs = []
@@ -341,7 +379,7 @@ def st_ml_check(a):
     c = cfg()["ml"]
     banner("ml-check: same case with the adaptive controller, with the predicted dt, and with dt + prior")
     ml = paths.RUNS / "ml"
-    case = paths.NVRS_DECKS / f"{cfg()['workflow']['case']}.DATA"
+    case = paths.DECKS / f"{cfg()['workflow']['case']}.DATA"
     arms = {"baseline": "", "ml_dt": f"DTSEQFILE {paths.to_wsl(ml / 'dt_predicted.txt')}\nDTKEEP 1"}
     if (ml / "pressure_prior.bin").exists():
         arms["ml_dt_prior"] = arms["ml_dt"] + (f"\nPRESSUREPRIOR {paths.to_wsl(ml / 'pressure_prior.bin')}"
@@ -373,40 +411,175 @@ def _ml_table():
         print(f"  {r[0]:<14}{r[1]:>10}{r[2]:>12}{r[3]:>12}")
 
 
+def _surrogate_env() -> str:
+    venv = paths.to_wsl(paths.ROOT / ".venv" / "bin" / "activate")
+    return (f"source {venv} 2>/dev/null; source {paths.to_wsl(paths.ROOT / 'scripts' / 'nvrs_env.sh')}; "
+            "export MASTER_ADDR=127.0.0.1 MASTER_PORT=12355 TORCH_NCCL_ASYNC_ERROR_HANDLING=1 TRITON_JIT=0; ")
+
+
+def _surrogate_overrides() -> str:
+    """Hydra overrides for the surrogate from the resopt deck's `surrogate:` section."""
+    s = sec("surrogate")
+    if not s:
+        return ""
+    o = [f"custom.numerical_solver={s.get('numerical_solver', 'nvrs')}", "custom.enter=No",
+         f"custom.fno_type={s.get('fno_type', 'FNO')}", f"custom.model_type={s.get('model_type', 'FNO')}",
+         f"custom.ntrain={int(s.get('ntrain', 100))}"]
+    return " ".join(o + str(s.get("overrides") or "").split())
+
+
+def _surrogate(script: str, ranks: int) -> int:
+    """One step of the Norne surrogate (surrogate/src), a Hydra app launched with torchrun."""
+    return sh(f"{_surrogate_env()}torchrun --nproc_per_node {ranks} --nnodes 1 --standalone {script} "
+              f"{_surrogate_overrides()}", cwd=paths.NORNE / "src")
+
+
 def st_surrogate(a):
-    banner("surrogate: Norne autoregressive FNO/PINO (norne/src/train.py)")
-    return sh(f"torchrun --nproc_per_node {a.ranks} --nnodes 1 --standalone train.py", cwd=paths.NORNE / "src")
+    banner(f"surrogate: Norne PINO/FNO, data -> train -> CCR -> inference -> history matching, {a.ranks} GPU(s)")
+    return sh(f"{_surrogate_env()}bash well_modeling.sh --ranks {a.ranks} --config conf/DECK_CONFIG.yaml",
+              cwd=paths.NORNE / "src")
+
+
+def st_sur_data(a):
+    banner("sur-data: labelled Norne ensemble (numerical_solver in DECK_CONFIG.yaml; default NVRS)")
+    return _surrogate("extract_data.py", 1)
+
+
+def st_sur_train(a):
+    banner(f"sur-train: FNO/PINO training on {a.ranks} GPU(s)")
+    return _surrogate("train.py", a.ranks)
+
+
+def st_sur_infer(a):
+    banner("sur-infer: CCR mixture of experts, then surrogate vs simulator")
+    return _surrogate("moe_ccr.py", 1) or _surrogate("inference.py", 1)
+
+
+def st_sur_hm(a):
+    banner(f"sur-hm: alpha-REKI history matching through the surrogate, {a.ranks} GPU(s)")
+    return _surrogate("run_inverse.py", a.ranks)
+
+
+def st_ar(a):
+    banner(f"ar: autoregressive flow map on the forward runs, {a.ranks} GPU(s)")
+    if not sorted((paths.RUNS / "forward").glob("M*/OUTPUT")):
+        print("  no forward runs yet (run the `forward` stage first)")
+        return 1
+    deck = f"{paths.RUN_DECKS}/{cfg()['workflow']['case']}.DATA"  # runnable copy (install.sh data)
+    out = run_dir("surrogate")
+    launch = f"torchrun --standalone --nproc_per_node {a.ranks}" if a.ranks > 1 else "python"
+    venv = f"source {paths.to_wsl(paths.ROOT / '.venv' / 'bin' / 'activate')} 2>/dev/null; "
+    s = sec("ar_surrogate")
+    hp = "".join(f" --{k.replace('_', '-')} {s[k]}" for k in
+                 ("epochs", "lr", "width", "J", "K", "noise_std", "noise_prob", "w_unroll", "w_semi", "w_well",
+                  "val_frac") if k in s)
+    return sh(f"{venv}{launch} -m resopt.generic_ar.train "
+              f"--runs-glob '{paths.to_wsl(paths.RUNS)}/forward/M*/OUTPUT' --deck {deck} "
+              f"--out {paths.to_wsl(out / 'generic_ar.pt')}{hp}", cwd=paths.ROOT)
+
+
+def _ar_model() -> Path:
+    return paths.RUNS / "surrogate" / "generic_ar.pt"
+
+
+def _ar_surrogate(perm_template=None):
+    """The trained autoregressive surrogate, as a forward model (resopt.generic_ar.forward_adapter)."""
+    from resopt.generic_ar.forward_adapter import ARSurrogate
+    tmpl = sorted((paths.RUNS / "forward").glob("M*/OUTPUT"))[0]
+    deck = paths.local(f"{paths.RUN_DECKS}/{cfg()['workflow']['case']}.DATA")
+    return ARSurrogate(_ar_model(), tmpl, deck,
+                       producer_rate=float(sec("optimisation").get("proxy_primary_rate", 1650.0)))
+
+
+def ensure_ar_surrogate(a, retrain=False) -> int:
+    """Train the autoregressive surrogate unless one exists: priors -> NVRS runs -> training."""
+    if _ar_model().exists() and not retrain:
+        print(f"  surrogate found: {_ar_model()} (set retrain_surrogate: Yes to train it again)")
+        return 0
+    n = int(sec("ar_surrogate").get("training_runs", 20))
+    have = len(sorted((paths.RUNS / "forward").glob("M*/OUTPUT")))
+    print(f"  training the autoregressive surrogate: {have} NVRS runs present, {n} wanted")
+    if have < n:
+        if not (paths.RUNS / "priors" / "prior.npz").exists():
+            rc = st_priors(a)
+            if rc:
+                return rc
+        a.limit = n
+        rc = st_forward(a)
+        if rc:
+            return rc
+    a.ranks = int(sec("ar_surrogate").get("ranks", 1))
+    return st_ar(a)
+
+
+def ensure_norne_surrogate(a, retrain=False) -> int:
+    """Train the Norne PINO/FNO surrogate as the Norne example does, unless a model exists."""
+    models = list((paths.NORNE / "MODELS").rglob("*.pth")) + list((paths.NORNE / "MODELS").rglob("*.pt"))
+    if models and not retrain:
+        print(f"  Norne surrogate found: {models[0].parent}")
+        return 0
+    a.ranks = int(sec("surrogate").get("ranks", 1))
+    return st_sur_data(a) or st_sur_train(a) or st_sur_infer(a)
 
 
 def st_hm(a):
     c = cfg()["history_matching"]
-    banner(f"hm: {c['assimilation']}")
+    fwd_kind = str(c.get("forward", "nvrs")).lower()
+    method = str(c["assimilation"])
+    banner(f"hm: {method}, forward model {fwd_kind}")
+    if method.upper() == "ADJOINT" and fwd_kind == "nvrs":  # NVRS-CUDA's own discrete adjoint
+        return st_nvrs_hm(a)
+    if fwd_kind == "surrogate" and str(c.get("surrogate_kind", "ar")).lower() == "norne_pino":
+        rc = ensure_norne_surrogate(a, yes(c.get("retrain_surrogate", "No")))
+        return rc or st_sur_hm(a)
+    sur = None
+    if fwd_kind == "surrogate":
+        rc = ensure_ar_surrogate(a, yes(c.get("retrain_surrogate", "No")))
+        if rc:
+            return rc
+        sur = _ar_surrogate()
     from resopt.hm.ensemble import history_match
     ds = sorted((paths.RUNS / "forward").glob("M*/OUTPUT"))
     pr = np.load(paths.RUNS / "priors" / "prior.npz")
-    from resopt.optim.forward import read_rsm_profile
-    from resopt.optim.wells import Plan
+    from resopt.hm import observations as obs
+    # The observed field: an NVRS output directory holding the history (observed_run), or, in a
+    # synthetic study, member 0 of runs/forward plays the truth and is left out of the prior.
+    truth = Path(c["observed_run"]) if c.get("observed_run") else (ds[0] if ds else None)
+    if truth is None:
+        print("  no observed run: set history_matching.observed_run, or run priors + forward first")
+        return 1
+    lay = obs.layout(truth, tuple(c.get("data", obs.PRODUCER_QUANTITIES + obs.INJECTOR_QUANTITIES)),
+                     int(c.get("report_times", 12)))
+    if sur is not None and sur.rate_only:
+        lay = obs.rate_rows(lay)  # an older rate-only head predicts no injector BHP
+    d_true = obs.data(truth, lay)
     D, keep = [], []
     for k, r in enumerate(ds):
-        rsm = next(r.rglob("*.RSM"), None)
-        if rsm is None:
+        if not c.get("observed_run") and k == 0:
             continue
-        p = read_rsm_profile(rsm, Plan([]))
-        D.append(np.concatenate([p.qo, p.qwp, p.qg]))
-        keep.append(k)
+        try:
+            D.append(obs.data(r, lay))
+            keep.append(k)
+        except FileNotFoundError:
+            continue
     if len(D) < 10:
         print("  need >= 10 simulated members in runs/forward")
         return 1
     D = np.array(D)
     act = pr["actnum"]
     M = np.log(pr["perm"][keep][:, act])
-    d_true = D[0]  # member 0 plays the truth in this synthetic study (replace with field history)
-    Cd = (c["noise_percent"] / 100 * np.maximum(np.abs(d_true), 1.0)) ** 2
+    M = np.vstack([M[:1], M])  # row 0 is a placeholder: the ensemble below is M[1:] == every kept member
+    noise = {k: tuple(v) for k, v in (c.get("noise") or {}).items()}
+    Cd = obs.noise_variance(d_true, lay, noise)
+    print(f"  data: {', '.join(sorted({q for q, _ in lay.rows}))} for {len(lay.producers)} producers"
+          f" and {len(lay.injectors)} injectors at {len(lay.times)} report times = {d_true.size} values")
+    if sur is not None:
+        print(f"  forward model: autoregressive surrogate {_ar_model().name} (injector BHP not among its outputs)")
     out = run_dir("hm")
     if c["assimilation"] == "DDPM-DSI":
         from resopt.hm.ddpm_dsi import DDPMConfig, DDPMDSI
         m = DDPMDSI(DDPMConfig(rank=c["ddpm_rank"], T=c["ddpm_steps"], epochs=c["ddpm_epochs"],
-                               guidance=c["ddpm_guidance"])).fit(M[1:], D[1:], log_every=500)
+                               guidance=c["ddpm_guidance"])).fit(M[1:], D, log_every=500)
         post = m.sample(d_true, n=100, Cd_diag=Cd)
         np.savez_compressed(out / "posterior_ddpm_dsi.npz", logperm=post.astype(np.float32))
         print(f"  DDPM-DSI: PCA energy {m.energy:.3f}; 100 posterior samples written; "
@@ -414,12 +587,24 @@ def st_hm(a):
         return 0
     # Ensemble methods: every iteration simulates the updated ensemble with NVRS on all GPUs.
     gpus = cfg()["workflow"]["gpus"]
-    base = paths.NVRS_DECKS / f"{cfg()['workflow']['case']}.DATA"
+    base = paths.DECKS / f"{cfg()['workflow']['case']}.DATA"
     poro = pr["poro"][keep][:, act]
     flt = pr["faults"][keep]
     it_box = {"i": 0}
 
+    def forward_surrogate(Mlog):
+        it_box["i"] += 1
+        G = []
+        for k in range(len(Mlog)):
+            full = np.array(pr["perm"][keep[k]], float)
+            full[act] = np.exp(Mlog[k])
+            G.append(sur.hm_data(full, pr["poro"][keep[k]], lay))
+        print(f"  surrogate evaluated {len(G)} members", flush=True)
+        return np.array(G)
+
     def forward(Mlog):
+        if sur is not None:
+            return forward_surrogate(Mlog)
         it_dir = run_dir(f"hm/iter{it_box['i']:02d}")
         it_box["i"] += 1
         from concurrent.futures import ThreadPoolExecutor
@@ -428,11 +613,10 @@ def st_hm(a):
             deck = _member_deck(base, k, np.exp(Mlog[k]), poro[k], flt[k], it_dir)
             subprocess.run(paths.shell(f"cd {paths.to_wsl(deck.parent)} && " + _nvrs_cmd(deck, gpus[k % len(gpus)])
                                        + f" > {paths.to_wsl(deck.parent / 'nvrs.log')} 2>&1"))
-            rsm = next((deck.parent / "OUTPUT").rglob("*.RSM"), None)
-            if rsm is None:  # a failed member keeps its previous prediction
+            try:
+                return obs.data(deck.parent / "OUTPUT", lay)
+            except FileNotFoundError:  # a failed member takes the ensemble mean
                 return None
-            p = read_rsm_profile(rsm, Plan([]))
-            return np.concatenate([p.qo, p.qwp, p.qg])
 
         with ThreadPoolExecutor(len(gpus)) as ex:
             G = list(ex.map(one, range(len(Mlog))))
@@ -442,13 +626,89 @@ def st_hm(a):
         return np.array([g if g is not None else fill for g in G])
 
     lo, hi = np.log(1.0), np.log(20000.0)  # permeability bounds, mD (Norne minn/maxx)
+    if method.upper() in ("ADJOINT", "RML") and sur is None and method.upper() == "RML":
+        method = "DGN"  # RML on NVRS: the same N objectives, solved derivative-free by DGN
+        print("  RML with NVRS-CUDA: each member's RML objective is solved by distributed Gauss-Newton")
+    if method.upper() == "RML":  # randomised maximum likelihood, one adjoint-driven L-BFGS-B per member
+        from scipy.optimize import minimize
+        n_rml = min(int(c.get("rml_members", 10)), len(M) - 1)
+        s0 = np.maximum(M[1:].std(0), 1e-3)
+        rng = np.random.default_rng(0)
+        poro0 = pr["poro"][keep[0]]
+        post, fin = [], []
+        for j in range(n_rml):
+            mj = M[1 + j]
+            dj = d_true + rng.standard_normal(d_true.size) * np.sqrt(Cd)
+
+            def fg(x):
+                J, g = sur.misfit_grad(x, act, dj, Cd, poro0, lay)
+                return J + 0.5 * np.sum(((x - mj) / s0) ** 2), g + (x - mj) / s0 ** 2
+            r = minimize(fg, mj, jac=True, method="L-BFGS-B", bounds=[(lo, hi)] * mj.size,
+                         options={"maxiter": int(c.get("max_iter", 20))})
+            post.append(r.x)
+            fin.append(float(r.fun))
+            print(f"  RML member {j + 1}/{n_rml}: objective {fg(mj)[0]:.4g} -> {r.fun:.4g} ({r.nit} iterations)", flush=True)
+        np.savez_compressed(out / "posterior_RML.npz", logperm=np.array(post, np.float32), objective=fin)
+        return 0
+    if method.upper() == "ADJOINT":  # surrogate adjoint: reverse-mode gradient of the rollout, then L-BFGS-B
+        from scipy.optimize import minimize
+        m0, s0 = M[1:].mean(0), np.maximum(M[1:].std(0), 1e-3)
+        poro0 = pr["poro"][keep[0]]
+        hist = []
+
+        def fg(x):
+            J, g = sur.misfit_grad(x, act, d_true, Cd, poro0, lay)
+            Jp = 0.5 * np.sum(((x - m0) / s0) ** 2)
+            hist.append(J + Jp)
+            print(f"  eval {len(hist):3d}: data misfit {J:.4g}  prior {Jp:.4g}", flush=True)
+            return J + Jp, g + (x - m0) / s0 ** 2
+        r = minimize(fg, m0, jac=True, method="L-BFGS-B", bounds=[(lo, hi)] * m0.size,
+                     options={"maxiter": int(c.get("max_iter", 20))})
+        np.savez_compressed(out / "posterior_ADJOINT.npz", logperm=r.x[None].astype(np.float32), misfit=hist)
+        print(f"  objective {hist[0]:.4g} -> {r.fun:.4g} in {r.nit} L-BFGS-B iterations ({len(hist)} gradients)")
+        return 0
+    if method.upper() == "DGN" or method == "DGN":  # distributed Gauss-Newton in the ensemble-PCA subspace (Gao et al. 2017)
+        from resopt.hm.surrogate_hm import dgn
+        Mp = M[1:]
+        mu = Mp.mean(0)
+        U, s, Vt = np.linalg.svd((Mp - mu) / np.sqrt(len(Mp) - 1), full_matrices=False)
+        B = (s[:, None] * Vt)  # rows: principal directions scaled by their sd; m = mu + z @ B, z ~ N(0, I)
+        Z0 = np.linalg.lstsq(B.T, (Mp - mu).T, rcond=None)[0].T
+        rng = np.random.default_rng(0)
+        Dstar = d_true + rng.standard_normal((len(Z0), d_true.size)) * np.sqrt(Cd)
+        fz = lambda Z: forward(np.clip(mu + Z @ B, lo, hi))  # noqa: E731
+        Z, G, hist, nf = dgn(fz, Z0, Z0.copy(), Dstar, Cd, iters=int(c.get("max_iter", 12)))
+        np.savez_compressed(out / "posterior_DGN.npz", logperm=np.clip(mu + Z @ B, lo, hi).astype(np.float32),
+                            misfit_mean=hist)
+        print(f"  DGN: mean objective {hist[0]:.4g} -> {hist[-1]:.4g}; {nf} forward runs")
+        return 0
+    n_times = len(lay.times)
     res = history_match(M[1:], forward, d_true, Cd, method=c["assimilation"], n_assim=c["n_assim"],
                         max_iter=c["max_iter"], bounds=(np.full(M.shape[1], lo), np.full(M.shape[1], hi)),
+                        n_times=n_times, step=float(c.get("ies_step", 0.6)),
                         callback=lambda i, msg, *_: print("  " + msg, flush=True))
     np.savez_compressed(out / f"posterior_{c['assimilation']}.npz", logperm=res.ensembles[-1].astype(np.float32),
                         misfit_mean=res.misfit_mean, alphas=res.alphas)
     print(f"  misfit {res.misfit_mean[0]:.4g} -> {res.misfit_mean[-1]:.4g} over {len(res.alphas)} updates")
     return 0
+
+
+def _posterior_perm(act):
+    """Posterior-mean permeability (nx, ny, nz) of the last history match, or None."""
+    f = sorted((paths.RUNS / "hm").glob("posterior_*.npz"))
+    pr_f = paths.RUNS / "priors" / "prior.npz"
+    if not f or not pr_f.exists() or not yes(sec("optimisation").get("use_posterior", "Yes")):
+        return None
+    z, pr = np.load(f[-1]), np.load(pr_f)
+    if "logperm" not in z:
+        return None
+    nx, ny, nz = act.shape
+    full = np.array(pr["perm"][0], float)
+    v = np.exp(np.asarray(z["logperm"], float).mean(0))
+    if v.size != pr["actnum"].sum():
+        return None
+    full[pr["actnum"]] = v
+    return full.reshape(nz, ny, nx).transpose(2, 1, 0)
 
 
 def st_optimise(a):
@@ -467,21 +727,81 @@ def st_optimise(a):
                      injection_capacity=c["injection_capacity"], capex_producer=c["capex_producer"],
                      capex_injector=c["capex_injector"], penalty_water=c.get("penalty", 1300.0),
                      penalty_inj=c.get("penalty", 1300.0))
-    if yes(c["use_proxy"]):
+    from resopt.optim.wells import SubSpace, encode
+    kind = str(c.get("forward", "proxy" if yes(c.get("use_proxy", "Yes")) else "nvrs")).lower()
+    target = str(c.get("target", "both")).lower()
+    post = _posterior_perm(act)  # after history matching, optimise on the matched model
+    if post is not None:
+        perm = post
+        print("  model: posterior mean of the history match")
+    if kind == "proxy":
         fwd = CRMProxy(perm, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))
+    elif kind == "surrogate":
+        rc = ensure_ar_surrogate(a, yes(c.get("retrain_surrogate", "No")))
+        if rc:
+            return rc
+        sur = _ar_surrogate()
+        perm_nat = perm.transpose(2, 1, 0).reshape(-1)
+        fwd = lambda plan: sur(plan, t_end=c["horizon_days"], perm=perm_nat)  # noqa: E731
     else:
-        fwd = NVRSForward(paths.NVRS_DECKS / "NORNE.DATA", nvrs_bin=paths.to_wsl(paths.NVRS_CUDA / "nvrs_cuda"),
+        base = paths.DECKS / f"{cfg()['workflow']['case']}.DATA"
+        if post is not None:  # a deck carrying the posterior-mean permeability
+            pr = np.load(paths.RUNS / "priors" / "prior.npz")
+            a_flat = pr["actnum"]
+            base = _member_deck(base, 0, perm.transpose(2, 1, 0).reshape(-1)[a_flat], pr["poro"][0][a_flat],
+                                pr["faults"][0], run_dir("optimise/posterior_model"))
+        fwd = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda",
                           t_end=c["horizon_days"], gpus=cfg()["workflow"]["gpus"])
+    x_fixed = None
+    if target == "rates":
+        prev = paths.RUNS / "optimise" / "result.json"
+        src = Path(c.get("fixed_wells_from") or prev)
+        if not src.exists():
+            print(f"  optimising rates alone needs well locations: none in {src} (run target: locations first)")
+            return 1
+        from resopt.optim.wells import Plan, Well
+        plan0 = Plan([Well(**w) for w in json.loads(src.read_text())["wells"]])
+        x_fixed = encode(space, plan0)
+        print(f"  well locations held from {src}")
+    space = SubSpace(space, target, x_fixed, float(c.get("fixed_rate", 4000.0)))
+    print(f"  optimising {target}: {space.dim} decision variables; forward model {kind}")
     cb = lambda h, plan: print(f"  gen {h['gen']:3d}  best NPV {h['best'] / 1e6:10.1f} M$   mean {h['mean'] / 1e6:10.1f} M$", flush=True)  # noqa: E731
-    if c["optimiser"] == "EnOpt":
-        return _enopt_stage(c, space, econ, perm, act)
-    if c["optimiser"] == "GA+EnOpt":  # GA places the wells, EnOpt then tunes the rates robustly
+    def make_fwd(k):  # the chosen forward model on one permeability realisation (nx, ny, nz)
+        if kind == "proxy":
+            return CRMProxy(k, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))
+        if kind == "surrogate":
+            kn = k.transpose(2, 1, 0).reshape(-1)
+            return lambda plan: sur(plan, t_end=c["horizon_days"], perm=kn)
+        prf = paths.RUNS / "priors" / "prior.npz"
+        if not prf.exists():
+            return fwd
+        pr = np.load(prf)
+        af = pr["actnum"]
+        d = _member_deck(paths.DECKS / f"{cfg()['workflow']['case']}.DATA", len(make_fwd.decks),
+                         k.transpose(2, 1, 0).reshape(-1)[af], pr["poro"][0][af], pr["faults"][0],
+                         run_dir("optimise/realisations"))
+        make_fwd.decks.append(d)
+        return NVRSForward(d, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda", t_end=c["horizon_days"],
+                           gpus=cfg()["workflow"]["gpus"])
+    make_fwd.decks = []
+    opt = str(c["optimiser"])
+    if opt == "EnOpt":
+        return _enopt_stage(c, space, econ, perm, act, make_fwd=make_fwd)
+    if opt == "GA+EnOpt":  # the hybrid: GA places the wells globally, EnOpt then tunes the rates robustly
         r0 = ga(space, fwd, econ, pop=c["population"], gens=c["generations"], workers=len(cfg()["workflow"]["gpus"]),
                 callback=lambda h, plan: print(f"  [GA] gen {h['gen']:3d}  best NPV {h['best'] / 1e6:10.1f} M$", flush=True))
-        return _enopt_stage(c, space, econ, perm, act, x_fixed=r0.best_x)
-    algo = ga if c["optimiser"] == "GA" else pso
-    kw = {"pop": c["population"], "gens": c["generations"]} if algo is ga else {"swarm": c["population"], "iters": c["generations"]}
-    r = algo(space, fwd, econ, workers=len(cfg()["workflow"]["gpus"]), callback=cb, **kw)
+        if space.rate_indices().size == 0:
+            print("  no rates to tune (target: locations); the GA result stands")
+        else:
+            return _enopt_stage(c, space, econ, perm, act, x_fixed=r0.best_x, make_fwd=make_fwd)
+        r = r0
+    if opt not in ("GA", "PSO", "GA+EnOpt"):
+        print(f"  unknown optimiser {opt}: EnOpt, GA+EnOpt, GA or PSO")
+        return 1
+    if opt != "GA+EnOpt":
+        algo = ga if opt == "GA" else pso
+        kw = {"pop": c["population"], "gens": c["generations"]} if algo is ga else {"swarm": c["population"], "iters": c["generations"]}
+        r = algo(space, fwd, econ, workers=len(cfg()["workflow"]["gpus"]), callback=cb, **kw)
     out = run_dir("optimise")
     (out / "best_schedule.inc").write_text(r.best_plan.schedule(150, 450))
     (out / "result.json").write_text(json.dumps({
@@ -494,7 +814,7 @@ def st_optimise(a):
     return 0
 
 
-def _enopt_stage(c, space, econ, perm, act, x_fixed=None):
+def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None):
     """Robust EnOpt/StoSAG over realisations: the HM posterior if present, else the prior."""
     from resopt.optim.enopt import enopt
     from resopt.optim.forward import CRMProxy
@@ -521,8 +841,10 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None):
         rng = np.random.default_rng(0)
         reals = [perm * np.exp(0.4 * rng.standard_normal(perm.shape)) for _ in range(c.get("enopt_realisations", 10))]
         print(f"  realisations: {len(reals)} log-normal perturbations of the base permeability (no prior/posterior found)")
-    fwds = [CRMProxy(k, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0)) for k in reals]
-    if x_fixed is None:  # optimise everything
+    if make_fwd is None:
+        make_fwd = lambda k: CRMProxy(k, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))  # noqa: E731
+    fwds = [make_fwd(k) for k in reals]
+    if x_fixed is None:  # optimise every free variable of the (sub)space
         full = lambda u: u  # noqa: E731
         u0 = np.full(space.dim, 0.5)
     else:  # only the injection rates; locations stay where GA put them
@@ -552,6 +874,166 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None):
     return 0
 
 
+def st_nvrs_hm(a):
+    s = (sec("history_matching").get("nvrs_adjoint") or {})
+    mode = s.get("mode", "twin")
+    banner(f"nvrs-hm: history matching with NVRS adjoint gradients ({mode}; experimental)")
+    deck = f"{paths.RUN_DECKS}/{cfg()['workflow']['case']}.DATA"
+    venv = f"source {paths.to_wsl(paths.ROOT / '.venv' / 'bin' / 'activate')} 2>/dev/null; "
+    args = (f" --deck {deck} --nvrs-dir {paths.NVRS_BUILD_CUDA} --layers {s.get('layers', 22)}"
+            f" --sigma {s.get('sigma', 5.0)} --truth-sd {s.get('truth_sd', 0.3)} --iters {s.get('iters', 15)}"
+            f" --out {paths.to_wsl(run_dir('nvrs_hm'))}" + (f" --dtseq {s['dtseq']}" if s.get("dtseq") else ""))
+    return sh(f"{venv}source scripts/nvrs_env.sh; python -m resopt.hm.nvrs_adjoint {mode}{args}", cwd=paths.ROOT)
+
+
+def _sim_keywords(s: dict) -> str:
+    """Deck keywords for the `simulation:` section (LINSOLVER is added per backend)."""
+    ml = paths.RUNS / "ml"
+    kw = [f"MIXED {int(s.get('mixed', 1))}", f"EMULATE {int(s.get('emulate', 1))}",
+          f"NEWTONTOL {s.get('newton_tol', 1e-4)}", f"LINTOL {s.get('lin_tol', 1e-4)}",
+          f"LINFORCINGMAX {s.get('lin_forcing_max', 1e-2)}",
+          f"ONLINEPRIOR {1 if yes(s.get('online_prior', 'Yes')) else 0}",
+          f"ONLINEPRIORCOOLDOWN {int(s.get('online_prior_cooldown', 3))}",
+          f"ONLINEPRIORFORGET {s.get('online_prior_forget', 0.98)}",
+          f"ONLINEPRIORMAXDP {s.get('online_prior_max_dp', 300.0)}"]
+    if str(s.get("jacobian", "ANALYTIC")).upper() == "TENSORCORE":
+        kw += ["JACOBIAN TENSORCORE", f"TCPRECISION {s.get('tc_precision', 'TF32')}"]
+    if yes(s.get("ml_timestep", "No")):
+        kw += [f"DTSEQFILE {paths.to_wsl(ml / 'dt_predicted.txt')}",
+               f"DTSEQFALLBACK {int(s.get('ml_timestep_fallback', 4))}"]
+    if yes(s.get("ml_prior_file", "No")):
+        kw += [f"PRESSUREPRIOR {paths.to_wsl(ml / 'pressure_prior.bin')}"]
+    if yes(s.get("adjoint", "No")):
+        kw += ["ADJOINT 1"]
+    kw += [ln for ln in str(s.get("extra_keywords") or "").splitlines() if ln.strip()]
+    return "\\n".join(kw)
+
+
+def _deck_simulate(a):
+    s, w, sim = sec("simulation"), dict(sec("workflow")), sec("simulate")
+    if sim:  # the simulate section's answers: which deck, one GPU or several
+        w["case"] = Path(str(sim.get("deck", w.get("case", "NORNE")))).stem
+        w["ranks"] = int(sim.get("n_gpus", 2)) if yes(sim.get("multi_gpu", "No")) else 1
+    binary = str(s.get("binary", "nvrs_cuda"))
+    if str(s.get("jacobian", "")).upper() == "TENSORCORE" and binary == "nvrs_cuda":
+        binary = "nvrs_cuda_tc"
+    ns = argparse.Namespace(deck=str(paths.DECKS / f"{w.get('case', 'NORNE')}.DATA"),
+                            backends=str(s.get("linsolver", "AMGX")).lower(), gpu=(w.get("gpus") or [0])[0],
+                            extra=_sim_keywords(s), binary=binary, ranks_sim=int(w.get("ranks", 1)),
+                            autoplot=yes(s.get("autoplot", "Yes")))
+    return st_nvrs(ns)
+
+
+def _deck_surrogate(a):
+    s = sec("surrogate")
+    a.ranks = int(s.get("ranks", 1))
+    steps = [("label_data", st_sur_data), ("train", st_sur_train), ("ccr_and_inference", st_sur_infer),
+             ("history_match", st_sur_hm)]
+    for key, fn in steps:
+        if yes(s.get(key, "Yes")):
+            rc = fn(a)
+            if rc:
+                return rc
+    return 0
+
+
+def _deck_ar(a):
+    a.ranks = int(sec("ar_surrogate").get("ranks", 1))
+    return st_ar(a)
+
+
+def _deck_forward(a):
+    a.limit = int(sec("forward").get("limit", a.limit) or 0)
+    return st_forward(a)
+
+
+DECK_TASKS = [("build", _need_build), ("simulate", _deck_simulate), ("regression", lambda a: st_regression(a)),
+              ("solver_comparison", lambda a: st_solvers(a)), ("priors", lambda a: st_priors(a)),
+              ("forward", _deck_forward), ("dataset", lambda a: st_dataset(a)),
+              ("train_dt", lambda a: st_train_dt(a)), ("train_prior", lambda a: st_train_prior(a)),
+              ("ml_check", lambda a: st_ml_check(a)), ("surrogate", _deck_surrogate), ("ar_surrogate", _deck_ar),
+              ("history_matching", lambda a: st_hm(a)), ("nvrs_adjoint_hm", lambda a: st_nvrs_hm(a)),
+              ("optimise", lambda a: st_optimise(a)), ("report", lambda a: st_report(a))]
+
+
+def _need_build(a):
+    if paths.nvrs_binary() and yes(sec("run").get("skip_build_if_present", "Yes")):
+        return 0
+    return st_build(a)
+
+
+def _mode_tasks(mode: str):
+    """The task list a mode implies (the answers in the deck decide the forward models)."""
+    hm_f = str(sec("history_matching").get("forward", "nvrs")).lower()
+    op_f = str(sec("optimisation").get("forward", "nvrs")).lower()
+    if mode == "simulate":
+        return [("build", _need_build), ("simulate", _deck_simulate), ("report", st_report)]
+    if mode == "history_match":
+        t = [("build", _need_build), ("priors", st_priors)]
+        if hm_f == "nvrs":
+            t.append(("forward", _deck_forward))
+        return t + [("history_matching", st_hm), ("report", st_report)]
+    if mode == "optimise":
+        return [("build", _need_build), ("optimise", st_optimise), ("report", st_report)]
+    if mode == "full_characterisation":
+        t = [("build", _need_build), ("priors", st_priors), ("forward", _deck_forward)]
+        if yes(sec("full_characterisation").get("learn_solver_aids", "Yes")):
+            t += [("train_dt", st_train_dt), ("train_prior", st_train_prior)]
+        t += [("history_matching", st_hm)]
+        if yes(sec("full_characterisation").get("optimise_after_hm", "Yes")):
+            t += [("optimise", st_optimise)]
+        return t + [("report", st_report)]
+    run = sec("run")
+    return [(k, f) for k, f in DECK_TASKS if yes(run.get(k, "No"))]
+
+
+def _apply_full_answers():
+    """full_characterisation's own answers override the HM and optimisation sections for this run."""
+    f = sec("full_characterisation")
+    over = {}
+    if f.get("history_match_forward"):
+        over.setdefault("history_matching", {})["forward"] = f["history_match_forward"]
+    if f.get("optimise_forward"):
+        over.setdefault("optimisation", {})["forward"] = f["optimise_forward"]
+    if f.get("optimise_target"):
+        over.setdefault("optimisation", {})["target"] = f["optimise_target"]
+    return over
+
+
+_OVERRIDES: dict = {}
+_cfg_file = cfg
+
+
+def cfg() -> dict:  # noqa: F811 -- the deck, with run-time answers (full_characterisation) applied
+    c = _cfg_file()
+    for s, kv in _OVERRIDES.items():
+        c.setdefault(s, {}).update(kv)
+    return c
+
+
+def st_deck(a):
+    run, w = sec("run"), sec("workflow")
+    mode = str(cfg().get("mode", "custom"))
+    if mode == "full_characterisation":
+        _OVERRIDES.update(_apply_full_answers())
+    todo = _mode_tasks(mode)
+    print(f"  mode: {mode}")
+    banner(f"deck {Path(CONFIG[0]).name}: " + (", ".join(k for k, _ in todo) or "nothing switched on in run:"))
+    a.case = w.get("case", a.case)
+    failed = []
+    for k, f in todo:
+        print(f"\n\033[1;32m== {k} ==\033[0m", flush=True)
+        rc = f(a) or 0
+        if rc:
+            failed.append(k)
+            print(f"\033[1;31mtask {k} failed (rc={rc})\033[0m")
+            if yes(w.get("stop_on_error", "Yes")):
+                return rc
+    if failed:
+        print(f"  failed: {', '.join(failed)}")
+    return 1 if failed else 0
+
+
 def st_report(a):
     banner("report")
     from resopt.report import build_report
@@ -568,7 +1050,7 @@ def main(argv=None):
     ap.add_argument("stage", choices=STAGES + ["all", "list"])
     ap.add_argument("--case", default="NORNE")
     ap.add_argument("--repeats", type=int, default=1)
-    ap.add_argument("--deck", default=str(paths.NVRS_DECKS / "NORNE.DATA"))
+    ap.add_argument("--deck", default=str(paths.DECKS / "NORNE.DATA"))
     ap.add_argument("--backends", default="amgx")
     ap.add_argument("--gpu", type=int, default=0)
     ap.add_argument("--extra", default="")
@@ -576,7 +1058,9 @@ def main(argv=None):
     ap.add_argument("--ranks", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0, help="forward: first N members only")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--config", default=str(paths.RESOPT_CONFIG), help="resopt deck (YAML)")
     a = ap.parse_args(argv)
+    CONFIG[0] = Path(a.config)
     if a.stage == "list":
         print(__doc__)
         return 0

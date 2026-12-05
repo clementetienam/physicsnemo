@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """EnOpt / StoSAG: ensemble-based robust optimisation of expected NPV.
 
 Chen, Oliver & Zhang (SPE J. 2009) estimate the gradient of the objective from an
@@ -50,7 +68,10 @@ def enopt(objective: Callable[[np.ndarray, int], float], u0: np.ndarray, n_real:
     rng = np.random.default_rng(seed)
     D = u0.size
     C = cov if cov is not None else sd**2 * np.eye(D)
-    L = np.linalg.cholesky(C + 1e-12 * np.eye(D))
+    import torch
+    from resopt.hm.param import _device
+    _d = _device()  # the GPU (user, 2026-12-04: the optimisation runs on the GPU)
+    L = torch.linalg.cholesky(torch.as_tensor(C + 1e-12 * np.eye(D), dtype=torch.float64, device=_d))
     ex = ThreadPoolExecutor(workers)
 
     def mean_J(u):
@@ -64,12 +85,13 @@ def enopt(objective: Callable[[np.ndarray, int], float], u0: np.ndarray, n_real:
     for it in range(1, iters + 1):
         reals = rng.integers(0, n_real, N)
         Z = rng.standard_normal((N, D))
-        U = np.clip(u + Z @ L.T, 0, 1)
+        U = np.clip(u + (torch.as_tensor(Z, dtype=torch.float64, device=_d) @ L.T).cpu().numpy(), 0, 1)
         base = dict(zip(set(reals.tolist()), ex.map(lambda j: objective(u, j), set(reals.tolist()))))
         Jp = np.array(list(ex.map(lambda k: objective(U[k], int(reals[k])), range(N))))
         dJ = Jp - np.array([base[int(j)] for j in reals])
-        g = ((U - U.mean(0)).T @ dJ) / (N - 1)
-        d = C @ g
+        Ut = torch.as_tensor(U - U.mean(0), dtype=torch.float64, device=_d)
+        g = Ut.T @ torch.as_tensor(dJ, dtype=torch.float64, device=_d) / (N - 1)
+        d = (torch.as_tensor(C, dtype=torch.float64, device=_d) @ g).cpu().numpy()
         nrm = np.abs(d).max()
         if nrm == 0:
             break

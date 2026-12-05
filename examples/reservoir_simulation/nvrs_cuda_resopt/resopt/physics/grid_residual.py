@@ -1,5 +1,21 @@
-# SPDX-FileCopyrightText: Copyright (c) 2023 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """Structured-grid black-oil residual (mirror of norne/src/forward/tpfa_residual.py).
 
 Use ``blackoil_residual`` (physics/blackoil_residual.py) for an active-cell
@@ -55,8 +71,8 @@ import torch
 C_DARCY_METRIC = 0.00852702  # m3/day per (mD * m * bar / cP)
 G_METRIC = 0.0980665e-3  # bar per (kg/m3 * m)
 
-# resopt copy: the Norne deck lives beside this project
-_NORNE_ROOT = Path(__file__).resolve().parents[3] / "norne"
+# The Norne surrogate (surrogate/) ships its deck inputs in surrogate/simulator_data
+_NORNE_ROOT = Path(__file__).resolve().parents[2] / "surrogate"
 DEFAULT_PVT_INCLUDE = _NORNE_ROOT / "simulator_data" / "PVT-WET-GAS.INC"
 
 
@@ -173,7 +189,11 @@ def read_deck_pvt(path: str | os.PathLike = DEFAULT_PVT_INCLUDE, region: int = 0
     # four values are the saturated point.
     oil = sorted((r[1], r[0], r[2], r[3]) for r in pvto[region] if len(r) >= 4)
     # PVTG: "Pg Rv Bg mu_g [Rv Bg mu_g]...": the first four are the saturated point.
-    gas = sorted((r[0], r[2], r[3]) for r in pvtg[region] if len(r) >= 4)
+    if pvtg:
+        gas = sorted((r[0], r[2], r[3]) for r in pvtg[region] if len(r) >= 4)
+    else:  # dry gas, PVDG: "Pg Bg mu_g" rows (one "/"-terminated record per region)
+        flat = [v for r in _keyword_records(text, "PVDG")[region] for v in r]
+        gas = sorted(tuple(flat[i:i + 3]) for i in range(0, len(flat) - 2, 3))
 
     po, rs, bo, muo = (torch.tensor(c, dtype=torch.float32) for c in zip(*oil))
     pg, bg, mug = (torch.tensor(c, dtype=torch.float32) for c in zip(*gas))
