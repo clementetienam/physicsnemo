@@ -40,7 +40,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import math
 import re
@@ -51,13 +51,13 @@ from collections import OrderedDict
 from struct import unpack
 import fnmatch
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 import torch
 from skimage.transform import resize as rzz
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from compare.sequential.misc_forward import (
     get_dyna2,

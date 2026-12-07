@@ -32,7 +32,7 @@ This version is rank-aware for multi-GPU execution under torchrun:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import random
@@ -44,7 +44,7 @@ import yaml
 import logging
 from math import sqrt
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 import pandas as pd
@@ -52,7 +52,7 @@ import torch
 import torch.distributed as torchdist
 from hydra.utils import to_absolute_path
 
-# 📦 Local Modules
+# Local Modules
 from inverse.inversion_operation_ensemble import (
     clip_ensemble_params,
 )
@@ -427,7 +427,7 @@ def setup_models_and_data(
             models = {}
             if "PRESSURE" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟢 Loading Surrogate Model for Pressure")
+                    logger.info("Loading Surrogate Model for Pressure")
                 model_path = (os.path.join(base_paths["pressure"], "fno_pressure_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["pressure"], "checkpoint.pth"))
                 fno_supervised_pressure = load_modell(
@@ -437,7 +437,7 @@ def setup_models_and_data(
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟠 Loading Surrogate Model for Gas")
+                    logger.info("Loading Surrogate Model for Gas")
                 model_path = (os.path.join(base_paths["gas"], "fno_gas_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["gas"], "checkpoint.pth"))
                 fno_supervised_gas = load_modell(
@@ -446,7 +446,7 @@ def setup_models_and_data(
                 )
                 models["gas"] = fno_supervised_gas
             if dist.rank == 0:
-                logger.info("🔵 Loading Surrogate Model for Peacemann")
+                logger.info("Loading Surrogate Model for Peacemann")
             model_path = (os.path.join(base_paths["peacemann"], "fno_peacemann_forward_model.pth")
                           if excel == 1 else os.path.join(base_paths["peacemann"], "checkpoint.pth"))
             fno_supervised_peacemann = load_modell(
@@ -456,7 +456,7 @@ def setup_models_and_data(
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for Saturation")
+                    logger.info("Loading Surrogate Model for Saturation")
                 model_path = (os.path.join(base_paths["saturation"], "fno_saturation_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["saturation"], "checkpoint.pth"))
                 fno_supervised_saturation = load_modell(
@@ -466,7 +466,7 @@ def setup_models_and_data(
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for oil")
+                    logger.info("Loading Surrogate Model for oil")
                 model_path = (os.path.join(base_paths["oil"], "fno_oil_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["oil"], "checkpoint.pth"))
                 fno_supervised_oil = load_modell(
@@ -483,7 +483,7 @@ def setup_models_and_data(
             models = {}
             if "PRESSURE" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟢 Loading Surrogate Model for Pressure")
+                    logger.info("Loading Surrogate Model for Pressure")
                 model_path = (os.path.join(base_paths["pressure"], "pino_pressure_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["pressure"], "checkpoint.pth"))
                 fno_supervised_pressure = load_modell(
@@ -493,7 +493,7 @@ def setup_models_and_data(
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟠 Loading Surrogate Model for Gas")
+                    logger.info("Loading Surrogate Model for Gas")
                 model_path = (os.path.join(base_paths["gas"], "pino_gas_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["gas"], "checkpoint.pth"))
                 fno_supervised_gas = load_modell(
@@ -502,7 +502,7 @@ def setup_models_and_data(
                 )
                 models["gas"] = fno_supervised_gas
             if dist.rank == 0:
-                logger.info("🔵 Loading Surrogate Model for Peacemann")
+                logger.info("Loading Surrogate Model for Peacemann")
             model_path = (os.path.join(base_paths["peacemann"], "pino_peacemann_forward_model.pth")
                           if excel == 1 else os.path.join(base_paths["peacemann"], "checkpoint.pth"))
             fno_supervised_peacemann = load_modell(
@@ -512,7 +512,7 @@ def setup_models_and_data(
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for Saturation")
+                    logger.info("Loading Surrogate Model for Saturation")
                 model_path = (os.path.join(base_paths["saturation"], "pino_saturation_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["saturation"], "checkpoint.pth"))
                 fno_supervised_saturation = load_modell(
@@ -522,7 +522,7 @@ def setup_models_and_data(
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for oil")
+                    logger.info("Loading Surrogate Model for oil")
                 model_path = (os.path.join(base_paths["oil"], "pino_oil_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["oil"], "checkpoint.pth"))
                 fno_supervised_oil = load_modell(
@@ -540,7 +540,7 @@ def setup_models_and_data(
             models = {}
             if "PRESSURE" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟢 Loading Surrogate Model for Pressure")
+                    logger.info("Loading Surrogate Model for Pressure")
                 model_path = (os.path.join(base_paths["pressure"], "transolver_pressure_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["pressure"], "checkpoint.pth"))
                 fno_supervised_pressure = load_modell(
@@ -550,7 +550,7 @@ def setup_models_and_data(
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟠 Loading Surrogate Model for Gas")
+                    logger.info("Loading Surrogate Model for Gas")
                 model_path = (os.path.join(base_paths["gas"], "transolver_gas_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["gas"], "checkpoint.pth"))
                 fno_supervised_gas = load_modell(
@@ -559,7 +559,7 @@ def setup_models_and_data(
                 )
                 models["gas"] = fno_supervised_gas
             if dist.rank == 0:
-                logger.info("🔵 Loading Surrogate Model for Peacemann")
+                logger.info("Loading Surrogate Model for Peacemann")
             model_path = (os.path.join(base_paths["peacemann"], "fno_peacemann_forward_model.pth")
                           if excel == 1 else os.path.join(base_paths["peacemann"], "checkpoint.pth"))
             fno_supervised_peacemann = load_modell(
@@ -569,7 +569,7 @@ def setup_models_and_data(
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for Saturation")
+                    logger.info("Loading Surrogate Model for Saturation")
                 model_path = (os.path.join(base_paths["saturation"], "transolver_saturation_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["saturation"], "checkpoint.pth"))
                 fno_supervised_saturation = load_modell(
@@ -579,7 +579,7 @@ def setup_models_and_data(
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for oil")
+                    logger.info("Loading Surrogate Model for oil")
                 model_path = (os.path.join(base_paths["oil"], "transolver_oil_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["oil"], "checkpoint.pth"))
                 fno_supervised_oil = load_modell(
@@ -596,7 +596,7 @@ def setup_models_and_data(
             models = {}
             if "PRESSURE" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟢 Loading Surrogate Model for Pressure")
+                    logger.info("Loading Surrogate Model for Pressure")
                 model_path = (os.path.join(base_paths["pressure"], "pi-transolver_pressure_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["pressure"], "checkpoint.pth"))
                 fno_supervised_pressure = load_modell(
@@ -606,7 +606,7 @@ def setup_models_and_data(
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟠 Loading Surrogate Model for Gas")
+                    logger.info("Loading Surrogate Model for Gas")
                 model_path = (os.path.join(base_paths["gas"], "pi-transolver_gas_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["gas"], "checkpoint.pth"))
                 fno_supervised_gas = load_modell(
@@ -615,7 +615,7 @@ def setup_models_and_data(
                 )
                 models["gas"] = fno_supervised_gas
             if dist.rank == 0:
-                logger.info("🔵 Loading Surrogate Model for Peacemann")
+                logger.info("Loading Surrogate Model for Peacemann")
             model_path = (os.path.join(base_paths["peacemann"], "pino_peacemann_forward_model.pth")
                           if excel == 1 else os.path.join(base_paths["peacemann"], "checkpoint.pth"))
             fno_supervised_peacemann = load_modell(
@@ -625,7 +625,7 @@ def setup_models_and_data(
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for Saturation")
+                    logger.info("Loading Surrogate Model for Saturation")
                 model_path = (os.path.join(base_paths["saturation"], "pi-transolver_saturation_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["saturation"], "checkpoint.pth"))
                 fno_supervised_saturation = load_modell(
@@ -635,7 +635,7 @@ def setup_models_and_data(
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
                 if dist.rank == 0:
-                    logger.info("🟣 Loading Surrogate Model for oil")
+                    logger.info("Loading Surrogate Model for oil")
                 model_path = (os.path.join(base_paths["oil"], "pi-transolver_oil_forward_model.pth")
                               if excel == 1 else os.path.join(base_paths["oil"], "checkpoint.pth"))
                 fno_supervised_oil = load_modell(
@@ -948,13 +948,13 @@ def compute_rowwise_scaling(True_data: np.ndarray) -> np.ndarray:
     (i.e. magnitude in [1, 10)). Works in both directions:
 
     Examples:
-        60000  → scale = 0.0001   → scaled = 6.0    ✓
-        500    → scale = 0.01     → scaled = 5.0    ✓
-        50     → scale = 0.1      → scaled = 5.0    ✓
-        5      → scale = 1.0      → scaled = 5.0    ✓  (already 1-digit)
-        0.5    → scale = 10.0     → scaled = 5.0    ✓
-        0.001  → scale = 1000.0   → scaled = 1.0    ✓
-        0.0    → scale = 1.0      → scaled = 0.0    ✓  (guard, untouched)
+        60000  → scale = 0.0001   → scaled = 6.0    [OK]
+        500    → scale = 0.01     → scaled = 5.0    [OK]
+        50     → scale = 0.1      → scaled = 5.0    [OK]
+        5      → scale = 1.0      → scaled = 5.0    [OK]  (already 1-digit)
+        0.5    → scale = 10.0     → scaled = 5.0    [OK]
+        0.001  → scale = 1000.0   → scaled = 1.0    [OK]
+        0.0    → scale = 1.0      → scaled = 0.0    [OK]  (guard, untouched)
     """
     Nop       = True_data.shape[0]
     scale_vec = np.ones((Nop, 1), dtype=np.float64)

@@ -37,20 +37,20 @@ Verify before running.
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import shutil
 import logging
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import torch.distributed as torchdist
 from hydra.utils import to_absolute_path
 import matplotlib.pyplot as plt
 import joblib
 
-# 📦 Local Modules
+# Local Modules
 from utils.ccr_utils import (
     Forward_model_ensemble,
 )

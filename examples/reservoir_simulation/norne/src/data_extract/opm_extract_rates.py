@@ -81,7 +81,7 @@ from utils.array_utils import (
 )
 
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 # ---------------------------------------------------------------------------
@@ -1757,14 +1757,14 @@ def normalize_tensors_adjusted(tensor_dict):
         min_val = torch.min(tensor)
         max_val = torch.max(tensor)
         if max_val - min_val > 0:
-            tensor = (tensor - min_val) / (max_val - min_val)  # ✅ Out-of-place
+            tensor = (tensor - min_val) / (max_val - min_val)  # [OK] Out-of-place
             perturbation = torch.clamp(
                 torch.normal(
                     mean=0.1, std=0.01, size=tensor.size(), device=tensor.device
                 ),
                 min=0.1,
             )
-            tensor = tensor * 0.9 + perturbation  # ✅ Out-of-place
+            tensor = tensor * 0.9 + perturbation  # [OK] Out-of-place
         else:
             perturbation = torch.clamp(
                 torch.normal(
@@ -1772,7 +1772,7 @@ def normalize_tensors_adjusted(tensor_dict):
                 ),
                 min=0.1,
             )
-            tensor = torch.zeros_like(tensor) + perturbation  # ✅ Out-of-place
+            tensor = torch.zeros_like(tensor) + perturbation  # [OK] Out-of-place
         normalized_dict[key] = tensor
         del min_val, max_val, perturbation  # Free memory of intermediate variables
     return normalized_dict

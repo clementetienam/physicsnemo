@@ -18,16 +18,16 @@ limitations under the License.
 @Modified by: clement etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import pickle
 import logging
 import gzip
 
-# 🔥 Torch & PhyNeMo
+# Torch & PhyNeMo
 import torch
 from hydra.utils import to_absolute_path
 
-# 📦 Local Modules
+# Local Modules
 from utils.model_utils import create_fno_model
 
 
@@ -91,10 +91,10 @@ with torch.no_grad():
         logger.info(f"Output min={out_tensor.min().item():.4f}  "
                     f"max={out_tensor.max().item():.4f}  "
                     f"mean={out_tensor.mean().item():.4f}")
-        logger.info("✔ Inference test PASSED")
+        logger.info("[OK] Inference test PASSED")
 
     except Exception as e:
-        logger.error(f"✘ Inference test FAILED: {e}")
+        logger.error(f"[FAIL] Inference test FAILED: {e}")
         raise
         
 with gzip.open(to_absolute_path("../data/time_train.pkl.gz"), "rb") as f1:

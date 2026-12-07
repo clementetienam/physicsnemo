@@ -40,18 +40,18 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import gc
 import gzip
 import pickle
 from collections import OrderedDict
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import pandas as pd
 import numpy.matlib
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from compare.sequential.misc_gather import (
     process_data2,

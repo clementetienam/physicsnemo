@@ -40,13 +40,13 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 from collections import OrderedDict
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 
-# 📦 Local Modules
+# Local Modules
 from utils.logging_utils import setup_logging
 from utils.array_utils import find_first_numeric_row
 from utils.ecl_binary import EclBinaryParser

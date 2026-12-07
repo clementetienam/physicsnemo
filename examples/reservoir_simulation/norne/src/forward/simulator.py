@@ -44,7 +44,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import logging
@@ -54,16 +54,16 @@ from struct import unpack_from
 from collections import namedtuple
 from mmap import mmap
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.linalg
 import pandas as pd
 import numpy.ma as ma
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 
-# 📦 Local Modules
+# Local Modules
 
 
 from utils.array_utils import linear_interp

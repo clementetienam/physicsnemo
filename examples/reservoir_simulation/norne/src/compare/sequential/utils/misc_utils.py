@@ -38,7 +38,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import time
 import math
@@ -50,7 +50,7 @@ from datetime import timedelta
 import re
 from sklearn.metrics import r2_score as r2
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 from joblib import Parallel, delayed
 import matplotlib.pyplot as plt
@@ -58,7 +58,7 @@ import matplotlib.gridspec as gridspec
 from matplotlib.ticker import MaxNLocator
 from PIL import Image
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from compare.sequential.misc_plotting_utils import (
     simulation_data_types,
@@ -1189,7 +1189,7 @@ def compare_and_analyze_results(
         best_bar = bars[best_idx]
         ax.text(best_bar.get_x() + best_bar.get_width() / 2,
                 best_bar.get_height() + max(values) * 0.08,
-                "★ best",
+                "* best",
                 ha="center", va="bottom", fontsize=9,
                 color="#1E8449", fontweight="bold")
 

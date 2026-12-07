@@ -40,23 +40,23 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import logging
 import sys
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.linalg
 import numpy.matlib
 from scipy.interpolate import interp1d
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 import torch.optim as optim
 import torch.nn as nn
 
 
-# 📦 Local Modules
+# Local Modules
 from forward.simulator import (
     calc_mu_g,
     calc_rs,
@@ -592,7 +592,7 @@ def replace_with_mean(tensor):
     tensor = tensor.to(torch.float32)
     valid_elements = tensor[torch.isfinite(tensor)]
     if valid_elements.numel() > 0:  # Check if there are any valid elements
-        mean_value = valid_elements.mean()  # ✅ Retains gradients
+        mean_value = valid_elements.mean()  # [OK] Retains gradients
         perturbation = torch.normal(mean=0.0, std=0.01, size=(1,), device=tensor.device)
         perturbed_mean_value = mean_value + perturbation
     else:
@@ -602,7 +602,7 @@ def replace_with_mean(tensor):
     ouut = torch.where(
         torch.isnan(tensor) | torch.isinf(tensor), perturbed_mean_value, tensor
     )
-    return torch.clamp(ouut, min=1e-6)  # ✅ Keeps gradients flowing
+    return torch.clamp(ouut, min=1e-6)  # [OK] Keeps gradients flowing
 def safe_mean_std(data):
     """Compute the global mean and standard deviation of an array, guarding against Inf std.
 

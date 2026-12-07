@@ -43,7 +43,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import time
@@ -51,16 +51,16 @@ import logging
 import shutil
 
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 from omegaconf import DictConfig
 import torch
 
-# 📊 MLFlow & Logging
+# MLFlow & Logging
 import mlflow
 import mlflow.tracking
 from mlflow.tracking import MlflowClient
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 from physicsnemo.models.fno import FNO
 from physicsnemo.models.module import Module
 from physicsnemo.launch.logging import (
@@ -74,7 +74,7 @@ import torch.nn as nn
 from torch import Tensor
 
 
-# 📦 Local Modules
+# Local Modules
 
 
 def setup_logging() -> logging.Logger:
@@ -1232,7 +1232,7 @@ def write_buffers_to_disk(model_buffers):
         with open(path, "wb") as f:
             f.write(buffer.read())  # Write buffer content to file
         logger = setup_logging()
-        logger.info(f"✅ Model buffer written to disk: {path}")
+        logger.info(f"[OK] Model buffer written to disk: {path}")
 
 
 def InitializeLoggers(cfg: DictConfig) -> tuple[DistributedManager, PythonLogger]:
@@ -1298,7 +1298,7 @@ def InitializeLoggers(cfg: DictConfig) -> tuple[DistributedManager, PythonLogger
 
             os.environ["MLFLOW_TRACKING_URI"] = f"file://{tracking_dir}"
             mlflow.set_tracking_uri(f"file://{tracking_dir}")
-            # ✅ **Fix: Ensure MlflowClient is correctly used**
+            # [OK] **Fix: Ensure MlflowClient is correctly used**
             client = MlflowClient()
             experiment = client.get_experiment_by_name(experiment_name)
             if experiment is None:

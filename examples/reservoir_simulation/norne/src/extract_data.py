@@ -21,7 +21,7 @@ limitations under the License.
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import getpass
@@ -38,10 +38,10 @@ from cpuinfo import get_cpu_info
 from filelock import FileLock
 from gstools.random import MasterRNG
 
-# 🏎️ Parallel Processing & Multiprocessing
+# Parallel Processing & Multiprocessing
 from joblib import Parallel, delayed
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 
 import hydra
@@ -54,7 +54,7 @@ from physicsnemo.launch.logging import (
 from physicsnemo.launch.logging.mlflow import initialize_mlflow
 from physicsnemo.distributed import DistributedManager
 
-# 🎨 Externenal libraries
+# Externenal libraries
 from utils.array_utils import round_array_to_4dp
 from forward.gradients_extract import (
     clip_and_convert_to_float32,
@@ -96,7 +96,7 @@ from utils.opm_utils import simulation_data_types
 ) = simulation_data_types()
 
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 

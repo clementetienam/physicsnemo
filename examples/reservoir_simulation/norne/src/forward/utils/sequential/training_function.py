@@ -41,7 +41,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 import copy
 
@@ -566,7 +566,7 @@ def run_training_loop(
             torch.distributed.barrier()
         #if (epoch % 500 == 0 or epoch == 1) and dist.rank == 0:
         if (epoch % 100 == 0 or epoch == 1 or epoch == max_epoch) and dist.rank == 0:
-            logger.info(f"🔥 Saving all models at epoch {epoch}...")
+            logger.info(f"Saving all models at epoch {epoch}...")
             if cfg.custom.model_type == "FNO":
                 if "PRESSURE" in output_variables:
                     if cfg.custom.fno_type == "PINO":

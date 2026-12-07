@@ -59,7 +59,7 @@ Outputs:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import multiprocessing
 import random
 import os
@@ -72,19 +72,19 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import scipy.io as sio
 import yaml
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 import torch
 import hydra
 from hydra.utils import to_absolute_path
 from physicsnemo.distributed import DistributedManager
 from omegaconf import DictConfig
 
-# 📦 Local Modules
+# Local Modules
 
 from data_extract.opm_extract_rates import read_compdats2, read_compdats, extract_qs, get_dyna2
 

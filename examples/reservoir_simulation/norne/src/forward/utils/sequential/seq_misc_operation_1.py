@@ -39,7 +39,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import pickle
@@ -48,21 +48,21 @@ import warnings
 import gzip
 import math
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 from cpuinfo import get_cpu_info
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from torch.nn.parallel import DistributedDataParallel
 from hydra.utils import to_absolute_path
 
-# 📊 MLFlow & Logging
+# MLFlow & Logging
 import wandb
 
-# 📦 Local Modules
+# Local Modules
 from forward.machine_extract import (
     create_fno_model,
     create_transolver_model,
@@ -119,14 +119,14 @@ def setup_logging() -> logging.Logger:
 gpu_available = is_available()
 use_gpu = 0 if gpu_available else 1
 
-# 🖥️ Display CPU Info
+# Display CPU Info
 logger = setup_logging()
 cpu_info = get_cpu_info()
 logger.info("CPU Info:")
 for k, v in cpu_info.items():
     logger.info(f"\t{k}: {v}")
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 
@@ -210,7 +210,7 @@ def load_model_checkpoint(path, model, optimizer=None, scheduler=None, device="c
         scheduler.load_state_dict(ckpt["scheduler_state_dict"])
 
     epoch = int(np.asarray(ckpt.get("epoch", 0)).flat[0])
-    logger.info(f"  ✔ Loaded checkpoint: {path}  (epoch {epoch})")
+    logger.info(f"  [OK] Loaded checkpoint: {path}  (epoch {epoch})")
     return epoch
 
 def load_and_setup_training_data(

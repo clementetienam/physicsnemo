@@ -36,7 +36,7 @@ from torch.utils.data import TensorDataset
 
 # Visualization
 
-# 📦 Local Modules
+# Local Modules
 # Removed unused imports from inverse.inversion_operation_surrogate
 from inverse.inversion_operation_gather import Add_marker2
 # Removed unused imports from inverse.inversion_operation_misc

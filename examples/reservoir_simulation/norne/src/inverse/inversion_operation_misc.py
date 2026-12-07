@@ -975,7 +975,7 @@ def decode_values(inputt, device, nx, ny, nz, model):
 
 def load_modell(model, model_path, is_distributed, device, express, namee):
     """Load model weights from checkpoint; handle DDP 'module.' prefixes."""
-    logger.info(f"🔄 Loading model from: {model_path}")
+    logger.info(f"Loading model from: {model_path}")
     if express == 1:
         state_dict = torch.load(model_path, map_location=device)
         if is_distributed == 1:
@@ -1001,7 +1001,7 @@ def load_modell(model, model_path, is_distributed, device, express, namee):
             state_dict = checkpoint["surrogate_gas_state_dict"]
         if namee == "PEACEMANN":
             state_dict = checkpoint["surrogate_peacemann_state_dict"]
-        # ✅ Handle Distributed Data Parallel (Remove `module.` prefix if needed)
+        # [OK] Handle Distributed Data Parallel (Remove `module.` prefix if needed)
         if is_distributed == 1:
             new_state_dict = OrderedDict()
             for k, v in state_dict.items():

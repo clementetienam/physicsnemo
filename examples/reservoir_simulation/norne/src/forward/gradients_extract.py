@@ -42,20 +42,20 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import logging
 import sys
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.linalg
 import numpy.matlib
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 import torch.nn.functional as F
 
-# 📦 Local Modules
+# Local Modules
 from forward.simulator import StoneIIModel, calc_bo, calc_bg, calc_mu_g
 from data_extract.opm_extract_rates import normalize_tensors_adjusted
 
@@ -1199,7 +1199,7 @@ def normalize_tensors_adjusted2(tensor):
     min_val = torch.min(tensor)
     max_val = torch.max(tensor)
     if max_val - min_val > 0:
-        tensor = (tensor - min_val) / (max_val - min_val)  # ✅ Out-of-place
+        tensor = (tensor - min_val) / (max_val - min_val)  # [OK] Out-of-place
         perturbation = torch.clamp(
             torch.normal(mean=0.1, std=0.01, size=tensor.size(), device=tensor.device),
             min=0.1,
@@ -1210,7 +1210,7 @@ def normalize_tensors_adjusted2(tensor):
             torch.normal(mean=0.1, std=0.01, size=tensor.size(), device=tensor.device),
             min=0.1,
         )
-        tensor = torch.zeros_like(tensor) + perturbation  # ✅ Out-of-place
+        tensor = torch.zeros_like(tensor) + perturbation  # [OK] Out-of-place
     return tensor
 
 def predict_with_params(x, params):

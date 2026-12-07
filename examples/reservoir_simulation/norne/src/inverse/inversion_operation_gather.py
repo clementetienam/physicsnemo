@@ -41,7 +41,7 @@ import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 from matplotlib.ticker import MaxNLocator
 
-# 📦 Local Modules
+# Local Modules
 from imresize import imresize
 from inverse.inversion_operation_misc import (
     add_gnoise,
@@ -1046,7 +1046,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     ax2.text(
         best_bar.get_x() + best_bar.get_width() / 2,
         best_bar.get_height() + y_max * 0.065,
-        "★  best",
+        "*  best",
         ha="center", va="bottom",
         fontsize=11, fontweight="bold", color="#1E8449",
     )

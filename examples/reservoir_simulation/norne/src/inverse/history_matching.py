@@ -42,16 +42,16 @@ Typical Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 import torch
 import torch.optim as optim
 import torch.distributed as torchdist
@@ -59,7 +59,7 @@ from hydra.utils import to_absolute_path
 import matplotlib.pyplot as plt
 
 
-# 📦 Local Modules
+# Local Modules
 from utils.ccr_utils import (
     Forward_model_ensemble,
 )
@@ -127,13 +127,13 @@ def compute_rowwise_scaling(True_data: np.ndarray) -> np.ndarray:
     (i.e. magnitude in [1, 10)). Works in both directions:
 
     Examples:
-        60000  → scale = 0.0001   → scaled = 6.0    ✓
-        500    → scale = 0.01     → scaled = 5.0    ✓
-        50     → scale = 0.1      → scaled = 5.0    ✓
-        5      → scale = 1.0      → scaled = 5.0    ✓  (already 1-digit)
-        0.5    → scale = 10.0     → scaled = 5.0    ✓
-        0.001  → scale = 1000.0   → scaled = 1.0    ✓
-        0.0    → scale = 1.0      → scaled = 0.0    ✓  (guard, untouched)
+        60000  → scale = 0.0001   → scaled = 6.0    [OK]
+        500    → scale = 0.01     → scaled = 5.0    [OK]
+        50     → scale = 0.1      → scaled = 5.0    [OK]
+        5      → scale = 1.0      → scaled = 5.0    [OK]  (already 1-digit)
+        0.5    → scale = 10.0     → scaled = 5.0    [OK]
+        0.001  → scale = 1000.0   → scaled = 1.0    [OK]
+        0.0    → scale = 1.0      → scaled = 0.0    [OK]  (guard, untouched)
     """
     Nop       = True_data.shape[0]
     scale_vec = np.ones((Nop, 1), dtype=np.float64)
@@ -604,7 +604,7 @@ def run_history_matching_loop(
         # use_k/use_p/use_f are kept as numpy for downstream consumers
         if best_cost_mean > tinuke:
             if dist.rank == 0:
-                logger.info("  ✔ Ensemble saved (improved)")
+                logger.info("  [OK] Ensemble saved (improved)")
                 logger.info(f"  Current best mean cost = {best_cost_mean}")
                 logger.info(f"  Current iteration mean cost = {tinuke}")
                 logger.info(f"  Current best MAP cost = {best_cost_best}")
@@ -619,7 +619,7 @@ def run_history_matching_loop(
                 use_f = _to_np(ensemblef)
         else:
             if dist.rank == 0:
-                logger.info("  ✗ Ensemble NOT saved (no improvement)")
+                logger.info("  [FAIL] Ensemble NOT saved (no improvement)")
                 logger.info(f"  Current best mean cost = {best_cost_mean}")
                 logger.info(f"  Current iteration mean cost = {tinuke}")
                 logger.info(f"  Current best MAP cost = {best_cost_best}")
@@ -711,11 +711,11 @@ def run_history_matching_loop(
 
             if iteration_converged >= 1.0:
                 if dist.rank == 0:
-                    logger.info("  ✔ Converged (Σ1/α ≥ 1)")
+                    logger.info("  [OK] Converged (Σ1/α ≥ 1)")
                 break
             if iteration_count >= Termm:
                 if dist.rank == 0:
-                    logger.info("  ⚠ Max iterations reached without convergence")
+                    logger.info("  WARNING: Max iterations reached without convergence")
                 break
     else:
         # ─── ES-MDA: fixed α = n_iterations, runs all iterations ─────────────
@@ -741,7 +741,7 @@ def run_history_matching_loop(
         iteration_count = n_iterations
 
         if dist.rank == 0:
-            logger.info("  ✔ ES-MDA: all iterations complete")
+            logger.info("  [OK] ES-MDA: all iterations complete")
 
     # ── α evolution plot (rank 0 only) ───────────────────────────────────────
     if dist.rank == 0:

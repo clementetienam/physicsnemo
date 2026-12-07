@@ -32,7 +32,7 @@ This version is rank-aware for multi-GPU execution under torchrun:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import re
@@ -42,7 +42,7 @@ import gzip
 import shutil
 import logging
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 import torch.distributed as torchdist
@@ -50,7 +50,7 @@ from hydra.utils import to_absolute_path
 from PIL import Image
 from joblib import Parallel, delayed
 
-# 📦 Local Modules
+# Local Modules
 from utils.ccr_utils import (
     Forward_model_ensemble,
 )

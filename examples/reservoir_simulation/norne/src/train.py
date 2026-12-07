@@ -59,7 +59,7 @@ import multiprocessing
 from datetime import timedelta
 from pathlib import Path
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import gzip
 import scipy.io as sio
 import numpy as np
@@ -72,7 +72,7 @@ from hydra.utils import to_absolute_path
 import mlflow
 import mlflow.tracking
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 from physicsnemo.launch.logging import (
     LaunchLogger,
     PythonLogger,
@@ -81,7 +81,7 @@ from physicsnemo.launch.logging.mlflow import initialize_mlflow
 from physicsnemo.distributed import DistributedManager
 from physicsnemo.utils import StaticCaptureEvaluateNoGrad
 
-# 📦 Local Modules
+# Local Modules
 
 from forward.binaries_extract import (
     Black_oil_seq,
@@ -120,7 +120,7 @@ from forward.utils.sequential.training_config import (
 
 torch.cuda.empty_cache()
 
-# 🖥️ Detect GPU
+# Detect GPU
 def is_available() -> bool:
     """Check if NVIDIA GPU is available using native Python methods."""
     try:

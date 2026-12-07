@@ -40,10 +40,10 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import time
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 import matplotlib.pyplot as plt
@@ -52,7 +52,7 @@ import matplotlib as mpl
 import matplotlib.lines as mlines
 from matplotlib import cm
 
-# 📦 Local Modules
+# Local Modules
 from compare.sequential.misc_operations import (
     ProgressBar,
     ShowBar,
