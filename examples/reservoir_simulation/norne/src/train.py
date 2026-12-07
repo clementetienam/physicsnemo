@@ -67,7 +67,6 @@ from omegaconf import DictConfig
 from cpuinfo import get_cpu_info
 from filelock import FileLock
 import torch
-import torch.utils.checkpoint
 import hydra
 from hydra.utils import to_absolute_path
 import mlflow
@@ -200,21 +199,6 @@ def initialize_environment() -> tuple[bool, logging.Logger]:
 
     warnings.filterwarnings("ignore")
     return gpu_available, logger
-
-# Activation checkpointing of each head in the training step.  One FNO head holds ~1.5 GB of
-# activations per member; the K-step TBPTT window x 4 heads overflows a 48 GB GPU and the
-# allocator thrashes (measured on Norne: 372 s per 3-member epoch).  Recomputing each head's
-# forward in the backward keeps the window small (5.8 s per epoch, ~64x faster).
-# NORNE_GRAD_CKPT=0 restores the plain call.
-_GRAD_CKPT = os.environ.get("NORNE_GRAD_CKPT", "1") != "0"
-
-
-def _head(model, x, mode, key):
-    """One surrogate head, with activation checkpointing while training."""
-    if _GRAD_CKPT and torch.is_grad_enabled() and x.is_cuda:
-        return torch.utils.checkpoint.checkpoint(lambda z: model(z, mode=mode)[key], x, use_reentrant=False)
-    return model(x, mode=mode)[key]
-
 
 def training_step(
     model,
@@ -424,13 +408,13 @@ def training_step(
                 # --------- model predictions ----------
                 predictions = {}
                 if "PRESSURE" in output_variables:
-                    predictions["pressure"] = _head(model, input_temp, "pressure", "pressure")
+                    predictions["pressure"] = model(input_temp, mode="pressure")["pressure"]
                 if "SGAS" in output_variables:
-                    predictions["gas"] = _head(model, input_temp, "gas", "gas")
+                    predictions["gas"] = model(input_temp, mode="gas")["gas"]
                 if "SWAT" in output_variables:
-                    predictions["water"] = _head(model, input_temp, "saturation", "saturation")
+                    predictions["water"] = model(input_temp, mode="saturation")["saturation"]
                 if "SOIL" in output_variables:
-                    predictions["oil"] = _head(model, input_temp, "oil", "oil")
+                    predictions["oil"] = model(input_temp, mode="oil")["oil"]
 
                 # --------- supervised losses (combined Sobolev + mean L^p, all heads) ----------
                 if "PRESSURE" in output_variables:
@@ -608,13 +592,13 @@ def training_step(
 
                 predictions = {}
                 if "PRESSURE" in output_variables:
-                    predictions["pressure"] = _head(model, input_temp, "pressure", "pressure")
+                    predictions["pressure"] = model(input_temp, mode="pressure")["pressure"]
                 if "SGAS" in output_variables:
-                    predictions["gas"] = _head(model, input_temp, "gas", "gas")
+                    predictions["gas"] = model(input_temp, mode="gas")["gas"]
                 if "SWAT" in output_variables:
-                    predictions["water"] = _head(model, input_temp, "saturation", "saturation")
+                    predictions["water"] = model(input_temp, mode="saturation")["saturation"]
                 if "SOIL" in output_variables:
-                    predictions["oil"] = _head(model, input_temp, "oil", "oil")
+                    predictions["oil"] = model(input_temp, mode="oil")["oil"]
 
                 # Supervised losses (combined, all heads)
                 if "PRESSURE" in output_variables:
@@ -718,13 +702,13 @@ def training_step(
 
                     predictions_ar = {}
                     if "PRESSURE" in output_variables:
-                        predictions_ar["pressure"] = _head(model, input_tensor_ar, "pressure", "pressure")
+                        predictions_ar["pressure"] = model(input_tensor_ar, mode="pressure")["pressure"]
                     if "SGAS" in output_variables:
-                        predictions_ar["gas"] = _head(model, input_tensor_ar, "gas", "gas")
+                        predictions_ar["gas"] = model(input_tensor_ar, mode="gas")["gas"]
                     if "SWAT" in output_variables:
-                        predictions_ar["water"] = _head(model, input_tensor_ar, "saturation", "saturation")
+                        predictions_ar["water"] = model(input_tensor_ar, mode="saturation")["saturation"]
                     if "SOIL" in output_variables:
-                        predictions_ar["oil"] = _head(model, input_tensor_ar, "oil", "oil")
+                        predictions_ar["oil"] = model(input_tensor_ar, mode="oil")["oil"]
 
                     predictions = predictions_ar
 
@@ -849,13 +833,13 @@ def training_step(
 
         predictions = {}
         if "PRESSURE" in output_variables:
-            predictions["pressure"] = _head(model, input_temp, "pressure", "pressure")
+            predictions["pressure"] = model(input_temp, mode="pressure")["pressure"]
         if "SGAS" in output_variables:
-            predictions["gas"] = _head(model, input_temp, "gas", "gas")
+            predictions["gas"] = model(input_temp, mode="gas")["gas"]
         if "SWAT" in output_variables:
-            predictions["water"] = _head(model, input_temp, "saturation", "saturation")
+            predictions["water"] = model(input_temp, mode="saturation")["saturation"]
         if "SOIL" in output_variables:
-            predictions["oil"] = _head(model, input_temp, "oil", "oil")
+            predictions["oil"] = model(input_temp, mode="oil")["oil"]
 
         if "PRESSURE" in output_variables:
             pressure_loss = combined_loss(

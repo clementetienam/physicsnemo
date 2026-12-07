@@ -54,6 +54,7 @@ import shutil
 # Third-party Libraries
 from omegaconf import DictConfig
 import torch
+import torch.utils.checkpoint
 
 # MLFlow & Logging
 import mlflow
@@ -250,6 +251,12 @@ class FNOModel(Module):
         fno.forward = new_forward
 
     def forward(self, x):
+        # Activation checkpointing while training (NORNE_GRAD_CKPT=0 disables): the FNO's forward is
+        # recomputed in the backward instead of holding its activations (~1.5 GB per member per head;
+        # the TBPTT window x 4 heads overflowed a 48 GB GPU).  Inside the module, so a
+        # DistributedDataParallel wrapper still sees exactly one forward and one backward per step.
+        if self.training and torch.is_grad_enabled() and os.environ.get("NORNE_GRAD_CKPT", "1") != "0":
+            return torch.utils.checkpoint.checkpoint(self.fno, x, use_reentrant=False)
         return self.fno(x)
 
 

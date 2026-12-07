@@ -886,18 +886,25 @@ def Forward_model_ensemble(
         "fault", "Q", "Qg", "Qw", "dt", "t",
     ]
 
-    # ── Sequential autoregressive forwarding — one ensemble member at a time ──
-    for local_idx, i in enumerate(indices_local):
-        perm_sample  = x_true["perm"][i, :, :, :, :][None, :, :, :, :]
-        poro_sample  = x_true["poro"][i, :, :, :, :][None, :, :, :, :]
-        Q_sample     = Q_local[local_idx][None, :, :, :, :]
-        Qg_sample    = Qg_local[local_idx][None, :, :, :, :]
-        Qw_sample    = Qw_local[local_idx][None, :, :, :, :]
-        fault_sample = x_true["fault"][i, :, :, :, :][None, :, :, :, :]
-        pbefore  = x_true["pini"][i, :, :, :, :][None, :, :, :, :]
-        swbefore = x_true["sini"][i, :, :, :, :][None, :, :, :, :]
-        sgbefore = x_true["sgini"][i, :, :, :, :][None, :, :, :, :]
-        sobefore = x_true["soini"][i, :, :, :, :][None, :, :, :, :]
+    # ── Autoregressive forwarding, NORNE_INFER_BATCH members per FNO call ─────
+    # Members are independent, so a chunk of B of this rank's members goes through each
+    # head in one call (B x fewer kernel launches; the FNO is batch-wise, so the result is
+    # the same as one member at a time).  NORNE_INFER_BATCH=1 restores the old loop.
+    B = max(1, int(os.environ.get("NORNE_INFER_BATCH", "8")))
+    for c0 in range(0, N_local, B):
+        loc = list(range(c0, min(c0 + B, N_local)))
+        glob = [indices_local[k] for k in loc]
+        nb = len(loc)
+        perm_sample  = x_true["perm"][glob]
+        poro_sample  = x_true["poro"][glob]
+        Q_sample     = Q_local[loc]
+        Qg_sample    = Qg_local[loc]
+        Qw_sample    = Qw_local[loc]
+        fault_sample = x_true["fault"][glob]
+        pbefore  = x_true["pini"][glob]
+        swbefore = x_true["sini"][glob]
+        sgbefore = x_true["sgini"][glob]
+        sobefore = x_true["soini"][glob]
 
         for t in range(steppi):
             dt_in = dt_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
@@ -942,27 +949,23 @@ def Forward_model_ensemble(
                     if "SGAS"     in output_variables and modelG is not None:
                         sgafter = torch.clamp(run_transolver(input_tensor, modelG), 0.0, 1.0)
 
-            # Store this timestep into LOCAL slot (local_idx), feed back as next-step state
+            # Store this step for the chunk's local slots, feed back as next-step state
             if "PRESSURE" in output_variables and modelP is not None:
-                puse = pafter[0, 0, :, :, :]
-                pressure_local[local_idx, t, :, :, :] = puse
-                pbefore = puse[None, None, :, :, :]
+                puse = pafter[:nb, 0]
+                pressure_local[loc, t] = puse
+                pbefore = puse[:, None]
             if "SWAT" in output_variables and modelS is not None:
-                swuse = swafter[0, 0, :, :, :]
-                swater_local[local_idx, t, :, :, :] = swuse
-                swbefore = swuse[None, None, :, :, :]
+                swuse = swafter[:nb, 0]
+                swater_local[loc, t] = swuse
+                swbefore = swuse[:, None]
             if "SOIL" in output_variables and modelO is not None:
-                souse = soafter[0, 0, :, :, :]
-                soil_local[local_idx, t, :, :, :] = souse
-                sobefore = souse[None, None, :, :, :]
+                souse = soafter[:nb, 0]
+                soil_local[loc, t] = souse
+                sobefore = souse[:, None]
             if "SGAS" in output_variables and modelG is not None:
-                sguse = sgafter[0, 0, :, :, :]
-                sgas_local[local_idx, t, :, :, :] = sguse
-                sgbefore = sguse[None, None, :, :, :]
-
-            # del temp, input_tensor
-            # if torch.cuda.is_available():
-                # torch.cuda.empty_cache()
+                sguse = sgafter[:nb, 0]
+                sgas_local[loc, t] = sguse
+                sgbefore = sguse[:, None]
 
     # ─────────────────────────────────────────────────────────────────────────
     # Hybrid per-well source mask for Trainmoe == "BOTH".
@@ -1147,8 +1150,9 @@ def Forward_model_ensemble(
     if run_fno:
         innn_fno_t = torch.from_numpy(innn_fno_full).to(device, torch.float32)
         ouut_local = []
-        for local_idx, i in enumerate(indices_local):
-            temp = innn_fno_t[i, :, :][None, :, :]   # (1, n_chan, steppi) — correct for FNO
+        # the 1-D well inputs are small: 256 members per call (member-wise model, same result)
+        for c0 in range(0, N_local, 256):
+            temp = innn_fno_t[indices_local[c0:c0 + 256]]   # (b, n_chan, steppi)
             with torch.no_grad():
                 out1 = modelPe(temp).detach().cpu().numpy() * max_out_fcn
             ouut_local.append(out1)
