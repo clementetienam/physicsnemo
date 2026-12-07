@@ -200,6 +200,8 @@ def run_training_loop(
     validation_loss_history, training_loss_history = [], []
     best_cost = float("inf")  # initialize so the first comparison always triggers a save
     max_epoch = 1000 if cfg.custom.unroll == "TRUE" else cfg.training.max_steps
+    from forward.epoch_log_format import install as _install_epoch_format
+    _install_epoch_format(total=max_epoch)  # one row per group between |---| rules, 'Epoch n/N'
     _ckpt_every = max(1, int(os.environ.get("NORNE_CKPT_EVERY", 100)))
     for epoch in range(max(1, use_epoch + 1), max_epoch + 1):
         if "PRESSURE" in output_variables:
