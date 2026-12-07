@@ -42,6 +42,7 @@ Usage:
 """
 
 # Torch & PhysicsNeMo
+import os
 import torch
 import copy
 
@@ -199,6 +200,7 @@ def run_training_loop(
     validation_loss_history, training_loss_history = [], []
     best_cost = float("inf")  # initialize so the first comparison always triggers a save
     max_epoch = 1000 if cfg.custom.unroll == "TRUE" else cfg.training.max_steps
+    _ckpt_every = max(1, int(os.environ.get("NORNE_CKPT_EVERY", 100)))
     for epoch in range(max(1, use_epoch + 1), max_epoch + 1):
         if "PRESSURE" in output_variables:
             surrogate_pressure.train()
@@ -565,7 +567,8 @@ def run_training_loop(
         ):
             torch.distributed.barrier()
         #if (epoch % 500 == 0 or epoch == 1) and dist.rank == 0:
-        if (epoch % 100 == 0 or epoch == 1 or epoch == max_epoch) and dist.rank == 0:
+        # full checkpoints (every head + optimiser state) are large: every NORNE_CKPT_EVERY epochs
+        if (epoch % _ckpt_every == 0 or epoch == 1 or epoch == max_epoch) and dist.rank == 0:
             logger.info(f"Saving all models at epoch {epoch}...")
             if cfg.custom.model_type == "FNO":
                 if "PRESSURE" in output_variables:
