@@ -43,8 +43,8 @@ reports) are stored with Git LFS. Install it before cloning:
 ```bash
 git lfs install
 git clone --branch feature/norne-examples --single-branch https://github.com/clementetienam/physicsnemo.git
-cd physicsnemo/examples/reservoir_simulation
-git lfs pull --include "examples/reservoir_simulation/**"
+cd physicsnemo/examples/reservoir_simulation/reservoir_characterisation
+git lfs pull --include "examples/reservoir_simulation/reservoir_characterisation/**"
 ```
 
 Then follow the README of the folder you need. Each one builds its own container from the NVIDIA HPC

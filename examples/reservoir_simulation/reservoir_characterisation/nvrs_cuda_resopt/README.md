@@ -71,8 +71,8 @@ working. You do not choose a CUDA version or a GPU architecture: both are taken 
 git clone --branch feature/norne-examples --single-branch --filter=blob:none --sparse \
   https://github.com/clementetienam/physicsnemo.git
 cd physicsnemo
-git sparse-checkout set examples/reservoir_simulation/nvrs_cuda_resopt
-cd examples/reservoir_simulation/nvrs_cuda_resopt
+git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
+cd examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
 ```
 
 **2. Start the container.** You land in a shell at `/workspace/project`, which is this folder,

@@ -105,7 +105,7 @@ cd **work folder**
 conda activate MDLO
 git clone --branch feature/norne-examples --single-branch \
   https://github.com/clementetienam/physicsnemo.git
-cd physicsnemo/examples/reservoir_simulation/reservoir_simulator
+cd physicsnemo/examples/reservoir_simulation/reservoir_characterisation/reservoir_simulator
 
 ```
 - From terminal, install (missing) dependencies in 'requirements.txt' in the conda enviroment **MDLO**

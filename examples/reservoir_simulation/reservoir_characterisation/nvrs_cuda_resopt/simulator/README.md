@@ -39,7 +39,7 @@ are taken from your machine.
 ```bash
 git clone --branch feature/norne-examples --single-branch \
   https://github.com/clementetienam/physicsnemo.git
-cd physicsnemo/examples/reservoir_simulation/reservoir_simulator
+cd physicsnemo/examples/reservoir_simulation/reservoir_characterisation/reservoir_simulator
 ```
 
 **2. Start the container.** You land in a shell at `/workspace/project`, which is this
@@ -548,35 +548,35 @@ bookkeeping.
 ### Norne, every producer scored against Flow
 
 Each of the 22 producers is scored separately by the R^2 of its whole history
-against OPM Flow, on six quantities (GB200, AmgX). 🟢 R^2 >= 0.80,
-🟡 0.70 to 0.80, 🔴 below 0.70. Where Flow's value is constant over the history
+against OPM Flow, on six quantities (GB200, AmgX). R^2 >= 0.80,
+0.70 to 0.80, below 0.70. Where Flow's value is constant over the history
 (a well held at a pressure limit), the error is measured against 5 % of that
 level, so shut-in periods do not give negative scores.
 
 | Well | WOPR | WWPR | WWCT | WGPR | WGOR | WBHP |
 |---|---:|---:|---:|---:|---:|---:|
-| B-1BH | 🟢 0.99 | 🟡 0.76 | 🟢 0.84 | 🟢 0.97 | 🟢 0.98 | 🟢 0.98 |
-| B-1H | 🟢 0.95 | 🟢 0.83 | 🟢 0.93 | 🟢 0.97 | 🟢 0.85 | 🟢 0.92 |
-| B-2H | 🟢 0.96 | 🟢 0.92 | 🟢 0.94 | 🟢 0.92 | 🟢 0.83 | 🔴 **0.28** |
-| B-3H | 🟢 0.93 | 🟢 0.94 | 🟢 0.94 | 🟢 0.93 | 🟢 0.93 | 🟢 0.92 |
-| B-4BH | 🟢 0.98 | 🟢 0.99 | 🟢 0.99 | 🟢 0.96 | 🟢 0.93 | 🟢 0.99 |
-| B-4DH | 🟢 0.95 | 🟢 0.92 | 🟢 0.95 | 🟢 0.97 | 🟢 0.95 | 🟢 0.95 |
-| B-4H | 🟢 0.98 | 🟢 0.98 | 🟢 0.96 | 🟢 0.98 | 🟢 0.97 | 🟢 1.00 |
-| D-1CH | 🟢 0.99 | 🟢 0.98 | 🟢 1.00 | 🟢 0.97 | 🟢 0.97 | 🟢 0.96 |
-| D-1H | 🟢 0.98 | 🟢 0.97 | 🟢 0.86 | 🟢 0.96 | 🟢 0.97 | 🟢 0.95 |
-| D-2H | 🟢 0.97 | 🟢 0.90 | 🟢 0.93 | 🟢 0.95 | 🟢 0.80 | 🔴 **0.53** |
-| D-3AH | 🟢 0.98 | 🟢 0.97 | 🟢 0.97 | 🟢 0.98 | 🟢 0.97 | 🟢 0.97 |
-| D-3BH | 🟢 0.99 | 🟡 0.78 | 🟢 0.86 | 🟢 0.99 | 🟢 0.98 | 🟢 0.90 |
-| D-4AH | 🔴 **0.67** | 🔴 **-0.25** | 🔴 **0.53** | 🟢 0.92 | 🟡 0.72 | 🟢 0.97 |
-| D-4H | 🟢 0.98 | 🟢 0.95 | 🟢 0.89 | 🟢 0.96 | 🟢 0.97 | 🟢 0.99 |
-| E-1H | 🟢 0.97 | 🟢 0.98 | 🟢 0.98 | 🟢 0.94 | 🟢 0.93 | 🟢 0.91 |
-| E-2AH | 🟢 0.86 | 🟢 0.96 | 🟢 0.90 | 🟢 0.81 | 🟡 0.74 | 🟢 0.99 |
-| E-2H | 🟢 0.98 | 🟢 0.96 | 🟢 0.99 | 🟢 0.94 | 🟢 0.96 | 🟢 0.94 |
-| E-3AH | 🟢 0.93 | 🔴 **0.68** | 🟢 0.84 | 🟢 0.86 | 🔴 **0.69** | 🟢 0.99 |
-| E-3CH | 🟢 0.84 | 🟢 0.97 | 🟢 0.99 | 🟢 0.82 | 🟢 0.97 | 🟡 0.78 |
-| E-3H | 🟢 0.98 | 🟢 0.98 | 🟢 0.98 | 🟢 0.97 | 🟢 0.98 | 🟢 0.98 |
-| E-4AH | 🟢 0.90 | 🟢 0.88 | 🟢 0.92 | 🟡 0.77 | 🔴 **0.52** | 🟢 1.00 |
-| K-3H | 🔴 **0.64** | 🔴 **0.65** | 🟢 0.93 | 🟢 0.97 | 🔴 **0.67** | 🟢 0.95 |
+| B-1BH | 0.99 | 0.76 | 0.84 | 0.97 | 0.98 | 0.98 |
+| B-1H | 0.95 | 0.83 | 0.93 | 0.97 | 0.85 | 0.92 |
+| B-2H | 0.96 | 0.92 | 0.94 | 0.92 | 0.83 | **0.28** |
+| B-3H | 0.93 | 0.94 | 0.94 | 0.93 | 0.93 | 0.92 |
+| B-4BH | 0.98 | 0.99 | 0.99 | 0.96 | 0.93 | 0.99 |
+| B-4DH | 0.95 | 0.92 | 0.95 | 0.97 | 0.95 | 0.95 |
+| B-4H | 0.98 | 0.98 | 0.96 | 0.98 | 0.97 | 1.00 |
+| D-1CH | 0.99 | 0.98 | 1.00 | 0.97 | 0.97 | 0.96 |
+| D-1H | 0.98 | 0.97 | 0.86 | 0.96 | 0.97 | 0.95 |
+| D-2H | 0.97 | 0.90 | 0.93 | 0.95 | 0.80 | **0.53** |
+| D-3AH | 0.98 | 0.97 | 0.97 | 0.98 | 0.97 | 0.97 |
+| D-3BH | 0.99 | 0.78 | 0.86 | 0.99 | 0.98 | 0.90 |
+| D-4AH | **0.67** | **-0.25** | **0.53** | 0.92 | 0.72 | 0.97 |
+| D-4H | 0.98 | 0.95 | 0.89 | 0.96 | 0.97 | 0.99 |
+| E-1H | 0.97 | 0.98 | 0.98 | 0.94 | 0.93 | 0.91 |
+| E-2AH | 0.86 | 0.96 | 0.90 | 0.81 | 0.74 | 0.99 |
+| E-2H | 0.98 | 0.96 | 0.99 | 0.94 | 0.96 | 0.94 |
+| E-3AH | 0.93 | **0.68** | 0.84 | 0.86 | **0.69** | 0.99 |
+| E-3CH | 0.84 | 0.97 | 0.99 | 0.82 | 0.97 | 0.78 |
+| E-3H | 0.98 | 0.98 | 0.98 | 0.97 | 0.98 | 0.98 |
+| E-4AH | 0.90 | 0.88 | 0.92 | 0.77 | **0.52** | 1.00 |
+| K-3H | **0.64** | **0.65** | 0.93 | 0.97 | **0.67** | 0.95 |
 | **wells >= 0.70** | **20/22** | **19/22** | **21/22** | **22/22** | **19/22** | **20/22** |
 
 **20 of the 22 producers match Flow at R^2 >= 0.70 on oil rate, 21 on water cut,
@@ -694,7 +694,7 @@ Reproduce a case with
 
 ## The three folders
 
-### 📁 [`mixed_precision_fp64_fp32/`](mixed_precision_fp64_fp32/): classical mixed precision
+### [`mixed_precision_fp64_fp32/`](mixed_precision_fp64_fp32/): classical mixed precision
 
 **The baseline.** Everything that sets accuracy runs in **native FP64** on hardware that has
 FP64: the operator apply $`Ax`$, the true residual $`b - Ax`$, the Krylov dot products and norms.
@@ -712,10 +712,10 @@ would it take to reach 4×?
 
 | grid | FP64 solve | mixed solve | speedup | FP64 iters | mixed iters |
 |---|---:|---:|---:|---:|---:|
-| $`32^3`$ | 64.58 ms | 63.08 ms | 1.02× | 30 ✓ | 29 ✓ |
-| $`64^3`$ | 162.77 ms | 155.84 ms | 1.04× | 80 ✗ | 80 ✗ |
-| $`96^3`$ | 218.23 ms | 201.97 ms | 1.08× | 80 ✗ | 80 ✗ |
-| $`128^3`$ | 321.70 ms | 281.19 ms | **1.14×** | 80 ✗ | 80 ✗ |
+| $`32^3`$ | 64.58 ms | 63.08 ms | 1.02× | 30 [OK] | 29 [OK] |
+| $`64^3`$ | 162.77 ms | 155.84 ms | 1.04× | 80 [FAIL] | 80 [FAIL] |
+| $`96^3`$ | 218.23 ms | 201.97 ms | 1.08× | 80 [FAIL] | 80 [FAIL] |
+| $`128^3`$ | 321.70 ms | 281.19 ms | **1.14×** | 80 [FAIL] | 80 [FAIL] |
 
 FP32 preconditioning is **numerically free** (29 iterations instead of 30, and a *better* final
 residual) and the speedup grows with problem size as the preconditioner comes to dominate byte
@@ -724,7 +724,7 @@ time/residual comparisons.)
 
 ---
 
-### 📁 [`mixed_precision_emmulation/`](mixed_precision_emmulation/): emulated FP64
+### [`mixed_precision_emmulation/`](mixed_precision_emmulation/): emulated FP64
 
 **The same solver, with the native FP64 taken away.** On accelerators where FP64 throughput is
 scarce, FP64-quality products can be *synthesised* from low-precision units. This study uses
@@ -742,12 +742,12 @@ and is it any faster?*
 
 **Two headline results, and they point in opposite directions:**
 
-> ✅ **Accuracy: yes, indistinguishable.** Emulated-FP64 FGMRES-CPR tracks the native-FP64
+> [OK] **Accuracy: yes, indistinguishable.** Emulated-FP64 FGMRES-CPR tracks the native-FP64
 > residual history to **1.3 × 10⁻⁵ relative agreement at every iteration**: a perturbation
 > **32× smaller** than the FP32 preconditioner that mixed precision already accepts as free. On
 > GB200 the emulated run converges in 36 iterations against 40 for native FP64.
 >
-> ❌ **Speed: no, and provably not.** The reservoir solve has arithmetic intensity
+> [FAIL] **Speed: no, and provably not.** The reservoir solve has arithmetic intensity
 > ≈ 0.25 flop/byte, about **20× below the FP64 ridge point** of a GB200 (5 flop/byte). Emulation
 > adds flops while moving identical bytes, so below the ridge the emulated and native kernels sit
 > on the *same* bandwidth roof. Measured emulated solve time is within **±2%** of native FP64.
@@ -763,7 +763,7 @@ roofline trade-off theorem, and the byte-traffic model for reaching 4×.
 
 ---
 
-### 📁 [`full_reservoir_simulator/`](full_reservoir_simulator/): the simulator itself
+### [`full_reservoir_simulator/`](full_reservoir_simulator/): the simulator itself
 
 **Where the solver goes to work.** The two studies above measure a linear solve in isolation. This
 folder is the reservoir simulator built around it: a CUDA C++ **black-oil (2- and 3-phase) and
@@ -795,7 +795,7 @@ half the Krylov count on heterogeneous rock), aggregation on several (the one th
 In the ablation they took SPE10 from **861 s to 342 s** on one GB200, a 2.52× speed-up
 over the out-of-the-box configuration. On the matched SPE10 deck (1000 days) SPE10 model 2 completes in **53.06 s** on one GB200 and **41.21 s** on one VR72 under AmgX, 18.5× faster than OPM Flow on the VR72 host, with a mean per-well R² of 0.999.
 
-📘 **[`docs/manual.pdf`](docs/manual.pdf):
+**[`docs/manual.pdf`](docs/manual.pdf):
 the user reference manual**: every deck keyword with its admissible values and defaults,
 the numerical formulation, adaptive implicit, parallel execution, output formats, verification,
 a tuning guide and troubleshooting, with a clickable keyword index.  It carries a complete
