@@ -1,0 +1,147 @@
+\begin{small}
+\begin{longtable}{@{}p{0.25\textwidth}p{0.17\textwidth}p{0.52\textwidth}@{}}
+\caption{Keys of the workflow deck \texttt{config/resopt.yaml}.}\label{tab:keys-resopt}\\\toprule
+Key & Default & Meaning\\\midrule\endfirsthead
+\toprule Key & Default & Meaning\\\midrule\endhead
+\bottomrule\endfoot
+\multicolumn{3}{@{}l}{\textbf{\texttt{run}}}\\[1pt]
+\texttt{build} & \texttt{Yes} & Build NVRS-CUDA and its solvers, and fetch the Norne data (./install.sh nvrs data); skipped when present\\
+\texttt{simulate} & \texttt{Yes} & One NVRS-CUDA run of the case with the `simulation` settings below\\
+\texttt{regression} & \texttt{No} & Norne precision regression: mixed vs fully FP64 vs Tensor Core Jacobian, with AmgX\\
+\texttt{solver\_comparison} & \texttt{No} & Multigrid comparison on one GPU: AmgX vs HYPRE vs Ginkgo\\
+\texttt{priors} & \texttt{Yes} & Prior realisations (priors section)\\
+\texttt{forward} & \texttt{Yes} & NVRS-CUDA on every prior member, spread over the GPUs (forward section)\\
+\texttt{dataset} & \texttt{Yes} & Pack the forward runs into training tensors (states, rates, accepted timesteps)\\
+\texttt{train\_dt} & \texttt{Yes} & Train the timestep model (ml.dt\_model) on the runs' accepted substeps\\
+\texttt{train\_prior} & \texttt{Yes} & Train the Newton-start model (ml.prior\_model)\\
+\texttt{ml\_check} & \texttt{Yes} & Run the case with and without the learned timesteps and Newton start, and compare cost\\
+\texttt{surrogate} & \texttt{No} & Norne PINO/FNO surrogate: labelled data, training, CCR well model, inference, alpha-REKI HM\\
+\texttt{ar\_surrogate} & \texttt{No} & Autoregressive flow-map surrogate on the forward runs (any deck)\\
+\texttt{history\_matching} & \texttt{Yes} & Ensemble history matching (history\_matching section)\\
+\texttt{nvrs\_adjoint\_hm} & \texttt{No} & History matching with gradients from NVRS itself (experimental; history\_matching.nvrs\_adjoint)\\
+\texttt{optimise} & \texttt{Yes} & Well placement and control optimisation (optimisation section)\\
+\texttt{report} & \texttt{Yes} & Collect tables and figures into runs/report.html\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{workflow}}}\\[1pt]
+\texttt{case} & \texttt{NORNE} & Case the workflow runs on: a deck in decks/ (NORNE = decks/NORNE.DATA)\\
+\texttt{forward\_engine} & \texttt{NVRS-CUDA} & Forward engine used to build labelled pairs and in history matching\\
+\texttt{gpus} & \texttt{[0, 1]} & GPUs to use (runs are spread round-robin, one simulation per GPU)\\
+\texttt{ranks} & \texttt{1} & MPI ranks for one simulation (1 = one GPU; \textgreater{}1 splits the grid over GPUs with NCCL halos)\\
+\texttt{stop\_on\_error} & \texttt{Yes} & Stop the task list at the first failure\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{simulation}}}\\[1pt]
+\texttt{binary} & \texttt{nvrs\_cuda} & NVRS-CUDA build to run: standard, Tensor Core (TENSORCORE=1 build) or fully FP64\\
+\texttt{linsolver} & \texttt{AMGX} & Stage-1 multigrid inside CPR (LINSOLVER)\\
+\texttt{mixed} & \texttt{1} & 1 = FP32 AMG preconditioner inside the FP64 Krylov (MIXED), 0 = FP64 AMG\\
+\texttt{emulate} & \texttt{1} & 1 = FP64 operator emulated from FP32 hi/lo slices (EMULATE, df64), 0 = native FP64\\
+\texttt{jacobian} & \texttt{ANALYTIC} & Connection-block Jacobian: ANALYTIC or TENSORCORE (batched 3xTF32 product; needs the \_tc binary)\\
+\texttt{tc\_precision} & \texttt{TF32} & Tensor Core precision (TCPRECISION): TF32 (3xTF32 on Tensor Cores) or FP32 (CUDA cores)\\
+\texttt{newton\_tol} & \texttt{1.0e-4} & Newton tolerance on the scaled residual (NEWTONTOL)\\
+\texttt{lin\_tol} & \texttt{1.0e-4} & Linear tolerance (LINTOL) and its cap under inexact-Newton forcing (LINFORCINGMAX)\\
+\texttt{lin\_forcing\_max} & \texttt{1.0e-2} & \\
+\texttt{online\_prior} & \texttt{Yes} & Learned Newton start, trained online while the run goes (ONLINEPRIOR); on by default\\
+\texttt{online\_prior\_cooldown} & \texttt{3} & Substeps after a rejected prediction before trying again (ONLINEPRIORCOOLDOWN)\\
+\texttt{online\_prior\_forget} & \texttt{0.98} & RLS forgetting factor (ONLINEPRIORFORGET) and cap on the predicted pressure change, bar (ONLINEPRIORMAXDP)\\
+\texttt{online\_prior\_max\_dp} & \texttt{300.0} & \\
+\texttt{ml\_timestep} & \texttt{No} & Use the ML timestep file from train-dt (DTSEQFILE), falling back to the controller after N bad substeps (DTSEQFALLBACK)\\
+\texttt{ml\_timestep\_fallback} & \texttt{4} & \\
+\texttt{ml\_prior\_file} & \texttt{No} & Use the pressure/saturation/Rs prior file from train-prior (PRESSUREPRIOR)\\
+\texttt{adjoint} & \texttt{No} & Record the trajectory and write dF/dlog(m) after the run (ADJOINT; experimental)\\
+\texttt{autoplot} & \texttt{Yes} & Write the movie and well plots after the run (NVRS\_AUTOPLOT); off for ensembles\\
+\texttt{extra\_keywords} & \texttt{(section)} & Further deck keywords appended verbatim, one per line (e.g. "AMGREUSE 10")\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{solver}}}\\[1pt]
+\texttt{linsolver} & \texttt{AMGX} & Stage-1 multigrid inside CPR\\
+\texttt{mixed} & \texttt{1} & 1 = FP32 AMG preconditioner inside the FP64 Krylov (mixed precision), 0 = FP64 AMG\\
+\texttt{tensorcore} & \texttt{No} & Connection-block Jacobian by Tensor Core GEMM (needs the TENSORCORE=1 build)\\
+\texttt{tcprecision} & \texttt{32} & Tensor Core precision: 32 = TF32 GEMM, 0 = FP32 on CUDA cores\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{priors}}}\\[1pt]
+\texttt{prior\_method} & \texttt{two-point} & Prior geostatistics: two-point (Gaussian random fields, as in Norne), multiple-point (built-in Direct Sampling) or mpslib (SNESIM / GENESIM via scikit-mps)\\
+\texttt{mpslib\_method} & \texttt{mps\_snesim\_tree} & mpslib algorithm when prior\_method is mpslib\\
+\texttt{ensemble\_size} & \texttt{200} & Number of prior realisations to simulate\\
+\texttt{range\_cells} & \texttt{26.0} & Correlation range of the Gaussian fields, in cells\\
+\texttt{poro\_perm\_corr} & \texttt{0.7} & Porosity / log-permeability correlation\\
+\texttt{ds\_neighbours} & \texttt{24} & Multiple-point only: neighbours in a data event, acceptance threshold, max scanned fraction\\
+\texttt{ds\_threshold} & \texttt{0.05} & \\
+\texttt{ds\_scan\_fraction} & \texttt{0.3} & \\
+\texttt{seed} & \texttt{1} & \\
+\multicolumn{3}{@{}l}{\textbf{\texttt{forward}}}\\[1pt]
+\texttt{limit} & \texttt{0} & Simulate only the first N members (0 = all of priors.ensemble\_size)\\
+\texttt{keep\_restarts} & \texttt{Yes} & Keep each member's restart file (needed by dataset, ar\_surrogate and the ML priors)\\
+\texttt{resume} & \texttt{Yes} & Skip members whose run already finished\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{ml}}}\\[1pt]
+\texttt{dt\_model} & \texttt{QuantileGBM} & Timestep predictor written as DTSEQFILE: none, QuantileGBM (simple) or FNO1d\\
+\texttt{dt\_quantile} & \texttt{0.2} & Quantile of the safe log-timestep to predict (lower = fewer chops, more substeps)\\
+\texttt{prior\_model} & \texttt{PODRidge} & Pressure prior for the Newton initial iterate: none, Extrapolate, PODRidge or FNO3d\\
+\texttt{prior\_blend} & \texttt{1.0} & Blend of the prior into the initial iterate (PRIORBLEND) and cap on |dp| (PRIORMAXDP, 0 = none)\\
+\texttt{prior\_max\_dp} & \texttt{0.0} & \\
+\texttt{fno\_epochs} & \texttt{300} & \\
+\multicolumn{3}{@{}l}{\textbf{\texttt{surrogate}}}\\[1pt]
+\texttt{config} & \texttt{surrogate/src/conf/DECK\_CONFIG.yaml} & The surrogate's own deck (Hydra): PVT, grid, losses, inverse problem, scheduler\\
+\texttt{numerical\_solver} & \texttt{nvrs} & Simulator that labels the training ensemble and runs the reference: nvrs (GPU) or flow (OPM Flow)\\
+\texttt{label\_data} & \texttt{Yes} & Steps to run, in order\\
+\texttt{train} & \texttt{Yes} & \\
+\texttt{ccr\_and\_inference} & \texttt{Yes} & \\
+\texttt{history\_match} & \texttt{Yes} & \\
+\texttt{ranks} & \texttt{1} & GPUs for training and history matching (torchrun DDP); data and inference use one\\
+\texttt{fno\_type} & \texttt{PINO} & Forward model: FNO (data-driven) or PINO (with the black-oil residual)\\
+\texttt{model\_type} & \texttt{FNO} & Network: FNO or TRANSOLVER\\
+\texttt{ntrain} & \texttt{100} & Realisations in the labelled training ensemble (custom.ntrain)\\
+\texttt{overrides} & \texttt{(section)} & Further Hydra overrides, space-separated (e.g. "custom.epochs=200 loss.weights.pressure=2")\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{ar\_surrogate}}}\\[1pt]
+\texttt{epochs} & \texttt{300} & Training epochs, learning rate and network width\\
+\texttt{lr} & \texttt{0.002} & \\
+\texttt{width} & \texttt{32} & \\
+\texttt{J} & \texttt{3} & Pair augmentation span J and unroll length K\\
+\texttt{K} & \texttt{4} & \\
+\texttt{noise\_std} & \texttt{0.02} & State-noise standard deviation and probability during unrolls\\
+\texttt{noise\_prob} & \texttt{0.5} & \\
+\texttt{w\_unroll} & \texttt{0.5} & Loss weights: unroll, semigroup consistency, well rates\\
+\texttt{w\_semi} & \texttt{0.2} & \\
+\texttt{w\_well} & \texttt{0.5} & \\
+\texttt{val\_frac} & \texttt{0.15} & Fraction of runs held out for validation\\
+\texttt{ranks} & \texttt{1} & GPUs (torchrun DDP; runs are sharded across ranks)\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching}}}\\[1pt]
+\texttt{assimilation} & \texttt{aREKI} & Inversion method: aREKI (default), ESMDA, EnKF, EnRML, IES, DGN, RML, ADJOINT or DDPM-DSI\\
+\texttt{parameterisation} & \texttt{vcae} & Parameterisation of the field: vcae (default), none, pca, dct, ksvd, kmeans, normal\_score, logit, level\_set, autoencoder, gan, wgan, ddim\\
+\texttt{n\_assim} & \texttt{4} & ES-MDA assimilation count, and alpha-REKI iteration cap\\
+\texttt{max\_iter} & \texttt{20} & \\
+\texttt{noise\_percent} & \texttt{10.0} & Observation noise as a percentage of the data value\\
+\texttt{localisation\_radius} & \texttt{0} & Gaspari-Cohn localisation radius in cells (0 = off)\\
+\texttt{use\_surrogate} & \texttt{No} & Forward map: NVRS-CUDA (exact) or the trained surrogate (fast)\\
+\texttt{ddpm\_rank} & \texttt{64} & DDPM-DSI: PCA rank of the parameter field, diffusion steps, training epochs, guidance\\
+\texttt{ddpm\_steps} & \texttt{400} & \\
+\texttt{ddpm\_epochs} & \texttt{3000} & \\
+\texttt{ddpm\_guidance} & \texttt{1.0} & \\
+\texttt{nvrs\_adjoint} & \texttt{(section)} & \\
+\multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching.nvrs\_adjoint}}}\\[1pt]
+\texttt{mode} & \texttt{twin} & Mode: twin (synthetic truth, then L-BFGS-B on the regularised misfit) or check (adjoint vs tangent vs FD)\\
+\texttt{layers} & \texttt{22} & Layers whose in-layer transmissibility and pore-volume multipliers are estimated\\
+\texttt{sigma} & \texttt{5.0} & Observation noise, bar, and spread of the true log multipliers\\
+\texttt{truth\_sd} & \texttt{0.3} & \\
+\texttt{iters} & \texttt{15} & L-BFGS-B iterations\\
+\texttt{dtseq} & \texttt{(section)} & Imposed substep file so every run follows the same path (empty = adaptive)\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{optimisation}}}\\[1pt]
+\texttt{optimiser} & \texttt{GA} & GA, PSO, EnOpt (StoSAG: robust expected NPV over the posterior/prior realisations), or GA+EnOpt (GA places the wells, then EnOpt tunes the rates robustly)\\
+\texttt{enopt\_realisations} & \texttt{10} & EnOpt: number of geological realisations in the expectation\\
+\texttt{population} & \texttt{24} & \\
+\texttt{generations} & \texttt{30} & \\
+\texttt{n\_producers} & \texttt{4} & \\
+\texttt{n\_injectors} & \texttt{2} & \\
+\texttt{rate\_min} & \texttt{500.0} & All rates and prices are in the deck's units. Norne is METRIC: sm3/day and \$/sm3 (1 sm3 = 6.29 stb; 1 sm3 gas = 0.0353 Mscf). Water injection rate bounds per injector, sm3/day\\
+\texttt{rate\_max} & \texttt{8000.0} & \\
+\texttt{use\_proxy} & \texttt{Yes} & Forward model: CRM proxy for screening, NVRS-CUDA for the final ranking\\
+\texttt{horizon\_days} & \texttt{3650.0} & \\
+\texttt{proxy\_primary\_rate} & \texttt{1650.0} & Proxy calibration: liquid rate of an average producer at the start, sm3/day (Norne peak \textasciitilde{}227k stb/day over 22 producers \textasciitilde{} 1650 sm3/day per well)\\
+\texttt{oil\_price} & \texttt{440.0} & Economics, \$/sm3 (\$70/stb oil, \$3/Mscf gas, \$6/stb produced water, \$2/stb injected)\\
+\texttt{gas\_price} & \texttt{0.106} & \\
+\texttt{water\_prod\_cost} & \texttt{37.7} & \\
+\texttt{water\_inj\_cost} & \texttt{12.6} & \\
+\texttt{discount\_rate} & \texttt{0.10} & \\
+\texttt{water\_treatment\_capacity} & \texttt{9500.0} & Water treatment and injection capacities (field, sm3/day); exceeding them is penalised\\
+\texttt{injection\_capacity} & \texttt{14300.0} & \\
+\texttt{penalty} & \texttt{11000.0} & Exact-penalty weight per sm3 above capacity. It must exceed the marginal revenue of the water, oil\_price * f\_o/(1 - f\_o), at every water cut the plan can reach: 25x the oil price covers water cuts down to 4 \%.\\
+\texttt{capex\_producer} & \texttt{30000000.0} & \\
+\texttt{capex\_injector} & \texttt{25000000.0} & \\
+\multicolumn{3}{@{}l}{\textbf{\texttt{report}}}\\[1pt]
+\texttt{title} & \texttt{NVRS\_CUDA\_RESOPT report} & Title on runs/report.html\\
+\texttt{include\_solver\_reports} & \texttt{Yes} & Also link the simulator's own comparison reports (benchmark/runs/compare\_*.html)\\
+\end{longtable}
+\end{small}

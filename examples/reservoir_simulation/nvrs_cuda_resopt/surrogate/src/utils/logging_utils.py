@@ -54,6 +54,7 @@ def setup_logging(name: str = __name__) -> logging.Logger:
     logging.Logger
     """
     logger = logging.getLogger(name)
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     if not logger.handlers:
         handler = logging.StreamHandler()
         handler.setFormatter(

@@ -39,7 +39,9 @@ load_modell(...)       - Load model weights from a checkpoint file.
 from collections import OrderedDict
 
 # Third-party Libraries
+import os
 import torch
+import torch.utils.checkpoint
 import torch.nn as nn
 from torch import Tensor
 from physicsnemo.models.fno import FNO
@@ -112,6 +114,32 @@ class ConvFullyConnectedDecoder(nn.Module):
         return y.reshape(x_shape)
 
 
+# The flow maps' (dt, t) time encoding: the same as forward/machine_extract.py (training), so a
+# trained checkpoint loads and runs identically in inference and history matching.
+N_DT_ENC, N_T_ENC = 9, 5
+
+
+def time_encoding_mode():
+    import os
+    return os.environ.get("NVRS_TIME_ENCODING", "fourier").strip().lower()
+
+
+def encode_time_channels(x):
+    """(B, C, ...) with dt/maxT, t/maxT as the last two channels -> (B, C - 2 + 14, ...)."""
+    import math
+    dt = x[:, -2:-1].clamp(min=1e-6)
+    t = x[:, -1:]
+    tau = torch.log(dt)
+    f = [x[:, :-2], tau]
+    for k in range(4):
+        a = tau * (2.0 ** k) / 4.0
+        f += [torch.sin(a), torch.cos(a)]
+    f.append(t)
+    for m in (1, 2):
+        f += [torch.sin(2.0 * math.pi * m * t), torch.cos(2.0 * math.pi * m * t)]
+    return torch.cat(f, 1)
+
+
 class FNOModel(Module):
     def __init__(
         self,
@@ -127,8 +155,15 @@ class FNOModel(Module):
         num_fno_layers=4,
         padding=8,
         num_fno_modes=16,
+        time_encoding=None,
     ):
         super().__init__()
+        if time_encoding is None:
+            time_encoding = time_encoding_mode() if dimension == 3 else "norne"
+        self.time_encoding = time_encoding
+        self.n_in_raw = input_dim
+        if time_encoding == "fourier":
+            input_dim = input_dim - 2 + N_DT_ENC + N_T_ENC
 
         # Build the FNO. Pass minimal decoder args because we overwrite
         # the decoder immediately after construction.
@@ -185,6 +220,14 @@ class FNOModel(Module):
         fno.forward = new_forward
 
     def forward(self, x):
+        if self.time_encoding == "fourier":
+            x = encode_time_channels(x)
+        # Activation checkpointing while training (NORNE_GRAD_CKPT=0 disables): the FNO's forward is
+        # recomputed in the backward instead of holding its activations (~1.5 GB per member per head;
+        # the TBPTT window x 4 heads overflowed a 48 GB GPU).  Inside the module, so a
+        # DistributedDataParallel wrapper still sees exactly one forward and one backward per step.
+        if self.training and torch.is_grad_enabled() and os.environ.get("NORNE_GRAD_CKPT", "1") != "0":
+            return torch.utils.checkpoint.checkpoint(self.fno, x, use_reentrant=False)
         return self.fno(x)
 
 
@@ -508,3 +551,33 @@ def load_modell(model, model_path, is_distributed, device, express, namee):
         model.eval()
 
     return model
+
+
+class LSTMWellModel(nn.Module):
+    """Learned well model (NVRS-CUDA resopt): the Peaceman inputs of Norne's well model
+    (per producer the completion permeability, field pressure, So, Sg, Sw, and time; the
+    (steppi, 4 N_pr + 2) rows of data_train_peaceman X) -> the scaled WOPR, WWPR, WGPR of every
+    producer at every step (Y).  A causal two-layer LSTM over the report steps, so a rate at step
+    k depends on the states up to k, as the 1-D FNO and CCR well models it sits beside."""
+
+    def __init__(self, n_in, n_out, hidden=256, layers=2):
+        super().__init__()
+        self.n_in, self.n_out, self.hidden, self.layers = n_in, n_out, hidden, layers
+        self.inp = nn.Linear(n_in, hidden)
+        self.rnn = nn.LSTM(hidden, hidden, num_layers=layers, batch_first=True)
+        self.out = nn.Sequential(nn.Linear(hidden, hidden), nn.SiLU(), nn.Linear(hidden, n_out))
+
+    def forward(self, x):
+        """(B, T, n_in) -> (B, T, n_out), outputs >= 0 (scaled rates)."""
+        h, _ = self.rnn(torch.nn.functional.silu(self.inp(x)))
+        return torch.nn.functional.softplus(self.out(h))
+
+    def arch(self):
+        return {"n_in": self.n_in, "n_out": self.n_out, "hidden": self.hidden, "layers": self.layers}
+
+
+def load_lstm_well_model(path, device):
+    ck = torch.load(path, map_location=device, weights_only=False)
+    m = LSTMWellModel(**ck["arch"]).to(device)
+    m.load_state_dict(ck["state_dict"])
+    return m.eval()

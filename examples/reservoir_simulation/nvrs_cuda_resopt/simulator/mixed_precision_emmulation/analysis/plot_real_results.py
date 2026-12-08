@@ -164,7 +164,7 @@ def plot_solvetime(by, out):
         rect = bar_handles[fastest][i]
         rect.set_edgecolor(RED); rect.set_linewidth(2.6); rect.set_zorder(5)
         ax.text(rect.get_x() + rect.get_width() / 2, times[fastest] * 0.5,
-                "★", ha="center", va="center", fontsize=15, color=RED, zorder=6)
+                "*", ha="center", va="center", fontsize=15, color=RED, zorder=6)
         # speedup annotations vs FP64
         lines = [f"vs FP64:"]
         for v in ("mixed", "mixed-emu"):
@@ -178,10 +178,10 @@ def plot_solvetime(by, out):
     ax.set_xlabel("grid size")
     ax.set_ylabel("solve-stage time [ms]  (setup excluded)")
     ax.set_title("Solve time: FP64 vs mixed vs mixed-emu  "
-                 "(★ red = fastest per grid)")
+                 "(* red = fastest per grid)")
     ax.grid(True, axis="y", alpha=0.25, zorder=0)
     handles = [bar_handles[v] for v in VARIANTS] + [
-        Patch(facecolor="none", edgecolor=RED, linewidth=2.4, label="fastest (★)")]
+        Patch(facecolor="none", edgecolor=RED, linewidth=2.4, label="fastest (*)")]
     ax.legend(handles=handles, loc="upper left", ncol=4, fontsize=9)
     fig.tight_layout()
     fig.savefig(out); plt.close(fig)

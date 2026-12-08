@@ -46,7 +46,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import logging
@@ -56,16 +56,16 @@ from struct import unpack_from
 from collections import namedtuple
 from mmap import mmap
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.linalg
 import pandas as pd
 import numpy.ma as ma
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 
-# 📦 Local Modules
+# Local Modules
 
 
 from utils.array_utils import linear_interp
@@ -75,6 +75,7 @@ from utils.ensemble_utils import read_until_line
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("forward problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -1502,11 +1503,13 @@ def StoneIIModel(params, device, Sg, Sw):
     Swi = params["Swi"].to(device)
     Sor = params["Sor"].to(device)
     denominator = 1 - Swi - Sor
-    krw = k_rwmax * ((Sw - Swi) / denominator).pow(n)
-    kro = (
-        k_romax * (1 - (Sw - Swi) / denominator).pow(p) * (1 - Sg / denominator).pow(q)
-    )
-    krg = k_rgmax * (Sg / denominator).pow(m)
+    # normalised saturations clamped to [0, 1]: a predicted Sw below Swi (or Sg past
+    # 1 - Swi - Sor) gave a negative base ** fractional exponent = NaN in the residual
+    swn = ((Sw - Swi) / denominator).clamp(0.0, 1.0)
+    sgn = (Sg / denominator).clamp(0.0, 1.0)
+    krw = k_rwmax * swn.pow(n)
+    kro = k_romax * (1 - swn).pow(p) * (1 - sgn).pow(q)
+    krg = k_rgmax * sgn.pow(m)
     return krw, kro, krg
 
 
@@ -1854,3 +1857,7 @@ def NorneGeostat(nx, ny, nz):
     norne["multfltLB"] = -5
     norne["multfltUB"] = 2
     return norne
+
+
+# NVRS-CUDA resopt (2026-12-07): one summary reader (METRIC conversion of NVRS FIELD output, no t = 0 row)
+from utils.ecl_binary import EclBinaryParser  # noqa: E402,F811

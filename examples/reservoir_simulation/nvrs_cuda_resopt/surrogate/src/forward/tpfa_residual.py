@@ -587,12 +587,47 @@ def norne_pino_residual(
     # in the data: they carry no equation either.
     dead = (input_var["pini"].float() * t(maxP) <= 1.0).float()
 
-    res, pv, mask, pr = blackoil_residual_grid(
+    return _residual_core()(
         p1, sw1, sg1, p0, sw0, sg0, dt,
         input_var["perm"].float() * t(maxK), input_var["poro"].float(),
         input_var["fault"].float(), actnum.float(),
-        pvt, kr, geom,
-        qw_inj=rate("Qw", maxQw), qg_inj=rate("Qg", maxQg), well_mask=well_mask,
-        inactive=dead,
+        pvt, kr, geom, rate("Qw", maxQw), rate("Qg", maxQg), well_mask, dead,
+    )
+
+
+def _grid_scaled(p1, sw1, sg1, p0, sw0, sg0, dt, perm, poro, fault, actnum, pvt, kr, geom,
+                 qw, qg, well_mask, dead):
+    """blackoil_residual_grid + scaled_residuals: one elementwise graph."""
+    res, pv, mask, pr = blackoil_residual_grid(
+        p1, sw1, sg1, p0, sw0, sg0, dt, perm, poro, fault, actnum, pvt, kr, geom,
+        qw_inj=qw, qg_inj=qg, well_mask=well_mask, inactive=dead,
     )
     return scaled_residuals(res, pv, mask, pr, dt, pvt)
+
+
+_CORE: dict = {}
+
+
+def _residual_core():
+    """The residual, fused by torch.compile (~19x faster fwd + bwd on the Ada than eager:
+    1.1 vs 20.7 ms for 2 x 22 x 46 x 112); NORNE_COMPILE_PHYS=0 keeps it eager, and a
+    compile failure falls back to eager once, with a log line."""
+    if "f" not in _CORE:
+        f = _grid_scaled
+        if os.environ.get("NORNE_COMPILE_PHYS", "1") != "0" and torch.cuda.is_available():
+            import torch._dynamo as _dynamo
+            _dynamo.config.cache_size_limit = max(_dynamo.config.cache_size_limit, 64)
+            compiled = torch.compile(_grid_scaled, dynamic=None)
+
+            def f(*args):
+                if _CORE.get("eager"):
+                    return _grid_scaled(*args)
+                try:
+                    return compiled(*args)
+                except Exception as e:  # noqa: BLE001
+                    import logging
+                    logging.getLogger("tpfa_residual").warning(f"torch.compile residual failed ({e}); eager")
+                    _CORE["eager"] = True
+                    return _grid_scaled(*args)
+        _CORE["f"] = f
+    return _CORE["f"]

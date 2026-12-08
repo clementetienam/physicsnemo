@@ -145,7 +145,7 @@ def jacobi(A, b, x, omega=0.6667, tol=1e-6, max_iters=100):
     D_inv = cp.reciprocal(D)               # 1/D_i
 
     # Off-diagonal part as a sparse matrix:  R = A - diag(D)
-    R = A - sparse.diags(D, format="csr")  # ✓ stays sparse
+    R = A - sparse.diags(D, format="csr")  # [OK] stays sparse
 
     iters = 0
     for iters in range(1, max_iters + 1):
@@ -306,7 +306,7 @@ def v_cycle(A, b, x, smoother="jacobi", levels=3, tol=1e-6, smoothing_steps=2):
 
     # --- Prolongate correction and update fine-grid solution --------------
     # Use P (the same operator built in restriction) for consistency.
-    x = x + P @ e_coarse          # ✓ sparse SpMV, no repeat/trim needed
+    x = x + P @ e_coarse          # [OK] sparse SpMV, no repeat/trim needed
 
     # --- Post-smoothing ---------------------------------------------------
     x = _smooth(A, b, x, smoothing_steps)

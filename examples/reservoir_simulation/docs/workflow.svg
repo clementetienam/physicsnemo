@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4a4a4a"/>
+    </marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="560" fill="#ffffff"/>
+
+  <!-- folder bands -->
+  <rect x="20" y="40" width="360" height="500" rx="18" fill="#eef6e0"/>
+  <rect x="420" y="40" width="360" height="500" rx="18" fill="#fff3df"/>
+  <rect x="820" y="40" width="360" height="500" rx="18" fill="#e6f0fa"/>
+  <g font-size="17" font-weight="bold" text-anchor="middle">
+    <text x="200" y="72" fill="#4b7300">reservoir_simulator/</text>
+    <text x="600" y="72" fill="#a2620a">norne/</text>
+    <text x="1000" y="72" fill="#1f5f9e">nvrs_cuda_resopt/</text>
+  </g>
+  <g font-size="13" text-anchor="middle" fill="#555">
+    <text x="200" y="92">the GPU simulator and its solvers</text>
+    <text x="600" y="92">the PhysicsNeMo surrogate example</text>
+    <text x="1000" y="92">one app for the whole loop</text>
+  </g>
+
+  <!-- reservoir_simulator column -->
+  <g filter="url(#sh)">
+    <rect x="60" y="120" width="280" height="96" rx="12" fill="#ffffff" stroke="#76b900" stroke-width="2"/>
+    <rect x="60" y="250" width="280" height="96" rx="12" fill="#ffffff" stroke="#76b900" stroke-width="2"/>
+    <rect x="60" y="380" width="280" height="120" rx="12" fill="#ffffff" stroke="#76b900" stroke-width="2"/>
+  </g>
+  <!-- icon: deck file -->
+  <g transform="translate(82,140)">
+    <path d="M0 0 H34 L46 12 V56 H0 Z" fill="#f4f4f4" stroke="#666"/>
+    <path d="M8 18 H38 M8 28 H38 M8 38 H30" stroke="#999" stroke-width="2"/>
+  </g>
+  <text x="146" y="160" font-size="15" font-weight="bold" fill="#1d1d1d">Field deck</text>
+  <text x="146" y="182" font-size="12.5" fill="#444">Norne, SPE10, benchmarks:</text>
+  <text x="146" y="198" font-size="12.5" fill="#444">grid, rock, PVT, wells</text>
+  <!-- icon: GPU chip -->
+  <g transform="translate(82,268)">
+    <rect x="4" y="4" width="48" height="48" rx="6" fill="#76b900"/>
+    <rect x="16" y="16" width="24" height="24" rx="3" fill="#1d1d1d"/>
+    <g stroke="#76b900" stroke-width="3"><path d="M14 0 V4 M28 0 V4 M42 0 V4 M14 52 V56 M28 52 V56 M42 52 V56 M0 14 H4 M0 28 H4 M0 42 H4 M52 14 H56 M52 28 H56 M52 42 H56"/></g>
+  </g>
+  <text x="150" y="290" font-size="15" font-weight="bold" fill="#1d1d1d">NVRS-CUDA</text>
+  <text x="150" y="312" font-size="12.5" fill="#444">fully implicit black-oil and</text>
+  <text x="150" y="328" font-size="12.5" fill="#444">compositional, on the GPU</text>
+  <!-- icon: solver stack -->
+  <g transform="translate(82,402)">
+    <rect x="0" y="0" width="52" height="14" rx="3" fill="#1f5f9e"/>
+    <rect x="0" y="20" width="52" height="14" rx="3" fill="#2f86d6"/>
+    <rect x="0" y="40" width="52" height="14" rx="3" fill="#8cc0ee"/>
+  </g>
+  <text x="150" y="414" font-size="15" font-weight="bold" fill="#1d1d1d">CPR + FGMRES</text>
+  <text x="150" y="436" font-size="12.5" fill="#444">AmgX, HYPRE or Ginkgo in</text>
+  <text x="150" y="452" font-size="12.5" fill="#444">FP32 inside FP64 Krylov;</text>
+  <text x="150" y="468" font-size="12.5" fill="#444">online ML dt and Newton prior,</text>
+  <text x="150" y="484" font-size="12.5" fill="#444">adaptive linear tolerance</text>
+
+  <!-- norne column -->
+  <g filter="url(#sh)">
+    <rect x="460" y="120" width="280" height="96" rx="12" fill="#ffffff" stroke="#f2a600" stroke-width="2"/>
+    <rect x="460" y="250" width="280" height="96" rx="12" fill="#ffffff" stroke="#f2a600" stroke-width="2"/>
+    <rect x="460" y="380" width="280" height="120" rx="12" fill="#ffffff" stroke="#f2a600" stroke-width="2"/>
+  </g>
+  <!-- icon: ensemble of maps -->
+  <g transform="translate(480,140)">
+    <rect x="12" y="0" width="38" height="30" fill="#c7d9ec" stroke="#777"/>
+    <rect x="6" y="8" width="38" height="30" fill="#9fc1e3" stroke="#777"/>
+    <rect x="0" y="16" width="38" height="30" fill="#5b9bd5" stroke="#555"/>
+  </g>
+  <text x="546" y="160" font-size="15" font-weight="bold" fill="#1d1d1d">Labelled ensemble</text>
+  <text x="546" y="182" font-size="12.5" fill="#444">perm, poro, fault multipliers</text>
+  <text x="546" y="198" font-size="12.5" fill="#444">and the simulated states</text>
+  <!-- icon: neural operator -->
+  <g transform="translate(480,268)" stroke="#a2620a" stroke-width="1.5">
+    <path d="M6 10 L26 6 M6 10 L26 28 M6 10 L26 50 M6 30 L26 6 M6 30 L26 28 M6 30 L26 50 M6 50 L26 28 M6 50 L26 50 M26 6 L48 28 M26 28 L48 28 M26 50 L48 28"/>
+    <g fill="#f2a600" stroke="none"><circle cx="6" cy="10" r="5"/><circle cx="6" cy="30" r="5"/><circle cx="6" cy="50" r="5"/><circle cx="26" cy="6" r="5"/><circle cx="26" cy="28" r="5"/><circle cx="26" cy="50" r="5"/><circle cx="48" cy="28" r="6"/></g>
+  </g>
+  <text x="546" y="290" font-size="15" font-weight="bold" fill="#1d1d1d">PINO / FNO surrogate</text>
+  <text x="546" y="312" font-size="12.5" fill="#444">pressure and saturations, physics</text>
+  <text x="546" y="328" font-size="12.5" fill="#444">loss always on; CCR well rates</text>
+  <!-- icon: fan of curves -->
+  <g transform="translate(480,404)" fill="none" stroke-width="2">
+    <path d="M0 48 C 16 30, 30 24, 52 6" stroke="#d9d9d9"/>
+    <path d="M0 48 C 16 36, 30 30, 52 20" stroke="#d9d9d9"/>
+    <path d="M0 48 C 16 40, 32 34, 52 30" stroke="#d9d9d9"/>
+    <path d="M0 48 C 18 34, 32 26, 52 16" stroke="#f2a600" stroke-width="3"/>
+    <circle cx="14" cy="38" r="2.5" fill="#1d1d1d" stroke="none"/><circle cx="28" cy="29" r="2.5" fill="#1d1d1d" stroke="none"/><circle cx="42" cy="22" r="2.5" fill="#1d1d1d" stroke="none"/>
+  </g>
+  <text x="546" y="414" font-size="15" font-weight="bold" fill="#1d1d1d">History matching</text>
+  <text x="546" y="436" font-size="12.5" fill="#444">aREKI on the surrogate: the</text>
+  <text x="546" y="452" font-size="12.5" fill="#444">posterior rock that matches</text>
+  <text x="546" y="468" font-size="12.5" fill="#444">the observed well rates</text>
+
+  <!-- nvrs_cuda_resopt column -->
+  <g filter="url(#sh)">
+    <rect x="860" y="120" width="280" height="96" rx="12" fill="#ffffff" stroke="#2f86d6" stroke-width="2"/>
+    <rect x="860" y="250" width="280" height="96" rx="12" fill="#ffffff" stroke="#2f86d6" stroke-width="2"/>
+    <rect x="860" y="380" width="280" height="120" rx="12" fill="#ffffff" stroke="#2f86d6" stroke-width="2"/>
+  </g>
+  <!-- icon: YAML deck and browser -->
+  <g transform="translate(880,140)">
+    <rect x="0" y="0" width="54" height="44" rx="4" fill="#f4f4f4" stroke="#666"/>
+    <rect x="0" y="0" width="54" height="10" rx="4" fill="#2f86d6"/>
+    <rect x="8" y="18" width="18" height="6" rx="3" fill="#76b900"/><rect x="8" y="30" width="30" height="6" rx="3" fill="#bbb"/>
+  </g>
+  <text x="948" y="160" font-size="15" font-weight="bold" fill="#1d1d1d">One YAML deck</text>
+  <text x="948" y="182" font-size="12.5" fill="#444">command line or browser app;</text>
+  <text x="948" y="198" font-size="12.5" fill="#444">carries its own NVRS copy</text>
+  <!-- icon: ensemble methods -->
+  <g transform="translate(880,266)">
+    <circle cx="14" cy="14" r="10" fill="#8cc0ee"/><circle cx="36" cy="20" r="10" fill="#2f86d6"/><circle cx="22" cy="38" r="10" fill="#1f5f9e"/>
+    <circle cx="46" cy="44" r="6" fill="#76b900"/>
+  </g>
+  <text x="948" y="290" font-size="15" font-weight="bold" fill="#1d1d1d">Label, train, match</text>
+  <text x="948" y="312" font-size="12.5" fill="#444">NVRS labels the Norne surrogate;</text>
+  <text x="948" y="328" font-size="12.5" fill="#444">seven ensemble HM methods</text>
+  <!-- icon: target with well -->
+  <g transform="translate(880,404)">
+    <circle cx="26" cy="26" r="24" fill="#ffffff" stroke="#1f5f9e" stroke-width="3"/>
+    <circle cx="26" cy="26" r="15" fill="#ffffff" stroke="#2f86d6" stroke-width="3"/>
+    <circle cx="26" cy="26" r="6" fill="#76b900"/>
+  </g>
+  <text x="948" y="414" font-size="15" font-weight="bold" fill="#1d1d1d">Optimise</text>
+  <text x="948" y="436" font-size="12.5" fill="#444">well placement and rates by GA,</text>
+  <text x="948" y="452" font-size="12.5" fill="#444">PSO or EnOpt on NPV; best plans</text>
+  <text x="948" y="468" font-size="12.5" fill="#444">confirmed in NVRS-CUDA</text>
+
+  <!-- arrows within columns -->
+  <g stroke="#4a4a4a" stroke-width="2.5" fill="none" marker-end="url(#arr)">
+    <path d="M200 216 V 246"/><path d="M200 346 V 376"/>
+    <path d="M600 216 V 246"/><path d="M600 346 V 376"/>
+    <path d="M1000 216 V 246"/><path d="M1000 346 V 376"/>
+  </g>
+  <!-- arrows across columns -->
+  <g stroke="#4a4a4a" stroke-width="2.5" fill="none" marker-end="url(#arr)">
+    <path d="M340 298 C 390 298, 400 168, 456 168"/>
+    <path d="M740 168 C 790 168, 810 298, 856 298"/>
+    <path d="M740 440 C 790 440, 800 440, 856 440"/>
+  </g>
+  <g font-size="12" fill="#333" text-anchor="middle">
+    <text x="398" y="236">labels</text>
+    <text x="800" y="236">same recipe</text>
+    <text x="798" y="430">posterior</text>
+  </g>
+  <!-- closing the loop -->
+  <path d="M1000 500 V 530 H 200 V 504" stroke="#76b900" stroke-width="3" fill="none" stroke-dasharray="8 6" marker-end="url(#arr)"/>
+  <text x="600" y="553" font-size="13" text-anchor="middle" fill="#4b7300" font-weight="bold">the chosen plan goes back to the simulator for a full-physics check</text>
+</svg>

@@ -38,10 +38,12 @@ so the learning curve answers how many simulations the surrogate actually needs.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 import torch
 
 
@@ -186,7 +188,7 @@ def stage_surrogate_test(st, n=4, seed=9000):
         if p["new"]:
             plans.append(p)
     st.log(f"surrogate test set: {n} held-out NVRS runs (new rocks, new wells) to {st.t_fore:g} days")
-    outs = st.run("surrogate_test", [(np.exp(m), st.poro_of(m)) for m in M], [st.forecast_schedule(p) for p in plans],
+    outs = st.run("surrogate_test", [(ps.to_k(m), st.poro_of(m)) for m in M], [st.forecast_schedule(p) for p in plans],
                   tend=st.t_fore)
     st.state["test_outputs"] = [str(o) if o else None for o in outs]
     st._save_state()
@@ -219,8 +221,10 @@ def make_virtual(st, template, nv, path):
     Mv, _ = st.prior_rock(nv, 3000)
     rng = np.random.default_rng(3000)
     vplans = [st.random_scenario(rng) for _ in range(nv)]
-    np.savez_compressed(path, static=np.stack([static_of(template, np.exp(m), st.poro_of(m)) for m in Mv]),
+    tmp = Path(str(path) + ".tmp.npz")  # written whole, then renamed: a stopped run leaves no empty file
+    np.savez_compressed(tmp, static=np.stack([static_of(template, ps.to_k(m), st.poro_of(m)) for m in Mv]),
                         wells=json.dumps([plan_wells(st, p) for p in vplans]), t_switch=st.t_hist)
+    os.replace(tmp, path)
     return path
 
 
@@ -275,7 +279,7 @@ def stage_surrogate_al(st):
         dis, res = np.zeros(C), np.zeros(C)
         t1 = time.time()
         for c in range(C):
-            stat = static_of(template, np.exp(Mc[c]), st.poro_of(Mc[c]))
+            stat = static_of(template, ps.to_k(Mc[c]), st.poro_of(Mc[c]))
             R, S = [], []
             for e, (net, head, s, dtm) in enumerate(models):
                 from resopt.generic_ar.dataset import scaled
@@ -293,7 +297,7 @@ def stage_surrogate_al(st):
         st.log(f"  acquisition over {C} candidates in {time.time() - t1:.0f}s: picked {pick.tolist()} "
                f"(disagreement {dis[pick].round(3).tolist()}, residual {res[pick].round(4).tolist()}; "
                f"pool median {np.median(dis):.3f}, {np.median(res):.4f})")
-        outs = st.run(f"surrogate_al/nvrs{rnd:02d}", [(np.exp(Mc[i]), st.poro_of(Mc[i])) for i in pick],
+        outs = st.run(f"surrogate_al/nvrs{rnd:02d}", [(ps.to_k(Mc[i]), st.poro_of(Mc[i])) for i in pick],
                       [st.forecast_schedule(plans[i]) for i in pick], tend=st.t_fore)
         pool += [str(o) for o in outs if o]
         rnd += 1

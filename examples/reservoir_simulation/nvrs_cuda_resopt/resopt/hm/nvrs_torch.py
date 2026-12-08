@@ -45,6 +45,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 import torch
 
 from resopt.hm.nvrs_adjoint import CellAdjoint, read_wellobs
@@ -370,7 +371,7 @@ def _setup(cfg_path, sub):
                          online_ml=str(a.get("nvrs_online_ml", "Yes")).lower() in ("yes", "true", "1"))
     M0 = np.load(st.out / "prior.npz")["logk"].astype(float)
     truth = st.case.field.parent / "truth_perm.npy"
-    tk = np.log(np.load(truth)) if truth.exists() else None
+    tk = ps.to_m(np.load(truth)) if truth.exists() else None
     return st, ca, NvrsSim(ca, st.log), M0.mean(0), tk, a
 
 

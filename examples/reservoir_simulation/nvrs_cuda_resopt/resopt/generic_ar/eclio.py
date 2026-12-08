@@ -284,6 +284,7 @@ class WellCtl:
     target: float
     bhp: float
     open: bool = True
+    phase: str = "WATER"  # injected phase (WATER | GAS); producers keep the default
 
 
 def _defaults(tok):
@@ -305,59 +306,129 @@ def _fnum(x, d):
         return d
 
 
-def read_schedule(deck: Path):
-    """The deck's well controls per TSTEP interval: [(t0, t1, {well: WellCtl})] in days.
+_MONTHS = {m: i + 1 for i, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG",
+                                             "SEP", "OCT", "NOV", "DEC"))}
+MSCF_PER_SM3 = 0.0353147
 
-    Controls carry over between TSTEP blocks until a WCONPROD/WCONINJE record changes them,
-    as in the simulator.  METRIC decks are converted to FIELD units (psia, stb/day).
-    DATES-only schedules are not handled (TSTEP is what resopt's decks use)."""
+
+def _date(tok):
+    """'14 'NOV' 1997' tokens -> datetime.date (ECLIPSE DATES / START record)."""
+    import datetime
+    d, m, y = tok[0], tok[1].strip("'\"").upper()[:3], tok[2]
+    return datetime.date(int(y), _MONTHS[m], int(d))
+
+
+def read_schedule(deck: Path):
+    """The deck's well controls per report interval: [(t0, t1, {well: WellCtl})] in days.
+
+    Report intervals come from TSTEP and from DATES (days after START).  Controls carry over
+    until a WCONPROD / WCONHIST / WCONINJE / WCONINJH / WELOPEN record changes them, as in
+    the simulator.  METRIC decks are converted to FIELD units (psia, stb/day, Mscf/day for
+    gas), the units NVRS-CUDA writes its restart and summary in.  Each injector keeps its
+    phase (WATER or GAS) so water and gas injection stay apart (Norne injects both)."""
     lines = _expand(Path(deck))
     metric = any(ln.split("--", 1)[0].strip().upper() == "METRIC" for ln in lines)
     fp, fq = (BAR_TO_PSI, SM3_TO_STB) if metric else (1.0, 1.0)
+    fg = MSCF_PER_SM3 if metric else 1.0
+    # where the field deck gives no BHP limit, NVRS-CUDA applies its run deck's PRODBHP / INJBHP
+    # (psia; run_nvrs.sh writes NVRS_<stem>.DATA beside the field deck): use the same floor
+    pdef, idef = PROD_BHP_DEFAULT, INJ_BHP_DEFAULT
+    nv = Path(deck).parent / f"NVRS_{Path(deck).stem}.DATA"
+    if nv.exists():
+        for ln in nv.read_text(errors="replace").splitlines():
+            t_ = ln.split("--", 1)[0].split()
+            if len(t_) >= 2 and t_[0].upper() in ("PRODBHP", "INJBHP"):
+                if t_[0].upper() == "PRODBHP":
+                    pdef = _fnum(t_[1], pdef)
+                else:
+                    idef = _fnum(t_[1], idef)
     cur: dict[str, WellCtl] = {}
     out, t = [], 0.0
+    start = None
     k = 0
+
+    def block(k):
+        """Records of the keyword block starting at line k: ([tokens], next line)."""
+        recs = []
+        while k < len(lines):
+            s_ = lines[k].split("--", 1)[0].strip()
+            k += 1
+            if not s_:
+                continue
+            if s_ == "/":
+                break
+            recs.append(_defaults(re.findall(r"'[^']*'|[^\s/]+", s_.rstrip("/").strip())))
+        return recs, k
+
     while k < len(lines):
         kw = lines[k].split("--", 1)[0].strip().upper()
-        if kw in ("WCONPROD", "WCONINJE", "TSTEP", "WCONHIST", "WCONINJH"):
+        if kw == "START":
+            k += 1
+            while k < len(lines) and not lines[k].split("--", 1)[0].strip():
+                k += 1
+            start = _date(re.findall(r"'[^']*'|[^\s/]+", lines[k].split("--", 1)[0]))
+            k += 1
+            continue
+        if kw == "DATES":
+            recs, k = block(k + 1)
+            for tok in recs:
+                if len(tok) >= 3 and start is not None:
+                    t1 = float((_date(tok) - start).days)
+                    if t1 > t + 1e-9:
+                        out.append((t, t1, {w: WellCtl(**c.__dict__) for w, c in cur.items()}))
+                        t = t1
+            continue
+        if kw == "TSTEP":
             k += 1
             vals = []
             while k < len(lines):
-                s = lines[k].split("--", 1)[0].strip()
+                s_ = lines[k].split("--", 1)[0].strip()
                 k += 1
-                if not s:
+                if not s_:
                     continue
-                if s == "/":
+                for x in s_.rstrip("/").split():
+                    n, _, v = x.partition("*")
+                    vals += [float(v)] * int(n) if v else [float(n)]
+                if s_.endswith("/"):
                     break
-                tok = _defaults(re.findall(r"'[^']*'|\S+", s.rstrip("/").strip()))
-                if kw == "TSTEP":
-                    for x in s.rstrip("/").split():
-                        n, _, v = x.partition("*")
-                        vals += [float(v)] * int(n) if v else [float(n)]
-                    if s.endswith("/"):
-                        break
-                    continue
+            for dt in vals:
+                out.append((t, t + dt, {w: WellCtl(**c.__dict__) for w, c in cur.items()}))
+                t += dt
+            continue
+        if kw in ("WCONPROD", "WCONHIST", "WCONINJE", "WCONINJH", "WELOPEN"):
+            recs, k = block(k + 1)
+            for tok in recs:
                 if not tok:
                     continue
                 name = tok[0]
                 g = lambda i: tok[i] if i < len(tok) else None  # noqa: E731
+                if kw == "WELOPEN":
+                    if name in cur:
+                        cur[name].open = (g(1) or "OPEN").upper() == "OPEN"
+                    continue
                 if kw in ("WCONPROD", "WCONHIST"):
                     mode = (g(2) or "ORAT").upper()
                     col = {"ORAT": 3, "WRAT": 4, "GRAT": 5, "LRAT": 6, "RESV": 7}.get(mode)
-                    tgt = _fnum(g(col), 0.0) * (fq if mode != "GRAT" else (0.0353147 if metric else 1.0)) if col else 0.0
+                    tgt = _fnum(g(col), 0.0) * (fq if mode != "GRAT" else fg) if col else 0.0
                     if kw == "WCONHIST":  # observed rates: liquid target = oil + water
                         tgt = (_fnum(g(3), 0.0) + _fnum(g(4), 0.0)) * fq
                         mode = "LRAT"
-                    cur[name] = WellCtl("PROD", mode, tgt, _fnum(g(8), PROD_BHP_DEFAULT / fp) * fp,
+                    bi = 9 if kw == "WCONHIST" else 8  # WCONHIST: ... VFP ALQ THP BHP (observed)
+                    bhp = _fnum(g(bi), 0.0) * fp if g(bi) is not None else pdef
+                    cur[name] = WellCtl("PROD", mode, tgt, bhp if kw != "WCONHIST" else pdef,
                                         (g(1) or "OPEN").upper() == "OPEN")
                 else:
-                    mode = (g(3) or "RATE").upper()
-                    tgt = _fnum(g(4), 0.0) * fq if mode in ("RATE", "RESV") else 0.0
-                    cur[name] = WellCtl("INJ", mode, tgt, _fnum(g(6), INJ_BHP_DEFAULT / fp) * fp,
-                                        (g(2) or "OPEN").upper() == "OPEN")
-            for dt in vals:
-                out.append((t, t + dt, {w: WellCtl(**c.__dict__) for w, c in cur.items()}))
-                t += dt
+                    phase = (g(1) or "WATER").upper()
+                    fr = fg if phase == "GAS" else fq
+                    if kw == "WCONINJE":  # name type status cmode rate resv bhp
+                        mode = (g(3) or "RATE").upper()
+                        tgt = _fnum(g(4), 0.0) * fr if mode in ("RATE", "RESV") else 0.0
+                        bhp = _fnum(g(6), 0.0) * fp if g(6) is not None else idef
+                    else:  # WCONINJH: name type status rate bhp thp vfp ... (observed rate)
+                        mode = "RATE"
+                        tgt = _fnum(g(3), 0.0) * fr
+                        bhp = idef  # WCONINJH's BHP is an observation, not a limit
+                    cur[name] = WellCtl("INJ", mode, tgt, bhp, (g(2) or "OPEN").upper() == "OPEN", phase)
             continue
         k += 1
     return out

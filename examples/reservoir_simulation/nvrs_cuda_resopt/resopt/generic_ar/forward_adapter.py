@@ -35,10 +35,13 @@ NVRS forward, so rank candidates with the surrogate and confirm the best with NV
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import os
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 import torch
 
 from .dataset import bhp_limits, control_map, ctl_from_rates, load_run, scaled
@@ -160,37 +163,132 @@ class ARSurrogate:
         qo, qg, qw, _ = self._field(R, inj)
         return np.concatenate([qo, qw, qg])
 
+    def inference_devices(self):
+        """The GPUs an ensemble forward is spread over: RESOPT_INFER_GPUS (names, e.g. "Ada,A6000"),
+        else this surrogate's own device alone (the user, 2026-12-06: inference on several GPUs)."""
+        want = [w for w in os.environ.get("RESOPT_INFER_GPUS", "").replace(",", " ").split() if w]
+        if not want or not torch.cuda.is_available():
+            return [self.dev]
+        names = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+        devs = []
+        for w in want:
+            i = next((i for i, n in enumerate(names) if w.lower() in n.lower()), None)
+            if i is not None and torch.device(f"cuda:{i}") not in devs:
+                devs.append(torch.device(f"cuda:{i}"))
+        if self.dev in devs:  # this surrogate's own GPU first
+            devs.remove(self.dev)
+            devs.insert(0, self.dev)
+        return devs or [self.dev]
+
+    def _replica(self, dev):
+        """The flow map and the well model on ``dev``: this surrogate's own, or copies (made once)."""
+        if dev == self.dev:
+            return self.net, self.head
+        reps = self.__dict__.setdefault("_reps", {})
+        if dev not in reps:
+            import types
+
+            def walk(o, seen, memo):
+                """Every module and tensor reachable from o, registered or kept as a plain attribute
+                (net.init_model, the initial-state model, and the FNO inside it): .to() alone misses
+                the plain ones.  A forward patched as a closure over the original module (Norne's
+                create_fno_model: fno.forward = new_forward) is rebuilt over the copy."""
+                if id(o) in seen:
+                    return
+                seen.add(id(o))
+                if isinstance(o, torch.nn.Module):
+                    o.to(dev)  # in place: its registered parameters and buffers
+                    for k, v in list(vars(o).items()):
+                        if isinstance(v, types.FunctionType) and v.__closure__:
+                            cells = []
+                            for c in v.__closure__:
+                                try:
+                                    cells.append(types.CellType(memo.get(id(c.cell_contents), c.cell_contents)))
+                                except ValueError:  # an empty cell
+                                    cells.append(c)
+                            o.__dict__[k] = types.FunctionType(v.__code__, v.__globals__, v.__name__,
+                                                               v.__defaults__, tuple(cells))
+                        elif isinstance(v, torch.Tensor) and v.device != dev:
+                            o.__dict__[k] = v.to(dev)
+                        else:
+                            walk(v, seen, memo)
+                elif isinstance(o, dict):
+                    for v in o.values():
+                        walk(v, seen, memo)
+                elif isinstance(o, (list, tuple)):
+                    for v in o:
+                        walk(v, seen, memo)
+
+            def moved(m):
+                memo = {}
+                c = copy.deepcopy(m, memo)  # memo: id(original) -> its copy
+                walk(c, set(), memo)
+                return c
+            reps[dev] = (moved(self.net), moved(self.head))
+        return reps[dev]
+
     @torch.no_grad()
     def hm_batch(self, perms, poros, lay, chunk: int = 64) -> np.ndarray:
         """``hm_data`` for many members: the flow map is stepped for ``chunk`` members at once
         (the controls are the template's, the same for every member), then the well model is
-        applied per member over its whole schedule (well_features_seq, Norne's sequence form)."""
-        from .train import well_features_seq
+        applied per member over its whole schedule (well_features_seq, Norne's sequence form).
+        With several inference GPUs (RESOPT_INFER_GPUS) the members are split evenly between
+        them and the parts run at once, one thread per GPU; the output is in member order."""
+        devs = self.inference_devices()
+        n = len(perms)
+        if len(devs) == 1 or n < 2 * len(devs):
+            return self._hm_part(perms, poros, lay, chunk, self.dev)
+        from concurrent.futures import ThreadPoolExecutor
+        # Norne's strided sharding (Forward_model_ensemble): GPU r owns members r, r + W, r + 2W, ...;
+        # the parts are put back in member order (Norne's _gather_strided).  One thread per GPU in
+        # this process: torchrun's NCCL all_gather is not available on Windows
+        W = len(devs)
+        idx = [np.arange(r, n, W) for r in range(W)]
+        perms, poros = np.asarray(perms), np.asarray(poros)
+        for d in devs:
+            self._replica(d)  # the copies made before the threads start
+        with ThreadPoolExecutor(W) as ex:
+            parts = [ex.submit(self._hm_part, perms[i], poros[i], lay, chunk, d) for d, i in zip(devs, idx)]
+            res = [p.result() for p in parts]
+        out = np.empty((n,) + res[0].shape[1:], res[0].dtype)
+        for i, r_ in zip(idx, res):
+            out[i] = r_
+        return out
+
+    @torch.no_grad()
+    def _hm_part(self, perms, poros, lay, chunk, dev):
+        """hm_batch on one GPU (no_grad and the current device are per thread: set here)."""
+        from .train import well_features_batch, well_features_seq
+        net, head = self._replica(dev)
         r0 = self.run
         _, q = scaled(r0, self.s)
         u0, _ = scaled(r0, self.s)
         times = r0.t
-        qt = torch.tensor(q, device=self.dev)
         out = []
-        for a in range(0, len(perms), chunk):
-            sts = np.stack([self._with_rock(k, p).static for k, p in zip(perms[a:a + chunk], poros[a:a + chunk])])
-            st = torch.tensor(sts, device=self.dev)
-            B = len(st)
-            m = st[:, -1:]
-            v = initial_state(self.net, st, torch.tensor(u0[:1], device=self.dev).expand(B, *u0.shape[1:]))
-            S = []
-            for k in range(len(times) - 1):
-                kq = min(k, len(qt) - 1)
-                qb = qt[kq:kq + 1].expand(B, *qt.shape[1:])
-                for h in substeps(float(times[k + 1] - times[k]), self.dt_max, t0=times[k]):
-                    v = self.net.step(st, v, qb, torch.full((B,), h, device=self.dev), m)
-                S.append(v)
-            S = torch.stack(S, 1)  # (B, T, 3, Z, X, Y)
-            T = S.shape[1]
-            qs = qt[[min(k, len(qt) - 1) for k in range(T)]]
-            for b in range(B):
-                F = well_features_seq(S[b], st[b], r0.wells, qs, self.s, r0, self.head.pm)
-                out.append(self._data_torch(head_physical(self.head, F, self.s), lay).cpu().numpy())
+        with torch.cuda.device(dev) if dev.type == "cuda" else contextlib.nullcontext():
+            qt = torch.tensor(q, device=dev)
+            for a in range(0, len(perms), chunk):
+                sts = np.stack([self._with_rock(k, p).static for k, p in zip(perms[a:a + chunk], poros[a:a + chunk])])
+                st = torch.tensor(sts, device=dev)
+                B = len(st)
+                m = st[:, -1:]
+                v = initial_state(net, st, torch.tensor(u0[:1], device=dev).expand(B, *u0.shape[1:]))
+                S = []
+                for k in range(len(times) - 1):
+                    kq = min(k, len(qt) - 1)
+                    qb = qt[kq:kq + 1].expand(B, *qt.shape[1:])
+                    for h in substeps(float(times[k + 1] - times[k]), self.dt_max, t0=times[k]):
+                        v = net.step(st, v, qb, torch.full((B,), h, device=dev), m)
+                    S.append(v)
+                S = torch.stack(S, 1)  # (B, T, 3, Z, X, Y)
+                T = S.shape[1]
+                qs = qt[[min(k, len(qt) - 1) for k in range(T)]]
+                # the well-model input for the whole chunk in one pass (no Peaceman); per member otherwise
+                pm = getattr(head, "pm", None)
+                Fb = well_features_batch(S, st, r0.wells, qs, r0) if pm is None else None
+                for b in range(B):
+                    F = Fb[b] if Fb is not None else well_features_seq(S[b], st[b], r0.wells, qs, self.s, r0, pm)
+                    out.append(self._data_torch(head_physical(head, F, self.s), lay).cpu().numpy())
         return np.array(out)
 
     def hm_data_torch(self, lnk, poro, lay):
@@ -202,7 +300,7 @@ class ARSurrogate:
         _, q = scaled(r, self.s)
         st = torch.tensor(r.static, device=self.dev)
         a = st[-1] > 0
-        k = torch.exp(lnk.to(self.dev, torch.float32)).reshape(nz, ny, nx).permute(0, 2, 1)
+        k = ps.to_k(lnk.to(self.dev, torch.float32)).reshape(nz, ny, nx).permute(0, 2, 1)  # m -> k (ln k or k / maxK)
         s0 = torch.where(a, torch.log10(k.clamp(min=1e-3)), st[0])
         s1 = torch.where(a, torch.log10((self.kv_kh * k).clamp(min=1e-3)), st[1])
         s2 = st[2] if poro is None else torch.where(
@@ -212,7 +310,9 @@ class ARSurrogate:
         if pm is not None:
             pm.keep_graph = True  # the Peaceman features' NVRS estimate is computed under no_grad in training
         try:
-            return self._data_torch(self._roll(r, stt, q, r.t), lay)
+            # no cuDNN in the differentiable rollout: its LSTM backward needs training mode (well models are eval)
+            with torch.backends.cudnn.flags(enabled=False):
+                return self._data_torch(self._roll(r, stt, q, r.t), lay)
         finally:
             if pm is not None:
                 pm.keep_graph = False
@@ -236,12 +336,14 @@ class ARSurrogate:
         x = torch.tensor(np.asarray(logk_active, np.float32), device=self.dev, requires_grad=True)
         idx = torch.tensor(np.flatnonzero(active), device=self.dev)
         lnk = torch.zeros(nx * ny * nz, device=self.dev).index_put((idx,), x)
-        k = torch.exp(lnk).reshape(nz, ny, nx).permute(0, 2, 1)
+        k = ps.to_k(lnk).reshape(nz, ny, nx).permute(0, 2, 1)  # m -> k (ln k or k / maxK)
         a = st[-1] > 0
         s0 = torch.where(a, torch.log10(torch.clamp(k, min=1e-3)), st[0])
         s1 = torch.where(a, torch.log10(torch.clamp(self.kv_kh * k, min=1e-3)), st[1])
         stt = torch.cat([s0[None], s1[None], st[2:]])[None]
-        R = self._roll(r, stt, q, r.t)
+        # no cuDNN in the differentiable rollout: its LSTM backward needs training mode (well models are eval)
+        with torch.backends.cudnn.flags(enabled=False):
+            R = self._roll(r, stt, q, r.t)
         if lay is not None:
             data = self._data_torch(R, lay)
         else:

@@ -287,6 +287,66 @@ def predict_machine3(a0, deg, model, poly):
     return model.predict(poly.fit_transform(a0))
 
 
+def _ccr_gate(loaded_model, inputtest, nclusters, experts):
+    """Cluster membership probabilities (n, nclusters) from the CCR classifier.
+
+    XGBoost classifier (experts 1, 3): the booster returns P(cluster) per row (one column for
+    two clusters).  Random forest (experts 2): predict_proba, mapped onto the cluster ids the
+    forest saw (a cluster absent from its training labels gets probability 0).
+    """
+    n = inputtest.shape[0]
+    if experts == 2:
+        pr = loaded_model.predict_proba(inputtest)
+        P = np.zeros((n, nclusters))
+        P[:, np.asarray(loaded_model.classes_, int)] = pr
+        return P
+    pr = np.asarray(loaded_model.predict(xgb.DMatrix(inputtest)))
+    if pr.ndim == 1:  # binary: P(cluster 1)
+        pr = np.stack([1.0 - pr, pr], axis=1)
+    P = np.zeros((n, nclusters))
+    P[:, : pr.shape[1]] = pr
+    return P
+
+
+def _ccr_expert(ii, i, a00, numcols, training_master, oldfolder, deg, experts, device):
+    """Prediction (m, 1) of expert i of machine ii on the scaled inputs a00 (m, numcols)."""
+    a00 = np.reshape(a00, (-1, numcols), "F")
+    if experts == 1:  # polynomial (ridge) expert
+        os.chdir(training_master)
+        with open(f"Regressor_Machine_{ii}_Cluster_{i}.pkl", "rb") as file:
+            model0 = pickle.load(file)
+        with open(f"polfeat_{ii}_Cluster_{i}.pkl", "rb") as filex:
+            poly0 = pickle.load(filex)
+        os.chdir(oldfolder)
+        return np.reshape(predict_machine3(a00, deg, model0, poly0), (-1, 1))
+    if experts == 2:  # sparse variational GP expert
+        os.chdir(training_master)
+        checkpoint = torch.load(f"Regressor_Machine_{ii}_Cluster_{i}.pth", map_location=device)
+        os.chdir(oldfolder)
+        ind = checkpoint["variational_strategy.inducing_points"]
+        n_ind, input_dim = ind.shape
+        x = torch.tensor(a00, dtype=torch.float32, device=device)
+        likelihood = GaussianLikelihood().to(device)
+        model = SparseGPModel(
+            torch.zeros(1, input_dim, device=device),
+            torch.zeros(1, device=device),
+            likelihood,
+            torch.zeros(n_ind, input_dim, device=device),
+        ).to(device)
+        model.load_state_dict(checkpoint, strict=False)
+        model.eval()
+        out = []
+        with torch.no_grad(), gpytorch.settings.fast_pred_var():
+            for b in range(0, x.shape[0], 4096):
+                out.append(model(x[b : b + 4096]).mean.detach().cpu().numpy())
+        return np.reshape(np.concatenate(out), (-1, 1))
+    loaded_modelr = xgb.Booster({"nthread": 4})  # XGBoost expert
+    os.chdir(training_master)
+    loaded_modelr.load_model(f"Regressor_Machine_{ii}_Cluster_{i}.bin")
+    os.chdir(oldfolder)
+    return np.reshape(predict_machine(a00, loaded_modelr), (-1, 1))
+
+
 def PREDICTION_CCR__MACHINE(
     ii,
     nclusters,
@@ -301,8 +361,10 @@ def PREDICTION_CCR__MACHINE(
 ):
     """Run CCR inference over all clusters for a single output machine.
 
-    Loads the saved scaler, classifier, and per-cluster expert models, then
-    aggregates predictions weighted by cluster membership probabilities.
+    Loads the saved scaler, classifier (gate) and per-cluster experts.  Soft prediction (the
+    default, NORNE_CCR_PRED=soft): y(x) = sum_i P(cluster i | x) f_i(x), the experts mixed by the
+    classifier's cluster probabilities, so the response is continuous across cluster boundaries.
+    NORNE_CCR_PRED=hard restores Norne's argmax routing, y(x) = f_argmax P(x).
 
     Parameters
     ----------
@@ -319,145 +381,49 @@ def PREDICTION_CCR__MACHINE(
     oldfolder : str
         Original working directory to restore after loading.
     pred_type : int
-        Prediction variant (currently unused; reserved for future use).
+        Kept for the callers; the soft/hard choice is NORNE_CCR_PRED.
     deg : int
         Polynomial degree for polynomial expert models.
     experts : int
-        Expert type (1=XGBoost, 2=SparseGP, 3=Polynomial, 4=GP alternate).
+        Expert type (1 = polynomial, 2 = sparse GP, 3 = XGBoost).
     device : torch.device
-        Device used for SparseGP inference.
+        Device used for sparse GP inference.
 
     Returns
     -------
     numpy.ndarray
-        Predicted output values for machine ii, shape (n_test_samples,).
+        Predicted output values for machine ii, shape (n_test_samples, 1).
     """
-    filenamex = f"clfx_{ii}.asv"
-    filenamey = f"clfy_{ii}.asv"
-
     os.chdir(training_master)
-    if experts == 1 or experts == 3:
-        filename1 = f"Classifier_{ii}.bin"
-        loaded_model = xgb.Booster({"nthread": 4})  # init model
-        loaded_model.load_model(filename1)  # load data
     if experts == 2:
-        filename1 = f"Classifier_{ii}.pkl"
-        with open(filename1, "rb") as file:
+        with open(f"Classifier_{ii}.pkl", "rb") as file:
             loaded_model = pickle.load(file)
-    with open(filenamex, "rb") as fh:
+    else:
+        loaded_model = xgb.Booster({"nthread": 4})
+        loaded_model.load_model(f"Classifier_{ii}.bin")
+    with open(f"clfx_{ii}.asv", "rb") as fh:
         clfx = pickle.load(fh)
-    with open(filenamey, "rb") as fh:
+    with open(f"clfy_{ii}.asv", "rb") as fh:
         clfy = pickle.load(fh)
     os.chdir(oldfolder)
-
     inputtest = clfx.transform(inputtest)
-    if experts == 2:
-        labelDA = loaded_model.predict(inputtest)
+    P = _ccr_gate(loaded_model, inputtest, nclusters, experts)
+    soft = os.environ.get("NORNE_CCR_PRED", "soft").lower() != "hard"
+    if soft:
+        P = P / np.maximum(P.sum(axis=1, keepdims=True), 1e-12)
     else:
-        labelDA = loaded_model.predict(xgb.DMatrix(inputtest))
-        if nclusters == 2:
-            labelDAX = 1 - labelDA
-            labelDA = np.reshape(labelDA, (-1, 1))
-            labelDAX = np.reshape(labelDAX, (-1, 1))
-            labelDA = np.concatenate((labelDAX, labelDA), axis=1)
-            labelDA = np.argmax(labelDA, axis=-1)
-        else:
-            labelDA = np.argmax(labelDA, axis=-1)
-        labelDA = np.reshape(labelDA, (-1, 1), "F")
-
-    numrowstest = len(inputtest)
-    processanswer = np.zeros((numrowstest, 1))
-    labelDA = np.reshape(labelDA, (-1, 1), "F")
+        P = np.eye(nclusters)[np.argmax(P, axis=1)]
+    processanswer = np.zeros((inputtest.shape[0], 1))
     for i in range(nclusters):
-        #logger.info("-- Predicting cluster: " + str(i + 1) + " | " + str(nclusters))
-        if experts == 1:  # Polynomial regressor experts
-            filename2 = "Regressor_Machine_" + str(ii) + "_Cluster_" + str(i) + ".pkl"
-            filename2b = "polfeat_" + str(ii) + "_Cluster_" + str(i) + ".pkl"
-            os.chdir(training_master)
-
-            with open(filename2, "rb") as file:
-                model0 = pickle.load(file)
-
-            with open(filename2b, "rb") as filex:
-                poly0 = pickle.load(filex)
-
-            os.chdir(oldfolder)
-            labelDA0 = (np.asarray(np.where(labelDA == i))).T
-            a00 = inputtest[labelDA0[:, 0], :]
-            a00 = np.reshape(a00, (-1, numcols), "F")
-            if a00.shape[0] != 0:
-                processanswer[labelDA0[:, 0], :] = np.reshape(
-                    predict_machine3(a00, deg, model0, poly0), (-1, 1)
-                )
-
-        elif experts == 2:
-            labelDA0 = (np.asarray(np.where(labelDA == i))).T
-            a00 = inputtest[labelDA0[:, 0], :]
-            a00 = np.reshape(a00, (-1, numcols), "F")
-            a00 = torch.tensor(a00, dtype=torch.float32).to(device)
-
-            filename2 = "Regressor_Machine_" + str(ii) + "_Cluster_" + str(i) + ".pth"
-
-            os.chdir(training_master)
-            checkpoint = torch.load(filename2, map_location=device)
-
-            num_inducing_points = checkpoint[
-                "variational_strategy.inducing_points"
-            ].shape[0]
-            input_dim = checkpoint["variational_strategy.inducing_points"].shape[1]
-
-            train_x = torch.zeros(a00.shape[0], input_dim).to(device)
-            train_y = torch.zeros(a00.shape[0], 1).to(device)
-            train_y = train_y.squeeze(-1)
-            likelihood = GaussianLikelihood().to(device)
-
-            inducing_points = torch.zeros(num_inducing_points, input_dim).to(device)
-            model = SparseGPModel(train_x, train_y, likelihood, inducing_points).to(
-                device
-            )
-
-            model.load_state_dict(checkpoint, strict=False)  # Pass strict=False here
-
-            os.chdir(oldfolder)
-            model = model.to(device)
-            model.eval()
-
-            batch_size = 1  # Adjust based on memory availability
-            predictions = []
-
-            if a00.shape[0] != 0:
-                with torch.no_grad():
-                    for batch_idx in range(0, a00.shape[0], batch_size):
-                        batch = a00[batch_idx : batch_idx + batch_size]
-
-                        prediction = model(batch)  # Forward pass
-                        pred = prediction.mean.detach().cpu().numpy()
-
-                        predictions.append(pred)  # Store batch predictions
-
-                # Concatenate all predictions
-                processanswer[labelDA0[:, 0], :] = np.vstack(predictions)
-
-            # del model
-            # torch.cuda.empty_cache()  # Free unused GPU memory
-
-        else:  # XGBoost experts
-            loaded_modelr = xgb.Booster({"nthread": 4})  # init model
-            filename2 = "Regressor_Machine_" + str(ii) + "_Cluster_" + str(i) + ".bin"
-
-            os.chdir(training_master)
-            loaded_modelr.load_model(filename2)  # load data
-
-            os.chdir(oldfolder)
-
-            labelDA0 = (np.asarray(np.where(labelDA == i))).T
-            a00 = inputtest[labelDA0[:, 0], :]
-            a00 = np.reshape(a00, (-1, numcols), "F")
-            if a00.shape[0] != 0:
-                processanswer[labelDA0[:, 0], :] = np.reshape(
-                    predict_machine(a00, loaded_modelr), (-1, 1)
-                )
-
+        rows = np.where(P[:, i] > 1e-6)[0]
+        expert_file = os.path.join(
+            training_master,
+            f"Regressor_Machine_{ii}_Cluster_{i}." + {1: "pkl", 2: "pth"}.get(experts, "bin"),
+        )
+        if rows.size == 0 or not os.path.exists(expert_file):  # empty cluster: no expert
+            continue
+        f_i = _ccr_expert(ii, i, inputtest[rows], numcols, training_master, oldfolder, deg, experts, device)
+        processanswer[rows] += P[rows, i : i + 1] * f_i
     return clfy.inverse_transform(processanswer)
 
 
@@ -888,18 +854,25 @@ def Forward_model_ensemble(
         "fault", "Q", "Qg", "Qw", "dt", "t",
     ]
 
-    # ── Sequential autoregressive forwarding — one ensemble member at a time ──
-    for local_idx, i in enumerate(indices_local):
-        perm_sample  = x_true["perm"][i, :, :, :, :][None, :, :, :, :]
-        poro_sample  = x_true["poro"][i, :, :, :, :][None, :, :, :, :]
-        Q_sample     = Q_local[local_idx][None, :, :, :, :]
-        Qg_sample    = Qg_local[local_idx][None, :, :, :, :]
-        Qw_sample    = Qw_local[local_idx][None, :, :, :, :]
-        fault_sample = x_true["fault"][i, :, :, :, :][None, :, :, :, :]
-        pbefore  = x_true["pini"][i, :, :, :, :][None, :, :, :, :]
-        swbefore = x_true["sini"][i, :, :, :, :][None, :, :, :, :]
-        sgbefore = x_true["sgini"][i, :, :, :, :][None, :, :, :, :]
-        sobefore = x_true["soini"][i, :, :, :, :][None, :, :, :, :]
+    # ── Autoregressive forwarding, NORNE_INFER_BATCH members per FNO call ─────
+    # Members are independent, so a chunk of B of this rank's members goes through each
+    # head in one call (B x fewer kernel launches; the FNO is batch-wise, so the result is
+    # the same as one member at a time).  NORNE_INFER_BATCH=1 restores the old loop.
+    B = max(1, int(os.environ.get("NORNE_INFER_BATCH", "8")))
+    for c0 in range(0, N_local, B):
+        loc = list(range(c0, min(c0 + B, N_local)))
+        glob = [indices_local[k] for k in loc]
+        nb = len(loc)
+        perm_sample  = x_true["perm"][glob]
+        poro_sample  = x_true["poro"][glob]
+        Q_sample     = Q_local[loc]
+        Qg_sample    = Qg_local[loc]
+        Qw_sample    = Qw_local[loc]
+        fault_sample = x_true["fault"][glob]
+        pbefore  = x_true["pini"][glob]
+        swbefore = x_true["sini"][glob]
+        sgbefore = x_true["sgini"][glob]
+        sobefore = x_true["soini"][glob]
 
         for t in range(steppi):
             dt_in = dt_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
@@ -944,27 +917,23 @@ def Forward_model_ensemble(
                     if "SGAS"     in output_variables and modelG is not None:
                         sgafter = torch.clamp(run_transolver(input_tensor, modelG), 0.0, 1.0)
 
-            # Store this timestep into LOCAL slot (local_idx), feed back as next-step state
+            # Store this step for the chunk's local slots, feed back as next-step state
             if "PRESSURE" in output_variables and modelP is not None:
-                puse = pafter[0, 0, :, :, :]
-                pressure_local[local_idx, t, :, :, :] = puse
-                pbefore = puse[None, None, :, :, :]
+                puse = pafter[:nb, 0]
+                pressure_local[loc, t] = puse
+                pbefore = puse[:, None]
             if "SWAT" in output_variables and modelS is not None:
-                swuse = swafter[0, 0, :, :, :]
-                swater_local[local_idx, t, :, :, :] = swuse
-                swbefore = swuse[None, None, :, :, :]
+                swuse = swafter[:nb, 0]
+                swater_local[loc, t] = swuse
+                swbefore = swuse[:, None]
             if "SOIL" in output_variables and modelO is not None:
-                souse = soafter[0, 0, :, :, :]
-                soil_local[local_idx, t, :, :, :] = souse
-                sobefore = souse[None, None, :, :, :]
+                souse = soafter[:nb, 0]
+                soil_local[loc, t] = souse
+                sobefore = souse[:, None]
             if "SGAS" in output_variables and modelG is not None:
-                sguse = sgafter[0, 0, :, :, :]
-                sgas_local[local_idx, t, :, :, :] = sguse
-                sgbefore = sguse[None, None, :, :, :]
-
-            # del temp, input_tensor
-            # if torch.cuda.is_available():
-                # torch.cuda.empty_cache()
+                sguse = sgafter[:nb, 0]
+                sgas_local[loc, t] = sguse
+                sgbefore = sguse[:, None]
 
     # ─────────────────────────────────────────────────────────────────────────
     # Hybrid per-well source mask for Trainmoe == "BOTH".
@@ -1070,11 +1039,19 @@ def Forward_model_ensemble(
         resultss["SGAS"]     = sgas * active_mask_3d
 
     # ── Decide which Peacemann inputs need to be built ───────────────────────
-    run_fno = Trainmoe in ("FNO", "BOTH")
+    # "LSTM" (NVRS-CUDA resopt): the LSTM well model on the same inputs as the 1-D FNO
+    run_fno = Trainmoe in ("FNO", "BOTH", "LSTM")
+    modelPl = models.get("peacemann_lstm") if Trainmoe == "LSTM" else None
+    if Trainmoe == "LSTM" and modelPl is None:
+        raise ValueError("Train_Moe = LSTM needs models['peacemann_lstm'] (train_well_lstm.py)")
     run_ccr = Trainmoe in ("MoE", "BOTH")
 
     n_chan = (N_pr * 4) + 2
     well_indices = process_data(unique_entries)
+    # NVRS-CUDA resopt (2026-12-07): the producers in the order of the labels (WOPR, WWPR, WGPR
+    # columns follow producer_wells), not first-COMPDAT order, so input well j is output well j
+    _order = [w[-1] for w in producer_wells]
+    well_indices = {n: well_indices[n] for n in _order if n in well_indices}
 
     # Allocate full and local per-rank input tensors only for the model(s) we run.
     innn_fno_full = innn_ccr_full = None
@@ -1149,10 +1126,14 @@ def Forward_model_ensemble(
     if run_fno:
         innn_fno_t = torch.from_numpy(innn_fno_full).to(device, torch.float32)
         ouut_local = []
-        for local_idx, i in enumerate(indices_local):
-            temp = innn_fno_t[i, :, :][None, :, :]   # (1, n_chan, steppi) — correct for FNO
+        # the 1-D well inputs are small: 256 members per call (member-wise models, same result)
+        for c0 in range(0, N_local, 256):
+            temp = innn_fno_t[indices_local[c0:c0 + 256]]   # (b, n_chan, steppi)
             with torch.no_grad():
-                out1 = modelPe(temp).detach().cpu().numpy() * max_out_fcn
+                if modelPl is not None:  # (b, steppi, n_chan) -> (b, steppi, 66) -> (b, 66, steppi)
+                    out1 = (modelPl(temp.transpose(1, 2)).transpose(1, 2)).detach().cpu().numpy() * max_out_fcn
+                else:
+                    out1 = modelPe(temp).detach().cpu().numpy() * max_out_fcn
             ouut_local.append(out1)
         if len(ouut_local) > 0:
             ouut_local_arr = np.vstack(ouut_local)
@@ -1190,7 +1171,7 @@ def Forward_model_ensemble(
         ouut_ccr = ouut_ccr * max_out_fcn
         ouut_ccr[ouut_ccr <= 0] = 0
     # ── Decide the final ouut_p ───────────────────────────────────────────────
-    if Trainmoe == "FNO":
+    if Trainmoe in ("FNO", "LSTM"):
         ouut_p = ouut_fno
 
     elif Trainmoe == "MoE":

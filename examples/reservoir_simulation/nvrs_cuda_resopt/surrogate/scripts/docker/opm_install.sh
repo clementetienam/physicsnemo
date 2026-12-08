@@ -19,11 +19,11 @@
 
 set -euo pipefail
 
-echo "🧹 Cleaning up and setting up prerequisites..."
+echo "Cleaning up and setting up prerequisites..."
 echo "Installing opm-simulators program (including Flow). This may take a few minutes."
 
 # Prompt user for build type
-echo "🔧 Choose build configuration:"
+echo "Choose build configuration:"
 echo "   1) CPU-only version (recommended for most users)"
 echo "   2) CUDA version (requires NVIDIA GPU and CUDA)"
 read -p "Enter your choice [1 or 2]: " build_choice
@@ -31,14 +31,14 @@ read -p "Enter your choice [1 or 2]: " build_choice
 case $build_choice in
     1)
         BUILD_TYPE="CPU"
-        echo "✅ Building CPU-only version..."
+        echo "[OK] Building CPU-only version..."
         ;;
     2)
         BUILD_TYPE="CUDA"
-        echo "✅ Building CUDA version..."
+        echo "[OK] Building CUDA version..."
         ;;
     *)
-        echo "❌ Invalid choice. Defaulting to CPU-only version."
+        echo "[FAIL] Invalid choice. Defaulting to CPU-only version."
         BUILD_TYPE="CPU"
         ;;
 esac
@@ -47,17 +47,17 @@ esac
 if [ "$BUILD_TYPE" = "CUDA" ]; then
     # Check if nvidia-smi is available
     if ! command -v nvidia-smi &> /dev/null; then
-        echo "❌ nvidia-smi not found. Cannot build CUDA version."
-        echo "🔧 Falling back to CPU-only version."
+        echo "[FAIL] nvidia-smi not found. Cannot build CUDA version."
+        echo "Falling back to CPU-only version."
         BUILD_TYPE="CPU"
     else
         GPU_ARCH=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '.')
         CUDA_VERSION=$(nvcc --version | grep release | awk '{print $6}' 2>/dev/null || echo "Not found")
-        echo "⛏️ GPU Arch: sm_${GPU_ARCH}, ⚡ CUDA ${CUDA_VERSION}"
+        echo "GPU Arch: sm_${GPU_ARCH}, CUDA ${CUDA_VERSION}"
         
         # Validate GPU architecture
         if [ -z "$GPU_ARCH" ]; then
-            echo "❌ Could not detect GPU architecture. Falling back to CPU-only version."
+            echo "[FAIL] Could not detect GPU architecture. Falling back to CPU-only version."
             BUILD_TYPE="CPU"
         fi
     fi
@@ -94,7 +94,7 @@ MODULES=(opm-common opm-grid opm-simulators opm-upscaling)
 
 # === Clone all modules ===
 for repo in "${MODULES[@]}"; do
-  echo "📦 Cloning $repo..."
+  echo "Cloning $repo..."
   rm -rf "$repo" || true
   git clone https://github.com/OPM/$repo.git
   cd $repo
@@ -104,7 +104,7 @@ done
 
 # === Build all modules ===
 for repo in "${MODULES[@]}"; do
-  echo "⚙️ Building $repo ($BUILD_TYPE version)..."
+  echo "Building $repo ($BUILD_TYPE version)..."
   cd "$BUILD_ROOT/$repo"
   mkdir -p build && cd build
   
@@ -149,12 +149,12 @@ done
 
 # Verify flow is installed in /usr/bin
 if [ -f "/usr/bin/flow" ]; then
-    echo "✅ OPM Flow 2024.10/final installed system-wide ($BUILD_TYPE version)."
-    echo "➡️ You can now run: flow --version"
+    echo "[OK] OPM Flow 2024.10/final installed system-wide ($BUILD_TYPE version)."
+    echo "-> You can now run: flow --version"
 else
-    echo "❌ Flow executable not found in /usr/bin"
+    echo "[FAIL] Flow executable not found in /usr/bin"
     echo "Checking for flow in other locations..."
     find /usr -name "flow" -type f 2>/dev/null || echo "Flow not found"
 fi
 
-echo "🎉 Installation completed successfully!"
+echo "Installation completed successfully!"

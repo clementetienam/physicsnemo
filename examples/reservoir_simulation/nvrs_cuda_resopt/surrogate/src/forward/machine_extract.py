@@ -45,7 +45,8 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
+import math
 import os
 import sys
 import time
@@ -53,16 +54,17 @@ import logging
 import shutil
 
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 from omegaconf import DictConfig
 import torch
+import torch.utils.checkpoint
 
-# 📊 MLFlow & Logging
+# MLFlow & Logging
 import mlflow
 import mlflow.tracking
 from mlflow.tracking import MlflowClient
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 from physicsnemo.models.fno import FNO
 from physicsnemo.models.module import Module
 from physicsnemo.launch.logging import (
@@ -76,12 +78,13 @@ import torch.nn as nn
 from torch import Tensor
 
 
-# 📦 Local Modules
+# Local Modules
 
 
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("forward problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -179,6 +182,36 @@ class ConvFullyConnectedDecoder(nn.Module):
         return y.reshape(x_shape)
 
 
+# Time encoding of the flow map's (dt, t) inputs (NVRS-CUDA resopt; the only change to Norne's
+# forward model).  Norne feeds dt/maxT and t/maxT as two raw channels, the last two of input_keys
+# (DELTA_TIME appends "dt", "t").  "fourier" re-encodes them inside the model:
+#   dt -> [log(dt/maxT), sin/cos(2^k log(dt/maxT) / 4), k = 0..3]           (9 channels)
+#   t  -> [t/maxT, sin/cos(2 pi m t/maxT), m = 1, 2]                          (5 channels)
+# log dt separates the 1-day and 90-day report steps of the DATES schedule that dt/maxT squeezes
+# near zero; the octaves give the map a smooth, multi-scale dependence on the step length.
+# NVRS_TIME_ENCODING=norne restores the original two raw channels.
+N_DT_ENC, N_T_ENC = 9, 5
+
+
+def time_encoding_mode():
+    return os.environ.get("NVRS_TIME_ENCODING", "fourier").strip().lower()
+
+
+def encode_time_channels(x):
+    """(B, C, ...) with dt/maxT, t/maxT as the last two channels -> (B, C - 2 + 14, ...)."""
+    dt = x[:, -2:-1].clamp(min=1e-6)
+    t = x[:, -1:]
+    tau = torch.log(dt)
+    f = [x[:, :-2], tau]
+    for k in range(4):
+        a = tau * (2.0 ** k) / 4.0
+        f += [torch.sin(a), torch.cos(a)]
+    f.append(t)
+    for m in (1, 2):
+        f += [torch.sin(2.0 * math.pi * m * t), torch.cos(2.0 * math.pi * m * t)]
+    return torch.cat(f, 1)
+
+
 class FNOModel(Module):
     def __init__(
         self,
@@ -194,8 +227,16 @@ class FNOModel(Module):
         num_fno_layers=4,
         padding=8,
         num_fno_modes=16,
+        time_encoding=None,
     ):
         super().__init__()
+        # the 3-D flow maps take (dt, t) last; the 1-D Peaceman model stays as in Norne
+        if time_encoding is None:
+            time_encoding = time_encoding_mode() if dimension == 3 else "norne"
+        self.time_encoding = time_encoding
+        self.n_in_raw = input_dim
+        if time_encoding == "fourier":
+            input_dim = input_dim - 2 + N_DT_ENC + N_T_ENC
 
         # Build the FNO. Pass minimal decoder args because we overwrite
         # the decoder immediately after construction.
@@ -252,6 +293,14 @@ class FNOModel(Module):
         fno.forward = new_forward
 
     def forward(self, x):
+        if self.time_encoding == "fourier":
+            x = encode_time_channels(x)
+        # Activation checkpointing while training (NORNE_GRAD_CKPT=0 disables): the FNO's forward is
+        # recomputed in the backward instead of holding its activations (~1.5 GB per member per head;
+        # the TBPTT window x 4 heads overflowed a 48 GB GPU).  Inside the module, so a
+        # DistributedDataParallel wrapper still sees exactly one forward and one backward per step.
+        if self.training and torch.is_grad_enabled() and os.environ.get("NORNE_GRAD_CKPT", "1") != "0":
+            return torch.utils.checkpoint.checkpoint(self.fno, x, use_reentrant=False)
         return self.fno(x)
 
 
@@ -1234,7 +1283,7 @@ def write_buffers_to_disk(model_buffers):
         with open(path, "wb") as f:
             f.write(buffer.read())  # Write buffer content to file
         logger = setup_logging()
-        logger.info(f"✅ Model buffer written to disk: {path}")
+        logger.info(f"[OK] Model buffer written to disk: {path}")
 
 
 def InitializeLoggers(cfg: DictConfig) -> tuple[DistributedManager, PythonLogger]:
@@ -1300,7 +1349,7 @@ def InitializeLoggers(cfg: DictConfig) -> tuple[DistributedManager, PythonLogger
 
             os.environ["MLFLOW_TRACKING_URI"] = f"file://{tracking_dir}"
             mlflow.set_tracking_uri(f"file://{tracking_dir}")
-            # ✅ **Fix: Ensure MlflowClient is correctly used**
+            # [OK] **Fix: Ensure MlflowClient is correctly used**
             client = MlflowClient()
             experiment = client.get_experiment_by_name(experiment_name)
             if experiment is None:

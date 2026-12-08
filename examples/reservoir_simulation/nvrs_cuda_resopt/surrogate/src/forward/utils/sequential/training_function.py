@@ -43,7 +43,9 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
+import os
+import math
 import torch
 import copy
 
@@ -137,6 +139,8 @@ def run_training_loop(
     labelled_loader_trainp = loaders.labelled_loader_trainp
     labelled_loader_testt = loaders.labelled_loader_testt
     labelled_loader_testtp = loaders.labelled_loader_testtp
+    labelled_loader_trainev = getattr(loaders, "labelled_loader_trainev", None)
+    labelled_loader_trainevp = getattr(loaders, "labelled_loader_trainevp", None)
 
     output_variables = keys.output_variables
     input_keys = keys.input_keys
@@ -200,8 +204,105 @@ def run_training_loop(
     training_loss, validation_loss = 0, 0
     validation_loss_history, training_loss_history = [], []
     best_cost = float("inf")  # initialize so the first comparison always triggers a save
-    max_epoch = 1000 if cfg.custom.unroll == "TRUE" else cfg.training.max_steps
+    # NORNE_MAX_STEPS sets the epochs (default Norne's 1000 when unrolled); the LR schedule reads the same
+    from forward.epoch_log_format import install as _install_epoch_format
+    max_epoch = int(os.environ.get("NORNE_MAX_STEPS", 1000)) if cfg.custom.unroll == "TRUE" else cfg.training.max_steps
+    _install_epoch_format(total=max_epoch)  # one row per group, 'Epoch n/N'
+    # Time budget (NORNE_TIME_BUDGET_H, as resopt's --time-budget-h): the LR follows
+    # lr0 (lr_final / lr0)^(elapsed / budget) instead of the per-batch gamma, so the decay ends when
+    # the budget does whatever the epoch time; training stops at the budget (the best model is
+    # already saved on every improvement).
+    import time as _time
+    _budget = float(os.environ.get("NORNE_TIME_BUDGET_H", 0) or 0) * 3600.0
+    _log_every = max(1, int(os.environ.get("NORNE_LOG_EVERY", 10)))  # Norne: 100
+    _ckpt_every = max(1, int(os.environ.get("NORNE_CKPT_EVERY", 25)))
+    _t0 = _time.time()
+    _opts = [o for o in (optimizers.optimizer_pressure, optimizers.optimizer_saturation,
+                         getattr(optimizers, "optimizer_oil", None), optimizers.optimizer_gas,
+                         optimizers.optimizer_peacemann) if o is not None]
+    _lr0 = [[g["lr"] for g in o.param_groups] for o in _opts]
+    # The start LR is scaled with the global batch (seq_misc_operation_1.py); every run ends at lr_final.
+    _lr_end = float(cfg.optimizer.get("lr_final", cfg.optimizer.lr))
+    if _budget > 0:
+        _start = _lr0[0][0] if _lr0 and _lr0[0] else float(cfg.optimizer.lr)
+        logger.info(f"time budget {_budget / 3600:.2f} h: LR {_start:.2e} -> {_lr_end:.2e} over the budget, then stop")
+    # Best model and early stopping (as the MPS flow maps, resopt/generic_ar/train.py --select
+    # combined --patience): score = 0.5 x (training runs + held-out runs), both from the same
+    # evaluator, so neither over-fitting the training runs nor a lucky held-out epoch is picked.
+    # Stop once the best score has improved by less than NORNE_MIN_DELTA (relative) over the last
+    # NORNE_PATIENCE epochs.  Without a training-run check set: Norne's lowest training loss.
+    _combined = labelled_loader_trainev is not None
+    _patience = int(os.environ.get("NORNE_PATIENCE", 50))
+    _min_delta = float(os.environ.get("NORNE_MIN_DELTA", 0.01))
+    _best_hist = []
+
+    def _eval_loss(loader, loaderp):
+        """Mean validation-step loss over a loader pair (rank 0, no gradients)."""
+        tot, nb = 0.0, 0
+        for data_e, datape_e in zip(loader, loaderp, strict=False):
+            tg = {}
+            if "PRESSURE" in output_variables:
+                tg["PRESSURE"] = {k: data_e[k] for k in output_keys_pressure}
+            if "SGAS" in output_variables:
+                tg["GAS"] = {k: data_e[k] for k in output_keys_gas}
+            if "SWAT" in output_variables:
+                tg["SATURATION"] = {k: data_e[k] for k in output_keys_saturation}
+            if "SOIL" in output_variables:
+                tg["OIL"] = {k: data_e[k] for k in output_keys_oil}
+            tg["PEACEMANN"] = {k: datape_e[k] for k in output_keys_peacemann}
+            bl = validation_step(
+                composite_model, {k: data_e[k] for k in input_keys},
+                {k: datape_e[k] for k in input_keys_peacemann}, tg, cfg, dist.device, input_keys,
+                output_keys_saturation, steppi, output_variables, neededM, neededMxt,
+                val_step_metrics, physics, norm,
+            )
+            tot += float(bl.item())
+            nb += 1
+        return tot / max(1, nb)
+
+    if dist.rank == 0:
+        if _combined:
+            logger.info(f"best model: 0.5 x (training runs + held-out runs); early stopping when it improves "
+                        f"< {_min_delta * 100:g} % over {_patience} epochs (max {max_epoch} epochs)")
+        else:
+            logger.info("best model: lowest training loss (no held-out set)")
+    _stop_flag = torch.zeros(1, device=dist.device)
+
+    # Adaptive gradient clipping, per model.  The 7 Dec run blew up at epoch 110 (pressure
+    # residual 4e4 -> 2.6e14) after one oversized step.  Each model's gradient norm is clipped to
+    # clip_factor x its running mean norm (an EMA of the clipped norms, after 20 warm-up steps), so
+    # no threshold has to be guessed; a non-finite gradient is zeroed so that step changes nothing.
+    _clip_factor = float(os.environ.get("NORNE_CLIP_FACTOR", cfg.optimizer.get("clip_factor", 3.0)))
+    _clip_state = {}
+    _clip_count = [0, 0, 0]  # clipped, non-finite, total
+
+    def _clip(name, model):
+        if model is None:
+            return
+        params = [p for p in model.parameters() if p.grad is not None]
+        if not params:
+            return
+        ema, n = _clip_state.get(name, (0.0, 0))
+        mx = _clip_factor * ema if n >= 20 else float("inf")
+        gn = float(torch.nn.utils.clip_grad_norm_(params, mx))
+        _clip_count[2] += 1
+        if not math.isfinite(gn):
+            for p in params:
+                p.grad.zero_()
+            _clip_count[1] += 1
+            return
+        if gn > mx:
+            _clip_count[0] += 1
+        g = min(gn, mx)
+        _clip_state[name] = (g if n == 0 else 0.98 * ema + 0.02 * g, n + 1)
+
+    if dist.rank == 0:
+        logger.info(f"gradient clipping: each model's gradient norm capped at {_clip_factor:g} x its running "
+                    f"mean (after 20 steps); non-finite gradients are zeroed")
     for epoch in range(max(1, use_epoch + 1), max_epoch + 1):
+        if _budget > 0 and _time.time() - _t0 > _budget:
+            logger.info(f"time budget reached after epoch {epoch - 1} ({(_time.time() - _t0) / 3600:.2f} h): stopping")
+            break
         if "PRESSURE" in output_variables:
             surrogate_pressure.train()
         if "SGAS" in output_variables:
@@ -273,6 +374,15 @@ def run_training_loop(
                     norm,
                 )
                 if "PRESSURE" in output_variables:
+                    _clip("pressure", surrogate_pressure)
+                if "SWAT" in output_variables:
+                    _clip("saturation", surrogate_saturation)
+                if "SOIL" in output_variables:
+                    _clip("oil", surrogate_oil)
+                if "SGAS" in output_variables:
+                    _clip("gas", surrogate_gas)
+                _clip("peacemann", surrogate_peacemann)
+                if "PRESSURE" in output_variables:
                     total_losspt += training_step_metrics.get("pressure_loss", 0.0)
                     optimizer_pressure.step()
                 if "SWAT" in output_variables:
@@ -302,6 +412,12 @@ def run_training_loop(
                 if "SGAS" in output_variables:
                     scheduler_gas.step()
                 scheduler_peacemann.step()
+                if _budget > 0:
+                    _f = min(1.0, (_time.time() - _t0) / _budget)
+                    for _o, _l in zip(_opts, _lr0):
+                        for _g, _lg in zip(_o.param_groups, _l):
+                            # from this group's start LR (scaled with the global batch) to lr_final
+                            _g["lr"] = _lg * (_lr_end / _lg) ** _f
             loss_train = total_losst / num_batchest
             if "PRESSURE" in output_variables:
                 pressure_loss = total_losspt / num_batchest
@@ -320,7 +436,7 @@ def run_training_loop(
                 f_peacemann2 = d7 / num_batchest
             current_training_loss = loss_train
             training_loss_history.append(current_training_loss)
-            if (epoch % 100 == 0 or epoch == 1) and dist.rank == 0:
+            if (epoch % _log_every == 0 or epoch == 1) and dist.rank == 0:
             #if (epoch % max(1, int(0.4 * max_epoch)) == 0 or epoch ==1 or epoch == max_epoch) and dist.rank == 0:
                 mlflow.log_metric("training_loss", loss_train, step=epoch)
                 if "PRESSURE" in output_variables:
@@ -362,6 +478,12 @@ def run_training_loop(
                     log_data["training_data_gas_loss"] = gas_loss
                 log_data["training_loss"] = loss_train
                 log_data["training_data_peacemann_loss"] = peacemann_loss
+                # model updates clipped this epoch (out of all), and non-finite gradients zeroed
+                log_data["grad steps clipped"] = float(_clip_count[0])
+                log_data["grad steps non-finite"] = float(_clip_count[1])
+                log_data["grad steps total"] = float(_clip_count[2])
+                mlflow.log_metric("grad_clipped_steps", _clip_count[0], step=epoch)
+                _clip_count[:] = [0, 0, 0]
                 if cfg.custom.fno_type == "PINO":
                     log_data.update(
                         {
@@ -371,6 +493,19 @@ def run_training_loop(
                             "training_physics_peacemann_loss": f_peacemann2,
                         }
                     )
+                # learned loss weights (forward/learned_weights.py): lambda per term, next to the losses
+                from forward.learned_weights import LW as _LW
+                _lam = {f"lambda_{k}": v for k, v in sorted(_LW.summary().items())}
+                log_data.update(_lam)
+                # epoch-mean unweighted loss of each term, shown next to its lambda in the epoch table
+                _tl = {f"termloss_{k}": v for k, v in sorted(_LW.epoch_losses().items())}
+                log_data.update(_tl)
+                for _k, _v in {**_lam, **_tl}.items():
+                    mlflow.log_metric(_k, _v, step=epoch)
+                from forward.learned_weights import prof_report as _prof_report
+                _pr = _prof_report()
+                if _pr:
+                    logger.info(_pr)
                 log.log_epoch(log_data)
                 if training_loss < current_training_loss:
                     log.log_epoch(
@@ -476,7 +611,7 @@ def run_training_loop(
                 peacemann_loss = total_losspe / num_batches
                 current_validation_loss = loss_test
                 validation_loss_history.append(current_validation_loss)
-                if epoch % 100 == 0 or epoch == 1 or epoch == max_epoch:
+                if epoch % _log_every == 0 or epoch == 1 or epoch == max_epoch:
                     mlflow.log_metric("Validation_loss", loss_test, step=epoch)
                     if "PRESSURE" in output_variables:
                         mlflow.log_metric(
@@ -539,11 +674,21 @@ def run_training_loop(
                 # else:
                     # pass
                 forward_model_log = {}
-                if best_cost > current_training_loss:
+                if _combined:
+                    _train_score = _eval_loss(labelled_loader_trainev, labelled_loader_trainevp)
+                    _epoch_cost = 0.5 * (_train_score + current_validation_loss)
+                    mlflow.log_metric("training_runs_score", _train_score, step=epoch)
+                    mlflow.log_metric("selection_score", _epoch_cost, step=epoch)
+                else:
+                    _epoch_cost = current_training_loss
+                if best_cost > _epoch_cost:
                     forward_model_log["model saved"] = 1
                     forward_model_log["current_best_cost"] = best_cost
-                    forward_model_log["current_epoch_cost"] = current_training_loss
-                    best_cost = current_training_loss
+                    forward_model_log["current_epoch_cost"] = _epoch_cost
+                    best_cost = _epoch_cost
+                    if _combined:
+                        logger.info(f"epoch {epoch}: best model (selection score {_epoch_cost:.4e} = 0.5 x "
+                                    f"(training runs {_train_score:.4e} + held-out {current_validation_loss:.4e}))")
                     del (
                         best_pressure,
                         best_saturation,
@@ -559,16 +704,35 @@ def run_training_loop(
                 else:
                     forward_model_log["model NOT saved"] = 0
                     forward_model_log["current_best_cost"] = best_cost
-                    forward_model_log["current_epoch_cost"] = current_training_loss
+                    forward_model_log["current_epoch_cost"] = _epoch_cost
                 log.log_epoch(forward_model_log)
+                # early stopping: the best score now against the best score PATIENCE epochs ago
+                _best_hist.append(best_cost)
+                if _combined and _patience > 0 and len(_best_hist) > _patience:
+                    _ref = _best_hist[-1 - _patience]
+                    if math.isfinite(_ref) and best_cost > (1.0 - _min_delta) * _ref:
+                        logger.info(f"early stopping at epoch {epoch}: best score {best_cost:.4e} improved "
+                                    f"{(1.0 - best_cost / _ref) * 100:.2f} % over the last {_patience} epochs "
+                                    f"(< {_min_delta * 100:g} %)")
+                        _stop_flag.fill_(1.0)
         if (
             torch.distributed.is_initialized()
             and torch.distributed.get_world_size() > 1
         ):
             torch.distributed.barrier()
+            torch.distributed.broadcast(_stop_flag, 0)  # rank 0 decides early stopping for all ranks
+            # the two GPUs learn the loss weights on their own halves of the batch; average them
+            # once per epoch so both train on one set of weights
+            from forward.learned_weights import LW as _LWs
+            _LWs.sync()
+        _early_stop = bool(_stop_flag.item() > 0)
         #if (epoch % 500 == 0 or epoch == 1) and dist.rank == 0:
-        if (epoch % 100 == 0 or epoch == 1 or epoch == max_epoch) and dist.rank == 0:
-            logger.info(f"🔥 Saving all models at epoch {epoch}...")
+        # ~9 GB per save (4 heads + Adam states + best copies) through WSL's /mnt/g: every
+        # NORNE_CKPT_EVERY epochs, the last epoch, the epoch the time budget runs out and the
+        # early-stopping epoch
+        _last = epoch == max_epoch or _early_stop or (_budget > 0 and _time.time() - _t0 > _budget)
+        if (epoch % _ckpt_every == 0 or epoch == 1 or _last) and dist.rank == 0:
+            logger.info(f"Saving all models at epoch {epoch}...")
             if cfg.custom.model_type == "FNO":
                 if "PRESSURE" in output_variables:
                     if cfg.custom.fno_type == "PINO":
@@ -879,3 +1043,7 @@ def run_training_loop(
                         },
                         "../MODELS/PI-TRANSOLVER/checkpoints_peacemann/checkpoint.pth",
                     )
+        if _early_stop:
+            if dist.rank == 0:
+                logger.info(f"training stopped early at epoch {epoch}; best model saved")
+            break

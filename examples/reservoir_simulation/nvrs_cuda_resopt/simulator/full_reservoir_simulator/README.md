@@ -71,7 +71,7 @@ it. Keep this split in mind; the rest is detail.
 ```
 full_reservoir_simulator/
 ├── README.md                          ← this document
-├── quickstart.sh                      ★ build everything + run one simulation
+├── quickstart.sh                      * build everything + run one simulation
 ├── run_all.sh                         one script: build + run everything
 ├── simulate.sh                        thin driver for a single deck
 ├── GPU_reservoir_simulator/
@@ -82,7 +82,7 @@ full_reservoir_simulator/
 │   │   └── test.out                   12000 values → 40×60×5,  0.0003–1 D
 │   ├── RESULTS/                       reference outputs for regression
 │   │   ├── 33331/  40403/  40605/     one folder per reference case
-│   └── cuda/                          ★ the CUDA C++ simulator
+│   └── cuda/                          * the CUDA C++ simulator
 │       ├── include/
 │       │   ├── common.hpp             scalar types, error macros, capacity limits
 │       │   ├── grid.hpp               K-slab decomposition + ghost index space

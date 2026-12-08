@@ -1935,7 +1935,7 @@ if __name__ == "__main__":
 
     # ── Argument parsing ──────────────────────────────────────────────────────
     if len(sys.argv) < 2:
-        print("❌  No YAML deck provided.")
+        print("[FAIL]  No YAML deck provided.")
         print("    Usage: python NVRS/simulator.py <deck.yaml>")
         print("    Example: python NVRS/simulator.py Run.yaml")
         sys.exit(1)
@@ -1943,7 +1943,7 @@ if __name__ == "__main__":
     fname = sys.argv[1]
 
     if not os.path.isfile(fname):
-        print(f"❌  YAML deck not found: {fname}")
+        print(f"[FAIL]  YAML deck not found: {fname}")
         sys.exit(1)
 
     # ── Log file setup ────────────────────────────────────────────────────────
@@ -1960,9 +1960,9 @@ if __name__ == "__main__":
 
     # ── Config summary ────────────────────────────────────────────────────────
     print(f"{'='*63}")
-    print(f"  📂  Deck          : {fname}")
-    print(f"  📋  Log file      : {log_path}")
-    print(f"  🕐  Start time    : {_datetime.now().strftime('%Y-%m-%d  %H:%M:%S')}")
+    print(f"   Deck          : {fname}")
+    print(f"   Log file      : {log_path}")
+    print(f"   Start time    : {_datetime.now().strftime('%Y-%m-%d  %H:%M:%S')}")
     print(f"{'='*63}\n")
 
     # ── GPU detection ─────────────────────────────────────────────────────────
@@ -1970,37 +1970,37 @@ if __name__ == "__main__":
         import cupy as cp
         n_gpu   = cp.cuda.runtime.getDeviceCount()
         gpu_name = cp.cuda.runtime.getDeviceProperties(0)["name"].decode()
-        print(f"🖥️   Detected {n_gpu} GPU(s)  —  Primary: {gpu_name}")
+        print(f"  Detected {n_gpu} GPU(s)  —  Primary: {gpu_name}")
     except Exception:
-        print("⚠️   CuPy not available or no GPU detected — running on CPU")
+        print("WARNING:   CuPy not available or no GPU detected — running on CPU")
         n_gpu = 0
 
     # ── Load & run ────────────────────────────────────────────────────────────
     print(f"\n{'─'*63}")
-    print( "🚀  Initialising Simulator ...")
+    print( " Initialising Simulator ...")
     print(f"{'─'*63}")
 
     try:
         sim = Simulator(fname)
 
         print(f"\n{'─'*63}")
-        print( "🚀  Running Simulation ...")
+        print( " Running Simulation ...")
         print(f"{'─'*63}\n")
 
         sim.run()
 
         print(f"\n{'='*63}")
-        print( "✅  Simulation completed successfully!")
+        print( "[OK]  Simulation completed successfully!")
         print(f"    Log saved to       : {log_path}")
         print(f"    End time           : {_datetime.now().strftime('%Y-%m-%d  %H:%M:%S')}")
         print(f"{'='*63}")
 
     except KeyboardInterrupt:
-        print("\n⚠️   Run interrupted by user (KeyboardInterrupt).")
+        print("\nWARNING:   Run interrupted by user (KeyboardInterrupt).")
         sys.exit(130)
 
     except Exception as e:
-        print(f"\n❌  Simulation failed: {e}")
+        print(f"\n[FAIL]  Simulation failed: {e}")
         import traceback
         traceback.print_exc()
         sys.exit(1)

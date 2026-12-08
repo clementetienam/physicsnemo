@@ -684,6 +684,13 @@ struct Deck {
   // otherwise the tolerance varies between LINTOL and this value.
   Real lin_forcing_max = 0;
   int  lin_forcing_set = 0;  // LINFORCINGMAX given in the deck
+  // LINFORCING: 1 = 0.5 (|R|_k/|R|_k-1)^2 on the L2 residual (the original rule);
+  // 2 = Eisenstat-Walker choice 2 with safeguard and oversolve floor, measured on
+  // the convergence merit (the OPM 2026.10 GPU Newton algorithm).
+  int  lin_forcing_mode   = 1;
+  Real lin_forcing_gamma  = 0.9;   // LINFORCINGGAMMA
+  Real lin_forcing_alpha  = 2.0;   // LINFORCINGALPHA
+  Real lin_forcing_safety = 0.1;   // LINFORCINGSAFETY: stop near this fraction of the Newton tolerance
   // Newton safeguarding, mirroring the CuPy reference's line search and
   // timestep chopping.  Without these a fully-implicit step takes the raw
   // Newton update however large it is, and a strongly nonlinear step diverges.

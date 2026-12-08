@@ -23,7 +23,7 @@
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import getpass
@@ -40,10 +40,10 @@ from cpuinfo import get_cpu_info
 from filelock import FileLock
 from gstools.random import MasterRNG
 
-# 🏎️ Parallel Processing & Multiprocessing
+# Parallel Processing & Multiprocessing
 from joblib import Parallel, delayed
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 
 import hydra
@@ -56,7 +56,7 @@ from physicsnemo.launch.logging import (
 from physicsnemo.launch.logging.mlflow import initialize_mlflow
 from physicsnemo.distributed import DistributedManager
 
-# 🎨 Externenal libraries
+# Externenal libraries
 from utils.array_utils import round_array_to_4dp
 from forward.gradients_extract import (
     clip_and_convert_to_float32,
@@ -98,13 +98,14 @@ from utils.opm_utils import simulation_data_types
 ) = simulation_data_types()
 
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("data extraction")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -273,9 +274,9 @@ def main(cfg: DictConfig) -> None:
     # --- If file exists, load the data ---
     if file_exists:
         mat = sio.loadmat(file_path)
-        steppi = int(mat["steppi"])
+        steppi = int(np.asarray(mat["steppi"]).item())
         steppi_indices = mat["steppi_indices"].flatten()
-        N_ens = int(mat["N_ens"])
+        N_ens = int(np.asarray(mat["N_ens"]).item())
     # --- If file does not exist, get values from cfg.custom ---
     else:
         steppi = cfg.custom.steppi
@@ -319,7 +320,7 @@ def main(cfg: DictConfig) -> None:
     if dist.rank == 0:
         navail = multiprocessing.cpu_count()
         logger.info(f"Available CPU cores: {navail}")
-    njobs = max(1, multiprocessing.cpu_count() // 5)  # Ensure at least 1 core is used
+    njobs = max(1, min(multiprocessing.cpu_count(), int(os.environ.get("NORNE_CPU_JOBS", 16))))  # NORNE_CPU_JOBS (default 16) CPU workers
     # njobs = 1
 
     if dist.rank == 0:
@@ -490,6 +491,17 @@ def main(cfg: DictConfig) -> None:
                     os.path.join(source_dir, "faultensemble.dat"), dtype="float"
                 )
 
+                # more members than sgsim.out holds (100): the rest from Norne's own initial-ensemble
+                # generator (NorneGeostat), as run_inverse.generate_ensemble tops up the prior
+                if perm_ensemble.shape[1] < N_ens:
+                    from inverse.utils.ensemble_generation import NorneInitialEnsemble
+                    n_more = N_ens - perm_ensemble.shape[1]
+                    pm_, po_, fm_ = NorneInitialEnsemble(nx, ny, nz, ensembleSize=n_more, randomNumber=1.2345e5)
+                    perm_ensemble = np.hstack((perm_ensemble, pm_))
+                    poro_ensemble = np.hstack((poro_ensemble, po_))
+                    fault_ensemble = np.hstack((fault_ensemble, fm_))
+                    logger.info(f"ensemble: {N_ens - n_more} from sgsim.out + {n_more} from NorneInitialEnsemble")
+
                 perm_ensemble = clip_and_convert_to_float32(perm_ensemble)
                 poro_ensemble = clip_and_convert_to_float32(poro_ensemble)
                 fault_ensemble = clip_and_convert_to_float32(fault_ensemble)
@@ -567,7 +579,7 @@ def main(cfg: DictConfig) -> None:
             "|-----------------------------------------------------------------|"
         )
         logger.info(
-            "|                 RUN FLOW SIMULATOR FOR ENSEMBLE                  |"
+            "|                 RUN NVRS-CUDA FOR ENSEMBLE                      |"
         )
         logger.info(
             "|-----------------------------------------------------------------|"
@@ -575,7 +587,8 @@ def main(cfg: DictConfig) -> None:
 
         n_sim_jobs = njobs
         if cfg.custom.numerical_solver == "nvrs":  # one simulation per GPU at a time
-            n_sim_jobs = max(1, torch.cuda.device_count())
+            # NVRS_JOBS runs at once (the GPU named by NVRS_GPU); default one per visible GPU
+            n_sim_jobs = int(os.environ.get("NVRS_JOBS", max(1, torch.cuda.device_count())))
         Parallel(n_jobs=n_sim_jobs, backend="loky", verbose=5)(
             delayed(Run_simulator)(
                 to_absolute_path("../RUNS/Realisation" + str(kk)),
@@ -589,7 +602,7 @@ def main(cfg: DictConfig) -> None:
             "|-----------------------------------------------------------------|"
         )
         logger.info(
-            "|                 EXECUTED RUN of  FLOW SIMULATION FOR ENSEMBLE   |"
+            "|                 EXECUTED NVRS-CUDA RUNS FOR ENSEMBLE            |"
         )
         logger.info(
             "|-----------------------------------------------------------------|"
@@ -1044,10 +1057,17 @@ def main(cfg: DictConfig) -> None:
             "|-----------------------------------------------------------------|"
         )
 
-        for jj in range(N_ens):
-            folderr = to_absolute_path("../RUNS/Realisation" + str(jj))
-            rmtree(folderr)
-        rmtree(to_absolute_path("../RUNS"))
+        # NORNE_KEEP_RUNS=1 keeps the NVRS-CUDA run folders (checks, plots, NVRS comparisons)
+        if os.environ.get("NORNE_KEEP_RUNS", "0") != "1":
+            for jj in range(N_ens):
+                folderr = to_absolute_path("../RUNS/Realisation" + str(jj))
+                rmtree(folderr)
+            runs = to_absolute_path("../RUNS")
+            if os.path.islink(runs):  # RUNS may point to a Linux-disk folder (label.sh)
+                rmtree(os.path.realpath(runs))
+                os.unlink(runs)
+            else:
+                rmtree(runs)
 
 
 if __name__ == "__main__":

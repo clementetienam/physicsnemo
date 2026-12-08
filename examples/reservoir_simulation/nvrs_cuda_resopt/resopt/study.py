@@ -58,6 +58,7 @@ import numpy as np
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
 from resopt import paths  # noqa: E402
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK (history_matching.perm_space)
 from resopt.case import Case, Ensemble, OnlineDt, nvrs_env  # noqa: E402
 from resopt.hm import observations as obs  # noqa: E402
 from resopt.study_optimise import place_well  # noqa: E402
@@ -102,8 +103,39 @@ class Study:
         from resopt.cases import synthetic as syn
         self.syn = syn
         self.dims = self.case.dims
-        self.lo, self.hi = np.log(float(cfg["priors"].get("perm_min", 0.1))), np.log(float(cfg["priors"].get("perm_max", 20000)))
+        # the HM variable m: ln k (default) or k / maxK (the user, 2026-12-06: the actual permeability,
+        # as Norne; maxK the largest permeability of the prior library, else priors.perm_max)
+        sp = str(cfg.get("history_matching", {}).get("perm_space", "log")).lower()
+        kmx = float(cfg["priors"].get("perm_max", 20000))
+        if sp == "kmax" and cfg["priors"].get("file") and Path(cfg["priors"]["file"]).exists():
+            with np.load(Path(cfg["priors"]["file"])) as z_:
+                kmx = float(z_["perm"].max())
+        ps.set_space(sp, kmx)
+        self.lo, self.hi = float(ps.to_m(float(cfg["priors"].get("perm_min", 0.1)))), float(ps.to_m(kmx if sp == "kmax" else float(cfg["priors"].get("perm_max", 20000))))
         self.state = self._load_state()
+        self._sync_space()
+
+    def _sync_space(self):
+        """prior.npz and the porosity fit in the HM variable's space: a prior stage run with another
+        perm_space (ln k before 2026-12-06) is converted, not rerun -- the rocks are the same."""
+        pf = self.out / "prior.npz"
+        if not pf.exists():
+            return
+        with np.load(pf) as z:
+            sp = str(z["space"]) if "space" in z.files else "log"
+            M, poro = z["logk"].astype(float), z["poro"].astype(float)
+            kx = float(z["k_max"]) if "k_max" in z.files else 1.0
+        if sp == ps.mode() and (sp == "log" or abs(kx - ps.k_max()) < 1e-9):
+            return
+        k = np.exp(M) if sp == "log" else np.maximum(M, ps.EPS) * kx
+        M = ps.to_m(k)
+        A = np.vstack([np.ones(M.size), M.ravel()]).T
+        self.state["poro_fit"] = np.linalg.lstsq(A, poro.ravel(), rcond=None)[0].tolist()
+        tmp = self.out / "prior.tmp.npz"
+        np.savez_compressed(tmp, logk=M.astype(np.float32), poro=poro.astype(np.float32), space=ps.mode(), k_max=ps.k_max())
+        os.replace(tmp, pf)
+        self._save_state()
+        self.log(f"prior.npz and the porosity fit converted from {sp} to the HM variable {ps.name()} (maxK {ps.k_max():g} mD)")
 
     # ------------------------------------------------------------------ bookkeeping
     def _load_state(self):
@@ -112,7 +144,17 @@ class Study:
 
     def _save_state(self):
         p = self.out / "state.json"  # atomic: a crash mid-write never leaves a truncated state
-        tmp = p.with_suffix(".json.tmp")
+        if os.environ.get("RESOPT_STATE_WRITE", "Yes").lower() in ("no", "false", "0"):
+            return  # a helper process (a second GPU): only the main process writes the case's state
+        tmp = p.with_suffix(f".json.{os.getpid()}.tmp")
+        # history-matching runs recorded by another process on the same case (two GPUs at once) are
+        # kept: merge the "hm" entries on disk before writing ours over them
+        try:
+            disk = json.loads(p.read_text()) if p.exists() else {}
+            if isinstance(disk.get("hm"), dict):
+                self.state["hm"] = {**disk["hm"], **self.state.get("hm", {})}
+        except (OSError, ValueError):
+            pass
         tmp.write_text(json.dumps(self.state, indent=1, default=float))
         os.replace(tmp, p)
 
@@ -156,6 +198,52 @@ class Study:
         cap = float(self.c["optimisation"].get("inj_bhp_max", 6000.0))
         return (self.hist_schedule() + self.syn.well_records(wells, rates=rates, lrat=lrat, inj_bhp_max=cap)
                 + self.syn.tstep(self.t_fore - self.t_hist, self.step))
+
+    def random_history_plan(self, rng) -> dict:
+        """The user, 2026-12-06: a deck per training run with the Gaussian rock and its own wells, so the
+        surrogate generalises -- the number of producers and of injectors, their locations and their
+        rates all random within the history window.  A quarter of the runs (keep_field_layout) keep the
+        field's own wells, so the truth's layout is in the set too.  The controls change in 1 - 3 random
+        periods on report steps: producers on BHP (as the history deck), injectors on rate, each drawn
+        per period."""
+        o = self.c["optimisation"]
+        p = self.c["priors"].get("random_history", {}) or {}
+        bhp_lo, bhp_hi = p.get("prod_bhp", [1400.0, 2400.0])
+        inj_lo, inj_hi = p.get("inj_rate", [1500.0, 4500.0])
+        np_lo, np_hi = p.get("n_producers", [2, 6])
+        ni_lo, ni_hi = p.get("n_injectors", [1, 3])
+        nx, ny, _ = self.dims
+        sp = int(o.get("min_well_spacing", 3))
+        keep = rng.random() < float(p.get("keep_field_layout", 0.25))
+        if keep:
+            wells = [(n_, int(i), int(j), k_) for n_, i, j, k_ in self.syn.WELLS]
+        else:
+            npr, nin = int(rng.integers(np_lo, np_hi + 1)), int(rng.integers(ni_lo, ni_hi + 1))
+            wells, taken = [], set()
+            for kind, cnt in (("INJ", nin), ("PROD", npr)):
+                for m in range(cnt):
+                    i, j = place_well(int(rng.integers(2, nx)), int(rng.integers(2, ny)), taken, nx, ny, sp)
+                    wells.append((f"{'I' if kind == 'INJ' else 'P'}{m + 1}", int(i), int(j), kind))
+                    taken.add((int(i), int(j)))
+        inj_names = [w[0] for w in wells if w[3] == "INJ"]
+        nstep = int(round(self.t_hist / self.step))
+        nper = int(rng.integers(1, 4))
+        cuts = sorted(rng.choice(np.arange(1, nstep), size=nper - 1, replace=False).tolist()) if nper > 1 else []
+        bounds = [0, *cuts, nstep]
+        periods = []
+        for a_, b_ in zip(bounds[:-1], bounds[1:]):
+            periods.append({"days": (b_ - a_) * self.step,
+                            "bhp": {w[0]: float(rng.uniform(bhp_lo, bhp_hi)) for w in wells if w[3] == "PROD"},
+                            # inj_rate is the field total, split at random over the injectors (several
+                            # injectors at full rate each would pressure the field onto the BHP cap)
+                            "inj": dict(zip(inj_names, (float(rng.uniform(inj_lo, inj_hi))
+                                                        * rng.dirichlet(np.full(len(inj_names), 2.0))).tolist()))})
+        return {"wells": wells, "periods": periods, "field_layout": bool(keep)}
+
+    def random_history_schedule(self, plan: dict) -> str:
+        cap = float(self.c["optimisation"].get("inj_bhp_max", 6000.0))
+        return "".join(self.syn.well_records(plan["wells"], rates=pr["inj"], bhps=pr["bhp"], inj_bhp_max=cap)
+                       + self.syn.tstep(pr["days"], self.step) for pr in plan["periods"])
 
     def random_scenario(self, rng) -> dict:
         """A random post-history scenario for the surrogate's training design."""
@@ -230,7 +318,7 @@ class Study:
                                                       range_cells=p.get("range_cells", 8), seed=seed)
         else:
             raise ValueError(f"priors.method {m}: file, channels, mps, mpslib or gaussian")
-        return np.log(np.maximum(perm, 1e-3)), poro
+        return ps.to_m(perm), poro
 
     def poro_of(self, logk):
         """Porosity of a log-permeability field: the one decoded with it by a joint perm + porosity
@@ -263,8 +351,12 @@ class Study:
     def stage_prior(self):
         p = self.c["priors"]
         n = int(p.get("ensemble_size", 200))
-        to_hist = str(p.get("simulate_to", "forecast")).lower() == "history"
-        if to_hist:  # history matching only needs the history: the history schedule to t_hist
+        mode = str(p.get("simulate_to", "forecast")).lower()
+        to_hist = mode in ("history", "history_random")
+        if mode == "history_random":
+            self.log(f"prior: {n} realisations ({p.get('method', 'channels')}), simulated to {self.t_hist:g} days, "
+                     f"each with random well locations, extra wells and rates in 1 - 3 periods (the user, 2026-12-06)")
+        elif to_hist:  # history matching only needs the history: the history schedule to t_hist
             self.log(f"prior: {n} realisations ({p.get('method', 'channels')}), simulated to {self.t_hist:g} days "
                      f"(the history schedule)")
         else:
@@ -274,13 +366,19 @@ class Study:
         A = np.vstack([np.ones(M.size), M.ravel()]).T
         self.state["poro_fit"] = np.linalg.lstsq(A, poro.ravel(), rcond=None)[0].tolist()
         rng = np.random.default_rng(int(p.get("seed", 1)))
-        plans = [self.random_scenario(rng) for _ in range(n)]
+        if mode == "history_random":
+            plans = [self.random_history_plan(rng) for _ in range(n)]
+            sched = [self.random_history_schedule(pl) for pl in plans]
+        else:
+            plans = [self.random_scenario(rng) for _ in range(n)]
+            sched = self.hist_schedule() if to_hist else [self.forecast_schedule(pl) for pl in plans]
         # each member with its own porosity field (perm and poro are both estimated); the linear
         # fit poro_fit stays for the methods that tie porosity to ln k
-        outs = self.run("prior", [(np.exp(m), ph) for m, ph in zip(M, poro)],
-                        self.hist_schedule() if to_hist else [self.forecast_schedule(pl) for pl in plans],
+        outs = self.run("prior", [(ps.to_k(m), ph) for m, ph in zip(M, poro)],
+                        sched,
                         tend=self.t_hist if to_hist else self.t_fore)
-        np.savez_compressed(self.out / "prior.npz", logk=M.astype(np.float32), poro=np.asarray(poro, np.float32))
+        np.savez_compressed(self.out / "prior.npz", logk=M.astype(np.float32), poro=np.asarray(poro, np.float32),
+                            space=ps.mode(), k_max=ps.k_max())  # logk: the HM variable m (ln k or k / maxK)
         (self.out / "prior_plans.json").write_text(json.dumps(plans))
         self.state["prior_outputs"] = [str(o) if o else None for o in outs]
         self._save_state()
@@ -322,10 +420,13 @@ class Study:
             self.log(f"surrogate: found {path} (retrain_surrogate: Yes to train again)")
             return
         runs = [o for o in self.state.get("prior_outputs", []) if o]
+        # simulate_to: history (the user, 2026-12-06): the surrogate learns the 0 - history_end window only
+        to_hist = str(self.c["priors"].get("simulate_to", "forecast")).lower() in ("history", "history_random")
+        self.t_end_train = self.t_hist if to_hist else self.t_fore
         if str(a.get("train_on", "prior")).lower() in ("all", "prior+al"):  # + the active-learning runs
             runs += [o for o in self.state.get("surrogate_al", {}).get("runs", []) if o and o not in runs]
         self.log(f"surrogate: training the autoregressive surrogate on {len(runs)} NVRS runs "
-                 f"(new IJK and controls after {self.t_hist:g} days; to {self.t_fore:g} days)")
+                 f"(new IJK and controls after {self.t_hist:g} days; to {self.t_end_train:g} days)")
         path.parent.mkdir(parents=True, exist_ok=True)
         from resopt.generic_ar import train
         from resopt.hm.param import _device
@@ -399,9 +500,46 @@ class Study:
         if unfinished:
             self.log(f"surrogate: resuming the unfinished training from {ck}")
             args += ["--resume"]
-        train.main(args)
+        args += ["--perm-input", str(a.get("perm_input", "log10")).lower()]
+        if float(a.get("time_budget_h", 0) or 0) > 0:
+            args += ["--time-budget-h", str(float(a["time_budget_h"]))]
+        if self.t_end_train < self.t_fore:  # runs simulated further are cut at the window's end
+            args += ["--t-end", f"{self.t_end_train:g}"]
+        gpus = [str(g_) for g_ in (a.get("train_gpus") or [])]
+        if len(gpus) > 1:
+            self._train_multi_gpu(args, gpus)
+        else:
+            train.main(args)
         if keep:
             self._kept_well_models(path, keep)
+
+    def _train_multi_gpu(self, args, gpus):
+        """The surrogate training on several GPUs, as Norne: torchrun, one process per GPU
+        (PhysicsNeMo's DistributedManager; gloo, NCCL being unavailable on Windows).  The first GPU
+        named is rank 0 (validation, logs, the checkpoint)."""
+        import subprocess
+        import sys
+        import torch
+        names = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]  # PCI bus order
+        idx = []
+        for g_ in gpus:
+            i = next((i for i, n_ in enumerate(names) if g_.lower() in n_.lower()), None)
+            if i is None:
+                raise ValueError(f"ar_surrogate.train_gpus: no GPU named {g_} ({names})")
+            idx.append(str(i))
+        if "--device" in args:  # each rank takes its own GPU (DistributedManager: cuda:LOCAL_RANK)
+            k_ = args.index("--device")
+            args = args[:k_] + args[k_ + 2:]
+        env = dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=",".join(idx),
+                   USE_LIBUV="0", PYTHONPATH=os.pathsep.join(filter(None, [str(paths.ROOT), os.environ.get("PYTHONPATH", "")])))
+        if os.name == "nt":  # torchrun's rendezvous needs libuv / hangs on Windows: resopt's launcher + a file store
+            cmd = [sys.executable, "-m", "resopt.generic_ar.launch", "--nproc", str(len(idx)), "--", *args]
+        else:
+            cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={len(idx)}",
+                   "-m", "resopt.generic_ar.train", *args]
+        self.log(f"surrogate: training on {len(idx)} GPUs ({', '.join(names[int(i)] for i in idx)}; rank 0 the "
+                 f"first), one process per GPU + gloo")
+        subprocess.run(cmd, env=env, check=True, cwd=str(paths.ROOT))
 
     def _kept_well_models(self, path, keep):
         """After the training: the kept state well models again on plain features (no Peaceman), the
@@ -427,7 +565,8 @@ class Study:
             finally:
                 sys.argv = argv0
         ck = torch.load(path, map_location="cpu", weights_only=False)
-        for k_ in [k_ for k_ in ck if k_.startswith(("head_", "head_arch_"))]:
+        # "head_arch" (the default head's architecture) starts with "head_" too: keep it
+        for k_ in [k_ for k_ in ck if k_.startswith(("head_", "head_arch_")) and k_ != "head_arch"]:
             w_ = k_.replace("head_arch_", "").replace("head_", "")
             if w_.startswith("gpbase_"):
                 w_ = w_[len("gpbase_"):]
@@ -456,10 +595,22 @@ class Study:
         f = self.out / "rate_proxy" / "metrics.json"
         return json.loads(f.read_text()).get("best_well_model") if f.exists() else None
 
+    def rand_wells(self) -> bool:
+        """The prior runs are a random-well training design (priors.simulate_to: history_random)."""
+        return str(self.c["priors"].get("simulate_to", "")).lower() == "history_random"
+
+    def template_run(self) -> Path:
+        """The run whose wells and controls the surrogate replays for the history match: the first prior
+        run when the prior shares the field's wells, else the truth run (the field's wells and history
+        controls; every member's rock replaces the truth's in the adapter)."""
+        if self.rand_wells():
+            return Path(self.state["truth"])
+        return Path(self.state["prior_outputs"][next(i for i, o in enumerate(self.state["prior_outputs"]) if o)])
+
     def surrogate(self):
         from resopt.generic_ar.forward_adapter import ARSurrogate, ProxySurrogate
         from resopt.hm.param import _device
-        tmpl = Path(self.state["prior_outputs"][next(i for i, o in enumerate(self.state["prior_outputs"]) if o)])
+        tmpl = self.template_run()
         best = self.best_well_model()
         if best and not best.startswith("states"):  # a rock proxy: no states
             sur = ProxySurrogate(self.surrogate_path(), self.out / "rate_proxy", best, tmpl, tmpl.parent / "FIELD.DATA",
@@ -497,6 +648,54 @@ class Study:
         return sur
 
     # ------------------------------------------------------------------ history matching
+    # fitted parameterisations on disk: the fitted state (networks, normalisation, codebooks), not the
+    # object (it holds the torch module and the study's porosity function)
+    _PARAM_SKIP = ("torch", "kw", "_pc", "_last_poro")
+
+    def _param_cache(self, param, joint, lib, libp, pc, lo, hi):
+        """The file a fit of ``param`` on this library with these settings is kept in (None: not kept)."""
+        import hashlib
+        if param in ("none", "logit", "direct"):
+            return None
+        hsh = hashlib.blake2b(digest_size=12)
+        hsh.update(json.dumps([param, bool(joint), sorted((str(k), str(v)) for k, v in pc.items()),
+                               round(float(lo), 9), round(float(hi), 9)]).encode())
+        hsh.update(np.ascontiguousarray(lib, np.float64).tobytes())
+        if libp is not None:
+            hsh.update(np.ascontiguousarray(libp, np.float64).tobytes())
+        return self.out / "MODELS" / f"{param}{'_poro' if joint else ''}_{len(lib)}_{hsh.hexdigest()}.pt"
+
+    def _param_save(self, P, path):
+        import torch
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        if any(isinstance(v, torch.nn.Module) for v in P.__dict__.values()) and not hasattr(P, "_build"):
+            return  # networks with no way to rebuild them: fitted again next time
+        # networks as their weights (their classes are local to resopt.hm.param._nets)
+        st = {k: (("__nn__", v.state_dict()) if isinstance(v, torch.nn.Module) else v)
+              for k, v in P.__dict__.items() if k not in self._PARAM_SKIP}
+        torch.save(st, tmp)
+        os.replace(tmp, path)
+        self.log(f"  {P.name}: fit kept in {path}")
+
+    def _param_load(self, P, path):
+        import torch
+        from collections import OrderedDict
+        try:
+            st = torch.load(path, map_location=P.dev, weights_only=False)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"  {P.name}: {path.name} unreadable ({e}); fitting again")
+            return False
+        nets = {k: v[1] for k, v in st.items() if isinstance(v, tuple) and len(v) == 2 and v[0] == "__nn__"}
+        P.__dict__.update({k: v for k, v in st.items() if k not in nets})
+        if nets:
+            P._build()
+            for k, sd in nets.items():
+                getattr(P, k).load_state_dict(sd)
+        if getattr(P, "joint", False):
+            P._pc = OrderedDict()
+        return True
+
     def stage_hm(self, method=None, forward=None, param=None, tag=None):
         from resopt.hm.ensemble import history_match
         from resopt.hm.param import make
@@ -518,6 +717,14 @@ class Study:
             if sur.rate_only:  # an older rate-only head predicts no injector BHP: match the rate data
                 keep = np.concatenate([np.full(len(lay.times), q in obs.PRODUCER_QUANTITIES) for q, _ in lay.rows])
                 lay, d = obs.rate_rows(lay), d[keep]
+        # the quantities matched (history_matching.data); the user, 2026-12-06: no WGOR, which NVRS
+        # computes as WGPR / WOPR and which spikes wherever a producer's oil rate falls toward zero
+        want = [str(q).upper() for q in (h.get("data") or [])]
+        if want and any(q not in want for q, _ in lay.rows):
+            keep = np.concatenate([np.full(len(lay.times), q in want) for q, _ in lay.rows])
+            dropped = sorted({q for q, _ in lay.rows if q not in want})
+            lay, d = obs.Layout(lay.times, [r for r in lay.rows if r[0] in want], lay.producers, lay.injectors), d[keep]
+            self.log(f"  data matched: {', '.join(dict.fromkeys(q for q, _ in lay.rows))} (not matched: {', '.join(dropped)})")
         Cd = obs.noise_variance(d, lay, {k: tuple(v) for k, v in (h.get("noise") or {}).items()}, h.get("data_scaling"))
         nt = len(lay.times)
         tt = np.tile(lay.times, len(lay.rows))
@@ -525,7 +732,15 @@ class Study:
         F = (tt > self.t_assim) & (tt <= self.t_hist)  # the history held back: forecast check
         M0 = np.load(self.out / "prior.npz")["logk"].astype(float)
         nh = int(h.get("hm_members", 0) or 0)
-        if nh > len(M0):
+        # prior runs with their own random wells (simulate_to: history_random) are training runs, not
+        # predictions of the truth's wells: the members' prior predictions then come from the surrogate
+        rand_wells = str(self.c["priors"].get("simulate_to", "")).lower() == "history_random"
+        if rand_wells:
+            nh = max(nh, len(M0))
+            if sur is None:
+                raise ValueError("simulate_to: history_random: the prior runs have their own wells; HM needs "
+                                 "forward: surrogate (or NVRS runs of the members on the field's wells)")
+        if nh > len(M0) or (rand_wells and nh):
             # a larger ensemble than the NVRS prior runs (the surrogate makes it cheap): drawn from the
             # same prior file (the first members are the NVRS prior's own), its prior predictions from
             # the surrogate
@@ -535,7 +750,7 @@ class Study:
             if len(Mh) < nh:
                 raise ValueError(f"hm_members {nh}: the prior file holds {len(Mh)}")
             M0 = Mh
-            D0 = sur.hm_batch(np.exp(Mh), Ph, lay)
+            D0 = sur.hm_batch(ps.to_k(Mh), Ph, lay)
             nfail = 0
             self.log(f"  {nh} members from {self.c['priors'].get('file')}; prior predictions from the surrogate")
         else:
@@ -549,7 +764,18 @@ class Study:
         # joint_poro (VCAE / autoencoder): perm and porosity encoded together, two channels per layer;
         # the methods update the joint code and every decoded member carries its own porosity
         joint = (yes(pc.pop("joint_poro", "No")) and param in ("vcae", "autoencoder")) or param == "direct"
-        P = make(param, self.dims, self.lo, self.hi, poro_fn=self.poro_of, **pc)
+        # bounds of the updated ln k: Norne clips every update to the surrogate's training range
+        # (minK, maxK of the training rocks; clip_ensemble_params).  The simulator's perm_min/perm_max
+        # (0.1 - 20,000 mD) let a cell-by-cell update leave that range, where the surrogate
+        # extrapolates and NVRS fails to converge (2026-12-06: 19-87% of the direct posteriors' cells
+        # sat on those bounds; three best members did not run in NVRS)
+        klo, khi = self.lo, self.hi
+        if sur is not None and str(h.get("bounds", "training")).lower() == "training" and self.c["priors"].get("file"):
+            kt = ps.to_m(np.load(Path(self.c["priors"]["file"]))["perm"])
+            klo, khi = float(kt.min()), float(kt.max())
+            self.log(f"  bounds of the updated ln k: the surrogate's training range [{klo:.3f}, {khi:.3f}] "
+                     f"({float(ps.to_k(klo)):.3g} - {float(ps.to_k(khi)):.4g} mD, Norne's minK, maxK)")
+        P = make(param, self.dims, klo, khi, poro_fn=self.poro_of, **pc)
         # the prior members' own porosity (the prior file, same seed as M0)
         Mr_, P0r = self.prior_rock(len(M0), int(self.c["priors"].get("seed", 1)))
         P0r = P0r if (len(Mr_) == len(M0) and np.allclose(Mr_, M0)) else np.array([self.poro_of(m) for m in M0])
@@ -564,10 +790,20 @@ class Study:
             if with_ens:  # the prior ensemble is prior draws too (no data): train on library + ensemble
                 lib, libp = np.vstack([lib, M0]), np.vstack([libp, P0r])
             t0 = time.time()
-            P.fit(lib, poro=libp) if joint else P.fit(lib)
-            pfit[pkey] = P
-            self.log(f"  {pkey}: latent dimension {P.dim}, fitted on {len(lib)} fields"
-                     + (" (ln k and porosity, two channels per layer)" if joint else "") + f" in {time.time() - t0:.1f}s")
+            # a fit is kept on disk and reused by any later process with the same library, settings and
+            # bounds (the user, 2026-12-06: no refitting the VCAE on a restart)
+            ck = self._param_cache(param, joint, lib, libp, pc, klo, khi)
+            if ck is not None and ck.exists() and self._param_load(P, ck):
+                pfit[pkey] = P
+                self.log(f"  {pkey}: latent dimension {P.dim}, loaded from {ck.name} (fitted earlier on the same "
+                         f"{len(lib)} fields and settings) in {time.time() - t0:.1f}s")
+            else:
+                P.fit(lib, poro=libp) if joint else P.fit(lib)
+                pfit[pkey] = P
+                self.log(f"  {pkey}: latent dimension {P.dim}, fitted on {len(lib)} fields"
+                         + (" (ln k and porosity, two channels per layer)" if joint else "") + f" in {time.time() - t0:.1f}s")
+                if ck is not None:
+                    self._param_save(P, ck)
             # can it represent the ensemble and the truth? (reconstruction RMSE of ln k, porosity)
             def rec(X, Pr=None):
                 Xr = P.decode(P.encode(X, poro=Pr) if joint else P.encode(X))
@@ -579,7 +815,7 @@ class Study:
             tp_ = self.case.field.parent / "truth_perm.npy"
             msg = f"  {pkey}: reconstruction RMSE of ln k: prior members {rec(M0[:50], P0r[:50] if joint else None)}"
             if tp_.exists():
-                msg += f", truth {rec(np.log(np.load(tp_)).reshape(1, -1), None)}"
+                msg += f", truth {rec(ps.to_m(np.load(tp_)).reshape(1, -1), None)}"
             self.log(msg + f" (prior spread {float(M0.std(0).mean()):.3f})")
         if joint:
             self._joint_P = P
@@ -593,9 +829,9 @@ class Study:
             Mz = P.decode(Z)
             it["i"] += 1
             if sur is not None:
-                G = sur.hm_batch(np.exp(Mz), [self.poro_of(m) for m in Mz], lay)
+                G = sur.hm_batch(ps.to_k(Mz), [self.poro_of(m) for m in Mz], lay)
             else:
-                outs = self.run(f"{tag}/iter{it['i']:02d}", [(np.exp(m), self.poro_of(m)) for m in Mz],
+                outs = self.run(f"{tag}/iter{it['i']:02d}", [(ps.to_k(m), self.poro_of(m)) for m in Mz],
                                 self.hist_schedule(), tend=self.t_hist)
                 G, _ = self._data(outs, lay)
             cache["Z"], cache["G"] = Z, G
@@ -688,6 +924,26 @@ class Study:
                     self.log(f"  calibrated ensemble (Norne's rule): ensemble {r_.keep_idx} of 0..{len(r_.ensembles) - 1}")
                 else:
                     self.log(f"  {method}: {len(r_.predictions)} predictions for {len(r_.ensembles)} ensembles; the last ensemble kept")
+                # every iterate's ensemble mean and best member, with its misfit: the report's movie of
+                # the cost coming down beside the permeability and porosity (the user, 2026-12-06)
+                try:
+                    it_mean, it_best, it_cost = [], [], []
+                    for k_, Ek in enumerate(r_.ensembles):
+                        Ek = np.asarray(Ek)[:len(Z0)]
+                        it_mean.append(Ek.mean(0))
+                        if k_ < len(r_.predictions):
+                            Gk = np.asarray(r_.predictions[k_])[:len(Z0)] / sc_
+                            e = np.sqrt(np.mean(((Gk - d[Am]) / sdA) ** 2, 1))
+                            it_best.append(Ek[int(np.argmin(e))])
+                            it_cost.append([float(e.mean()), float(e.min())])
+                        else:
+                            it_best.append(Ek.mean(0))
+                            it_cost.append([float("nan"), float("nan")])
+                    (self.out / tag).mkdir(parents=True, exist_ok=True)
+                    np.savez_compressed(self.out / tag / "iterations.npz", mean=np.array(it_mean, np.float32),
+                                        best=np.array(it_best, np.float32), cost=np.array(it_cost, np.float32))
+                except Exception as e_:  # noqa: BLE001 -- the movie is a by-product
+                    self.log(f"  iterations not saved: {e_}")
                 return r_
             tu = dict(h.get("tune") or {})
             uses_loc, uses_infl = meth in ("AREKI", "EKI", "ESMDA", "ENKF"), meth in ("AREKI", "EKI", "ESMDA", "ENKF", "ENRML")
@@ -766,7 +1022,7 @@ class Study:
             # or the signed distance of a level set (level_set); porosity an independent field
             Zp, hist, Pp = self._torch_nvrs(M0, d, Cd, A, lay, h, tag, param, P)
             P = make("none", self.dims, self.lo, self.hi)
-            outs = self.run(f"{tag}/iter01", [(np.exp(m), p) for m, p in zip(Zp, Pp)], self.hist_schedule(),
+            outs = self.run(f"{tag}/iter01", [(ps.to_k(m), p) for m, p in zip(Zp, Pp)], self.hist_schedule(),
                             tend=self.t_hist)  # scored with the matched porosity, to the end of history
             Gp, _ = self._data(outs, lay)
             cache["Z"], cache["G"] = Zp, Gp
@@ -786,13 +1042,13 @@ class Study:
             poro_match = Pp
             P = make("none", self.dims, self.lo, self.hi)
             cache["Z"], cache["G"] = Zp, Gp
-        elif meth in ("RML", "ADJOINT", "DGN"):
+        elif meth in ("RML", "ADJOINT", "DGN", "LBFGS"):
             if sur is None:
                 raise ValueError(f"{meth} on NVRS-CUDA: only ADJOINT has NVRS's own gradient; RML runs on the surrogate")
             if meth == "ADJOINT":
                 # deterministic: one estimate of ln k in every cell (no latent space), TV-regularised,
                 # the gradient from the surrogate's adjoint (resopt.hm.gradient)
-                Zp, hist = self._adjoint_deterministic(sur, M0, d, Cd, A, lay, h)
+                Zp, hist = self._adjoint_deterministic(sur, M0, d, Cd, A, lay, h, x0=self._start_field(h))
                 P = make("none", self.dims, self.lo, self.hi)
             elif meth == "RML" and getattr(P, "neural", False) and (hasattr(P, "dec") or hasattr(P, "G")):
                 # in the generative model's latent space: every iterate is a field the generator
@@ -803,7 +1059,7 @@ class Study:
                 P = make("none", self.dims, self.lo, self.hi)
             fwd_full(Zp)
             Gp = cache["G"]
-        elif meth in ("PCN", "SMC", "HYBRID"):
+        elif meth in ("PCN", "SMC", "HYBRID", "MCMC", "GN"):
             return self._sample_hm(meth, tag, forward, param, sur, P, Z0, M0, d, Cd, A, F, D0, lay, h,
                                    fwd_full, cache, finish=lambda *a, **k: self._finish_hm(*a, **k))
         else:
@@ -837,13 +1093,13 @@ class Study:
         ens_xi = sub.coords(enc(Mp))
         sd = np.sqrt(Cd)
         truth = self.case.field.parent / "truth_perm.npy"
-        tk = np.log(np.load(truth)).ravel() if truth.exists() else None
+        tk = ps.to_m(np.load(truth)).ravel() if truth.exists() else None
         self.log(f"  refine [{tag}]: MAP member {starts['MAP']} and best-fitting member {starts['best']}, "
                  f"methods {', '.join(methods)}; prior subspace rank {sub.r}, k {min(int(rc.get('k', 30)), sub.r)}")
 
         def score(Zs, pf):
             M = dec(Zs)
-            G = sur.hm_batch(np.exp(M), [pf(m) for m in M], lay)
+            G = sur.hm_batch(ps.to_k(M), [pf(m) for m in M], lay)
             return M, G
         rows, fields = [], {}
         for label, idx in starts.items():
@@ -887,10 +1143,10 @@ class Study:
         wall = time.time() - t0
         (self.out / tag).mkdir(parents=True, exist_ok=True)
         # NVRS check of the matched ensemble when it was matched on the surrogate
-        if sur is not None and yes(h.get("verify_with_nvrs", "Yes")):
+        if sur is not None and yes(h.get("verify_with_nvrs", "No")):  # the user: never the whole ensemble
             # with the matched porosity when the method estimated it (ELS / SELE), else the ln k fit
             Pv = poro if poro is not None and len(poro) == len(Mp) else [self.poro_of(m) for m in Mp]
-            outs = self.run(f"{tag}/nvrs_check", [(np.exp(m), ph) for m, ph in zip(Mp, Pv)], self.hist_schedule(), tend=self.t_hist)
+            outs = self.run(f"{tag}/nvrs_check", [(ps.to_k(m), ph) for m, ph in zip(Mp, Pv)], self.hist_schedule(), tend=self.t_hist)
             Gp_nvrs, _ = self._data(outs, lay)
         else:
             Gp_nvrs = Gp
@@ -916,7 +1172,7 @@ class Study:
               "heldback_nrmse": float(np.sqrt(np.mean(((g[F] - d[F]) / sd[F]) ** 2)))}
         truth = self.case.field.parent / "truth_perm.npy"
         if truth.exists():
-            mp["logk_rmse_vs_truth"] = float(np.sqrt(np.mean((Mp[map_idx] - np.log(np.load(truth))) ** 2)))
+            mp["logk_rmse_vs_truth"] = float(np.sqrt(np.mean((Mp[map_idx] - ps.to_m(np.load(truth))) ** 2)))
         res["map"] = mp
         # the best-fitting member: lowest data misfit on the assimilated window (no prior term)
         nm_ = min(len(Mp), len(Gp_nvrs))
@@ -925,7 +1181,7 @@ class Study:
         bm = {"member": best_idx, "assim_nrmse": float(np.sqrt(np.mean(((gb[A] - d[A]) / sd[A]) ** 2))),
               "heldback_nrmse": float(np.sqrt(np.mean(((gb[F] - d[F]) / sd[F]) ** 2)))}
         if truth.exists():
-            bm["logk_rmse_vs_truth"] = float(np.sqrt(np.mean((Mp[best_idx] - np.log(np.load(truth))) ** 2)))
+            bm["logk_rmse_vs_truth"] = float(np.sqrt(np.mean((Mp[best_idx] - ps.to_m(np.load(truth))) ** 2)))
         res["best"] = bm
         if extra:
             res.update(extra)
@@ -945,13 +1201,24 @@ class Study:
         self._save_state()
         return res
 
+    def _start_field(self, h):
+        """history_matching.start_from: a study tag whose best member (else MAP) starts the refiners --
+        the best of the best members of every ensemble method (runs/study/gauss_hm.py); None: as before."""
+        tg = h.get("start_from")
+        if not tg:
+            return None
+        z = np.load(self.out / str(tg) / "posterior.npz")
+        i = int(z["best_idx"]) if "best_idx" in z.files else int(z["map_idx"])
+        self.log(f"  start: the best member of [{tg}] (member {i})")
+        return z["logk"][i].astype(float)
+
     def _sample_hm(self, meth, tag, forward, param, sur, P, Z0, M0, d, Cd, A, F, D0, lay, h, fwd_full, cache, finish):
         """PCN / SMC alone (from the prior), or HYBRID: IES2 -> pCN -> SMC -> ADJOINT, each stage
         started from the previous stage's MAP, each stage scored as its own entry (tag_1_IES2 ...).
         pCN and SMC work in the prior-ensemble subspace of P's space (resopt.hm.sampling)."""
         from resopt.hm.ensemble import history_match
         from resopt.hm.param import make
-        from resopt.hm.sampling import Subspace, pcn, smc
+        from resopt.hm.sampling import Subspace, gauss_newton, pcn, rwm, smc
         s = dict(h.get("sampling") or {})
         sub = Subspace(Z0)
         dA, CdA = d[A], Cd[A]
@@ -985,14 +1252,37 @@ class Study:
                           map_idx=int(np.argmax(lp)), extra={"forward_runs": int(r.n_forward)})
 
         xi0 = sub.coords(Z0)
+        m_s = self._start_field(h)
+        xi_s = None
+        if m_s is not None:  # the refiners start at the best of the best (its projection on the subspace)
+            z_s = P.encode(m_s[None]) if hasattr(P, "encode") else m_s[None]
+            xi_s = sub.coords(z_s)[0]
+            prj = sub.z(xi_s[None])[0] - np.asarray(z_s, float)[0]
+            self.log(f"  start field projected on the prior subspace (rank {sub.r}): RMSE {float(np.sqrt(np.mean(prj ** 2))):.4g}")
         if meth == "PCN":
             t0 = time.time()
-            r = run_pcn(xi0, tag)
-            return score_samples(tag, "pCN-MCMC", r, t0)
+            r = run_pcn(xi0 if xi_s is None else xi_s, tag)
+            return score_samples(tag, "pCN-MCMC" + (" from the best of best" if xi_s is not None else ""), r, t0)
         if meth == "SMC":
             t0 = time.time()
-            r = run_smc(xi0, np.zeros(sub.r), tag)  # q ~ the prior: plain tempering from the prior
-            return score_samples(tag, "SMC", r, t0)
+            r = run_smc(xi0, np.zeros(sub.r) if xi_s is None else xi_s, tag)  # q ~ the prior (centred on the start)
+            return score_samples(tag, "SMC" + (" from the best of best" if xi_s is not None else ""), r, t0)
+        if meth == "MCMC":
+            t0 = time.time()
+            n = int(s.get("pcn_chains", 20))
+            r = rwm(phi_fn, np.repeat((xi0.mean(0) if xi_s is None else xi_s)[None], n, 0),
+                    n_steps=int(s.get("pcn_steps", 30)), step=float(s.get("rwm_step", 0.1)),
+                    callback=lambda m: self.log(f"  [{tag}] " + m))
+            return score_samples(tag, "MCMC (random walk)" + (" from the best of best" if xi_s is not None else ""), r, t0)
+        if meth == "GN":
+            t0 = time.time()
+
+            def g_fn(Xi):
+                n_runs["n"] += len(Xi)
+                return fwd_full(sub.z(Xi))[:, A]
+            r = gauss_newton(g_fn, xi0.mean(0) if xi_s is None else xi_s, dA, np.sqrt(CdA),
+                             iters=int(s.get("gn_iters", 10)), callback=lambda m: self.log(f"  [{tag}] " + m))
+            return score_samples(tag, "Gauss-Newton" + (" from the best of best" if xi_s is not None else ""), r, t0)
 
         # HYBRID: IES2 -> pCN -> SMC -> ADJOINT, each started from the previous MAP
         self.log(f"  HYBRID: IES2 -> pCN -> SMC -> ADJOINT on {forward}, {param}; prior subspace rank {sub.r}")
@@ -1019,7 +1309,7 @@ class Study:
         x0 = P.decode(sub.z(rs.map_xi))[0]
         Xa, hist = self._adjoint_deterministic(sur, M0, d, Cd, A, lay, h, x0=x0)
         Pg = make("none", self.dims, self.lo, self.hi)
-        Ga = np.array([sur.hm_data(np.exp(m), self.poro_of(m), lay) for m in Xa])
+        Ga = np.array([sur.hm_data(ps.to_k(m), self.poro_of(m), lay) for m in Xa])
         r4 = finish(f"{tag}_4_ADJOINT", "HYBRID 4: ADJOINT from the SMC MAP (final)", forward, "none", sur, Pg, Xa, Ga,
                     hist, t0, d, Cd, A, F, D0, M0, lay, h, map_idx=0)
         self.log(f"  HYBRID done: MAP ln k RMSE vs truth: IES2 {r1['map'].get('logk_rmse_vs_truth', float('nan')):.3f} "
@@ -1161,7 +1451,7 @@ class Study:
         from resopt.hm.param import _device
         t = dict(h.get("torch") or {})
         noise = {k: tuple(v) for k, v in (h.get("noise") or {}).items()}
-        tmpl = Path(self.state["prior_outputs"][next(i for i, o in enumerate(self.state["prior_outputs"]) if o)])
+        tmpl = self.template_run()
         sur = self.surrogate()  # the chosen state well model (history_matching.well_model), no Peaceman
         if not isinstance(sur, ARSurrogate):
             raise ValueError("TORCH needs the differentiable rollout: well_model states_fno1d / states_lstm / states_ccr")
@@ -1183,7 +1473,7 @@ class Study:
         sim = SurrogateSim(sur, layA, d[A], np.sqrt(Cd[A]), self.log)
         ca = types.SimpleNamespace(act=np.asarray(self.case.actnum, bool).ravel(), n_d=int(A.sum()), n=0)
         truth = self.case.field.parent / "truth_perm.npy"
-        tk = np.log(np.load(truth)).ravel() if truth.exists() else None
+        tk = ps.to_m(np.load(truth)).ravel() if truth.exists() else None
         tp = None
         rock = self.case.field.parent / "ROCK.INC"
         if rock.exists():
@@ -1205,7 +1495,7 @@ class Study:
         (self.out / tag / "torch_history.json").write_text(json.dumps({"start": src, "forward": "surrogate",
                                                                         "history": hist}, indent=1))
         np.save(self.out / tag / "porosity.npy", np.asarray(phi, np.float32)[None])
-        G = sur.hm_data(np.exp(x), phi, lay_s)[None]  # scored on the surrogate it was matched on
+        G = sur.hm_data(ps.to_k(x), phi, lay_s)[None]  # scored on the surrogate it was matched on
         return np.asarray(x)[None], [e["J"] for e in hist], np.asarray(phi)[None], G
 
     def _torch_nvrs(self, M0, d, Cd, A, lay, h, tag, param, P):
@@ -1218,7 +1508,7 @@ class Study:
                          online_ml=str(a.get("nvrs_online_ml", "Yes")).lower() in ("yes", "true", "1"))
         x0, src = self._torch_start(h, M0, d, Cd, A)
         truth = self.case.field.parent / "truth_perm.npy"
-        tk = np.log(np.load(truth)).ravel() if truth.exists() else None
+        tk = ps.to_m(np.load(truth)).ravel() if truth.exists() else None
         tp = None
         rock = self.case.field.parent / "ROCK.INC"
         if rock.exists():
@@ -1277,7 +1567,7 @@ class Study:
             # the well voxels (all layers) keep their well-log perm and poro (resopt.hm.honour, honour2.m)
             from resopt.hm.adjoint_report import _read_inc
             from resopt.hm.honour import Honour
-            tk_ = np.log(np.load(self.case.field.parent / "truth_perm.npy")).ravel()
+            tk_ = ps.to_m(np.load(self.case.field.parent / "truth_perm.npy")).ravel()
             tp_ = np.asarray(_read_inc(self.case.field.parent / "ROCK.INC", "PORO"), float).ravel()
             hon = Honour(self.dims, [(i, j) for _w, i, j, _k in self.syn.WELLS], tk_, tp_)
             self.log(f"  ELS: well data honoured: perm and poro of {len(hon.idx)} well voxels (all layers) kept at the "
@@ -1309,7 +1599,7 @@ class Study:
         def fwd(K, P):
             it["i"] += 1
             if sur is not None:  # the surrogate as the forward model (NVRS checks the result afterwards)
-                G = sur.hm_batch(np.exp(K), P, lay)
+                G = sur.hm_batch(ps.to_k(K), P, lay)
                 last["G"] = G
                 return G[:, cur["A"]]
             # (with the well data honoured the first state differs from the prior at the wells: rerun)
@@ -1321,7 +1611,7 @@ class Study:
                 G, _ = self._data(self.state["prior_outputs"], lay)
                 last["G"] = G
                 return G[:, cur["A"]]
-            outs = self.run(f"{tag}/iter{it['i']:02d}", [(np.exp(k), p) for k, p in zip(K, P)], self.hist_schedule(),
+            outs = self.run(f"{tag}/iter{it['i']:02d}", [(ps.to_k(k), p) for k, p in zip(K, P)], self.hist_schedule(),
                             tend=self.t_hist)
             G, _ = self._data(outs, lay)
             last["G"] = G
@@ -1479,19 +1769,21 @@ class Study:
         layA = obs.Layout(lay.times[lay.times <= self.t_assim], lay.rows, lay.producers, lay.injectors)
         dA, CdA = d[A], Cd[A]
         rng = np.random.default_rng(0)
-        starts = [M0.mean(0)] if meth == "ADJOINT" else list(M0[: int(h.get("rml_members", 10))])
+        anchors = [M0.mean(0)] if meth in ("ADJOINT", "LBFGS") else list(M0[: int(h.get("rml_members", 10))])
+        m_s = self._start_field(h)  # the best of the best: every optimisation starts there
         out, hist = [], []
-        for j, mj in enumerate(starts):
-            dj = dA if meth == "ADJOINT" else dA + rng.standard_normal(dA.size) * np.sqrt(CdA)
+        for j, mj in enumerate(anchors):
+            x_init = mj if m_s is None else np.clip(m_s, self.lo, self.hi)
+            dj = dA if meth in ("ADJOINT", "LBFGS") else dA + rng.standard_normal(dA.size) * np.sqrt(CdA)
 
             def fg(x):
                 J, g = sur.misfit_grad(x, act, dj, CdA, self.poro_of(x), layA)
                 return J + 0.5 * np.sum(((x - mj) / s0) ** 2), g + (x - mj) / s0 ** 2
-            r = minimize(fg, mj, jac=True, method="L-BFGS-B", bounds=[(self.lo, self.hi)] * mj.size,
+            r = minimize(fg, x_init, jac=True, method="L-BFGS-B", bounds=[(self.lo, self.hi)] * mj.size,
                          options={"maxiter": int(h.get("max_iter", 20))})
             out.append(r.x)
             hist.append(float(r.fun))
-            self.log(f"  {meth} member {j + 1}/{len(starts)}: objective -> {r.fun:.4g} ({r.nit} L-BFGS-B iterations)")
+            self.log(f"  {meth} member {j + 1}/{len(anchors)}: objective -> {r.fun:.4g} ({r.nit} L-BFGS-B iterations)")
         X = np.array(out)
         if meth == "ADJOINT":  # one MAP estimate; an ensemble around it for the forecast check
             X = X + (M0 - M0.mean(0)) * 0.3
@@ -1509,7 +1801,7 @@ class Study:
         truth = self.case.field.parent / "truth_perm.npy"
         perr = None
         if truth.exists():
-            tk = np.log(np.load(truth))
+            tk = ps.to_m(np.load(truth))
             perr = {"prior": float(np.sqrt(np.mean((M0.mean(0) - tk) ** 2))),
                     "posterior": float(np.sqrt(np.mean((Mp.mean(0) - tk) ** 2)))}
         res = {"method": method, "forward": forward, "parameterisation": param, "members": int(len(Mp)),

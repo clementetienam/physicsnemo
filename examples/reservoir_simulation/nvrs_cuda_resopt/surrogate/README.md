@@ -378,7 +378,7 @@ with $`\rho<1`$ a damping factor. The iteration stops when the
 \sum_{i=0}^{I^\star} \frac{1}{\alpha_i} \geq 1
 ```
 
-is met — exactly the line printed as `✔ Converged (Σ1/α ≥ 1)` in the
+is met — exactly the line printed as `[OK] Converged (Σ1/α ≥ 1)` in the
 log. With `Recommend_alpha: "Yes"` and a maximum of 20 outer iterations
 (`iteration_count: 20`), the run
 [`06_inverse_FNO.log`](src/simulation_logs/20260429_141941/06_inverse_FNO.log)
@@ -390,7 +390,7 @@ converged after 9 iterations:
 | 1  | 31.37   | 0.047 | 0.604 | 0.161 |
 | 2  | 19.91   | 0.097 | 0.482 | 0.149 |
 | ⋮  |  ⋮      |  ⋮    |   ⋮   |   ⋮   |
-| 8  | 11.33   | **1.000** ✔ | 0.273 | 0.133 |
+| 8  | 11.33   | **1.000** [OK] | 0.273 | 0.133 |
 
 Total wall time on 4 × NVIDIA GB200: **0 h 32 min**.
 
@@ -718,7 +718,7 @@ RMSE OF MLE_RESERVOIR_MODEL    = 14243.08
 RMSE OF BEST RESERVOIR MODEL   = 15781.39
 RMSE of MAP RESERVOIR MODEL    = 16211.36
 Per-well WGPR  Min RMSE        = 4686.48     →  Best ensemble member: P10
-Σ 1/α                          = 1.000   → ✔ Tikhonov-flow convergence
+Σ 1/α                          = 1.000   → [OK] Tikhonov-flow convergence
 ```
 
 Run summary block:

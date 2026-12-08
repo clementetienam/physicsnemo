@@ -41,12 +41,12 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from utils.logging_utils import setup_logging
 from utils.array_utils import find_first_numeric_row
@@ -85,6 +85,10 @@ def Get_data_FFNN(
         Input and output arrays for FFNN training.
     """
     well_indices = process_data(unique_entries)
+    # NVRS-CUDA resopt (2026-12-07): the producers in the order of the labels (WOPR, WWPR, WGPR
+    # columns follow producer_wells), not first-COMPDAT order, so input well j is output well j
+    _order = [w[-1] for w in producer_wells]
+    well_indices = {n: well_indices[n] for n in _order if n in well_indices}
     ouut = np.zeros((N, steppi, lenwels * N_pr))
     innn = np.zeros((N, steppi, (4 * N_pr) + 2))
     producer_well_names = [well[-1] for well in producer_wells]
@@ -108,7 +112,7 @@ def Get_data_FFNN(
                 start_row = find_first_numeric_row(filtered_df)
                 if start_row is not None:
                     numeric_df = filtered_df.iloc[start_row:]
-                    result_array = numeric_df.to_numpy()
+                    result_array = numeric_df.to_numpy(copy=True)
                     logger = setup_logging(__name__)
                     logger.info(f"Numeric data from {namey} processed successfully.")
                 else:
@@ -282,6 +286,10 @@ def Get_data_FFNN1(
         Target output array, shape ``(N, steppi, lenwels * N_pr)``.
     """
     well_indices = process_data(unique_entries)
+    # NVRS-CUDA resopt (2026-12-07): the producers in the order of the labels (WOPR, WWPR, WGPR
+    # columns follow producer_wells), not first-COMPDAT order, so input well j is output well j
+    _order = [w[-1] for w in producer_wells]
+    well_indices = {n: well_indices[n] for n in _order if n in well_indices}
     ouut = np.zeros((N, steppi, lenwels * N_pr))
     innn = np.zeros((N, steppi, (4 * N_pr) + 2))
     producer_well_names = [well[-1] for well in producer_wells]
@@ -305,7 +313,7 @@ def Get_data_FFNN1(
                 start_row = find_first_numeric_row(filtered_df)
                 if start_row is not None:
                     numeric_df = filtered_df.iloc[start_row:]
-                    result_array = numeric_df.to_numpy()
+                    result_array = numeric_df.to_numpy(copy=True)
                     logger = setup_logging(__name__)
                     logger.info(f"Numeric data from {namey} processed successfully.")
                 else:

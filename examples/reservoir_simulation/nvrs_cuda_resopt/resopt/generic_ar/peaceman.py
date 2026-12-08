@@ -89,6 +89,9 @@ COLUMNS = (
     "rate_target", "bhp_limit", "is_inj", "on_bhp",  # the control
     "est_qo", "est_qw", "est_qg", "est_bhp",  # the Peaceman estimate (scaled like the labels)
     "T",                                    # step end / T_REF
+    "So",                                   # WI-weighted completion oil saturation (1 - Sw - Sg)
+    "phi", "fault",                         # WI-weighted porosity and fault multiplier: with k, the
+                                            # uncertain rock the history matching moves
 )
 EST = slice(COLUMNS.index("est_qo"), COLUMNS.index("est_bhp") + 1)
 # est_model "nvrs": the est_* columns are NVRS-CUDA's own well report on the state
@@ -293,6 +296,8 @@ class PeacemanWells:
                 rate_s, lim_s, torch.tensor(float(inj), device=dv), torch.tensor(float(on_bhp), device=dv),
                 *est_s,
                 torch.tensor(float(t or 0.0) / 3650.0, device=dv),
+                av(1 - sw - sg), av(static[2, z, x, y]),
+                av(static[4, z, x, y]) if static.shape[0] >= 6 else torch.ones((), device=dv),
             ]))
         if not rows:
             return torch.zeros(0, len(COLUMNS), device=dv)
@@ -403,7 +408,11 @@ class PeacemanWells:
             av(1 / pv["bo"]), av(1 / pv["bw"]), lg10(av(1 / pv["bg"])),
             lg10(av(pv["mu_o"])), lg10(av(pv["mu_w"])), lg10(av(pv["mu_g"])),
             av(pv["rs"]) / 100.0,
-            rate_s, lim_s, inj.float(), on_bhp.float()], -1), est_s, tt[..., None]], -1)
+            rate_s, lim_s, inj.float(), on_bhp.float()], -1), est_s, tt[..., None],
+            av(1 - sw - sg)[..., None],
+            (ssum(WI * static[2, z, x, y]) / wis).expand(T, W)[..., None],
+            ((ssum(WI * static[4, z, x, y]) / wis) if static.shape[0] >= 6
+             else torch.ones(W, device=dv)).expand(T, W)[..., None]], -1)
         return torch.nan_to_num(F, nan=0.0, posinf=10.0, neginf=-10.0).clamp(-20.0, 20.0)
 
     def _deck_dxdy(self):

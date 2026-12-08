@@ -33,6 +33,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 from resopt.hm.adjoint_report import KINDS, UNITS, _png, parse_log
 
@@ -79,7 +80,7 @@ def build(cfg_path: str, out_html: str | None = None) -> Path:
     Cd = obs.noise_variance(d, lay, {k: tuple(v) for k, v in (h.get("noise") or {}).items()})
     sd = np.sqrt(Cd)
     nt = len(lay.times)
-    truth = np.log(np.load(st.case.field.parent / "truth_perm.npy").ravel())
+    truth = ps.to_m(np.load(st.case.field.parent / "truth_perm.npy").ravel())
     M0 = np.load(st.out / "prior.npz")["logk"].astype(float)
     logs = st.out.parent
     hyb = parse_hybrid(logs / "stage8_hm_hybrid_surrogate.log")

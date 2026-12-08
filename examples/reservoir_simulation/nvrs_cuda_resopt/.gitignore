@@ -10,13 +10,18 @@ runs/
 runs_*.log
 *.log
 *.pt
+*.pth
+**/MODELS/
+*.lock
+*.aux
+*.toc
 *.npz
 
 # Papers, LaTeX and other write-ups stay local
 paper/
-*.pdf
-*.tex
-*.bib
+paper/*.pdf
+paper/*.tex
+paper/*.bib
 simulator/**/document/
 
 # Large data: the Norne training tensors and deck are tracked (Git LFS) in ../norne;

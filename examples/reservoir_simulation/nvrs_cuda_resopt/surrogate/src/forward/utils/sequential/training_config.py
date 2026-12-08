@@ -55,6 +55,9 @@ class DataLoaders:
     labelled_loader_testt: Any
     labelled_loader_trainp: Any | None = None
     labelled_loader_testtp: Any | None = None
+    # training members scored like the held-out ones (best model and early stopping); None = off
+    labelled_loader_trainev: Any | None = None
+    labelled_loader_trainevp: Any | None = None
 
 
 @dataclass

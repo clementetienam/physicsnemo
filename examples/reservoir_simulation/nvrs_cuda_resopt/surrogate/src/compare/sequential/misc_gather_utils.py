@@ -42,7 +42,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import math
 import re
@@ -53,13 +53,13 @@ from collections import OrderedDict
 from struct import unpack
 import fnmatch
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 import torch
 from skimage.transform import resize as rzz
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from compare.sequential.misc_forward import (
     get_dyna2,
@@ -734,7 +734,7 @@ def get_all_properties(
     start_row = find_first_numeric_row(Time)
     if start_row is not None:
         numeric_df = Time.iloc[start_row:]
-        np_array2 = numeric_df.to_numpy()
+        np_array2 = numeric_df.to_numpy(copy=True)
     np_array2 = np_array2[steppi_indices - 1, :].ravel()
     unie = []
     for zz in range(steppi):
@@ -771,14 +771,18 @@ def get_all_properties(
     for var in resized_states:
         if var in ["SGAS", "SWAT", "PRESSURE"]:
             resized_states[var] = resized_states[var][1:, :, :, :]
+    # NVRS-CUDA labelling keeps only report 0 and the steppi_indices reports in the UNRST
+    # (scripts/run_nvrs.sh, NVRS_KEEP_STEPS): those reports are already the selection
+    thinned = len(resized_states.get("PRESSURE", [])) == steppi
+    sel = slice(None) if thinned else steppi_indices - 1
     if "SOIL" in output_variables:
         resized_states["SOIL"] = abs(
             1 - (resized_states["SWAT"] + resized_states["SGAS"])
         )
-        resized_states["SOIL"] = resized_states["SOIL"][steppi_indices - 1, :, :, :]
+        resized_states["SOIL"] = resized_states["SOIL"][sel, :, :, :]
     for var in resized_states:
         if var != "SOIL":
-            resized_states[var] = resized_states[var][steppi_indices - 1, :, :, :]
+            resized_states[var] = resized_states[var][sel, :, :, :]
     results = {var: resized_states[var] for var in output_variables}
     sgas = results.get("SGAS")
     swat = results.get("SWAT")
@@ -788,7 +792,8 @@ def get_all_properties(
         steppi, steppi_indices, filenameui, injectors, gas_injectors, filename
     )
     awater, agas, aoil = get_dyna2(
-        steppi, compdat_dataw, compdat_datag, compdat_data, Qw, Qg, Qo, seew, seeg
+        steppi, compdat_dataw, compdat_datag, compdat_data, Qw, Qg, Qo, seew, seeg,
+        names_w=[e[-1] for e in injectors], names_g=[e[-1] for e in gas_injectors],
     )
     if "FAULT" in input_variables:
         float_parameters = []
@@ -1113,8 +1118,13 @@ def parse_unrst(path_to_result):
         Dictionary with keys 'PRESSURE', 'SGAS', 'SWAT' containing lists of numpy arrays.
     """
     unrst_path = path_to_result
-    attrs = ("PRESSURE", "SGAS", "SWAT")
-    return _parse_ech_bin(unrst_path, attrs)
+    attrs = ("PRESSURE", "SGAS", "SWAT", "INTEHEAD")
+    out = _parse_ech_bin(unrst_path, attrs)
+    # NVRS-CUDA writes FIELD units (INTEHEAD[2] == 2): pressure psia -> bar, as Norne (METRIC)
+    ih = out.pop("INTEHEAD", None)
+    if ih is not None and len(ih) and int(np.asarray(ih[0])[2]) == 2:
+        out["PRESSURE"] = [np.asarray(p, dtype=np.float32) / 14.5038 for p in out["PRESSURE"]]
+    return out
 
 
 def _check_and_fetch_type_info(data_type):

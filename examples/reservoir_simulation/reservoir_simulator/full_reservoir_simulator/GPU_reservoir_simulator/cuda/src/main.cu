@@ -22,6 +22,7 @@
 #include "physics.hpp"
 #include "pressure_prior.hpp"
 #include "online_prior.hpp"
+#include "online_dt.hpp"
 #include "adjoint.hpp"
 #include "sequential.hpp"
 
@@ -364,10 +365,16 @@ void print_step_header(const Deck& d, int nsteps, bool from_dates) {
   if (d.line_best)
     std::printf("  Newton : retain the best finite trial when strict line "
                 "descent is unavailable (LINEBEST 1)\n");
-  if (d.lin_forcing_max > d.lin_tol)
+  if (d.lin_forcing_max > d.lin_tol) {
     std::printf("  Linear : adaptive forcing %.2e .. %.2e "
                 "(LINTOL/LINFORCINGMAX)\n",
                 (double)d.lin_tol, (double)d.lin_forcing_max);
+    if (d.lin_forcing_mode == 2)
+      std::printf("           Eisenstat-Walker choice 2 on the convergence merit, "
+                  "gamma %.2f alpha %.2f, safeguard, oversolve floor %.2f (LINFORCING 2)\n",
+                  (double)d.lin_forcing_gamma, (double)d.lin_forcing_alpha,
+                  (double)d.lin_forcing_safety);
+  }
   // The scheme decides which equations are solved implicitly, so it belongs
   // on every run's record next to the tolerances, in both directions.
   if (d.aim)
@@ -1658,6 +1665,7 @@ int main(int argc, char** argv) {
     // the kernels are asynchronous and an unsynchronised timer would
     // charge the launch, not the work.
     double t_assemble = 0.0, t_linear = 0.0, t_well_control = 0.0;
+    long long n_well_frozen = 0;  // Newton iterations run with the well controls held (WELLFREEZE)
     auto tic = [] {
       cudaDeviceSynchronize();
       return std::chrono::high_resolution_clock::now();
@@ -1760,6 +1768,16 @@ int main(int argc, char** argv) {
       }
       else if (why && rank == 0)
         std::printf("  [online-prior] off: %s\n", why);
+    }
+    // ONLINEDT: the substep length learned live from this run's own substeps.
+    OnlineDt odt;
+    if (deck.online_dt) {
+      odt.init((double)deck.dt_target, deck.newton_max, (double)deck.dt_max_grow,
+               (double)deck.online_dt_forget, deck.online_dt_start);
+      if (rank == 0)
+        std::printf("  [online-dt] on: learning the substep length from this run's own substeps "
+                    "(forget %.2f, proposes after %d samples)\n",
+                    (double)deck.online_dt_forget, deck.online_dt_start);
     }
     // ADJOINT: the layer of every local cell (for per-layer parameters), the
     // finite-difference check's perturbation, and the trajectory recorder.
@@ -2104,6 +2122,7 @@ int main(int argc, char** argv) {
             t_done += res.dt;
           }
           ++nsubs_done;
+          odt.learn((double)res.dt, iters_used, false, nsubs_done == 1, (double)state_error);
           if (!itercount) return;
           nfail = 0;
           // Reaching the raised ceiling proves the probe. Until then retain
@@ -2183,6 +2202,13 @@ int main(int argc, char** argv) {
           // ceiling binds here; how fast it relaxes depends on the grid.
           if (dt_ceiling > 0 && cand > dt_ceiling) cand = dt_ceiling;
           if (deck.dt_max > 0 && cand > deck.dt_max) cand = deck.dt_max;
+          if (odt.enabled && dtseq_ends.empty()) {
+            // the learned length, inside the controller's envelope
+            Real ml = (Real)odt.propose((double)cand, false);
+            if (dt_ceiling > 0 && ml > dt_ceiling) ml = dt_ceiling;
+            if (deck.dt_max > 0 && ml > deck.dt_max) ml = deck.dt_max;
+            cand = ml;
+          }
           dt_try = cand;
           // A ceiling is evidence from one failed substep, not a sentence for
           // the whole report interval. Relax it after every accepted solve so
@@ -2204,6 +2230,7 @@ int main(int argc, char** argv) {
         // Returns true when the sub-step should be retried at the shorter
         // length, false when the attempt is over and the caller should end it.
         auto on_failure = [&](int iters_lost, int lin_lost) -> bool {
+          odt.learn((double)res.dt, iters_lost, true, nsubs_done == 0, 0.0);
           nnewt_lost += iters_lost;
           nlin_lost += lin_lost;
           if (dt_keep)
@@ -2431,6 +2458,7 @@ int main(int argc, char** argv) {
           // Previous iteration's residual, to tell progress from stalling.
           Real rprev = 0;
           Real merit_prev = std::numeric_limits<Real>::infinity();
+          Real eta_prev = 0;  // last linear tolerance chosen by LINFORCING 2
           // Flow watches component residuals for a two-cycle, then damps later
           // corrections in this timestep by 0.1 at a time, down to 0.5.
           std::vector<std::array<Real, 3>> phase_residual_history;
@@ -2450,6 +2478,16 @@ int main(int argc, char** argv) {
           Real trial_assembly_rnorm = 0;
           for (int nw = 0; nw < deck.newton_max; ++nw) {
             Real rnorm;
+            // WELLFREEZE: hold the well controls once Newton is both late
+            // (nw >= WELLFREEZE) and close (previous relative residual below
+            // WELLFREEZEREL x NEWTONTOL).  Near convergence a well on a limit
+            // flips control every iteration and the signed mass balance never
+            // settles; far from it (a step that starts production, gas coming
+            // out) the controls still need re-solving, and holding them there
+            // stalled Newton at rel 0.03-0.2 (SMALL3P prior 7, 10 s -> 178 s).
+            const bool wells_frozen =
+                deck.well_freeze > 0 && nw >= deck.well_freeze && r0 > 0 &&
+                rlast / r0 < deck.well_freeze_rel * deck.newton_tol;
             if (have_trial_assembly) {
               rnorm = trial_assembly_rnorm;
               have_trial_assembly = false;
@@ -2471,7 +2509,8 @@ int main(int argc, char** argv) {
               // Newton on the reservoir.  It costs one device-to-host copy of
               // the state per iteration and converges with it.  WELLITER 0
               // restores the old once-per-step behaviour.
-              if (field && deck.well_iter)
+              if (field && deck.well_iter && wells_frozen) ++n_well_frozen;
+              if (field && deck.well_iter && !wells_frozen)
               {
                 const auto twc = std::chrono::high_resolution_clock::now();
                 // Injector rate control is the same nonlinear constraint as a
@@ -2643,6 +2682,17 @@ int main(int argc, char** argv) {
                     : std::numeric_limits<Real>::infinity();
             const Real nonlinear_ratio =
                 (nw > 0 && rprev > 0) ? rnorm / rprev : (Real)1;
+            // LINFORCING 2 measures Newton progress with the quantity the step is
+            // accepted on: the OPM merit max(MB/MBTOL, CNV/CNVTOL) when OPMCONV is
+            // active, otherwise the relative L2 residual over NEWTONTOL.  Read here,
+            // before merit_prev is overwritten.
+            const Real ew_progress = std::isfinite(opm_merit)
+                                         ? opm_merit
+                                         : rel / std::max(deck.newton_tol, (Real)1e-300);
+            const Real ew_ratio =
+                (std::isfinite(opm_merit) && std::isfinite(merit_prev) && merit_prev > 0)
+                    ? opm_merit / merit_prev
+                    : nonlinear_ratio;
             // The abort policy must watch the same scaled component criteria
             // as convergence. Raw L2 is gas-dominated and can stall while the
             // signed water balance is still improving.
@@ -2716,7 +2766,26 @@ int main(int argc, char** argv) {
             // correction than its nonlinear model can justify; as nonlinear
             // progress improves, return smoothly to the validated tolerance.
             Real linear_tol = deck.lin_tol;
-            if (deck.lin_forcing_max > deck.lin_tol) {
+            if (deck.lin_forcing_max > deck.lin_tol && deck.lin_forcing_mode == 2) {
+              // Eisenstat-Walker choice 2 (1996), as in the OPM 2026.10 GPU Newton
+              // path: eta_max on the first iteration; gamma (ratio)^alpha after it;
+              // the safeguard stops one lucky iteration from tightening the solve
+              // faster than gamma eta_prev^alpha once that exceeds 0.1; the floor
+              // stops the solve near SAFETY of the Newton tolerance, since a
+              // smaller linear residual cannot change the acceptance test.
+              Real eta = deck.lin_forcing_max;
+              if (nw > 0) {
+                eta = deck.lin_forcing_gamma *
+                      (Real)std::pow((double)ew_ratio, (double)deck.lin_forcing_alpha);
+                const Real guard = deck.lin_forcing_gamma *
+                      (Real)std::pow((double)eta_prev, (double)deck.lin_forcing_alpha);
+                if (guard > (Real)0.1) eta = std::max(eta, guard);
+              }
+              if (ew_progress > 0)
+                eta = std::max(eta, deck.lin_forcing_safety / ew_progress);
+              linear_tol = std::min(deck.lin_forcing_max, std::max(deck.lin_tol, eta));
+              eta_prev = linear_tol;
+            } else if (deck.lin_forcing_max > deck.lin_tol) {
               const Real ew = (nw == 0)
                                   ? deck.lin_forcing_max
                                   : (Real)0.5 * nonlinear_ratio * nonlinear_ratio;
@@ -2810,7 +2879,7 @@ int main(int argc, char** argv) {
                 // term state path enough to collapse later timesteps if frozen.
                 // Keep the same injector-then-producer ordering used at the top of
                 // the nonlinear iteration.
-                if (field && deck.well_iter) {
+                if (field && deck.well_iter && !wells_frozen) {
                   const auto twc = std::chrono::high_resolution_clock::now();
                   apply_injector_rate_targets(res, *field, sched_step_now,
                                               deck, &pvt_host, true);
@@ -3281,6 +3350,9 @@ int main(int argc, char** argv) {
                   "%lld updates had no descending trial; well-control refresh %.2f s\n",
                   nsub_accepted, nline_trials, nline_assembly_handoffs,
                   nline_no_descent, t_well_control);
+      if (n_well_frozen > 0)
+        std::printf("  well controls held after Newton %d (WELLFREEZE) on %lld iteration(s)\n",
+                    deck.well_freeze, n_well_frozen);
     }
     // Rates that do not depend on how long the steps were: Newton per accepted
     // substep and per simulated day, retried work included and excluded.  A
@@ -3429,6 +3501,7 @@ int main(int argc, char** argv) {
                   prior.applied);
     prior.release();
     online.report(rank);
+    odt.report(rank);
     if (adj.enabled) adj.backward(res, sys, solver, deck.out_dir, rank);
     if (adj.enabled) adj.tangent(res, sys, solver, deck.out_dir, rank);
     online.release();
@@ -3450,8 +3523,16 @@ int main(int argc, char** argv) {
     // Auto-render plots + insights (rank 0 only; skipped in the HM inner loop).
     // NVRS_AUTOPLOT=0 skips the plots (minutes on a field deck) without editing
     // the deck; timing runs such as scripts/perf_ab.sh use it.
+    //
+    // The rendering (PNGs, GIFs, the self-contained HTML report) is pure post-
+    // processing of files already on disk, so by default it runs DETACHED: a
+    // background process renders into OUTDIR (log in OUTDIR/plot.log, and
+    // OUTDIR/plot.done when finished) while the simulator exits at once and the
+    // GPU goes to the next run.  On SMALL3P that was 30 s of a 64 s run.
+    // NVRS_AUTOPLOT=wait (or AUTOPLOT 2 in the deck) renders in the foreground.
     const char* ap_env = std::getenv("NVRS_AUTOPLOT");
-    const bool autoplot = ap_env ? std::atoi(ap_env) != 0 : deck.autoplot != 0;
+    const bool ap_wait = ap_env ? std::string(ap_env) == "wait" : deck.autoplot == 2;
+    const bool autoplot = ap_env ? (ap_wait || std::atoi(ap_env) != 0) : deck.autoplot != 0;
     if (rank == 0 && autoplot && (deck.make_vtk || deck.make_csv)) {
       std::filesystem::path script = find_plot_script(argv[0]);
       if (script.empty()) {
@@ -3462,10 +3543,22 @@ int main(int argc, char** argv) {
         std::string cmd = shell_quote(find_python()) + " " +
                           shell_quote(script.string()) + " " +
                           shell_quote(deck.out_dir);
-        std::cout << "rendering plots: " << cmd << "\n";
-        int prc = std::system(cmd.c_str());
-        if (prc != 0)
-          std::cout << "(plotting failed — run:\n  " << cmd << "\nmanually)\n";
+        if (ap_wait) {
+          std::cout << "rendering plots: " << cmd << "\n";
+          int prc = std::system(cmd.c_str());
+          if (prc != 0)
+            std::cout << "(plotting failed — run:\n  " << cmd << "\nmanually)\n";
+        } else {
+          const std::string log = shell_quote((std::filesystem::path(deck.out_dir) / "plot.log").string());
+          const std::string done = shell_quote((std::filesystem::path(deck.out_dir) / "plot.done").string());
+          const std::string bg = "nohup setsid sh -c " +
+                                 shell_quote(cmd + " > " + log + " 2>&1; touch " + done) +
+                                 " > /dev/null 2>&1 &";
+          std::cout << "rendering plots in the background (" << deck.out_dir
+                    << "/plot.log; plot.done when finished): " << cmd << "\n";
+          if (std::system(bg.c_str()) != 0)
+            std::cout << "(could not start the background renderer — run:\n  " << cmd << "\nmanually)\n";
+        }
       }
     }
   } catch (const std::exception& e) {

@@ -152,8 +152,8 @@ def plot_all_metrics(cfg, mlruns_root: Path | str | None = None):
             ax.spines[["top", "right"]].set_visible(False)
             continue
 
-        x = df["step"].to_numpy()
-        y = df["value"].to_numpy()
+        x = df["step"].to_numpy(copy=True)
+        y = df["value"].to_numpy(copy=True)
         _y_min, y_max = float(np.min(y)), float(np.max(y))
 
         # auto log-scale heuristic

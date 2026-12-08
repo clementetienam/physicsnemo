@@ -43,7 +43,7 @@ import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 from matplotlib.ticker import MaxNLocator
 
-# 📦 Local Modules
+# Local Modules
 from imresize import imresize
 from inverse.inversion_operation_misc import (
     add_gnoise,
@@ -54,6 +54,7 @@ from inverse.inversion_operation_misc import (
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("inverse problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -1048,7 +1049,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     ax2.text(
         best_bar.get_x() + best_bar.get_width() / 2,
         best_bar.get_height() + y_max * 0.065,
-        "★  best",
+        "*  best",
         ha="center", va="bottom",
         fontsize=11, fontweight="bold", color="#1E8449",
     )

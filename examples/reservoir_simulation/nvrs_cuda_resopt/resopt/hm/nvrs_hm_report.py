@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 from resopt.study_report import _f, _fig_b64, _img, _table, optimisation_section, plot_ensembles
 
@@ -703,7 +704,7 @@ def build(cfg_path="config/small3p.yaml"):
     nz = dims[2]
     layers = sorted({0, nz // 2, nz - 1})
     truth_p = st.case.field.parent / "truth_perm.npy"
-    tk = np.log(np.load(truth_p)).ravel() if truth_p.exists() else None
+    tk = ps.to_m(np.load(truth_p)).ravel() if truth_p.exists() else None
     tp = None
     rock = st.case.field.parent / "ROCK.INC"
     if rock.exists():

@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 from resopt.optim.npv import Economics, Profile, npv
 
@@ -258,7 +259,7 @@ def _nvrs_profiles(st, plans, logks, tag):
     rocks, sch, idx = [], [], []
     for a, plan in enumerate(plans):
         for j, m in enumerate(logks):
-            rocks.append((np.exp(m), st.poro_of(m)))
+            rocks.append((ps.to_k(m), st.poro_of(m)))
             sch.append(st.forecast_schedule(plan))
             idx.append((a, j))
     outs = st.run(tag, rocks, sch, tend=st.t_fore)
@@ -290,7 +291,7 @@ def _member_runs(st, logks, poros=None):
         r = copy.copy(base)
         s = base.static.copy()
         lk = np.asarray(m, float).reshape(nz, ny, nx).transpose(0, 2, 1)
-        k10 = np.log10(np.maximum(np.exp(lk), 1e-3))
+        k10 = np.log10(np.maximum(ps.to_k(lk), 1e-3))
         s[0] = np.where(act, k10, s[0])
         s[1] = np.where(act, k10 + dv, s[1])
         ph = st.poro_of(lk) if poros is None else np.asarray(poros[i_], float).reshape(nz, ny, nx).transpose(0, 2, 1)
@@ -326,10 +327,16 @@ def _member_order(st, tag):
     lay = st.layout()
     d = np.array(st.state["d_obs"], float)
     G = np.asarray(z["G"], float)[:n]
-    if G.shape[1] != d.size:
+    h = st.c["history_matching"]
+    want = [str(q).upper() for q in (h.get("data") or [])]
+    kw = np.concatenate([np.full(len(lay.times), q in want) for q, _ in lay.rows]) if want else None
+    if G.shape[1] != d.size and kw is not None and G.shape[1] == int(kw.sum()):
+        # the matched rows (history_matching.data, e.g. no WGOR)
+        lay = obs.Layout(lay.times, [r for r in lay.rows if r[0] in want], lay.producers, lay.injectors)
+        d = d[kw]
+    elif G.shape[1] != d.size:
         keep = np.concatenate([np.full(len(lay.times), q in obs.PRODUCER_QUANTITIES) for q, _ in lay.rows])
         lay, d = obs.rate_rows(lay), d[keep]
-    h = st.c["history_matching"]
     Cd = obs.noise_variance(d, lay, {k: tuple(v) for k, v in (h.get("noise") or {}).items()}, h.get("data_scaling"))
     A = np.tile(lay.times, len(lay.rows)) <= st.t_assim
     rest = np.argsort(np.sum((G[:, A] - d[A]) ** 2 / Cd[A], axis=1))
@@ -341,7 +348,8 @@ def stage_optimise(st):
     from resopt.optim.enopt import enopt
     from resopt.optim.wells import ga, pso
     o = st.c["optimisation"]
-    out = st.out / "optimise"
+    od = str(o.get("out_dir", "optimise"))  # one folder per optimiser when several run at once
+    out = st.out / od
     out.mkdir(parents=True, exist_ok=True)
     hm = st.state.get("hm", {})
     if not hm:
@@ -405,12 +413,12 @@ def stage_optimise(st):
             st.log(f"    [{n_new} new] gen {h['gen']:2d} best NPV {h['best'] / 1e6:8.1f} M$")
         if opt in ("GA", "GA+EnOpt"):
             r = ga(sp, fwd, econ, pop=int(o["population"]), gens=int(o["generations"]), workers=1, callback=cb)
-        elif opt == "PSO":
+        elif opt in ("PSO", "PSO+EnOpt"):  # PSO+EnOpt: PSO places the wells, EnOpt tunes the rates
             r = pso(sp, fwd, econ, swarm=int(o["population"]), iters=int(o["generations"]), workers=1, callback=cb)
         else:
             r = None
         x = r.best_x if r is not None else np.r_[sp.base_u, np.full(sp.dim - len(sp.base_u), 0.5)][:sp.dim]
-        if opt in ("EnOpt", "GA+EnOpt") and sp.rate_indices().size:
+        if opt in ("EnOpt", "GA+EnOpt", "PSO+EnOpt") and sp.rate_indices().size:
             ri = sp.rate_indices()
 
             def full(u, x=x, ri=ri):
@@ -436,7 +444,7 @@ def stage_optimise(st):
     top = sorted((k for k in results), key=lambda k: -results[k]["npv"])[: int(o.get("confirm_top", 3))]
     if "base" not in top:
         top.append("base")
-    prof = _nvrs_profiles(st, [results[k]["plan"] for k in top], post, "optimise/confirm")
+    prof = _nvrs_profiles(st, [results[k]["plan"] for k in top], post, f"{od}/confirm")
     for a, k in enumerate(top):
         if a in prof:
             v, _ = npv(prof[a], econ)

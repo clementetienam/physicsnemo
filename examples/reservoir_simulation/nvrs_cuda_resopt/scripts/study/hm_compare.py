@@ -51,35 +51,113 @@ truth = np.log(np.load(st.case.field.parent / "truth_perm.npy")).ravel()
 M0, P0 = st.prior_rock(NMEM, int(c["priors"].get("seed", 1)))
 
 
+# the matched rows (history_matching.data: no WGOR, the user 2026-12-06) of the full layout
+WANT = [str(q).upper() for q in (h.get("data") or [])]
+KEEP = (np.concatenate([np.full(len(lay.times), q in WANT) for q, _ in lay.rows]) if WANT
+        else np.ones(len(d), bool))
+
+
+def nrmse(G, rows=None):
+    r_ = (np.atleast_2d(G) - d) / np.sqrt(Cd)
+    r_ = r_ if rows is None else r_[:, rows]
+    return np.sqrt(np.mean(r_ ** 2, 1))
+
+
 def nvrs_best(tag):
+    """NVRS on five members of the final ensemble, never the whole ensemble (the user, 2026-12-06):
+    the MAP, the best member, and the members at the 10th, 50th and 90th percentile of the final
+    ensemble's misfit on the surrogate (matched data).  Scored against the observed data on the
+    matched rows and on every row (WGOR included)."""
     z = np.load(st.out / tag / "posterior.npz")
-    i = int(z["best_idx"])  # the best-fitting member (the user, 2026-12-05), not the MAP
-    lk = np.asarray(z["logk"][i], float)
+    L = np.asarray(z["logk"], float)
+    n = len(L)
     pf = st.out / tag / "porosity.npy"
-    ph = np.load(pf).reshape(len(z["logk"]), -1)[i].astype(float) if pf.exists() else st.poro_of(lk)
-    out = st.run(f"{tag}/nvrs_best", [(np.exp(lk), ph)], st.hist_schedule(), tend=st.t_hist)
-    if not out or out[0] is None:
-        raise RuntimeError(f"the NVRS run of the best member of {tag} failed")
-    G, nfail = st._data(out, lay)
-    if nfail:
-        raise RuntimeError(f"the NVRS run of the best member of {tag} gave no data")
+    Ph = np.load(pf).reshape(n, -1).astype(float) if pf.exists() else np.array([st.poro_of(m) for m in L])
+    Gs = np.asarray(z["G"], float)
+    if Gs.shape[1] != int(KEEP.sum()):
+        raise RuntimeError(f"{tag}: {Gs.shape[1]} surrogate data per member, {int(KEEP.sum())} matched rows")
+    r_s = (Gs - d[KEEP]) / np.sqrt(Cd[KEEP])
+    mis = np.sqrt(np.mean(r_s ** 2, 1))  # each member's misfit on the surrogate
+    order = np.argsort(mis)
+    pick = {"MAP": int(z["map_idx"]), "best": int(z["best_idx"])}
+    for p in (10, 50, 90):
+        pick[f"P{p}"] = int(order[int(round(p / 100 * (n - 1)))])
+    uniq = list(dict.fromkeys(pick.values()))
+    outs = st.run(f"{tag}/nvrs_members", [(np.exp(L[i]), Ph[i]) for i in uniq], st.hist_schedule(), tend=st.t_hist)
+    roles = {}
+    for role, i in pick.items():
+        o = outs[uniq.index(i)] if outs else None
+        G = None
+        if o:
+            try:
+                G = obs.data(Path(o), lay)
+            except FileNotFoundError:
+                G = None
+        roles[role] = {"member": i, "surrogate_nrmse": float(mis[i]),
+                       "nvrs_nrmse": float(nrmse(G, KEEP)[0]) if G is not None else None,
+                       "nvrs_nrmse_all_rows": float(nrmse(G)[0]) if G is not None else None,
+                       "logk_rmse": float(np.sqrt(np.mean((L[i] - truth) ** 2)))}
+        st.log(f"compare: {tag} {role:4s} member {i:4d}: surrogate {mis[i]:.2f}, NVRS "
+               + (f"{roles[role]['nvrs_nrmse']:.2f} (all rows {roles[role]['nvrs_nrmse_all_rows']:.2f})"
+                  if G is not None else "FAILED"))
     res = json.load(open(st.out / tag / "result.json"))
-    return {"member": i, "nvrs_best_nrmse": float(np.sqrt(np.mean(((G[0] - d) / np.sqrt(Cd)) ** 2))),
+    b = roles["best"]
+    i = b["member"]
+    return {"member": i, "nvrs_best_nrmse": b["nvrs_nrmse_all_rows"], "nvrs_best_nrmse_no_wgor": b["nvrs_nrmse"],
             "surrogate_best_nrmse": res["best"]["assim_nrmse"],
             "surrogate_ensemble_nrmse": res["assim_nrmse"]["posterior"],
-            "logk_rmse_best": float(np.sqrt(np.mean((lk - truth) ** 2))),
-            "logk_rmse_mean": float(np.sqrt(np.mean((np.asarray(z["logk"], float).mean(0) - truth) ** 2))),
-            "poro_spread": float(np.load(pf).std(0).mean()) if pf.exists() else None,
-            "logk_spread": float(np.asarray(z["logk"], float).std(0).mean())}, lk, ph, np.asarray(z["logk"], float).mean(0)
+            "nvrs_members": roles,
+            "logk_rmse_best": b["logk_rmse"],
+            "logk_rmse_mean": float(np.sqrt(np.mean((L.mean(0) - truth) ** 2))),
+            "poro_spread": float(Ph.std(0).mean()) if pf.exists() else None,
+            "logk_spread": float(L.std(0).mean())}, L[i], Ph[i], L.mean(0)
 
 
 tf = OUT / __import__("os").environ.get("CMP_TABLE", "table.json")
 table = json.load(open(tf)) if tf.exists() else {}
-for m in (METHODS if __name__ == "__main__" else []):  # imported: setup and nvrs_best only
+# every history match first, the NVRS checks of the best members after (the user, 2026-12-06)
+# Two GPUs at once (the user, 2026-12-06): a helper process (CMP_HM_ONLY=Yes, RESOPT_STATE_WRITE=No)
+# only history-matches its methods; the main process skips the methods in CMP_HELPER_METHODS, waits
+# for their result.json, records them in the case's state and runs every NVRS check.  Only the main
+# process writes the shared files (state.json, the table).
+HM_ONLY = os.environ.get("CMP_HM_ONLY", "No").lower() in ("yes", "true", "1")
+HELPER = [x for x in os.environ.get("CMP_HELPER_METHODS", "").replace(",", " ").split() if x]
+hm_failed = set()
+for m in (METHODS if __name__ == "__main__" else []):
+    for param in PARAMS:
+        tag = f"hm_surrogate_{m}_{param}_N{NMEM}_{FWD}"
+        if (st.out / tag / "result.json").exists() or m in HELPER:
+            continue
+        t0 = time.time()
+        st.log(f"compare: {tag} start")
+        try:
+            st.stage_hm(method=m, forward="surrogate", param=param, tag=tag)
+        except Exception as e:  # noqa: BLE001
+            st.log(f"compare: {tag} FAILED: {e}")
+            traceback.print_exc()
+            hm_failed.add(tag)
+            continue
+        st.log(f"compare: {tag} finished in {time.time() - t0:.0f}s")
+if __name__ == "__main__":
+    st.log("compare: history matching done" + ("" if HM_ONLY else "; the NVRS checks of the best members follow"))
+for m in (METHODS + [x for x in HELPER if x not in METHODS] if __name__ == "__main__" and not HM_ONLY else []):
     fields = {}
+    if m in HELPER:  # history-matched by the helper process: wait for it, then record it here
+        for param in PARAMS:
+            tag = f"hm_surrogate_{m}_{param}_N{NMEM}_{FWD}"
+            rj = st.out / tag / "result.json"
+            if not rj.exists():
+                st.log(f"compare: waiting for {tag} (the helper process)")
+            while not rj.exists():
+                time.sleep(60)
+            time.sleep(5)  # its posterior.npz is written before result.json; let the write settle
+            st.state.setdefault("hm", {})[tag] = json.load(open(rj))
+            st._save_state()
     for param in PARAMS:
         tag = f"hm_surrogate_{m}_{param}_N{NMEM}_{FWD}"
         key = f"{m} {param}"
+        if tag in hm_failed:
+            continue
         if not (st.out / tag / "result.json").exists():
             t0 = time.time()
             st.log(f"compare: {tag} start")
@@ -98,7 +176,7 @@ for m in (METHODS if __name__ == "__main__" else []):  # imported: setup and nvr
             continue
         table[key] = r
         fields[param] = (lk, ph, mean)
-        st.log(f"compare: {key}: best member {r['member']} in NVRS NRMSE {r['nvrs_best_nrmse']:.2f}, surrogate {r['surrogate_best_nrmse']:.2f}, "
+        st.log(f"compare: {key}: best member {r['member']} in NVRS NRMSE {r['nvrs_best_nrmse_no_wgor']} (matched data; all rows {r['nvrs_best_nrmse']}), surrogate {r['surrogate_best_nrmse']:.2f}, "
                f"ensemble {r['surrogate_ensemble_nrmse']:.2f}; ln k RMSE vs truth best {r['logk_rmse_best']:.3f}, "
                f"mean {r['logk_rmse_mean']:.3f}; ln k spread {r['logk_spread']:.3f}")
         json.dump(table, open(tf, "w"), indent=1)

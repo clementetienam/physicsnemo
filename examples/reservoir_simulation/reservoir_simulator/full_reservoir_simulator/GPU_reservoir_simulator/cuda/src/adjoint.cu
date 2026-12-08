@@ -648,10 +648,57 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
 
     // carry for the previous substep: (dR_n/du^{n-1})^T lambda_n, block diagonal
     cudaMemcpy(d_uo0, r.u_old, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+    const bool diag_here = std::getenv("NVRS_ADJ_VERBOSE") && s == (int)rec.size() - 1;
+    std::vector<Real> hA, hb0d, hbv(n), hh(cells), hpo(cells), hcv(cells);
+    if (diag_here) {
+      // replay residual: where it is large, raw and CNV-scaled (|R| dt / PV)
+      hA.resize(nnz); hb0d.resize(n);
+      cudaMemcpy(hA.data(), sys.aval64, sizeof(Real) * nnz, cudaMemcpyDeviceToHost);
+      cudaMemcpy(hb0d.data(), d_b0, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+      cudaMemcpy(hpo.data(), r.poro, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+      if (r.cellvol) cudaMemcpy(hcv.data(), r.cellvol, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+      std::vector<char> isw(cells, 0);
+      for (int c : a.wcell) isw[c] = 1;
+      double mw = 0, mo = 0, cw = 0, co = 0;
+      int argo = -1;
+      for (int c = 0; c < cells; ++c)
+        for (int q = 0; q < bs; ++q) {
+          const double v = std::fabs((double)hb0d[(size_t)bs * c + q]);
+          const double pv = (r.cellvol ? hcv[c] : 1.0) * hpo[c];
+          const double cv = pv > 0 ? v * a.dt / pv : 0;
+          if (isw[c]) { mw = std::max(mw, v); cw = std::max(cw, cv); }
+          else { if (v > mo) { mo = v; argo = c; } co = std::max(co, cv); }
+        }
+      std::printf("  [adjoint] replay residual at substep %d: completion cells max|R| %.3e (|R|dt/PV %.3e); "
+                  "others max|R| %.3e at cell %d (|R|dt/PV %.3e)\n", s, mw, cw, mo, argo, co);
+    }
     for (int v = 0; v < bs; ++v) {
       k_perturb_col<<<nb(cells), kT>>>(r.u_old, d_uo0, d_h, cells, bs, v);
       assemble_blackoil(r, sys);
       k_carry<<<nb(cells), kT>>>(d_carry, d_lam, sys.b, d_b0, d_h, cells, bs, v);
+      if (diag_here) {
+        // dR/du_old column v against the self block's column v of J
+        cudaMemcpy(hbv.data(), sys.b, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+        cudaMemcpy(hh.data(), d_h, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+        std::vector<double> ratio;
+        double cmax = 0;
+        for (int c = 0; c < cells; ++c) {
+          if (dmap[c] < 0) continue;
+          const int off = dmap[c] - rp[bs * c];
+          double jcol = 0, ccol = 0;
+          for (int q = 0; q < bs; ++q) {
+            jcol = std::max(jcol, std::fabs((double)hA[rp[bs * c + q] + off + v]));
+            const double cq = -((double)hbv[(size_t)bs * c + q] - (double)hb0d[(size_t)bs * c + q]) / hh[c];
+            ccol = std::max(ccol, std::fabs(cq));
+          }
+          cmax = std::max(cmax, ccol);
+          if (jcol > 0) ratio.push_back(ccol / jcol);
+        }
+        std::sort(ratio.begin(), ratio.end());
+        auto pct = [&](double f) { return ratio.empty() ? 0.0 : ratio[(size_t)(f * (ratio.size() - 1))]; };
+        std::printf("  [adjoint] dR/du_old column %d: |C|/|J_self| median %.3e  p99 %.3e  max %.3e; max|C| %.3e\n",
+                    v, pct(0.5), pct(0.99), ratio.empty() ? 0.0 : ratio.back(), cmax);
+      }
       cudaMemcpy(r.u_old, d_uo0, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
     }
     NVRS_CHECK_CUDA(cudaGetLastError());

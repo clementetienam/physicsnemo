@@ -974,7 +974,23 @@ class EclBinaryParser:
         for i in nums:
             logger.debug(i)
         params = self._read_all_arrays("UNSMRY", "PARAMS", True)
-        logger.warning(params)
+        # ECLIPSE binaries are big-endian ('>f4'); pandas needs native byte order
+        params = np.asarray(params).astype(np.float32)
+        # NVRS-CUDA: FIELD units and a t = 0 row.  Norne works in METRIC (the physics residual,
+        # the observed NORNE_ATW2013 data) and OPM writes no t = 0 row (steppi_indices - 1 indexes
+        # the first report step), so convert to METRIC and drop that row.
+        conv = {"STB/DAY": 0.158987, "STB": 0.158987, "RB/DAY": 0.158987,
+                "MSCF/DAY": 28.3168, "MSCF": 28.3168, "MMSCF": 28316.8, "PSIA": 1.0 / 14.5038,
+                "MSCF/STB": 28.3168 / 0.158987, "STB/MSCF": 0.158987 / 28.3168}
+        _u = [str(x).strip().upper() for x in units]
+        params = params * np.array([conv.get(x, 1.0) for x in _u], np.float32)[None, :]
+        units = [{"STB/DAY": "SM3/DAY", "RB/DAY": "RM3/DAY", "STB": "SM3", "MSCF/DAY": "SM3/DAY",
+                  "MSCF": "SM3", "MMSCF": "SM3", "PSIA": "BARSA", "MSCF/STB": "SM3/SM3",
+                  "STB/MSCF": "SM3/SM3"}.get(x, x) for x in _u]
+        if "TIME" in [str(k).strip() for k in keywords]:
+            _ti = [str(k).strip() for k in keywords].index("TIME")
+            if params.shape[0] > 1 and float(params[0, _ti]) == 0.0:
+                params = params[1:]
         headers = pd.MultiIndex.from_tuples(
             list(zip(*[keywords, wgnames, nums, units], strict=False)),
             names=["Vector", "Well/Group", "Cell/Region", "Units"],

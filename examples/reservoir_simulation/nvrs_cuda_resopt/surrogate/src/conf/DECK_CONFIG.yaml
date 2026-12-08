@@ -464,7 +464,7 @@ loss:
     saturationdg: 1e-6              # gas saturation transport
     saturationdgd: 1e-6             # alternative gas constraint
     gasd:         1e-6              # gas-phase closure
-    peacemanned:  1e-6              # Peaceman well-model constraint
+    peacemanned:  0.0               # Peaceman well-model constraint (off: well models learn from NVRS data only)
 
   # ── Robust training via state-space noise injection ──────────────────────
   noise_std:          0.02          # Gaussian-noise std for state variables
@@ -533,7 +533,9 @@ training:
 #
 optimizer:
   weight_decay: 1e-4                # L2 regularisation strength
-  lr:           1e-3                # initial learning rate
+  lr:           5e-4                # initial learning rate at a global batch of lr_ref_batch
+  lr_ref_batch: 4                   # global batch (GPUs x members per GPU) that lr is set for; the start LR is lr*sqrt(global/lr_ref_batch)
+  lr_final:     5e-5                # reached at the last optimiser step (exponential per batch)
   gamma:        1.0                 # LR decay factor per epoch
 
 

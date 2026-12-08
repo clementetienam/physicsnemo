@@ -35,6 +35,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 
 def well_cells(dims, wells_ij):
@@ -81,7 +82,7 @@ def check_run(cfg_path, tag):
     from resopt.hm.adjoint_report import _read_inc
     from resopt.study import Study, load_cfg
     st = Study(load_cfg(cfg_path))
-    tk = np.log(np.load(st.case.field.parent / "truth_perm.npy")).ravel()
+    tk = ps.to_m(np.load(st.case.field.parent / "truth_perm.npy")).ravel()
     tp = np.asarray(_read_inc(st.case.field.parent / "ROCK.INC", "PORO"), float).ravel()
     h = Honour(st.dims, [(i, j) for _w, i, j, _k in st.syn.WELLS], tk, tp)
     ok = True

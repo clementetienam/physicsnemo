@@ -1,0 +1,840 @@
+% SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+% SPDX-License-Identifier: Apache-2.0
+% Author: Clement Etienam
+%
+% NVRS_CUDA_RESOPT user reference manual.  Build from this folder:
+%   python gen_keys.py && pdflatex manual && pdflatex manual && cp manual.pdf ../manual.pdf
+\documentclass[11pt,a4paper,oneside]{report}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,longtable,array,tabularx}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{nvgreen}{HTML}{76B900}
+\definecolor{nvgrey}{HTML}{4D4D4D}
+\definecolor{codebg}{HTML}{F4F4F4}
+
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{codebg},frame=single,framerule=0pt,
+  columns=fullflexible,keepspaces=true,breaklines=true,xleftmargin=4pt,xrightmargin=4pt,
+  aboveskip=6pt,belowskip=6pt,showstringspaces=false}
+\lstdefinestyle{yaml}{language={},morecomment=[l]{\#},commentstyle=\color{nvgrey}\itshape}
+
+\titleformat{\chapter}[hang]{\Huge\bfseries}{\textcolor{nvgreen}{\thechapter}}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small NVRS\_CUDA\_RESOPT User Reference Manual}
+\fancyhead[R]{\small\leftmark}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+\newcommand{\cmd}[1]{\texttt{#1}}
+\newcommand{\key}[1]{\texttt{#1}}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\uu}{\bm u}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\begin{document}
+
+% ------------------------------------------------------------------ title page
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\fontsize{40}{46}\selectfont\bfseries NVRS\_CUDA\_RESOPT\par}
+\vspace{0.4cm}
+{\Large Reservoir Simulation, Surrogates, History Matching\\[2pt] and Optimisation on GPUs\par}
+\vspace{1.2cm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \fill[nvgreen!12] (0,0) rectangle (12,4.2);
+  \draw[nvgrey,thick] (0,0) rectangle (12,4.2);
+  \node[draw,rounded corners,fill=white,minimum width=2.1cm,minimum height=1cm,align=center,font=\small] (sim) at (1.6,3.0) {NVRS-CUDA\\simulator};
+  \node[draw,rounded corners,fill=white,minimum width=2.1cm,minimum height=1cm,align=center,font=\small] (sur) at (4.6,3.0) {Surrogate\\training};
+  \node[draw,rounded corners,fill=white,minimum width=2.1cm,minimum height=1cm,align=center,font=\small] (hm) at (7.6,3.0) {History\\matching};
+  \node[draw,rounded corners,fill=white,minimum width=2.1cm,minimum height=1cm,align=center,font=\small] (opt) at (10.5,3.0) {Well\\optimisation};
+  \draw[-{Stealth},thick,nvgreen!60!black] (sim) -- (sur);
+  \draw[-{Stealth},thick,nvgreen!60!black] (sur) -- (hm);
+  \draw[-{Stealth},thick,nvgreen!60!black] (hm) -- (opt);
+  \draw[-{Stealth},thick,nvgrey,dashed] (opt.south) .. controls (10.5,1.0) and (1.6,1.0) .. node[below,font=\small]{best plans confirmed in the simulator} (sim.south);
+\end{tikzpicture}
+\vspace{1.4cm}
+
+{\LARGE User Reference Manual\par}
+\vspace{0.3cm}
+{\large Manual version 1.0\par}
+\vspace{1.6cm}
+{\large Clement Etienam \quad Tsubasa Onishi \quad Oleg Ovcharenko\\[3pt] Nick Luiken \quad Issam Said\par}
+\vspace{0.4cm}
+{\large NVIDIA\par}
+\vfill
+{\small Documents the \texttt{nvrs\_cuda\_resopt} application on the \texttt{feature/norne-examples} branch.\par}
+\end{titlepage}
+
+\thispagestyle{plain}
+\section*{Document information}
+\begin{tabular}{@{}ll@{}}
+Manual version & 1.0\\
+Applies to & \texttt{nvrs\_cuda\_resopt}, branch \texttt{feature/norne-examples}\\
+Companion manual & NVRS-CUDA User Reference Manual (\file{simulator/docs/manual.pdf})\\
+Prepared by & NVIDIA\\
+\end{tabular}
+
+Every default quoted in this manual is the value in the deck files of the release named above.
+The key tables in Chapter~\ref{ch:keys} are generated from those files by
+\file{docs/manual\_src/gen\_keys.py}, so they cannot drift from the code. Simulator keywords
+(\key{LINSOLVER}, \key{MIXED}, \key{ONLINEPRIOR} and the rest) are documented in the NVRS-CUDA
+manual and are only summarised here.
+
+\tableofcontents
+
+% =================================================================== 1
+\chapter{Introduction}
+
+\section{Purpose of this manual}
+This manual describes how to install, configure and run \texttt{nvrs\_cuda\_resopt} (resopt for
+short), and what each stage computes. It is written for reservoir engineers who want to run a
+history match or a well-placement study on a GPU workstation or cluster, and for developers who
+want to change a stage. It does not repeat the simulator's keyword reference: for that, use the
+NVRS-CUDA manual shipped in \file{simulator/docs/manual.pdf}.
+
+\section{Overview of the application}
+resopt carries one reservoir from prior geology to a development decision on NVIDIA GPUs. It has
+five parts, each usable on its own:
+
+\begin{enumerate}
+\item \textbf{Simulation.} NVRS-CUDA, the fully implicit black-oil simulator, with a CPR
+preconditioner whose algebraic multigrid runs in FP32 inside an FP64 Krylov method. It is the
+source of truth: it labels training data, supplies observed data in synthetic studies and confirms
+the final plans.
+\item \textbf{Learned solver aids.} A model of the largest convergent timestep, a Newton-start
+prior learned from earlier runs or online inside a run, and inexact-Newton forcing. These change
+how fast the simulator reaches its answer, not the answer.
+\item \textbf{Surrogates.} The Norne PINO/FNO surrogate, with NVRS-CUDA as its labelling
+simulator, and a deck-agnostic autoregressive flow-map surrogate. Both are trained with the
+black-oil residual in the loss.
+\item \textbf{History matching.} Ensemble methods (aREKI, ES-MDA, EKI, EnKF, EnRML, IES, IES2,
+DGN, RML), samplers (pCN MCMC, SMC), DDPM-DSI and, experimentally, gradients from the
+simulator's adjoint. They act on the cell fields directly or through a parameterisation.
+\item \textbf{Optimisation.} Well placement, completions and rates by GA, PSO, EnOpt or a
+combination, on net present value, averaged over the history-matched realisations.
+\end{enumerate}
+
+One YAML deck drives all of it, from the command line or from a browser app in which every key
+is a control.
+
+\section{Supported capabilities}
+\begin{itemize}
+\item Black-oil simulation on one GPU or split over several (NCCL or CUDA-aware MPI halos), with
+AmgX, HYPRE or Ginkgo as the first-stage multigrid.
+\item Ensembles spread over GPUs, one or more runs per GPU, with slot scheduling so a faster GPU
+takes more members.
+\item Surrogate training with PyTorch DDP over several GPUs, activation checkpointing and a
+wall-time budget that drives the learning-rate schedule.
+\item Learned well models (LSTM, 1-D FNO, CCR mixture of experts) that map surrogate states to
+well rates. No analytical well formula is used anywhere in the learned forward.
+\item History matching on permeability, porosity, fault transmissibility multipliers and other
+parameters, with the uncertain set chosen in the deck.
+\item NPV optimisation with water-handling capacity penalties and capital cost per new well.
+\item HTML reports, Excel workbooks, CSV tables and MLflow tracking of every training run.
+\end{itemize}
+
+\section{Scope and limitations}
+\begin{itemize}
+\item The simulator is black-oil. Compositional keywords exist in NVRS-CUDA but resopt's
+surrogates and history matching assume three phases and the black-oil residual.
+\item The adjoint route (\key{ADJOINT 1}, stage \cmd{nvrs-hm}) is experimental. Its backward
+recursion is not yet stable on Norne; see \file{docs/nvrs\_adjoint\_status.md}.
+\item The Norne surrogate is trained on 10 report steps of the 247 in the deck, as in the
+original PhysicsNeMo example. Its time encoding lets it be queried at other times, but accuracy
+outside the trained horizon must be checked against NVRS-CUDA before it is used.
+\item Everything is designed to run on GPUs. CPU-only execution is used only by the unit tests.
+\end{itemize}
+
+\section{Typographic conventions}
+\begin{tabular}{@{}ll@{}}
+\cmd{monospace} & commands, file names, deck keys and keywords\\
+\key{section.key} & a key inside a YAML section\\
+\texttt{\$VAR} & an environment variable\\
+\end{tabular}
+
+Commands are shown for a Linux shell. On Windows, run them inside WSL~2.
+
+\section{Units}
+Units follow the case deck. Norne is METRIC: pressure in bar, rates in sm$^3$/day, lengths in
+metres, time in days. The optimisation economics are given per sm$^3$ in \file{config/resopt.yaml}
+(1~sm$^3$ = 6.29~stb, 1~sm$^3$ of gas = 0.0353~Mscf) and per stb in the field-study decks.
+
+\section{Related documents}
+\begin{itemize}
+\item \file{README.md}: the short version of Chapters~\ref{ch:install} and~\ref{ch:run}.
+\item \file{simulator/docs/manual.pdf}: the NVRS-CUDA keyword and formulation reference.
+\item \file{surrogate/README.md}: the Norne surrogate's mathematics and reproduced results.
+\item \file{docs/norne\_physics\_review.md}: review of the black-oil residual used in the loss.
+\item C.~Etienam et al., NVRS-CUDA (Zenodo, 2026): the mixed-precision solver.
+\end{itemize}
+
+% =================================================================== 2
+\chapter{Installation}\label{ch:install}
+
+\section{Hardware requirements}
+Any NVIDIA GPU of compute capability 8.0 or newer. The reference machine for the numbers in this
+manual is a workstation with one RTX 6000 Ada (48~GB) and one RTX A6000 (48~GB) under WSL~2 with
+62~GB of RAM available to Linux. Norne surrogate training on 200 members needs about 30~GB of GPU
+memory per rank and, during loading, about 30~GB of host memory per rank (Section~\ref{sec:ddp}).
+
+\section{Software requirements}
+\begin{itemize}
+\item An NVIDIA driver; \cmd{nvidia-smi} must work.
+\item Docker or Podman for the container route, or, without a container: the CUDA toolkit
+(\cmd{nvcc} on \texttt{PATH}), Open MPI, \cmd{cmake}, \cmd{git}, Python~3.10 or newer with
+\cmd{venv}, and the Boost and BLAS/LAPACK development packages (the full list is in
+\file{simulator/Dockerfile}).
+\end{itemize}
+You never choose a CUDA version or GPU architecture: both are read from the machine.
+
+\section{Getting the code}
+Only the resopt folder is needed:
+\begin{lstlisting}
+git clone --branch feature/norne-examples --single-branch --filter=blob:none --sparse \
+  https://github.com/clementetienam/physicsnemo.git
+cd physicsnemo
+git sparse-checkout set examples/reservoir_simulation/nvrs_cuda_resopt
+cd examples/reservoir_simulation/nvrs_cuda_resopt
+\end{lstlisting}
+
+\section{The container}
+\begin{lstlisting}
+./build_container.sh          # build (first time about 7 GB) and open a shell
+./build_container.sh check    # prove MPI can send a GPU buffer
+\end{lstlisting}
+The script reads the CUDA version the driver supports and builds on the matching NVIDIA HPC SDK
+image (nvcc, CUDA libraries, NCCL, CUDA-aware Open MPI). You land in \file{/workspace/project},
+which is this folder mounted. Running it again in another terminal joins the same container.
+
+\section{Installing everything}
+\begin{lstlisting}
+./install.sh            # everything that is missing
+./install.sh check      # what is ready
+./install.sh nvrs       # one part only
+\end{lstlisting}
+
+\begin{longtable}{@{}lp{0.62\textwidth}l@{}}
+\toprule Part & What it does & Time\\\midrule
+\cmd{python} & \file{.venv} with PyTorch (CUDA wheels) and \file{requirements.txt} & minutes\\
+\cmd{surrogate} & PhysicsNeMo and the surrogate's packages, into the same \file{.venv} & minutes\\
+\cmd{nvrs} & copies \file{simulator/} to an ext4 build tree and builds HYPRE, AmgX, Ginkgo, OPM
+Flow (from source), Nsight, and the binaries \cmd{nvrs\_cuda}, \cmd{nvrs\_cuda\_fp64},
+\cmd{nvrs\_cuda\_tc} & 30 to 90 min\\
+\cmd{data} & Equinor's open Norne model (about 50~MB) and runnable copies of \file{decks/} & 1 min\\
+\cmd{check} & GPUs, compilers, binaries, data, packages & seconds\\
+\bottomrule
+\end{longtable}
+
+The installer resumes after a failure and only does what is missing. \texttt{TENSORCORE=0
+./install.sh} skips the Tensor Core binary. The Norne surrogate's training tensors (about
+1.3~GB, Git LFS in \file{../norne}) are copied by \cmd{bash scripts/get\_surrogate\_data.sh};
+the field study does not need them.
+
+\section{Without a container}
+On Linux or WSL~2 (Ubuntu 22.04 or 24.04) with the software above installed, run the same
+\cmd{./install.sh}. On WSL with the checkout on a Windows drive, the build goes to
+\file{\textasciitilde/.resopt} on the Linux file system, because building on \file{/mnt/<drive>}
+is very slow.
+
+\section{Where things go}
+Everything the installer builds or downloads goes under \texttt{\$RESOPT\_HOME}: by default
+\file{nvrs\_cuda\_resopt/.resopt} (ignored by git), or \file{\textasciitilde/.resopt} for a
+checkout on a Windows drive.
+\begin{lstlisting}
+$RESOPT_HOME/nvrs/          build tree of simulator/ (binaries, AmgX, HYPRE, Ginkgo, OPM Flow)
+$RESOPT_HOME/data/NORNE/    Equinor's Norne model
+$RESOPT_HOME/decks/         decks/ with FIELDDECK made absolute, ready for nvrs_cuda
+\end{lstlisting}
+
+\section{Verifying the installation}
+\begin{lstlisting}
+./install.sh check
+python -m resopt.pipeline check
+source scripts/nvrs_env.sh
+mpirun -n 1 $NVRS_CUDA_DIR/nvrs_cuda $RESOPT_HOME/decks/NORNE.DATA
+python -m pytest -q tests
+\end{lstlisting}
+The Norne run should finish in about 50~s on an RTX 6000 Ada and print a timing summary. The
+test suite runs on the CPU and needs no data.
+
+% =================================================================== 3
+\chapter{Running resopt}\label{ch:run}
+
+\section{The deck and the pipeline}
+Choose the tasks in \file{config/resopt.yaml} under \key{run:}, then
+\begin{lstlisting}
+./startup.sh deck                              # installs anything missing first
+python -m resopt.pipeline deck                 # the same, with the venv active
+python -m resopt.pipeline deck --config my_study.yaml
+\end{lstlisting}
+Tasks run in the order of the \key{run} section. Results go to \file{runs/}, and
+\file{runs/report.html} collects tables and figures. With \key{workflow.stop\_on\_error: Yes} the
+list stops at the first failure.
+
+\section{Stages one at a time}
+Every task is also a stage you can call directly. Stages take \cmd{--case}, \cmd{--deck},
+\cmd{--backends}, \cmd{--gpu}, \cmd{--ranks}, \cmd{--limit}, \cmd{--force} and \cmd{--config}.
+
+\begin{longtable}{@{}lp{0.72\textwidth}@{}}
+\toprule Stage & What it does\\\midrule
+\cmd{check} & GPUs, WSL, binaries, Python packages\\
+\cmd{build} & \cmd{./install.sh nvrs data}\\
+\cmd{nvrs} & one deck on one GPU with the chosen backends\\
+\cmd{regression} & Norne with AmgX: mixed precision, fully FP64 and Tensor Core Jacobian\\
+\cmd{solvers} & Norne on one GPU: AmgX, HYPRE and Ginkgo\\
+\cmd{priors} & prior realisations\\
+\cmd{forward} & NVRS-CUDA on every prior member, spread over the GPUs\\
+\cmd{dataset} & pack the runs into training tensors\\
+\cmd{train-dt}, \cmd{train-prior}, \cmd{ml-check} & learned timestep and Newton start, and their
+effect on cost\\
+\cmd{surrogate} & the Norne surrogate, all six steps\\
+\cmd{sur-data}, \cmd{sur-train}, \cmd{sur-infer}, \cmd{sur-hm} & the same steps one at a time\\
+\cmd{ar} & autoregressive flow-map surrogate on the forward runs\\
+\cmd{hm} & ensemble history matching\\
+\cmd{nvrs-hm} & history matching with NVRS adjoint gradients (experimental)\\
+\cmd{optimise} & well placement and rates\\
+\cmd{report} & \file{runs/report.html}\\
+\cmd{deck} & every task switched on in the deck\\
+\cmd{list} & this table, printed from the code\\
+\bottomrule
+\end{longtable}
+
+\begin{lstlisting}
+python -m resopt.pipeline nvrs --backends amgx,hypre --gpu 1
+python -m resopt.pipeline sur-train --ranks 2
+\end{lstlisting}
+
+\section{The browser app}
+\begin{lstlisting}
+./startup.sh --gui          # then open http://127.0.0.1:8770
+ssh -L 8770:127.0.0.1:8770 user@gpu-machine     # when the GPU machine is remote
+\end{lstlisting}
+Inside the container the app listens on port 8765, published as 8770 on the host.
+
+\begin{longtable}{@{}lp{0.72\textwidth}@{}}
+\toprule Tab & What it is for\\\midrule
+Dashboard & GPUs, what is built, every stage as a Run button, Run deck\\
+Deck Studio & NVRS decks with keyword completion, hover help and linting\\
+Solver & one NVRS run: backend, MIXED, EMULATE, Tensor Core, ML timestep and prior, GPU\\
+Workflow & the whole \file{config/resopt.yaml} as controls; Save, then Run deck\\
+Norne surrogate & the surrogate's deck (\file{DECK\_CONFIG.yaml}) as controls\\
+Jobs & live logs of everything started, with Stop\\
+Results & every figure, movie and report the stages wrote\\
+\bottomrule
+\end{longtable}
+A Yes/No key is a toggle, a key with a known set of values is a row of buttons, a number is a
+stepper, and the comment above a key is its help text.
+
+\section{Device binding}
+GPUs are addressed by PCI bus order: every script sets \texttt{CUDA\_DEVICE\_ORDER=PCI\_BUS\_ID}
+so that index~0 is the same card in \cmd{nvidia-smi}, in CUDA and in the logs. On the reference
+workstation index~0 is the RTX A6000 and index~1 the RTX 6000 Ada.
+
+\begin{itemize}
+\item \textbf{Simulation ensembles} use \key{workflow.gpus} or, for the Norne labelling,
+\texttt{NVRS\_SLOTS}. A slot string \texttt{"1:3 0:3"} means three concurrent runs on GPU~1, then
+three on GPU~0; each run holds a file lock on one slot, so a faster GPU takes more members.
+\item \textbf{Training} uses \cmd{torchrun} DDP, one rank per visible GPU, with
+\texttt{CUDA\_VISIBLE\_DEVICES} choosing the cards. Rank~0 takes the first visible card.
+\item \textbf{Inference and history matching} batch the whole ensemble on one GPU
+(\texttt{RESOPT\_INFER\_GPUS} can name several).
+\end{itemize}
+
+On mixed workstations, running simulations on two different GPU models at once under WSL can slow
+the faster one. On the reference machine NVRS forwarding on the Ada alone gave 113~s per Norne
+member against 225~s when the A6000 ran members at the same time, so the Norne labelling uses
+\texttt{NVRS\_SLOTS="1:3"}.
+
+\section{Environment variables}\label{sec:env}
+\begin{longtable}{@{}p{0.3\textwidth}p{0.13\textwidth}p{0.5\textwidth}@{}}
+\toprule Variable & Default & Effect\\\midrule\endhead
+\multicolumn{3}{@{}l}{\textbf{Installation and paths}}\\
+\texttt{RESOPT\_HOME} & see Ch.~\ref{ch:install} & build and data root\\
+\texttt{RESOPT\_NVRS\_HOME} & & an existing NVRS-CUDA build to use instead of building one\\
+\texttt{RESOPT\_RUNS} & \file{runs/} & where stages write\\
+\texttt{RESOPT\_NORNE\_PKL} & \file{surrogate/data} & Norne training tensors\\
+\texttt{RESOPT\_WSL\_DISTRO} & \texttt{Ubuntu-24.04} & WSL distribution the Windows helpers call\\
+\multicolumn{3}{@{}l}{\textbf{Simulation}}\\
+\texttt{NVRS\_SLOTS} & & GPU slots for ensembles, \texttt{"gpu:runs gpu:runs"}\\
+\texttt{NVRS\_JOBS} & GPU count & concurrent labelling runs\\
+\texttt{NVRS\_GPU} & & force one GPU for every run\\
+\texttt{NVRS\_SCRATCH} & & local scratch for run output; \texttt{none} writes in place\\
+\texttt{NORNE\_KEEP\_RUNS} & \texttt{0} & keep each labelling run's folder\\
+\multicolumn{3}{@{}l}{\textbf{Norne surrogate training}}\\
+\texttt{NORNE\_MAX\_STEPS} & \texttt{1000} & epochs (with unrolling on)\\
+\texttt{NORNE\_TIME\_BUDGET\_H} & \texttt{0} (off) & wall-time budget in hours; the learning
+rate decays to its final value at the budget and training stops there\\
+\texttt{NORNE\_CKPT\_EVERY} & \texttt{25} & epochs between checkpoints (each about 9~GB)\\
+\texttt{NORNE\_LOG\_EVERY} & \texttt{10} & epochs between log lines\\
+\texttt{NORNE\_GRAD\_CKPT} & \texttt{1} & per-head activation checkpointing\\
+\texttt{NORNE\_PHYS\_EVERY} & \texttt{1} & batches between physics-loss evaluations\\
+\texttt{NORNE\_COMPILE\_PHYS} & \texttt{1} & compile the black-oil residual with \cmd{torch.compile}\\
+\texttt{NVRS\_TIME\_ENCODING} & \texttt{fourier} & time features of the operator;
+\texttt{norne} reverts to the original scalar encoding\\
+\texttt{NORNE\_PROFILE} & \texttt{0} & per-phase timing of an epoch\\
+\multicolumn{3}{@{}l}{\textbf{Inference and history matching}}\\
+\texttt{NORNE\_INFER\_BATCH} & \texttt{8} & members per surrogate batch\\
+\texttt{NORNE\_CCR\_PRED} & \texttt{soft} & CCR prediction: soft (probability-weighted) or hard\\
+\texttt{NORNE\_CPU\_JOBS} & \texttt{16} & CPU workers for file I/O\\
+\texttt{RESOPT\_INFER\_GPUS} & & GPUs for batched inference\\
+\texttt{CMP\_FWD}, \texttt{CMP\_N}, \texttt{CMP\_PARAMS} & & forward model, ensemble size and
+parameterisations of the history-matching comparison\\
+\multicolumn{3}{@{}l}{\textbf{Distributed training}}\\
+\texttt{NCCL\_P2P\_DISABLE}, \texttt{NCCL\_SHM\_DISABLE}, \texttt{NCCL\_CUMEM\_ENABLE} & & set
+to \texttt{1}, \texttt{1}, \texttt{0} under WSL, where peer-to-peer and shared-memory transports
+are not available\\
+\bottomrule
+\end{longtable}
+
+\section{Exit status and logs}
+Every stage returns zero on success. A failing stage prints the step and the log file to read.
+Long jobs write Norne-style logs: a boxed banner per phase, one line per epoch or iteration, and
+a timing summary at the end. Training is also tracked in MLflow under \file{surrogate/src/mlruns}
+(\cmd{mlflow ui --backend-store-uri surrogate/src/mlruns}).
+
+% =================================================================== 4
+\chapter{The NVRS-CUDA simulator inside resopt}
+
+resopt ships the simulator source in \file{simulator/}: the two precision studies it grew out
+of (\file{mixed\_precision\_fp64\_fp32/}, \file{mixed\_precision\_emmulation/}) and the full
+simulator (\file{full\_reservoir\_simulator/}). This chapter covers only what resopt relies on.
+
+\section{Mixed precision}
+The pressure stage of CPR is an algebraic-multigrid V-cycle. With \key{MIXED 1} it is built and
+applied in FP32, inside an FP64 flexible GMRES. The operator apply, the true residual, the
+Arnoldi inner products and the Givens rotations stay in FP64, so the converged Newton update is
+an FP64 quantity, and FGMRES accepts a different preconditioner at every iteration. With
+\key{EMULATE 1} the FP64 operator itself is emulated from FP32 high and low slices.
+
+\section{Tensor Core Jacobian}
+\key{JACOBIAN TENSORCORE} forms the connection blocks of the Jacobian by a batched 3xTF32 product
+on Tensor Cores. It needs the \cmd{nvrs\_cuda\_tc} binary (\key{simulation.binary}).
+
+\section{Learned solver aids}\label{sec:aids}
+Three components change the path to the discrete solution and leave the solution unchanged.
+Write the implicit step as $R(\uu^{n+1};\uu^n)=0$ and solve it by inexact Newton,
+\begin{equation}
+J(\uu^{(k)})\,\delta\uu=-R(\uu^{(k)})+r_k,\qquad \|r_k\|\le\eta_k\|R(\uu^{(k)})\|,
+\end{equation}
+stopped at the scaled tolerance $\|R\|\le\varepsilon$. The start $\uu^{(0)}$, the substep
+$\Delta t$ and the forcing $\eta_k$ change how many iterations are needed. They cannot change
+what is accepted, because the acceptance test is the same.
+
+\paragraph{Learned timestep.} Between runs, \cmd{train-dt} fits a censored quantile of the
+largest convergent log-step from the \file{dt\_sequence.txt} each run writes. A low quantile
+(\key{ml.dt\_quantile}, default 0.2) gives fewer chops and more substeps. The run reads the
+sequence through \key{DTSEQFILE} and returns to the adaptive controller after
+\key{ml\_timestep\_fallback} substeps that do worse than it would have.
+
+\paragraph{Newton-start prior.} Each run fits, online by recursive least squares, a model of the
+next state from the last accepted states (pressure, saturations, $R_s$) and the well controls. A
+prediction is used only when it lowers the starting residual, and after a rejection the run
+waits \key{ONLINEPRIORCOOLDOWN} substeps. \key{ONLINEPRIOR 0} turns it off. A prior trained
+between runs (\cmd{train-prior}: PODRidge, Extrapolate or FNO3d) is read through
+\key{PRESSUREPRIOR}.
+
+\paragraph{Adaptive forcing.} With Eisenstat--Walker forcing
+$\eta_k=\min(\eta_{\max},\gamma\|R_k\|/\|R_{k-1}\|)$ (\key{LINFORCINGMAX}), the linear
+tolerance follows the Newton residual. A Krylov solve to forcing $\eta$ costs about
+$\log\eta/\log\varrho$ iterations whatever the starting residual, so a better start saves wall
+time only when the forcing is allowed to relax with it.
+
+\begin{table}[ht]
+\centering\small
+\caption{Measured effect on Norne (one RTX 6000 Ada, AmgX, FP32 multigrid in FP64 Krylov).}
+\begin{tabular}{lccc}\toprule
+Run & Wall (s) & Newton / substep & Chops\\\midrule
+Adaptive controller, $\eta=10^{-4}$ & 51.6 & 2.70 & 3\\
+Full-state prior, $\eta=10^{-4}$ & 53.7 & 1.98 & 2\\
+Adaptive controller, $\eta_{\max}=10^{-2}$ & 49.8 & 3.52 & 31\\
+Full-state prior, $\eta_{\max}=10^{-2}$ & 35.4 & 2.02 & 4\\
+Learned $\Delta t$ + prior, $\eta_{\max}=10^{-2}$ & 33.2 & 1.79 & 2\\\midrule
+First run, no prior & 49.9 & 2.70 & 3\\
+First run, online prior, $\eta_{\max}=10^{-2}$ & 43.0 & 3.16 & 9\\\bottomrule
+\end{tabular}
+\end{table}
+
+At fixed $\eta$ the prior removes 27\,\% of the Newton iterations but no wall time. Adaptive
+forcing on its own saves almost nothing. Together they save 31 to 36\,\% on a re-run and 14\,\%
+on a first run with the online prior.
+
+\section{Running the simulator by hand}
+\begin{lstlisting}
+source scripts/nvrs_env.sh
+mpirun -n 1 $NVRS_CUDA_DIR/nvrs_cuda $RESOPT_HOME/decks/NORNE.DATA
+python -m resopt.pipeline nvrs --backends amgx --gpu 1
+\end{lstlisting}
+The \key{simulation} section of the deck maps one to one onto simulator keywords; every other
+keyword can be appended through \key{simulation.extra\_keywords}.
+
+\section{Multi-GPU runs}
+Build with NCCL (\cmd{make TENSORCORE=0 NCCL\_DIR=...}) or a CUDA-aware MPI, then set
+\key{workflow.ranks} above~1. Norne (44,431 active cells) is too small to gain from splitting one
+run; ensembles gain from one run per GPU (\key{workflow.gpus}).
+
+% =================================================================== 5
+\chapter{The Norne surrogate}\label{ch:norne}
+
+\section{Pipeline}
+The PhysicsNeMo Norne example lives in \file{surrogate/} with NVRS-CUDA as its labelling
+simulator. \file{surrogate/src/well\_modeling.sh} runs six steps, each also available on its own.
+
+\begin{longtable}{@{}clp{0.62\textwidth}@{}}
+\toprule Step & Script & What it does\\\midrule
+1 & \file{extract\_data.py} & builds the prior ensemble, runs every member in NVRS-CUDA (or OPM
+Flow), packs states, rates and controls into \file{surrogate/data}\\
+2 & \file{train.py} & trains the pressure and saturation operators (FNO or PINO; FNO or
+Transolver backbone) with DDP over the GPUs\\
+3 & \file{plot\_metrics\_run.py} & training curves\\
+4 & \file{moe\_ccr.py} & learned well models (CCR mixture of experts, LSTM, 1-D FNO) from
+surrogate states to well rates\\
+5 & \file{inference.py} & the surrogate against the simulator on held-out members\\
+6 & \file{run\_inverse.py} & history matching through the surrogate\\
+\bottomrule
+\end{longtable}
+
+\begin{lstlisting}
+cd surrogate/src
+bash well_modeling.sh                    # all six steps
+bash well_modeling.sh --ranks 2          # training on two GPUs
+bash well_modeling.sh --dry-run          # print what would run
+\end{lstlisting}
+
+\section{Labelling with NVRS-CUDA}
+\key{numerical\_solver: nvrs} is the default. For each realisation,
+\file{surrogate/scripts/run\_nvrs.sh} points NVRS-CUDA at that realisation's corner-point deck
+through \key{FIELDDECK}, reads fluids and solver settings from \file{decks/NORNE.DATA}, and names
+the outputs as OPM Flow would (\file{FULLNORNE.UNSMRY}, \file{.SMSPEC}, \file{.UNRST}), so the
+extractor reads them unchanged. Every run also writes \file{dt\_sequence.txt}.
+
+The ensemble has 200 members: 100 from \file{sgsim.out} and 100 from Equinor's
+\file{NorneInitialEnsemble}. Each member carries permeability, porosity and 53 fault
+transmissibility multipliers. On the reference machine a member takes 79 to 86~s with three runs
+at a time on the Ada.
+
+\paragraph{Protecting labelled data.} Labelling 200 members takes about five hours, so the
+labelled tensors should never be rebuilt by accident:
+\begin{itemize}
+\item \key{custom.interest: "No"} (the default) skips extraction completely and goes straight to
+training. \key{"Yes"} runs the simulator again and deletes \file{conversions.mat} at the start.
+\item Always pass \key{custom.file\_response=no} on the command line until the data is packaged:
+\key{yes} lets \file{train.py} clear the run folders.
+\item Keep a copy of \file{surrogate/data/*.pkl.gz} and \file{conversions.mat} before any change
+of configuration (the Norne workflow keeps one in \file{runs/norne\_wf/labelled\_data\_200}).
+\end{itemize}
+
+\section{The forward operator}
+The surrogate is a flow map. Given the static fields $\bm m$ (permeability scaled by its maximum,
+$k/k_{\max}$, porosity, fault multipliers), the controls $\bm q_n$ and the time features of a
+step, it maps the state $\uu_n$ to $\uu_{n+1}$:
+\begin{equation}
+\uu_{n+1}=G_\theta\big(\uu_n,\bm m,\bm q_n,\phi(t_n,\Delta t_n)\big).
+\end{equation}
+Pressure and saturations have separate networks. The time features $\phi$ are Fourier features of
+$\log\Delta t$ and $t/T$ (\texttt{NVRS\_TIME\_ENCODING=fourier}), so one trained map can be queried
+at step sizes and times it was not trained on.
+
+\paragraph{Loss.} The loss is a weighted sum of state misfits, the discrete black-oil residual of
+the predicted step (the PINO term, always on), consistency terms and well-rate terms. The weights
+are learned as homoscedastic uncertainties,
+\begin{equation}
+\mathcal L=\sum_i\Big(\frac{\mathcal L_i}{2\sigma_i^2}+\log\sigma_i\Big),
+\end{equation}
+whose stationary point in $\sigma_i$ makes the objective equivalent to $\sum_i\log\mathcal L_i$,
+so no term needs a hand-tuned weight.
+
+\paragraph{Rollout training.} With \key{custom.unroll: "TRUE"} the model is trained on its own
+predictions over windows of \key{custom.K\_unroll} steps (truncated back-propagation through
+time), with Gaussian state noise (\key{long\_rollout: "gaussian"}). This bounds the error the
+model sees at inference, when it is fed its own output.
+
+\section{Training on several GPUs}\label{sec:ddp}
+Training uses \cmd{torchrun} with one rank per GPU. The Norne 200-member run on the reference
+workstation (Ada plus A6000) is:
+\begin{lstlisting}
+cd surrogate/src
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0,1
+export NCCL_CUMEM_ENABLE=0 NCCL_P2P_DISABLE=1 NCCL_SHM_DISABLE=1
+export NORNE_TIME_BUDGET_H=8 NORNE_CKPT_EVERY=25 NORNE_LOG_EVERY=1
+torchrun --standalone --nproc_per_node=2 train.py custom.fno_type=PINO \
+  custom.ntrain=200 custom.interest=No custom.enter=No custom.file_response=no \
+  custom.reset_models=No custom.model_Distributed=1
+\end{lstlisting}
+\file{runs/norne\_wf/train200\_ddp.sh} wraps exactly this, checks the data files exist first and
+logs to \file{runs/norne\_wf/train200\_ddp.log}.
+
+\paragraph{Host memory.} Each rank reads the compressed training and test tensors, builds the
+model inputs and copies them to its GPU. For 200 members a rank peaks at about 30~GB of host
+memory while it does this. Two ranks loading at once do not fit in 62~GB, so the ranks load in
+turn: rank $r$ waits for a flag file written by rank $r-1$ once its data are on the GPU. After the
+copy, every host-side copy of the data is released. If the Linux out-of-memory killer still stops
+a rank (\cmd{dmesg | grep -i killed}), raise the WSL memory limit in \file{.wslconfig} or train on
+fewer members.
+
+\paragraph{GPU memory and speed.} Per-head activation checkpointing (\texttt{NORNE\_GRAD\_CKPT=1})
+recomputes each head's activations in the backward pass. On Norne it cut peak memory from 18.9 to
+4.0~GB per batch and, by removing memory thrashing, an epoch on three members from 372~s to
+5.8~s. Training stays in FP32; cuDNN may use TF32 for convolutions (a relative effect near
+$10^{-3}$). Checkpoints are written every \texttt{NORNE\_CKPT\_EVERY} epochs because each is
+about 9~GB.
+
+\paragraph{Time budget.} With \texttt{NORNE\_TIME\_BUDGET\_H} set, the learning rate decays
+exponentially from \key{optimizer.lr} to \key{optimizer.lr\_final} over the budget and training
+stops when it is spent, keeping the best checkpoint.
+
+\section{Learned well models}
+Well rates are not computed from a well formula. A learned model maps the surrogate's states near
+each well, the controls and the time features to the rates (oil, water, gas and injector bottom-hole
+pressure). Three families are available (\key{Train\_Moe}): a CCR mixture of experts with soft
+(probability-weighted) prediction, an LSTM over the report steps, and a 1-D FNO. They are trained
+on simulator states and simulator rates, and checked teacher-forced, quantity by quantity, before
+they are used in a history match.
+
+\section{Inference and checks}
+\file{inference.py} runs the trained surrogate and well model on held-out members and compares
+pressure, saturation maps and well curves with NVRS-CUDA. Before any history match, run the
+forward on the true (or reference) rock and compare it with the observed data: a forward that does
+not reproduce the truth cannot match it.
+
+% =================================================================== 6
+\chapter{History matching}\label{ch:hm}
+
+\section{The problem}
+With parameters $\bm m$ (for Norne: permeability, porosity and the 53 fault multipliers),
+observations $\bm d$ with covariance $C_D$, and a forward map $g$ (the surrogate with its well
+model, or NVRS-CUDA), history matching samples or approximates
+\begin{equation}
+\pi(\bm m\mid\bm d)\propto\exp\!\Big(-\tfrac12\|\bm d-g(\bm m)\|^2_{C_D^{-1}}\Big)\,\pi_0(\bm m).
+\end{equation}
+The matched quantities are per-well oil, water and gas rates and injector bottom-hole pressure.
+Producing gas-oil ratio is not matched, because it is a ratio of two matched rates and its spikes
+dominate the misfit.
+
+\section{Data handling}
+All ensemble methods use the setup of the Norne example:
+\begin{itemize}
+\item data below $10^{-4}$ are dropped, and each row is scaled into $[1,10)$;
+\item $C_D=0.05$ times the scaled datum, with seeded perturbations;
+\item the Kalman gain is formed as in Norne (\key{kalman: norne});
+\item an iteration's ensemble is kept only when the mean-prediction RMSE improves, and the last
+ensemble kept is the calibrated one;
+\item at most 20 iterations, with no localisation and no inflation.
+\end{itemize}
+
+\section{Methods}
+\begin{longtable}{@{}lp{0.74\textwidth}@{}}
+\toprule Method & Update\\\midrule
+aREKI & regularising ensemble Kalman inversion with Norne's adaptive $\alpha$: row means of
+$\tfrac12(D-S)^TC_D^{-1}(D-S)$, stopping when $\sum 1/\alpha=1$\\
+ES-MDA & \key{n\_assim} assimilations with inflated $C_D$, inflation factors summing to one in
+reciprocal\\
+EKI & ensemble Kalman inversion with a fixed step\\
+EnKF & windowed ensemble Kalman filter over the report steps\\
+EnRML & ensemble randomised maximum likelihood, Gauss--Newton in ensemble space\\
+IES, IES2 & iterative ensemble smoothers (subspace forms, step \key{ies\_step})\\
+DGN & distributed Gauss--Newton\\
+RML & randomised maximum likelihood per member\\
+pCN, SMC & preconditioned Crank--Nicolson MCMC and sequential Monte Carlo, run after the
+ensemble methods, starting from the best ensemble\\
+DDPM-DSI & data-space inversion with a denoising diffusion model\\
+ADJOINT & gradient-based, with simulator adjoints (experimental)\\
+\bottomrule
+\end{longtable}
+
+All ensemble updates are computed in ensemble space by a truncated SVD of the scaled anomaly
+matrices, so the cost is linear in the number of parameters.
+
+\section{Parameterisations}
+\key{parameterisation} chooses the variables updated: \key{direct} (the cell fields themselves),
+\key{vcae} (joint permeability and porosity variational convolutional autoencoder),
+\key{level\_set}, \key{pca}, \key{dct}, \key{ksvd}, \key{kmeans}, \key{normal\_score},
+\key{logit}, \key{autoencoder}, \key{gan}, \key{wgan} and \key{ddim}. Permeability is always
+updated as $k/k_{\max}$, the variable the surrogate is trained on.
+
+\section{Comparing methods}
+\begin{lstlisting}
+CMP_FWD=states_lstm CMP_N=500 CMP_PARAMS=direct \
+  python scripts/study/hm_compare.py EKI EnRML IES2 aREKI IES ESMDA EnKF
+python scripts/study/final_report.py
+\end{lstlisting}
+Each method runs on the same prior, forward and data. The comparison table ranks them by data
+misfit, the best fitting member of each method is kept, and the best of these seeds the samplers.
+The simulator is run only on the best member and on the P10, P50 and P90 members, never on the
+whole ensemble.
+
+\section{Reading the results}
+The report shows, per method, the misfit per iteration, the production curves of prior and
+calibrated ensembles against the data, and the best member's NVRS-CUDA run. A history match is
+acceptable when the best member's NVRS run fits the data at least as well as its surrogate
+prediction did; a large gap means the surrogate was used outside its training range.
+
+% =================================================================== 7
+\chapter{Well placement and control optimisation}\label{ch:opt}
+
+\section{Objective}
+For a plan $\bm x$ (new well locations and the rates of every well) the objective is the expected
+net present value over $N_r$ history-matched realisations,
+\begin{equation}
+J(\bm x)=\frac{1}{N_r}\sum_{j=1}^{N_r}\sum_n\frac{p_oQ_{o,n}+p_gQ_{g,n}-c_{wp}Q_{wp,n}-c_{wi}Q_{wi,n}-P_n}{(1+r)^{t_n/365}}\,\Delta t_n-\sum_{w\in\text{new}}C_w,
+\end{equation}
+with oil and gas prices $p_o,p_g$, water production and injection costs $c_{wp},c_{wi}$,
+discount rate $r$, capital cost $C_w$ per new well and an exact penalty $P_n$ on water handled or
+injected above the field capacities. The penalty weight must exceed the marginal revenue of the
+water at every water cut the plan can reach.
+
+\section{Optimisers}
+\begin{longtable}{@{}lp{0.74\textwidth}@{}}
+\toprule Optimiser & What it does\\\midrule
+GA & genetic algorithm over locations and rates; \key{population}, \key{generations}\\
+PSO & particle swarm over the same space\\
+EnOpt & ensemble optimisation (StoSAG): the gradient of the Gaussian-smoothed objective,
+estimated from perturbed plans, robust over the realisations\\
+GA+EnOpt & GA places the wells, then EnOpt tunes the rates\\
+L-BFGS & quasi-Newton on the rates, with the surrogate's gradient\\
+\bottomrule
+\end{longtable}
+
+EnOpt estimates $\nabla J_\sigma(\bm x)=\mathbb E[\,J(\bm x+\sigma\bm z)\bm z\,]/\sigma$ with
+$\bm z\sim\mathcal N(0,I)$ (Stein's lemma), which is the exact gradient of the smoothed objective
+and needs no derivative of the forward model.
+
+\section{Confirming in the simulator}
+Screening runs on the surrogate. The top \key{confirm\_top} plans are then run in NVRS-CUDA on
+the same realisations, and the report ranks them by the simulator's NPV. Sweeps map NPV over a new
+well's $(I,J)$ and over the rates, and the report adds 3-D placement views and the NPV rise per
+generation.
+
+% =================================================================== 8
+\chapter{The closed-loop field study}
+
+\file{resopt/study.py} runs a closed loop on a case with a known truth (\file{resopt/cases}):
+\begin{lstlisting}
+python -m resopt.study --config config/small3p.yaml \
+  --stages truth,prior,surrogate,hm,optimise,report
+\end{lstlisting}
+
+\begin{longtable}{@{}lp{0.74\textwidth}@{}}
+\toprule Stage & What it does\\\midrule
+\cmd{truth} & NVRS-CUDA runs the true rock over the history; its per-well rates and injector
+pressures are the observed data\\
+\cmd{prior} & the prior ensemble is run to the forecast end, each member under a random
+post-history plan; this is both the history-matching prior and the surrogate's training design\\
+\cmd{surrogate} & the autoregressive flow-map surrogate with learned well models
+(\file{resopt/generic\_ar}), physics loss always on\\
+\cmd{hm} & one history match (method, forward, parameterisation)\\
+\cmd{optimise} & well placement and rates over the forecast, on the matched realisations\\
+\cmd{report} & HTML report, Excel workbook and CSV tables\\
+\bottomrule
+\end{longtable}
+
+The flow-map surrogate of the field study is deck-agnostic: it reads any NVRS-CUDA run through
+\file{resopt/generic\_ar/eclio.py} and trains on pairs of states separated by up to \key{J}
+report steps, unrolled over \key{K} steps.
+
+% =================================================================== 9
+\chapter{Deck reference}\label{ch:keys}
+
+The tables below are generated from the deck files. A key shown as \texttt{(section)} opens a
+nested block. Long defaults are shortened; the file holds the full value.
+
+\section{Workflow deck}
+\input{keys_resopt.tex}
+
+\section{Field-study deck}
+\input{keys_small3p.tex}
+
+\section{Norne surrogate deck}
+\input{keys_surrogate.tex}
+
+% =================================================================== 10
+\chapter{Output files}
+
+\begin{longtable}{@{}p{0.42\textwidth}p{0.52\textwidth}@{}}
+\toprule Path & Contents\\\midrule
+\file{runs/report.html} & workflow report: tables and figures of every stage\\
+\file{runs/<case>/member\_*/} & NVRS-CUDA runs of the ensemble (summary, restart, \file{dt\_sequence.txt})\\
+\file{surrogate/data/} & Norne training tensors (\file{data\_train.pkl.gz}, \file{data\_test.pkl.gz},
+well-model tensors, \file{static.pkl.gz}, \file{conversions.mat})\\
+\file{surrogate/MODELS/<FNO|PINO>/} & trained pressure, saturation and well models\\
+\file{surrogate/src/mlruns/} & MLflow tracking of training\\
+\file{runs/norne\_wf/} & the Norne 200-member workflow: scripts, logs, labelled-data backup\\
+\file{runs/study/<case>/final\_report/Final.html} & the field study's final report\\
+\file{runs/hm\_compare*/} & history-matching comparisons\\
+\file{runs/optimise/} & optimisation runs, plans, NPV tables and GIFs\\
+\bottomrule
+\end{longtable}
+
+Plots of permeability, porosity, pressure and saturation maps and well curves use the simulator's
+plotting (\file{plot\_norne.py}), so surrogate and simulator figures look the same.
+
+% =================================================================== 11
+\chapter{Troubleshooting}
+
+\section{Training stops}
+\begin{description}
+\item[A rank is killed while loading (\texttt{SIGKILL}, \texttt{ChildFailedError}).] The Linux
+out-of-memory killer stopped it; \cmd{dmesg | grep -i "killed process"} shows the process and its
+memory. The loader loads one rank at a time and frees its host copies; if it still happens, raise
+\texttt{memory=} in \file{\%USERPROFILE\%\textbackslash.wslconfig}, close other WSL jobs, or
+reduce \key{custom.ntrain}.
+\item[NCCL timeout after ten minutes.] A collective was entered by one rank while another was
+still loading. The staggered load uses flag files in \texttt{\$TMPDIR}, not a collective; remove
+stale \file{/tmp/norne\_load\_*} files from an interrupted run before starting again.
+\item[NCCL errors under WSL.] Set \texttt{NCCL\_P2P\_DISABLE=1 NCCL\_SHM\_DISABLE=1
+NCCL\_CUMEM\_ENABLE=0}.
+\item[WSL stops answering.] Memory is exhausted and Linux is swapping. Wait for the out-of-memory
+killer, or stop the job from Windows. Do not run two training jobs at once.
+\end{description}
+
+\section{Data disappears}
+\begin{description}
+\item[\file{conversions.mat} is missing.] Extraction was started (\key{custom.interest=Yes}) and
+deletes it first, writing it again only at the end. Restore it from the backup.
+\item[Run folders are deleted.] \key{custom.file\_response=yes} lets \file{train.py} clear them.
+Pass \key{no}.
+\end{description}
+
+\section{Results are not as expected}
+\begin{description}
+\item[The history match is worse in NVRS than on the surrogate.] The ensemble moved outside the
+training range of the surrogate. Check the forward on the truth rock, keep parameters inside the
+prior bounds, and compare per-quantity teacher-forced errors of the well model.
+\item[Gas-oil ratio spikes.] Expected for low-rate wells; the ratio is not matched.
+\item[Learned timestep slower than the controller.] A fixed sequence loses the controller's
+in-run information. Use it together with the prior and adaptive forcing, or lower
+\key{ml.dt\_quantile}.
+\end{description}
+
+\section{Performance}
+\begin{description}
+\item[An epoch takes minutes instead of seconds.] GPU memory is oversubscribed; keep
+\texttt{NORNE\_GRAD\_CKPT=1}.
+\item[Checkpoints dominate the epoch time.] Each is about 9~GB; raise
+\texttt{NORNE\_CKPT\_EVERY}, and keep the run folder on a fast disk.
+\item[Simulations on two GPU models are slower together.] Run the ensemble on the faster GPU
+with several runs at a time (\texttt{NVRS\_SLOTS}).
+\end{description}
+
+\section{Build problems}
+See the troubleshooting chapter of the NVRS-CUDA manual. On WSL, build on the Linux file system
+(\texttt{\$RESOPT\_HOME} under \file{\textasciitilde}), never on \file{/mnt/<drive>}.
+
+\end{document}

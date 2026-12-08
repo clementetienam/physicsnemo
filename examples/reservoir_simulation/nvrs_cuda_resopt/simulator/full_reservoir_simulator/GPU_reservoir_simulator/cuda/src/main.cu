@@ -381,10 +381,16 @@ void print_step_header(const Deck& d, int nsteps, bool from_dates) {
   if (d.line_best)
     std::printf("  Newton : retain the best finite trial when strict line "
                 "descent is unavailable (LINEBEST 1)\n");
-  if (d.lin_forcing_max > d.lin_tol)
+  if (d.lin_forcing_max > d.lin_tol) {
     std::printf("  Linear : adaptive forcing %.2e .. %.2e "
                 "(LINTOL/LINFORCINGMAX)\n",
                 (double)d.lin_tol, (double)d.lin_forcing_max);
+    if (d.lin_forcing_mode == 2)
+      std::printf("           Eisenstat-Walker choice 2 on the convergence merit, "
+                  "gamma %.2f alpha %.2f, safeguard, oversolve floor %.2f (LINFORCING 2)\n",
+                  (double)d.lin_forcing_gamma, (double)d.lin_forcing_alpha,
+                  (double)d.lin_forcing_safety);
+  }
   // The scheme decides which equations are solved implicitly, so it belongs
   // on every run's record next to the tolerances, in both directions.
   if (d.aim)
@@ -2448,6 +2454,7 @@ int main(int argc, char** argv) {
           // Previous iteration's residual, to tell progress from stalling.
           Real rprev = 0;
           Real merit_prev = std::numeric_limits<Real>::infinity();
+          Real eta_prev = 0;  // last linear tolerance chosen by LINFORCING 2
           // Flow watches component residuals for a two-cycle, then damps later
           // corrections in this timestep by 0.1 at a time, down to 0.5.
           std::vector<std::array<Real, 3>> phase_residual_history;
@@ -2660,6 +2667,17 @@ int main(int argc, char** argv) {
                     : std::numeric_limits<Real>::infinity();
             const Real nonlinear_ratio =
                 (nw > 0 && rprev > 0) ? rnorm / rprev : (Real)1;
+            // LINFORCING 2 measures Newton progress with the quantity the step is
+            // accepted on: the OPM merit max(MB/MBTOL, CNV/CNVTOL) when OPMCONV is
+            // active, otherwise the relative L2 residual over NEWTONTOL.  Read here,
+            // before merit_prev is overwritten.
+            const Real ew_progress = std::isfinite(opm_merit)
+                                         ? opm_merit
+                                         : rel / std::max(deck.newton_tol, (Real)1e-300);
+            const Real ew_ratio =
+                (std::isfinite(opm_merit) && std::isfinite(merit_prev) && merit_prev > 0)
+                    ? opm_merit / merit_prev
+                    : nonlinear_ratio;
             // The abort policy must watch the same scaled component criteria
             // as convergence. Raw L2 is gas-dominated and can stall while the
             // signed water balance is still improving.
@@ -2733,7 +2751,26 @@ int main(int argc, char** argv) {
             // correction than its nonlinear model can justify; as nonlinear
             // progress improves, return smoothly to the validated tolerance.
             Real linear_tol = deck.lin_tol;
-            if (deck.lin_forcing_max > deck.lin_tol) {
+            if (deck.lin_forcing_max > deck.lin_tol && deck.lin_forcing_mode == 2) {
+              // Eisenstat-Walker choice 2 (1996), as in the OPM 2026.10 GPU Newton
+              // path: eta_max on the first iteration; gamma (ratio)^alpha after it;
+              // the safeguard stops one lucky iteration from tightening the solve
+              // faster than gamma eta_prev^alpha once that exceeds 0.1; the floor
+              // stops the solve near SAFETY of the Newton tolerance, since a
+              // smaller linear residual cannot change the acceptance test.
+              Real eta = deck.lin_forcing_max;
+              if (nw > 0) {
+                eta = deck.lin_forcing_gamma *
+                      (Real)std::pow((double)ew_ratio, (double)deck.lin_forcing_alpha);
+                const Real guard = deck.lin_forcing_gamma *
+                      (Real)std::pow((double)eta_prev, (double)deck.lin_forcing_alpha);
+                if (guard > (Real)0.1) eta = std::max(eta, guard);
+              }
+              if (ew_progress > 0)
+                eta = std::max(eta, deck.lin_forcing_safety / ew_progress);
+              linear_tol = std::min(deck.lin_forcing_max, std::max(deck.lin_tol, eta));
+              eta_prev = linear_tol;
+            } else if (deck.lin_forcing_max > deck.lin_tol) {
               const Real ew = (nw == 0)
                                   ? deck.lin_forcing_max
                                   : (Real)0.5 * nonlinear_ratio * nonlinear_ratio;

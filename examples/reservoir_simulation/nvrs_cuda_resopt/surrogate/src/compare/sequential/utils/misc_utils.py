@@ -41,7 +41,7 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import time
 import math
@@ -53,7 +53,7 @@ from datetime import timedelta
 import re
 from sklearn.metrics import r2_score as r2
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 from joblib import Parallel, delayed
 import matplotlib.pyplot as plt
@@ -61,7 +61,7 @@ import matplotlib.gridspec as gridspec
 from matplotlib.ticker import MaxNLocator
 from PIL import Image
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from compare.sequential.misc_plotting_utils import (
     simulation_data_types,
@@ -103,6 +103,7 @@ from compare.sequential.utils.compare_config import (
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger."""
     logger = logging.getLogger(__name__)
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     if not logger.handlers:
         handler = logging.StreamHandler()
         formatter = logging.Formatter(
@@ -167,7 +168,7 @@ def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
         speedup = math.ceil(physicsnemo_time / flow_time)
 
     # Bars in fixed order so colors stay meaningful
-    tasks  = ["Flow simulator", "PhysicsNeMo"]
+    tasks  = ["NVRS-CUDA", "PhysicsNeMo"]
     times  = [flow_time, physicsnemo_time]
     colors = ["#2C3E50", "#27AE60"]   # dark slate vs NVIDIA green
 
@@ -245,7 +246,7 @@ def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
     from matplotlib.patches import Patch
     legend_handles = [
         Patch(facecolor=colors[0], edgecolor="white",
-              label=f"Flow simulator   ({flow_time:,.2f} s)"),
+              label=f"NVRS-CUDA   ({flow_time:,.2f} s)"),
         Patch(facecolor=colors[1], edgecolor="white",
               label=f"PhysicsNeMo      ({physicsnemo_time:,.2f} s)"),
     ]
@@ -514,7 +515,7 @@ def compare_and_analyze_results(
     physicsnemo_time : float
         Wall-clock time (seconds) for the surrogate forward pass.
     flow_time : float
-        Wall-clock time (seconds) for the OPM Flow simulator run.
+        Wall-clock time (seconds) for the NVRS-CUDA run.
     nx : int
         Number of grid cells in the x-direction.
     ny : int
@@ -1192,7 +1193,7 @@ def compare_and_analyze_results(
         best_bar = bars[best_idx]
         ax.text(best_bar.get_x() + best_bar.get_width() / 2,
                 best_bar.get_height() + max(values) * 0.08,
-                "★ best",
+                "* best",
                 ha="center", va="bottom", fontsize=9,
                 color="#1E8449", fontweight="bold")
 

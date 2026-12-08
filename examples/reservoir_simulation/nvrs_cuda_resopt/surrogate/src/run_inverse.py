@@ -62,7 +62,7 @@ Outputs:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import multiprocessing
 import random
 import os
@@ -75,19 +75,19 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import scipy.io as sio
 import yaml
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 import torch
 import hydra
 from hydra.utils import to_absolute_path
 from physicsnemo.distributed import DistributedManager
 from omegaconf import DictConfig
 
-# 📦 Local Modules
+# Local Modules
 
 from data_extract.opm_extract_rates import read_compdats2, read_compdats, extract_qs, get_dyna2
 
@@ -118,6 +118,7 @@ from utils.io_utils import is_available, initialize_environment
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("inverse problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -243,7 +244,7 @@ def main(cfg: DictConfig) -> None:
     if dist.rank == 0:
         navail = multiprocessing.cpu_count()
         logger.info(f"Available CPU cores: {navail}")
-    njobs = max(1, multiprocessing.cpu_count() // 5)
+    njobs = max(1, min(multiprocessing.cpu_count(), int(os.environ.get("NORNE_CPU_JOBS", 16))))  # NORNE_CPU_JOBS (default 16)
     num_cores = njobs
 
     DEFAULT = cfg.custom.INVERSE_PROBLEM.DEFAULT
@@ -279,7 +280,7 @@ def main(cfg: DictConfig) -> None:
     max_inn_fcn2 = mat["max_inn_fcn2"]
     min_out_fcn2 = mat["min_out_fcn2"]
     max_out_fcn2 = mat["max_out_fcn2"]
-    steppi = int(mat["steppi"])
+    steppi = int(np.asarray(mat["steppi"]).item())
     steppi_indices = mat["steppi_indices"].flatten()
     effective = mat["effective"]
     target_min = 0.01
@@ -381,7 +382,8 @@ def main(cfg: DictConfig) -> None:
     )
     os.chdir(oldfolder)
     awater, agas, aoil = get_dyna2(
-        steppi, compdat_dataw, compdat_datag, compdat_data, Qw, Qg, Qo, seew, seeg
+        steppi, compdat_dataw, compdat_datag, compdat_data, Qw, Qg, Qo, seew, seeg,
+        names_w=[e[-1] for e in injectors], names_g=[e[-1] for e in gas_injectors],
     )
     aqq = awater + agas + aoil
 

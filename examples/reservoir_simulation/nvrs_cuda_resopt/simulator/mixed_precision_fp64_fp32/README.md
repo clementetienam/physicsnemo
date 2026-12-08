@@ -454,10 +454,10 @@ The monotone growth of the speedup with $`N`$ is the roofline argument made visi
 
 | Grid | Unknowns $`n`$ | $`\mathrm{nnz}(A)`$ | $`t_{\mathrm{FP64}}`$ [ms] | $`t_{\mathrm{mixed}}`$ [ms] | Speedup $`S`$ | Final residual (FP64 / mixed) | Converged |
 |---|---|---|---|---|---|---|---|
-| $`32^3`$ | $`6.55\times10^4`$ | $`5.12\times10^5`$ | 64.6 | 63.1 | **1.02×** | $`9.1\times10^{-9}`$ / $`5.9\times10^{-9}`$ | ✓ both |
-| $`64^3`$ | $`5.24\times10^5`$ | $`4.15\times10^6`$ | 162.8 | 155.8 | **1.04×** | $`7.97\times10^{-6}`$ / $`1.27\times10^{-5}`$ | ✗ (80 iters) |
-| $`96^3`$ | $`1.77\times10^6`$ | $`1.40\times10^7`$ | 218.2 | 202.0 | **1.08×** | $`1.01\times10^{-2}`$ / $`9.88\times10^{-3}`$ | ✗ (80 iters) |
-| $`128^3`$ | $`4.19\times10^6`$ | $`3.34\times10^7`$ | 321.7 | 281.2 | **1.14×** | $`1.39\times10^{-2}`$ / $`1.37\times10^{-2}`$ | ✗ (80 iters) |
+| $`32^3`$ | $`6.55\times10^4`$ | $`5.12\times10^5`$ | 64.6 | 63.1 | **1.02×** | $`9.1\times10^{-9}`$ / $`5.9\times10^{-9}`$ | [OK] both |
+| $`64^3`$ | $`5.24\times10^5`$ | $`4.15\times10^6`$ | 162.8 | 155.8 | **1.04×** | $`7.97\times10^{-6}`$ / $`1.27\times10^{-5}`$ | [FAIL] (80 iters) |
+| $`96^3`$ | $`1.77\times10^6`$ | $`1.40\times10^7`$ | 218.2 | 202.0 | **1.08×** | $`1.01\times10^{-2}`$ / $`9.88\times10^{-3}`$ | [FAIL] (80 iters) |
+| $`128^3`$ | $`4.19\times10^6`$ | $`3.34\times10^7`$ | 321.7 | 281.2 | **1.14×** | $`1.39\times10^{-2}`$ / $`1.37\times10^{-2}`$ | [FAIL] (80 iters) |
 
 > Setup time (HYPRE coarsening + host assembly) is a one-time cost amortized across the Newton/ensemble loop. At $`128^3`$ setup is $`\approx 188`$ s for both variants; the solve phase is the figure of merit.
 

@@ -1605,11 +1605,11 @@ def calc_bo(p_bub, p_atm, CFO, p):
     Below bubble point (p < p_bub):
         BO = 1 / exp(-8×10⁻⁵ · (p_atm - p))
            = exp(8×10⁻⁵ · (p_atm - p))
-        BO > 1 at reservoir pressure (p > p_atm) ✓
+        BO > 1 at reservoir pressure (p > p_atm) [OK]
 
     Above bubble point (p ≥ p_bub):
         BO = 1 / (exp(-8×10⁻⁵·(p_atm-p_bub)) · exp(-CFO·(p-p_bub)))
-        BO decreases with increasing pressure above Pb ✓
+        BO decreases with increasing pressure above Pb [OK]
 
     Parameters
     ----------

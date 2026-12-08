@@ -203,6 +203,17 @@ class InitialStateMeta(ModelMetaData):
     amp_gpu: bool = False
 
 
+def net_static(static, k_max=None):
+    """The static channels as the networks see them.  The data keep log10 k_h, log10 k_v (the
+    physics loss and the well features read them); with ``k_max`` the networks get Norne's
+    permeability input instead, k / maxK on the active cells (norne extract_data: scale_command,
+    perm / maxK; the user, 2026-12-06: the actual permeability, not its log)."""
+    if not k_max:
+        return static
+    act = static[:, -1:]
+    return torch.cat([torch.pow(10.0, static[:, 0:2]) / float(k_max) * act, static[:, 2:]], 1)
+
+
 class InitialStateModel(Module):
     """The initial-state model: static fields -> (p_hat, Sw, Sg) at t = 0.
 
@@ -214,12 +225,12 @@ class InitialStateModel(Module):
 
     def __init__(self, n_static: int, width=32, modes=(6, 12, 12), layers=4, grid_zxy=None,
                  padding: int = 8, decoder_layers: int = 6, decoder_size: int = 256, device=None,
-                 base=None):
+                 base=None, k_max=None):
         super().__init__(meta=InitialStateMeta())
         m = fno_modes(grid_zxy, padding, modes) if grid_zxy is not None else list(modes)
         self.arch = dict(n_static=n_static, latent=width, modes=m, layers=layers, padding=padding,
                          decoder_layers=decoder_layers, decoder_size=decoder_size,
-                         grid=list(grid_zxy) if grid_zxy is not None else None)
+                         grid=list(grid_zxy) if grid_zxy is not None else None, k_max=k_max)
         dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.fno = norne_fno_model()(input_dim=n_static, steppi=1, output_shape=3, device=dev,
                                      decoder_layers=decoder_layers, decoder_layer_size=decoder_size,
@@ -234,7 +245,7 @@ class InitialStateModel(Module):
 
     def forward(self, static):
         """static (B, S, Z, X, Y) -> (B, 3, Z, X, Y) scaled initial state, inactive cells 0."""
-        return sat_box((self.base[None] + self.fno(static)) * static[:, -1:])
+        return sat_box((self.base[None] + self.fno(net_static(static, self.arch.get("k_max")))) * static[:, -1:])
 
 
 def build_init(ck: dict, device):
@@ -245,7 +256,7 @@ def build_init(ck: dict, device):
     m = InitialStateModel(a["n_static"], width=a["latent"], modes=a["modes"], layers=a["layers"],
                           padding=a["padding"], decoder_layers=a["decoder_layers"],
                           decoder_size=a["decoder_size"], device=str(device),
-                          grid_zxy=tuple(a["grid"]) if a.get("grid") else None)
+                          grid_zxy=tuple(a["grid"]) if a.get("grid") else None, k_max=a.get("k_max"))
     m.load_state_dict(ck["init_net"])
     return m.to(device).eval()
 
@@ -258,7 +269,7 @@ def initial_state(net, static, fallback):
 
 
 class FlowMap(Module):
-    """Inputs per cell: static (n_static) + state (3) + controls (n_ctrl) + dt features (9).
+    """Inputs per cell: static (n_static) + state (p, Sw, Sg, So = 1 - Sw - Sg) + controls (n_ctrl) + dt features (9).
 
     ``backbone="fno"`` (default): Norne's FNOModel(input_dim=cin, steppi=1, output_shape=3)
     with its defaults (latent 32, 4 FNO layers, padding 8, 6 x 256 Conv1d decoder);
@@ -267,9 +278,12 @@ class FlowMap(Module):
     def __init__(self, n_static: int, n_ctrl: int, width=32, modes=(6, 12, 12), layers=4,
                  backbone: str = "fno", grid_zxy=None, padding: int = 8, decoder_layers: int = 6,
                  decoder_size: int = 256, device=None, split: bool = False, sat_net: str = "fno",
-                 modes_s=None, ufno_layers: int = 2):
+                 modes_s=None, ufno_layers: int = 2, k_max=None, so_in: bool = True):
         super().__init__(meta=FlowMapMeta())
-        cin = n_static + 3 + n_ctrl + N_DT
+        self.k_max = k_max  # Norne's perm / maxK input (net_static); None: log10 k as stored
+        # Norne's state inputs are pressure, Sw, Sg AND So: So = 1 - Sw - Sg rides as a fourth channel
+        self.so_in = so_in
+        cin = n_static + (4 if so_in else 3) + n_ctrl + N_DT
         self.backbone = backbone
         if backbone == "fno":
             m = fno_modes(grid_zxy, padding, modes) if grid_zxy is not None else list(modes)
@@ -277,7 +291,8 @@ class FlowMap(Module):
             ms = (fno_modes(grid_zxy, padding, modes_s) if grid_zxy is not None else list(modes_s)) if modes_s else m
             self.arch = dict(backbone="fno", latent=width, modes=m, layers=layers, padding=padding,
                              decoder_layers=decoder_layers, decoder_size=decoder_size, split=split,
-                             n_ctrl=n_ctrl, sat_net=sat_net if split else "fno", modes_s=ms, ufno_layers=ufno_layers)
+                             n_ctrl=n_ctrl, sat_net=sat_net if split else "fno", modes_s=ms, ufno_layers=ufno_layers,
+                             k_max=k_max, so_in=so_in)
             dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
             FNOModel = norne_fno_model()
 
@@ -309,7 +324,8 @@ class FlowMap(Module):
         """static (B,S,Z,X,Y), u (B,3,Z,X,Y), q (B,Q,Z,X,Y), feat (B,9) -> (B,3,Z,X,Y)."""
         B, _, Z, X, Y = u.shape
         f = feat[:, :, None, None, None].expand(B, N_DT, Z, X, Y)
-        x = torch.cat([static, u, q, f], 1)
+        uu = torch.cat([u, (1.0 - u[:, 1:2] - u[:, 2:3]).clamp(0.0, 1.0)], 1) if getattr(self, "so_in", False) else u
+        x = torch.cat([net_static(static, self.k_max), uu, q, f], 1)
         if self.backbone == "fno":
             if self.arch.get("split"):
                 return torch.cat([self.fno_p(x), self.fno_s(x)], 1)
@@ -331,7 +347,7 @@ class FlowMap(Module):
 
 
 # Peaceman head: per-well features (see train.well_features) and outputs
-HEAD_FEATS = 8 + 1 + N_DT  # mean p_hat, Sw, Sg, log k at the completions; rate target; BHP limit;
+HEAD_FEATS = 8 + 1 + N_DT + 3  # ... + [So, phi, fault multiplier] at the completions (appended last); mean p_hat, Sw, Sg, log k at the completions; rate target; BHP limit;
                            # is_inj; on BHP; T (step end / T_REF); dt_features(dt) -- the flow map's
                            # own 9-term dt encoding [log dt, sin/cos of 4 octaves]
 T_REF = 3650.0   # days
@@ -398,6 +414,7 @@ class WellHead(Module):
         """(n_wells, n_feat) one step, or (T, n_wells, n_feat) a whole schedule -> (..., n_out)."""
         if self.backbone == "peaceman":
             return feats[..., self.est[0]:self.est[1]][..., :self.n_out]
+        feats = feats[..., :self.n_feat]  # heads trained before the So / phi / fault columns
         e_in = feats
         if self.drop is not None:
             feats = torch.cat([feats[..., :self.drop[0]], feats[..., self.drop[1]:]], -1)
@@ -437,7 +454,8 @@ def build_flowmap(ck: dict, device) -> FlowMap:
         net = FlowMap(ck["n_static"], nc, width=a["latent"], modes=a["modes"], layers=a["layers"],
                       backbone="fno", padding=a["padding"], decoder_layers=a["decoder_layers"],
                       decoder_size=a["decoder_size"], device=str(device), split=a.get("split", False),
-                      sat_net=a.get("sat_net", "fno"), modes_s=a.get("modes_s"), ufno_layers=a.get("ufno_layers", 2))
+                      sat_net=a.get("sat_net", "fno"), modes_s=a.get("modes_s"), ufno_layers=a.get("ufno_layers", 2),
+                      k_max=a.get("k_max"), so_in=a.get("so_in", False))
     else:
         net = FlowMap(ck["n_static"], nc, width=a["latent"], modes=tuple(a["modes"]), layers=a["layers"],
                       backbone="spectral")
@@ -579,6 +597,7 @@ class CCRHead(nn.Module):
     def forward(self, feats, y=None):
         """(..., n_feat) -> (..., n_out).  With y (labels, same leading shape): rows go to their
         k-means cluster (training the experts); without, to the classifier's cluster."""
+        feats = feats[..., :self.n_feat]  # heads trained before the So / phi / fault columns
         sh = feats.shape[:-1]
         x = self._sel(feats.reshape(-1, self.n_feat))
         xn = self._xn(x)

@@ -28,7 +28,10 @@
 # decks/NORNE.DATA; OUTDIR is the folder itself and CASENAME the deck's stem, so the
 # FULLNORNE.UNSMRY / .SMSPEC / .UNRST the extractor reads land where Flow would put them.
 #
-# GPU: the second argument, else NVRS_GPU, else realisation number modulo the GPU count.
+# GPU: the second argument, else NVRS_GPU, else a free slot from NVRS_SLOTS, else realisation
+# number modulo the GPU count.  NVRS_SLOTS="1:3 0:3" (PCI index:concurrent runs, tried in order)
+# shares the ensemble over several GPUs: each run holds a flock on one slot while it simulates,
+# so a faster GPU takes more runs and every GPU stays busy until the end.
 # The run learns its Newton start online (ONLINEPRIOR, on by default) and writes the
 # accepted substeps to dt_sequence.txt for the ML timestep model.
 set -uo pipefail
@@ -41,22 +44,51 @@ source "$RESOPT/scripts/nvrs_env.sh"
 
 RUN="$(pwd)"
 STEM="$(basename "$DECK" .DATA)"
+SLOT_FD=""
 if [[ -n "${2:-}" ]]; then GPU="$2"
 elif [[ -n "${NVRS_GPU:-}" ]]; then GPU="$NVRS_GPU"
+elif [[ -n "${NVRS_SLOTS:-}" ]]; then
+  GPU=""
+  while [[ -z "$GPU" ]]; do
+    for gs in $NVRS_SLOTS; do
+      g=${gs%%:*}; n=${gs##*:}
+      for ((s = 0; s < n; s++)); do
+        exec {fd}>"/tmp/nvrs_slot_gpu${g}_${s}.lock"
+        if flock -n "$fd"; then GPU=$g; SLOT_FD=$fd; break 2; fi
+        exec {fd}>&-
+      done
+    done
+    [[ -z "$GPU" ]] && sleep 2
+  done
 else
   NG=$(nvidia-smi -L 2>/dev/null | wc -l); NG=$(( NG > 0 ? NG : 1 ))
   K=$(basename "$RUN" | tr -dc '0-9'); GPU=$(( ${K:-0} % NG ))
 fi
 
+# Output goes to a scratch folder on the Linux disk (NVRS_SCRATCH, default /root/nvrs_scratch) and
+# is moved into the run folder once at the end: writing the 267 MB UNRST step by step straight
+# onto a Windows drive (/mnt/...) cost ~41 s of a 113 s Norne run.  NVRS_SCRATCH=none writes
+# into the run folder as before.
+SCR_ROOT="${NVRS_SCRATCH:-/root/nvrs_scratch}"
+if [[ "$SCR_ROOT" != "none" ]]; then
+  OUT="$SCR_ROOT/$(basename "$RUN")_$$"; rm -rf "$OUT"; mkdir -p "$OUT"
+else
+  OUT="$RUN"
+fi
 sed -e 's/\r$//' \
     -e "s#^FIELDDECK .*#FIELDDECK  $RUN/$DECK#" \
-    -e "s#^OUTDIR .*#OUTDIR   $RUN#" \
+    -e "s#^OUTDIR .*#OUTDIR   $OUT#" \
     -e "s#^CASENAME .*#CASENAME $STEM#" \
     "$RESOPT/decks/NORNE.DATA" > "$RUN/NVRS_$STEM.DATA"
 printf '\n%s\n' "${NVRS_EXTRA:-}" >> "$RUN/NVRS_$STEM.DATA"
 
 export NVRS_AUTOPLOT=0
-CUDA_VISIBLE_DEVICES="$GPU" mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$RUN/nvrs.log" 2>&1
+CUDA_VISIBLE_DEVICES="$GPU" mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$OUT/nvrs.log" 2>&1
 rc=$?
+[[ -n "$SLOT_FD" ]] && exec {SLOT_FD}>&-
+if [[ "$OUT" != "$RUN" ]]; then
+  cp -a "$OUT"/. "$RUN"/ && rm -rf "$OUT"
+fi
+echo "GPU $GPU" >> "$RUN/nvrs.log"
 grep -a -o 'simulation finished in [0-9.]* s' "$RUN/nvrs.log" || echo "NVRS failed in $RUN (rc=$rc); see nvrs.log" >&2
 exit $rc

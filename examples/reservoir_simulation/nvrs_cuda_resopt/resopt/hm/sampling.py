@@ -199,3 +199,84 @@ def smc(phi_fn, Xi_q, n_particles=40, ess_frac=0.5, n_mutate=3, seed=0, jitter=1
             break
     res.Xi, res.Phi = X, F
     return res
+
+
+def rwm(phi_fn, Xi0, n_steps=60, step=0.1, target=0.25, burn=None, seed=1, callback=None) -> SampleResult:
+    """Random-walk Metropolis MCMC in the whitened subspace: xi' = xi + step N(0, I), accepted with
+    min(1, exp(log pi(xi') - log pi(xi))), log pi = -1/2 |xi|^2 - Phi; the step adapted toward the
+    target acceptance during burn-in.  Chains start at Xi0 (the best-of-best field)."""
+    rng = np.random.default_rng(seed)
+    X = np.array(Xi0, float)
+    F = phi_fn(X)
+    lp = _logprior(X) - F
+    k = int(np.argmax(lp))
+    res = SampleResult(X, F, X[k].copy(), float(lp[k]), [float(F.mean())], [], len(X))
+    burn = n_steps // 2 if burn is None else burn
+    for s in range(n_steps):
+        Xn = X + step * rng.standard_normal(X.shape)
+        Fn = phi_fn(Xn)
+        res.n_forward += len(X)
+        lpn = _logprior(Xn) - Fn
+        acc = np.log(rng.uniform(size=len(X))) < (lpn - lp)
+        X[acc], F[acc], lp[acc] = Xn[acc], Fn[acc], lpn[acc]
+        k = int(np.argmax(lp))
+        if lp[k] > res.map_logpost:
+            res.map_xi, res.map_logpost = X[k].copy(), float(lp[k])
+        rate = float(acc.mean())
+        msg = (f"MCMC (random walk) step {s + 1}/{n_steps}: acceptance {rate:.2f}, step {step:.4f}, mean Phi "
+               f"{F.mean():.5g}, min Phi {F.min():.5g}, best log posterior {res.map_logpost:.5g}")
+        if s < burn:
+            step = float(np.clip(step * np.exp(rate - target), 1e-4, 2.0))
+        res.history.append(float(F.mean()))
+        res.log.append(msg)
+        if callback:
+            callback(msg)
+    res.Xi, res.Phi = X, F
+    return res
+
+
+def gauss_newton(g_fn, xi0, d, sd, iters=10, h=0.05, lam=1.0, callback=None) -> SampleResult:
+    """Gauss-Newton (Levenberg-Marquardt) for the MAP in the whitened subspace:
+    min 1/2 |(g(xi) - d) / sd|^2 + 1/2 |xi|^2.  The Jacobian by forward differences, all r + 1
+    fields in one batched forward call (g_fn: (P, r) -> (P, n_d)); the step
+    (J^T J + (1 + lam) I) dxi = -(J^T res + xi), lam up 10x on a rejected step, down 3x on an accepted."""
+    x = np.array(xi0, float).ravel()
+    r = x.size
+
+    def obj(gx, xx):
+        return 0.5 * float(np.sum(((gx - d) / sd) ** 2)) + 0.5 * float(xx @ xx)
+    gx = g_fn(x[None])[0]
+    J0 = obj(gx, x)
+    res = SampleResult(x[None].copy(), np.array([J0 - 0.5 * float(x @ x)]), x.copy(), -J0, [J0], [], 1)
+    for it in range(iters):
+        X = np.vstack([x[None], x[None] + h * np.eye(r)])
+        G = g_fn(X)
+        res.n_forward += len(X)
+        gx = G[0]
+        Jm = ((G[1:] - gx) / h).T / sd[:, None]           # (n_d, r), whitened by the data noise
+        rv = (gx - d) / sd
+        A = Jm.T @ Jm + np.eye(r)
+        b = -(Jm.T @ rv + x)
+        J = obj(gx, x)
+        for _ in range(6):
+            dx = np.linalg.solve(A + lam * np.eye(r), b)
+            xn = x + dx
+            gn = g_fn(xn[None])[0]
+            res.n_forward += 1
+            Jn = obj(gn, xn)
+            if Jn < J:
+                x, lam = xn, max(lam / 3.0, 1e-4)
+                J = Jn
+                break
+            lam *= 10.0
+        res.history.append(J)
+        msg = f"Gauss-Newton iteration {it + 1}/{iters}: objective {J:.6g}, lambda {lam:.3g}, |dx| {np.linalg.norm(dx):.4g}"
+        res.log.append(msg)
+        if callback:
+            callback(msg)
+        if lam > 1e6:
+            break
+    res.Xi = x[None]
+    res.Phi = np.array([J - 0.5 * float(x @ x)])
+    res.map_xi, res.map_logpost = x.copy(), -J
+    return res

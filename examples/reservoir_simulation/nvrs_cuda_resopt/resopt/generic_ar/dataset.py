@@ -46,22 +46,53 @@ RATE_KEYS_INJ = ("WWIR", "WGIR")
 #   1 injector rate target
 #   2 producer BHP limit (psia, at every completion; the target on BHP control)
 #   3 injector BHP limit
-N_CTRL = 4
+# controls per cell: producer rate target, water-injection target, producer BHP limit,
+# injector BHP limit, gas-injection target (Mscf/day; Norne injects gas as well as water)
+N_CTRL = 5
 
 
 @dataclass
 class Run:
     grid: Grid
-    static: np.ndarray  # (S, Z, X, Y): log10 k_h, log10 k_v, phi, depth (scaled), active
+    static: np.ndarray  # (S, Z, X, Y): log10 k_h, log10 k_v, phi, depth (scaled)[, fault], active
     t: np.ndarray  # (n+1,) restart times, days
     state: np.ndarray  # (n+1, 3, Z, X, Y): p, Sw, Sg  (p raw; scaled later)
-    controls: np.ndarray  # (n, 4, Z, X, Y): rate targets and BHP limits per interval (N_CTRL)
+    controls: np.ndarray  # (n, N_CTRL, Z, X, Y): rate targets and BHP limits per interval
     wells: list  # [(name, [(z, x, y), ...])]
     rates: dict  # well -> (n, 3) delivered oil/water/gas production (or injection in col 1/2)
     inj: dict  # well -> bool
     bhp: dict = None  # well -> (n,) delivered BHP (psia), the well head's 4th output
     ctl: list = None  # per interval {well: WellCtl} -- the schedule the controls came from
 
+
+
+def fault_grid(run_dir: Path, shape, multflt="multflt.dat", faults="FAULT_JUN_05.INC"):
+    """(Z, X, Y) fault-multiplier field of one member, the Norne way (Get_falt / assign_faults):
+    each fault named in the member's MULTFLT file gets its multiplier on the cells its FAULTS
+    records list; every other cell is 1.  None when the run has no such files."""
+    fm, ff = Path(run_dir) / multflt, Path(run_dir) / faults
+    if not (fm.exists() and ff.exists()):
+        return None
+    import re as _re
+    mult = {}
+    for ln in fm.read_text(errors="replace").splitlines():
+        t = _re.findall(r"'[^']*'|[^\s/]+", ln.split("--", 1)[0])
+        if len(t) >= 2 and t[0].upper() != "MULTFLT":
+            try:
+                mult[t[0].strip("'\"")] = float(t[1])
+            except ValueError:
+                pass
+    nz, nx, ny = shape
+    out = np.ones(shape, np.float32)
+    for ln in ff.read_text(errors="replace").splitlines():
+        t = _re.findall(r"'[^']*'|[^\s/]+", ln.split("--", 1)[0])
+        if len(t) >= 7 and t[0].strip("'\"") in mult:
+            try:
+                i1, i2, j1, j2, k1, k2 = (int(v) for v in t[1:7])
+            except ValueError:
+                continue
+            out[max(k1 - 1, 0):min(k2, nz), max(i1 - 1, 0):min(i2, nx), max(j1 - 1, 0):min(j2, ny)] = mult[t[0].strip("'\"")]
+    return out
 
 def control_map(wells, ctl: dict, shape) -> np.ndarray:
     """(N_CTRL, Z, X, Y) raw control map from per-well targets.
@@ -75,8 +106,9 @@ def control_map(wells, ctl: dict, shape) -> np.ndarray:
             continue
         inj = w.kind == "INJ"
         tgt = 0.0 if w.mode == "BHP" else float(w.target)
+        ch = (4 if getattr(w, "phase", "WATER") == "GAS" else 1) if inj else 0
         for (z, x, y) in cells:
-            c[1 if inj else 0, z, x, y] += tgt / len(cells)
+            c[ch, z, x, y] += tgt / len(cells)
             c[3 if inj else 2, z, x, y] = float(w.bhp)
     return c
 
@@ -121,8 +153,12 @@ def load_run(out_dir: Path, deck: Path) -> Run:
     dep = g.to_grid(init.get("DEPTH", np.zeros(g.nactive)))
     act = g.to_grid(np.ones(g.nactive))
     d0, d1 = dep[act > 0].min(), dep[act > 0].max()
-    static = np.stack([np.log10(np.maximum(kx, 1e-3)), np.log10(np.maximum(kz, 1e-3)), phi,
-                       (dep - d0) / max(d1 - d0, 1.0) * act, act]).astype(np.float32)
+    chans = [np.log10(np.maximum(kx, 1e-3)), np.log10(np.maximum(kz, 1e-3)), phi,
+             (dep - d0) / max(d1 - d0, 1.0) * act]
+    flt = fault_grid(Path(out_dir), (g.nz, g.nx, g.ny))
+    if flt is not None:  # the member's fault multipliers, a history-matched parameter (Norne)
+        chans.append(flt * act)
+    static = np.stack(chans + [act]).astype(np.float32)
     n1 = len(rst.t)
     state = np.zeros((n1, 3, g.nz, g.nx, g.ny), np.float32)
     for k in range(n1):
@@ -193,8 +229,10 @@ def scale_controls(c: np.ndarray, s: Scales) -> np.ndarray:
     """Raw (..., N_CTRL, Z, X, Y) controls -> network inputs: rate targets as
     signed log1p(rate/q_scale * 10), BHP limits as bhp/p_ref (0 where there is no well)."""
     q = np.array(c, np.float32, copy=True)
-    q[..., :2, :, :, :] = np.sign(q[..., :2, :, :, :]) * np.log1p(np.abs(q[..., :2, :, :, :]) / s.q_scale * 10.0)
-    q[..., 2:, :, :, :] = np.minimum(q[..., 2:, :, :, :], 1.5e4) / s.p_ref
+    for ch in (0, 1, 4):  # rate targets (gas injection in Mscf/day, compressed the same way)
+        if ch < q.shape[-4]:
+            q[..., ch, :, :, :] = np.sign(q[..., ch, :, :, :]) * np.log1p(np.abs(q[..., ch, :, :, :]) / s.q_scale * 10.0)
+    q[..., 2:4, :, :, :] = np.minimum(q[..., 2:4, :, :, :], 1.5e4) / s.p_ref
     return q
 
 

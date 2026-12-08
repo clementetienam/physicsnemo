@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 KINDS = ("WOPR", "WWPR", "WGPR", "WWCT", "WGOR")
 UNITS = {"WOPR": "stb/d", "WWPR": "stb/d", "WGPR": "Mscf/d", "WWCT": "-", "WGOR": "Mscf/stb", "WBHP": "psi"}
@@ -119,11 +120,11 @@ def build(cfg_path: str, tag: str, log: str | None, out_html: str | None = None,
             continue
         r = (y - d)[prodm] / sd[prodm]
         runs.append({"name": dd.name, "dir": dd, "y": y, "F": 0.5 * float(r @ r),
-                     "x": np.log(_read_inc(dd / "MEMBER.INC", "PERMX"))})
+                     "x": ps.to_m(_read_inc(dd / "MEMBER.INC", "PERMX"))})
     if not runs:
         raise SystemExit(f"no finished evaluation under {work}")
     start, best = runs[0], min(runs, key=lambda q: q["F"])
-    truth = np.log(np.load(st.case.field.parent / "truth_perm.npy").ravel())
+    truth = ps.to_m(np.load(st.case.field.parent / "truth_perm.npy").ravel())
     rm = lambda x: float(np.sqrt(np.mean((x - truth) ** 2)))  # noqa: E731
     cc = lambda x: float(np.corrcoef(x, truth)[0, 1])  # noqa: E731
     target = float(h.get("adjoint", {}).get("tau", 1.0)) * int(prodm.sum()) / 2
@@ -136,7 +137,7 @@ def build(cfg_path: str, tag: str, log: str | None, out_html: str | None = None,
         raw = a + b * start["x"]
         phi = st.poro_of(start["x"])
         dpv = np.where((raw > 0.02) & (raw < 0.35), b / np.maximum(phi, 1e-6), 0.0)
-        g0 = chain_to_lnk(np.exp(start["x"]), pairs, gT, gWI, gPV, dpv)
+        g0 = chain_to_lnk(ps.to_k(start["x"]), pairs, gT, gWI, gPV, 0.0) * ps.dlnk_dm(start["x"]) + gPV * dpv
     except Exception:  # noqa: BLE001 -- the report goes on without the gradient map
         pass
 

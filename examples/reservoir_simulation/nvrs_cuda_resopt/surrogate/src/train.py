@@ -61,7 +61,7 @@ import multiprocessing
 from datetime import timedelta
 from pathlib import Path
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import gzip
 import scipy.io as sio
 import numpy as np
@@ -74,7 +74,7 @@ from hydra.utils import to_absolute_path
 import mlflow
 import mlflow.tracking
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 from physicsnemo.launch.logging import (
     LaunchLogger,
     PythonLogger,
@@ -83,7 +83,7 @@ from physicsnemo.launch.logging.mlflow import initialize_mlflow
 from physicsnemo.distributed import DistributedManager
 from physicsnemo.utils import StaticCaptureEvaluateNoGrad
 
-# 📦 Local Modules
+# Local Modules
 
 from forward.binaries_extract import (
     Black_oil_seq,
@@ -101,6 +101,7 @@ from forward.machine_extract import (
     InitializeLoggers,
     check_and_remove_dirs,
 )
+from forward.learned_weights import LW, prof
 from forward.simulator import (
     simulation_data_types,
 )
@@ -122,7 +123,7 @@ from forward.utils.sequential.training_config import (
 
 torch.cuda.empty_cache()
 
-# 🖥️ Detect GPU
+# Detect GPU
 def is_available() -> bool:
     """Check if NVIDIA GPU is available using native Python methods."""
     try:
@@ -139,6 +140,7 @@ def is_available() -> bool:
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("forward problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -267,6 +269,7 @@ def training_step(
     torch.Tensor
         Scalar combined training loss for the current step.
     """
+    num_chunks = 1  # set again by the branches that chunk; the PINO metric average needs it
     # Import helper functions locally to avoid circular imports
     from utils.array_utils import (
         Make_correct,
@@ -307,7 +310,7 @@ def training_step(
 
     # Prepare input tensors
     if cfg.custom.unroll == "TRUE":
-        cfg.training.max_steps = 1500
+        cfg.training.max_steps = int(os.environ.get("NORNE_MAX_STEPS", 1000))
     input_tensor_p = inputin_p["X"]
 
     # Initialize accumulators
@@ -408,6 +411,7 @@ def training_step(
                     }
 
                 # --------- model predictions ----------
+                prof("model forward")
                 predictions = {}
                 if "PRESSURE" in output_variables:
                     predictions["pressure"] = model(input_temp, mode="pressure")["pressure"]
@@ -418,12 +422,13 @@ def training_step(
                 if "SOIL" in output_variables:
                     predictions["oil"] = model(input_temp, mode="oil")["oil"]
 
+                prof("data loss")
                 # --------- supervised losses (combined Sobolev + mean L^p, all heads) ----------
                 if "PRESSURE" in output_variables:
                     pressure_loss = combined_loss(
                         target_chunks["pressure"]["pressure"],
                         predictions["pressure"],
-                        weight=cfg.loss.weights.pressure,
+                        weight=LW.w("pressure"),
                         n_cells=n_cells,
                         alpha=1.0,
                         beta=1.0,
@@ -431,12 +436,13 @@ def training_step(
                     )
                     step_loss = step_loss + pressure_loss
                     metrics_accumulator["pressure_loss"] += pressure_loss.item()
+                    LW.observe("pressure", pressure_loss.item())
 
                 if "SWAT" in output_variables:
                     water_loss = combined_loss(
                         target_chunks["saturation"]["water_sat"],
                         predictions["water"],
-                        weight=cfg.loss.weights.water_sat,
+                        weight=LW.w("water_sat"),
                         n_cells=n_cells,
                         alpha=1.0,
                         beta=1.0,
@@ -444,12 +450,13 @@ def training_step(
                     )
                     step_loss = step_loss + water_loss
                     metrics_accumulator["water_loss"] += water_loss.item()
+                    LW.observe("water_sat", water_loss.item())
 
                 if "SOIL" in output_variables:
                     oil_loss = combined_loss(
                         target_chunks["oil"]["oil_sat"],
                         predictions["oil"],
-                        weight=cfg.loss.weights.oil_sat,
+                        weight=LW.w("oil_sat"),
                         n_cells=n_cells,
                         alpha=1.0,
                         beta=1.0,
@@ -457,12 +464,13 @@ def training_step(
                     )
                     step_loss = step_loss + oil_loss
                     metrics_accumulator["oil_loss"] += oil_loss.item()
+                    LW.observe("oil_sat", oil_loss.item())
 
                 if "SGAS" in output_variables:
                     gas_loss = combined_loss(
                         target_chunks["gas"]["gas_sat"],
                         predictions["gas"],
-                        weight=cfg.loss.weights.gas_sat,
+                        weight=LW.w("gas_sat"),
                         n_cells=n_cells,
                         alpha=1.0,
                         beta=1.0,
@@ -470,11 +478,13 @@ def training_step(
                     )
                     step_loss = step_loss + gas_loss
                     metrics_accumulator["gas_loss"] += gas_loss.item()
+                    LW.observe("gas_sat", gas_loss.item())
 
                 # --------- PINO physics loss ----------
+                prof("physics")
                 if (
                     cfg.custom.fno_type == "PINO"
-                    and epoch % max(1, int(0.01 * cfg.training.max_steps)) == 0
+                    and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
                 ):
                     input_varr = {
                         **dict(inputin_t.items()),
@@ -493,9 +503,9 @@ def training_step(
                         params1_swog, params2_swog, maxQw, maxQg, maxQ, maxT,
                     )
 
-                    f_pressure2 = loss_func_physics(evaluate["pressured"], cfg.loss.weights.pressured)
-                    f_water2 = loss_func_physics(evaluate["saturationd"], cfg.loss.weights.saturationd)
-                    f_gas2 = loss_func_physics(evaluate["gasd"], cfg.loss.weights.gasd)
+                    f_pressure2 = LW.phys("pressured", evaluate["pressured"])
+                    f_water2 = LW.phys("saturationd", evaluate["saturationd"])
+                    f_gas2 = LW.phys("gasd", evaluate["gasd"])
 
                     step_loss = step_loss + f_pressure2 + f_water2 + f_gas2
                     pino_metrics["pressured"] += f_pressure2.item()
@@ -503,6 +513,7 @@ def training_step(
                     pino_metrics["gasd"] += f_gas2.item()
 
                 # --------- nan / inf guard ----------
+                prof("other")
                 if torch.isnan(step_loss) or torch.isinf(step_loss):
                     predictions_prev = {k: v.detach() for k, v in predictions.items()}
                     all_pressure.append(predictions_prev["pressure"])
@@ -517,7 +528,9 @@ def training_step(
                 is_window_end = ((x + 1) % K == 0) or (x == steppi - 1)
 
                 if is_window_end:
+                    prof("backward")
                     (loss_window).backward()
+                    prof("other")
                     loss_value += loss_window.detach().item()
                     loss_window = 0.0
                     predictions_prev = {k: v.detach() for k, v in predictions.items()}
@@ -607,50 +620,54 @@ def training_step(
                     pressure_loss = combined_loss(
                         target_chunks["pressure"]["pressure"],
                         predictions["pressure"],
-                        weight=cfg.loss.weights.pressure,
+                        weight=LW.w("pressure"),
                         n_cells=n_cells,
                         alpha=1.0, beta=1.0, p=2.0,
                     )
                     step_loss = step_loss + pressure_loss
                     metrics_accumulator["pressure_loss"] += pressure_loss.item()
+                    LW.observe("pressure", pressure_loss.item())
 
                 if "SWAT" in output_variables:
                     water_loss = combined_loss(
                         target_chunks["saturation"]["water_sat"],
                         predictions["water"],
-                        weight=cfg.loss.weights.water_sat,
+                        weight=LW.w("water_sat"),
                         n_cells=n_cells,
                         alpha=1.0, beta=1.0, p=2.0,
                     )
                     step_loss = step_loss + water_loss
                     metrics_accumulator["water_loss"] += water_loss.item()
+                    LW.observe("water_sat", water_loss.item())
 
                 if "SOIL" in output_variables:
                     oil_loss = combined_loss(
                         target_chunks["oil"]["oil_sat"],
                         predictions["oil"],
-                        weight=cfg.loss.weights.oil_sat,
+                        weight=LW.w("oil_sat"),
                         n_cells=n_cells,
                         alpha=1.0, beta=1.0, p=2.0,
                     )
                     step_loss = step_loss + oil_loss
                     metrics_accumulator["oil_loss"] += oil_loss.item()
+                    LW.observe("oil_sat", oil_loss.item())
 
                 if "SGAS" in output_variables:
                     gas_loss = combined_loss(
                         target_chunks["gas"]["gas_sat"],
                         predictions["gas"],
-                        weight=cfg.loss.weights.gas_sat,
+                        weight=LW.w("gas_sat"),
                         n_cells=n_cells,
                         alpha=1.0, beta=1.0, p=2.0,
                     )
                     step_loss = step_loss + gas_loss
                     metrics_accumulator["gas_loss"] += gas_loss.item()
+                    LW.observe("gas_sat", gas_loss.item())
 
                 # PINO physics loss
                 if (
                     cfg.custom.fno_type == "PINO"
-                    and epoch % max(1, int(0.01 * cfg.training.max_steps)) == 0
+                    and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
                 ):
                     input_varr = {
                         **dict(inputin_t.items()),
@@ -669,9 +686,9 @@ def training_step(
                         params1_swog, params2_swog, maxQw, maxQg, maxQ, maxT,
                     )
 
-                    f_pressure2 = loss_func_physics(evaluate["pressured"], cfg.loss.weights.pressured)
-                    f_water2 = loss_func_physics(evaluate["saturationd"], cfg.loss.weights.saturationd)
-                    f_gas2 = loss_func_physics(evaluate["gasd"], cfg.loss.weights.gasd)
+                    f_pressure2 = LW.phys("pressured", evaluate["pressured"])
+                    f_water2 = LW.phys("saturationd", evaluate["saturationd"])
+                    f_gas2 = LW.phys("gasd", evaluate["gasd"])
 
                     step_loss = step_loss + f_pressure2 + f_water2 + f_gas2
                     pino_metrics["pressured"] += f_pressure2.item()
@@ -719,45 +736,49 @@ def training_step(
                         pressure_loss_ar = combined_loss(
                             target_chunks["pressure"]["pressure"],
                             predictions["pressure"],
-                            weight=cfg.loss.weights.pressure,
+                            weight=LW.w("pressure"),
                             n_cells=n_cells,
                             alpha=1.0, beta=1.0, p=2.0,
                         )
                         autoregressive_timestep_loss += pressure_loss_ar
                         metrics_accumulator["pressure_loss"] += pressure_loss_ar.item()
+                        LW.observe("pressure", pressure_loss_ar.item())
 
                     if "SWAT" in output_variables:
                         water_loss_ar = combined_loss(
                             target_chunks["saturation"]["water_sat"],
                             predictions["water"],
-                            weight=cfg.loss.weights.water_sat,
+                            weight=LW.w("water_sat"),
                             n_cells=n_cells,
                             alpha=1.0, beta=1.0, p=2.0,
                         )
                         autoregressive_timestep_loss += water_loss_ar
                         metrics_accumulator["water_loss"] += water_loss_ar.item()
+                        LW.observe("water_sat", water_loss_ar.item())
 
                     if "SOIL" in output_variables:
                         oil_loss_ar = combined_loss(
                             target_chunks["oil"]["oil_sat"],
                             predictions["oil"],
-                            weight=cfg.loss.weights.oil_sat,
+                            weight=LW.w("oil_sat"),
                             n_cells=n_cells,
                             alpha=1.0, beta=1.0, p=2.0,
                         )
                         autoregressive_timestep_loss += oil_loss_ar
                         metrics_accumulator["oil_loss"] += oil_loss_ar.item()
+                        LW.observe("oil_sat", oil_loss_ar.item())
 
                     if "SGAS" in output_variables:
                         gas_loss_ar = combined_loss(
                             target_chunks["gas"]["gas_sat"],
                             predictions["gas"],
-                            weight=cfg.loss.weights.gas_sat,
+                            weight=LW.w("gas_sat"),
                             n_cells=n_cells,
                             alpha=1.0, beta=1.0, p=2.0,
                         )
                         autoregressive_timestep_loss += gas_loss_ar
                         metrics_accumulator["gas_loss"] += gas_loss_ar.item()
+                        LW.observe("gas_sat", gas_loss_ar.item())
 
                     loss_autoregressive += autoregressive_timestep_loss
                     step_loss = step_loss + (
@@ -847,50 +868,54 @@ def training_step(
             pressure_loss = combined_loss(
                 target_chunks["pressure"]["pressure"],
                 predictions["pressure"],
-                weight=cfg.loss.weights.pressure,
+                weight=LW.w("pressure"),
                 n_cells=n_cells,
                 alpha=1.0, beta=1.0, p=2.0,
             )
             loss += pressure_loss
             metrics_accumulator["pressure_loss"] += pressure_loss.item()
+            LW.observe("pressure", pressure_loss.item())
 
         if "SWAT" in output_variables:
             water_loss = combined_loss(
                 target_chunks["saturation"]["water_sat"],
                 predictions["water"],
-                weight=cfg.loss.weights.water_sat,
+                weight=LW.w("water_sat"),
                 n_cells=n_cells,
                 alpha=1.0, beta=1.0, p=2.0,
             )
             loss += water_loss
             metrics_accumulator["water_loss"] += water_loss.item()
+            LW.observe("water_sat", water_loss.item())
 
         if "SOIL" in output_variables:
             oil_loss = combined_loss(
                 target_chunks["oil"]["oil_sat"],
                 predictions["oil"],
-                weight=cfg.loss.weights.oil_sat,
+                weight=LW.w("oil_sat"),
                 n_cells=n_cells,
                 alpha=1.0, beta=1.0, p=2.0,
             )
             loss += oil_loss
             metrics_accumulator["oil_loss"] += oil_loss.item()
+            LW.observe("oil_sat", oil_loss.item())
 
         if "SGAS" in output_variables:
             gas_loss = combined_loss(
                 target_chunks["gas"]["gas_sat"],
                 predictions["gas"],
-                weight=cfg.loss.weights.gas_sat,
+                weight=LW.w("gas_sat"),
                 n_cells=n_cells,
                 alpha=1.0, beta=1.0, p=2.0,
             )
             loss += gas_loss
             metrics_accumulator["gas_loss"] += gas_loss.item()
+            LW.observe("gas_sat", gas_loss.item())
 
         # PINO physics loss
         if (
             cfg.custom.fno_type == "PINO"
-            and epoch % max(1, int(0.01 * cfg.training.max_steps)) == 0
+            and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
         ):
             input_varr = {
                 **dict(inputin.items()),
@@ -909,9 +934,9 @@ def training_step(
                 params1_swog, params2_swog, maxQw, maxQg, maxQ, maxT,
             )
 
-            f_pressure2 = loss_func_physics(evaluate["pressured"], cfg.loss.weights.pressured)
-            f_water2 = loss_func_physics(evaluate["saturationd"], cfg.loss.weights.saturationd)
-            f_gas2 = loss_func_physics(evaluate["gasd"], cfg.loss.weights.gasd)
+            f_pressure2 = LW.phys("pressured", evaluate["pressured"])
+            f_water2 = LW.phys("saturationd", evaluate["saturationd"])
+            f_gas2 = LW.phys("gasd", evaluate["gasd"])
 
             loss += f_pressure2 + f_water2 + f_gas2
             pino_metrics["pressured"] += f_pressure2.item()
@@ -1005,15 +1030,18 @@ def training_step(
         metrics_accumulator["peacemann_loss"] = peacemann_loss.item()
 
     if cfg.custom.unroll == "TRUE":
-        peacemann_loss.backward()
+        # the Peaceman physics term below differentiates through the same prediction
+        peacemann_loss.backward(retain_graph=(cfg.custom.fno_type == "PINO" and float(cfg.loss.weights.peacemanned) > 0))
         loss += peacemann_loss.item()
     else:
         loss += peacemann_loss
 
-    # Peacemann physics
+    # Peacemann physics (analytical Peaceman: off when its weight is 0, the default --
+    # the well models learn from the NVRS data only)
     if (
         cfg.custom.fno_type == "PINO"
-        and epoch % max(1, int(0.01 * cfg.training.max_steps)) == 0
+        and float(cfg.loss.weights.peacemanned) > 0
+        and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
     ):
         inputs1 = {**inputin_p, "Y": peacemann_pred}
         evaluate = Black_oil_peacemann(
@@ -1135,7 +1163,7 @@ def _validation_step_impl(
 
     # Prepare input tensors
     if cfg.custom.unroll == "TRUE":
-        cfg.training.max_steps = 1500
+        cfg.training.max_steps = int(os.environ.get("NORNE_MAX_STEPS", 1000))
     input_tensor_p = inputin_p["X"]
 
     # Initialize accumulators
@@ -1567,9 +1595,9 @@ def main(cfg: DictConfig) -> None:
     file_exists = os.path.isfile(file_path)
     if file_exists:
         mat = sio.loadmat(file_path)
-        steppi = int(mat["steppi"])
+        steppi = int(np.asarray(mat["steppi"]).item())
         # steppi_indices = mat["steppi_indices"].flatten()
-        N_ens = int(mat["N_ens"])
+        N_ens = int(np.asarray(mat["N_ens"]).item())
     else:
         steppi = cfg.custom.steppi
         # steppi_indices = np.linspace(1, 164, steppi, dtype=int)
@@ -1611,6 +1639,7 @@ def main(cfg: DictConfig) -> None:
     # Extract fluid properties
     # Physics residual: deck PVT (METRIC) and cell geometry, see forward/tpfa_residual.py
     from forward.tpfa_residual import configure_from_cfg
+    LW.configure(cfg, os.path.join(to_absolute_path("../MODELS"), "learned_loss_weights.pt"))
 
     configure_from_cfg(cfg)
     BO = float(cfg.custom.PROPS.BO)
@@ -1836,6 +1865,8 @@ def main(cfg: DictConfig) -> None:
             labelled_loader_trainp=labelled_loader_trainp,
             labelled_loader_testt=labelled_loader_testt,
             labelled_loader_testtp=labelled_loader_testtp,
+            labelled_loader_trainev=training_setup.get("labelled_loader_trainev"),
+            labelled_loader_trainevp=training_setup.get("labelled_loader_trainevp"),
         ),
         keys=ModelKeys(
             output_variables=output_variables,

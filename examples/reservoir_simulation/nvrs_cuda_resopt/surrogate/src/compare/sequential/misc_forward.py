@@ -42,14 +42,14 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 from shutil import rmtree
 from copy import copy
 from collections import OrderedDict
 # Removed unused imports
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import pandas as pd
 import numpy.linalg as LA
@@ -58,7 +58,7 @@ from scipy import interpolate
 import torch
 import matplotlib.pyplot as plt
 
-# 📦 Local Modules
+# Local Modules
 from utils.logging_utils import setup_logging
 from utils.array_utils import linear_interp
 from utils.path_utils import pushd
@@ -1052,3 +1052,8 @@ def get_dyna2(
                         int(k_idx) - 1 : int(l_idx) - 1 + 1,
                     ] = -1
     return swatuse, gasuse, oiluse
+
+
+# NVRS-CUDA resopt (2026-12-07): one get_dyna2 for every caller, the corrected one (rates matched to
+# wells by name, spread over each well's distinct completion cells); see compare/sequential/misc_gather.py
+from compare.sequential.misc_gather import get_dyna2  # noqa: E402,F811

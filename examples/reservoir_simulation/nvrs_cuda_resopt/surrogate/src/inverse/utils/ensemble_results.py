@@ -34,7 +34,7 @@ This version is rank-aware for multi-GPU execution under torchrun:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import re
@@ -44,7 +44,7 @@ import gzip
 import shutil
 import logging
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.matlib
 import torch.distributed as torchdist
@@ -52,7 +52,7 @@ from hydra.utils import to_absolute_path
 from PIL import Image
 from joblib import Parallel, delayed
 
-# 📦 Local Modules
+# Local Modules
 from utils.ccr_utils import (
     Forward_model_ensemble,
 )
@@ -113,6 +113,7 @@ def _recreate_dir(path, dist):
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("inverse problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 

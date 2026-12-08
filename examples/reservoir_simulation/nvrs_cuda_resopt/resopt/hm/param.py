@@ -489,12 +489,9 @@ class Autoencoder(_Neural):
         if self._pl():
             self.ll = int(self.kw.get("layer_latent", 32))
             X = X.reshape(-1, ch, ny, nx)
-            nets = _nets(ch, ny, nx, self.ll, self.variational)
-        else:
-            if self.joint:
-                raise ValueError("the joint perm + porosity autoencoder is per layer (per_layer: Yes)")
-            nets = _nets(nz, ny, nx, self.ld, self.variational)
-        self.enc, self.dec = (m.to(self.dev) for m in nets)
+        elif self.joint:
+            raise ValueError("the joint perm + porosity autoencoder is per layer (per_layer: Yes)")
+        self._build()
         params = list(self.enc.parameters()) + list(self.dec.parameters())
         opt = torch.optim.AdamW(params, lr=1e-3, weight_decay=float(self.kw.get("weight_decay", 1e-4)))
         beta = float(self.kw.get("vae_beta", 1e-3))
@@ -523,8 +520,17 @@ class Autoencoder(_Neural):
                 loss.backward()
                 opt.step()
                 sched.step()
-        self.train_loss = float(loss)
+        self.train_loss = float(loss.detach())
         return self
+
+    def _build(self):
+        """The encoder and decoder for the fitted shapes (fit, and restoring a saved fit)."""
+        nz, ny, nx = self.shape
+        if self._pl():
+            nets = _nets(2 if self.joint else 1, ny, nx, self.ll, self.variational)
+        else:
+            nets = _nets(nz, ny, nx, self.ld, self.variational)
+        self.enc, self.dec = (m.to(self.dev) for m in nets)
 
     @property
     def dim(self):

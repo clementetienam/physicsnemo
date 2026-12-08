@@ -217,6 +217,10 @@ Deck parse_deck(const std::string& path) {
     else if (k == "LINESEARCH") I(d.line_search);
     else if (k == "LINEBEST") I(d.line_best);
     else if (k == "LINFORCINGMAX") { S(d.lin_forcing_max); d.lin_forcing_set = 1; }
+    else if (k == "LINFORCING") I(d.lin_forcing_mode);
+    else if (k == "LINFORCINGGAMMA") S(d.lin_forcing_gamma);
+    else if (k == "LINFORCINGALPHA") S(d.lin_forcing_alpha);
+    else if (k == "LINFORCINGSAFETY") S(d.lin_forcing_safety);
     else if (k == "DPMAX") S(d.dp_max);
     else if (k == "DPMAXREL") S(d.dp_max_rel);
     else if (k == "METRIC") d.metric_input = 1;
@@ -249,6 +253,8 @@ Deck parse_deck(const std::string& path) {
     else if (k == "WELLXFLOW") I(d.well_crossflow);
     else if (k == "INJBHP") S(d.inj_bhp);
     else if (k == "WELLITER") I(d.well_iter);
+    else if (k == "WELLFREEZE") I(d.well_freeze);
+    else if (k == "WELLFREEZEREL") S(d.well_freeze_rel);
     else if (k == "WELLSCHUR") I(d.well_schur);
     else if (k == "PVSWITCH") I(d.pv_switch);
     else if (k == "POROFILE") d.poro_path = v;
@@ -368,6 +374,9 @@ Deck parse_deck(const std::string& path) {
     else if (k == "ONLINEPRIORCOOLDOWN") d.online_cooldown = toI(v);
     else if (k == "ONLINEPRIORMAXDP") S(d.online_max_dp);
     else if (k == "ONLINEPRIORSTART") d.online_start = toI(v);
+    else if (k == "ONLINEDT") d.online_dt = toI(v);
+    else if (k == "ONLINEDTFORGET") S(d.online_dt_forget);
+    else if (k == "ONLINEDTSTART") d.online_dt_start = toI(v);
     else if (k == "ADJOINT") d.adjoint = toI(v);
     // Anything not named above is a solver, timestep, well or schedule
     // control; see set_scalar_ctl.

@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import os
 import math
 import time
 from pathlib import Path
@@ -309,6 +310,9 @@ def well_features(u, static, wells, qmap_k, s, t=None, dt=None, pm=None):
         z, x, y = (torch.tensor([c[i] for c in cells], device=u.device) for i in range(3))
         p, sw, sg = u[0, z, x, y].mean(), u[1, z, x, y].mean(), u[2, z, x, y].mean()
         lk = static[0, z, x, y].mean()
+        # the other uncertain rock parameters at the completions: porosity and the fault multiplier
+        ph = static[2, z, x, y].mean()
+        fl = static[4, z, x, y].mean() if static.shape[0] >= 6 else torch.ones((), device=u.device)
         pr, ir = qmap_k[0, z, x, y].sum(), qmap_k[1, z, x, y].sum()
         pb, ib = qmap_k[2, z, x, y].amax(), qmap_k[3, z, x, y].amax()
         inj = ((ib > 0) | (ir > 0)).float()
@@ -316,7 +320,7 @@ def well_features(u, static, wells, qmap_k, s, t=None, dt=None, pm=None):
         bhp = inj * ib + (1 - inj) * pb
         tt = torch.tensor(float(t or 0.0) / T_REF, device=u.device)
         rows.append(torch.cat([torch.stack([p, sw, sg, lk, rate, bhp, inj, (rate <= 0).float() * (bhp > 0).float(), tt]),
-                               dtf]))
+                               dtf, torch.stack([(1.0 - sw - sg).clamp(0.0, 1.0), ph, fl])]))
     return torch.stack(rows) if rows else torch.zeros(0, HEAD_FEATS, device=u.device)
 
 
@@ -340,6 +344,41 @@ def well_features_seq(states, static, wells, q, s, run, pm):
         return torch.cat([F, dtf[:, None].expand(-1, F.shape[1], -1)], -1)
     return torch.stack([well_features(states[k], static, wells, q[k], s, *_tdt(run, k), pm=pm)
                         for k in range(len(states))])
+
+
+def well_features_batch(states, static, wells, q, run):
+    """well_features_seq (no Peaceman) for a batch of members in one pass: states (B, T, 3, Z, X, Y),
+    static (B, C, Z, X, Y), controls q (T, N_CTRL, Z, X, Y), the same for every member ->
+    (B, T, n_wells, HEAD_FEATS).  The same features, without the per-member, per-step, per-well
+    loop of small kernels (2026-12-06, the user: accelerate the history matching)."""
+    B, T = states.shape[:2]
+    dev = states.device
+    if not wells:
+        return torch.zeros(B, T, 0, HEAD_FEATS, device=dev)
+    t = np.asarray(run.t, np.float64)
+    tend = torch.tensor(t[1:T + 1] / T_REF, dtype=torch.float32, device=dev)
+    dts = torch.tensor(np.maximum(np.diff(t[:T + 1]), 1e-3), dtype=torch.float32, device=dev)
+    dtf = dt_features(dts)  # (T, 9)
+    cols = []
+    for _name, cells in wells:
+        z, x, y = (torch.tensor([c[i] for c in cells], device=dev) for i in range(3))
+        u = states[:, :, :, z, x, y].mean(-1)  # (B, T, 3): p, Sw, Sg
+        lk = static[:, 0, z, x, y].mean(-1)  # (B,)
+        ph = static[:, 2, z, x, y].mean(-1)  # (B,) porosity at the completions
+        fl = static[:, 4, z, x, y].mean(-1) if static.shape[1] >= 6 else torch.ones_like(ph)  # fault multiplier
+        so = (1.0 - u[..., 1:2] - u[..., 2:3]).clamp(0.0, 1.0)  # (B, T, 1) oil saturation
+        qq = q[:T][:, :, z, x, y]  # (T, N_CTRL, n_cells)
+        pr, ir = qq[:, 0].sum(-1), qq[:, 1].sum(-1)
+        pb, ib = qq[:, 2].amax(-1), qq[:, 3].amax(-1)
+        inj = ((ib > 0) | (ir > 0)).float()
+        rate = inj * ir + (1 - inj) * pr
+        bhp = inj * ib + (1 - inj) * pb
+        on = (rate <= 0).float() * (bhp > 0).float()
+        ctl = torch.stack([rate, bhp, inj, on, tend], -1)  # (T, 5)
+        cols.append(torch.cat([u, lk[:, None, None].expand(B, T, 1), ctl[None].expand(B, T, 5),
+                               dtf[None].expand(B, T, dtf.shape[-1]), so,
+                               torch.stack([ph, fl], -1)[:, None].expand(B, T, 2)], -1))
+    return torch.stack(cols, 2)
 
 
 def head_targets_seq(run, s, dev):
@@ -443,6 +482,30 @@ class _Virtual:
                 v2 = net.step(st, v, q, dt, st[:, -1:])
             self.pos[i] = [j, k + 1, v2] if k + 2 < len(run.t) and bool(torch.isfinite(v2).all()) else None
         return torch.cat(S), torch.cat(U), torch.cat(Q)
+def _windows_dist_init():
+    """PhysicsNeMo's DistributedManager.setup for Windows (one process per GPU, resopt.generic_ar.launch):
+    torch's TCP rendezvous hangs there (the store and gloo bind to the hostname, whose first address
+    is the WSL adapter), so the processes meet in a file store (RESOPT_DIST_STORE) and gloo binds to
+    127.0.0.1 (checked 2026-12-06: two ranks, file store, loopback device, host-tensor all-reduce)."""
+    import datetime
+    import torch.distributed as dist_
+    rank, world = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
+    local = int(os.environ.get("LOCAL_RANK", rank))
+    store = os.environ["RESOPT_DIST_STORE"].replace("\\", "/")
+    DistributedManager._shared_state["_is_initialized"] = True
+    m = DistributedManager()
+    m._distributed = True
+    m._rank, m._world_size, m._local_rank = rank, world, local
+    m._device = torch.device(f"cuda:{local}" if torch.cuda.is_available() else "cpu")
+    opts = dist_.ProcessGroupGloo._Options()
+    opts._devices = [dist_.ProcessGroupGloo.create_device(hostname="127.0.0.1")]
+    dist_.init_process_group("gloo", init_method=f"file:///{store}", rank=rank, world_size=world,
+                             timeout=datetime.timedelta(minutes=60), pg_options=opts)
+    if torch.cuda.is_available():
+        torch.cuda.set_device(m._device)
+    m._initialization_method = "env"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", nargs="*", default=[])
@@ -540,6 +603,15 @@ def main(argv=None):
     ap.add_argument("--resume", action="store_true",
                     help="carry on from <out>_checkpoint.pth (models, optimizer, scheduler, epoch), as Norne")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--time-budget-h", type=float, default=0.0,
+                    help="wall-clock hours for the epochs (0 = none): the training stops when the next epoch "
+                         "would end past it, the best model kept (an unattended night has a deadline)")
+    ap.add_argument("--perm-input", choices=["log10", "kmax"], default="log10",
+                    help="permeability as the networks see it: log10 k, or Norne's k / maxK (maxK of the "
+                         "training runs; the user, 2026-12-06)")
+    ap.add_argument("--t-end", type=float, default=0.0,
+                    help="days: every run (training and validation) cut at t <= t_end (0 = the whole run); "
+                         "the user, 2026-12-06: history matching trains on the 3000-day history only")
     ap.add_argument("--horizon-frac", type=float, default=1.0,
                     help="train on t <= frac * T; validation reports the extrapolation beyond it")
     ap.add_argument("--width", type=int, default=32, help="FNO latent channels (Norne: 32)")
@@ -581,7 +653,10 @@ def main(argv=None):
     # Training runs are sharded round-robin and gradients are averaged with an NCCL
     # all-reduce after every backward pass; validation, logging and the checkpoint are
     # rank 0's.  One process behaves exactly as before.
-    DistributedManager.initialize()
+    if os.name == "nt" and int(os.environ.get("WORLD_SIZE", "1")) > 1:
+        _windows_dist_init()  # torchrun's TCP rendezvous hangs on Windows: a file store instead
+    else:
+        DistributedManager.initialize()
     dm = DistributedManager()
     world, rank = dm.world_size, dm.rank
     dist = None
@@ -643,9 +718,9 @@ def main(argv=None):
         T = float(run.t[-1])
         return max(1, int(np.searchsorted(run.t, a.horizon_frac * T + 1e-9, side="right")) - 1)
 
-    def trunc(run):
+    def trunc(run, n=None):
         import copy
-        n = horizon(run)
+        n = horizon(run) if n is None else n
         if n >= len(run.t) - 1:
             return run
         r = copy.copy(run)
@@ -657,6 +732,12 @@ def main(argv=None):
         r.ctl = (run.ctl or [])[:n]
         return r
 
+    if a.t_end > 0:
+        def upto(run):
+            return trunc(run, max(1, int(np.searchsorted(run.t, a.t_end + 1e-9, side="right")) - 1))
+        train_runs, val_runs = [upto(r) for r in train_runs], [upto(r) for r in val_runs]
+        print(f"  time window: t <= {a.t_end:g} days ({len(train_runs[0].t) - 1} report steps per run)")
+        s = Scales.fit(train_runs)
     if a.horizon_frac < 1.0:
         train_runs = [trunc(r) for r in train_runs]
         print(f"  training horizon: t <= {a.horizon_frac:.2f} T ({len(train_runs[0].t) - 1} of the report steps)")
@@ -669,10 +750,14 @@ def main(argv=None):
     vdata = [(r, *tens(r)) for r in val_runs]
     dt_max = max(p[2] for *_, ps in data for p in ps)
     grid_zxy = tuple(train_runs[0].static.shape[1:])
+    k_max = None
+    if a.perm_input == "kmax":  # Norne's maxK: the largest permeability of the training rocks
+        k_max = float(max((10.0 ** r.static[0][r.static[-1] > 0]).max() for r in train_runs))
+        logger.info(f"permeability input: k / maxK, maxK = {k_max:.1f} mD (Norne's perm / maxK)")
     net = FlowMap(train_runs[0].static.shape[0], N_CTRL, width=a.width, modes=a.modes, layers=a.fno_layers,
                   backbone=a.backbone, grid_zxy=grid_zxy, decoder_layers=a.decoder_layers,
                   decoder_size=a.decoder_size, device=str(dev), split=a.split, sat_net=a.sat_net,
-                  modes_s=a.modes_s, ufno_layers=a.ufno_layers).to(dev)
+                  modes_s=a.modes_s, ufno_layers=a.ufno_layers, k_max=k_max).to(dev)
     if a.split:
         logger.info(f"split flow map: pressure FNO modes {net.arch['modes']}; saturation {net.arch['sat_net']} "
                     f"modes {net.arch['modes_s']}" + (f", U-Net path in the last {a.ufno_layers} layers"
@@ -760,7 +845,7 @@ def main(argv=None):
     # initial-state model: static fields -> (p, Sw, Sg) at t = 0; the AR flow map rolls on from it
     init_net = InitialStateModel(train_runs[0].static.shape[0], width=a.width, modes=a.modes, layers=a.fno_layers,
                                  grid_zxy=grid_zxy, decoder_layers=a.decoder_layers,
-                                 decoder_size=a.decoder_size, device=str(dev),
+                                 decoder_size=a.decoder_size, device=str(dev), k_max=k_max,
                                  base=torch.stack([d_[2][0] for d_ in data]).mean(0).cpu()).to(dev)
     logger.info(f"initial-state model: {train_runs[0].static.shape[0]} static channels -> (p, Sw, Sg) at t = 0; "
                 f"the AR rollout starts from it after {a.init_warmup:.0%} of the epochs")
@@ -1424,11 +1509,17 @@ def main(argv=None):
                     for p_ in params:
                         if p_.grad is None:
                             p_.grad = torch.zeros_like(p_)
-                    cnt = torch.tensor([1.0], device=dev)
+                    # one flat reduction through the host: gloo (Windows) cannot reduce CUDA tensors
+                    cnt = torch.tensor([1.0])
                     dist.all_reduce(cnt)
+                    flat = torch.cat([p_.grad.reshape(-1) for p_ in params]).cpu()
+                    dist.all_reduce(flat)
+                    flat = flat.to(dev) / max(float(cnt), 1.0)
+                    o_ = 0
                     for p_ in params:
-                        dist.all_reduce(p_.grad)
-                        p_.grad /= max(float(cnt), 1.0)
+                        n_ = p_.grad.numel()
+                        p_.grad.copy_(flat[o_:o_ + n_].view_as(p_.grad))
+                        o_ += n_
                 opt.step()   # Norne: one optimizer.step() and scheduler.step() per batch, no clipping
                 _cap_pc(log_var_wt)
                 sch.step()
@@ -1463,6 +1554,13 @@ def main(argv=None):
                 log.log_epoch(forward_model_log)
         # validation: full rollout from the initial state with the run's own schedule
         if rank != 0:
+            # rank 0 decides early stopping after its validation: follow it, or this rank would wait
+            # forever in the next all-reduce once rank 0 has stopped
+            if dist is not None:
+                flag = torch.zeros(1)  # host tensor (gloo)
+                dist.broadcast(flag, 0)
+                if float(flag) > 0:
+                    break
             continue
         last = ep == a.epochs - 1
         tick("log+save")
@@ -1611,6 +1709,14 @@ def main(argv=None):
             logging.getLogger(name_).setLevel(logging.INFO if report else logging.WARNING)
             with LaunchLogger(name_, epoch=ep + 1, epoch_alert_freq=every) as clog:
                 clog.log_epoch(vals)
+        # the time budget is checked before the save, so checkpoint.pth records the stop (stopped_early)
+        # and the study does not take the budgeted run for an unfinished one and resume it
+        if a.time_budget_h > 0 and not stop:
+            el_ = time.time() - t0
+            if el_ + el_ / (ep + 1 - start_ep) > a.time_budget_h * 3600:
+                stop = True
+                logger.info(f"time budget: stopping after epoch {ep + 1} ({el_ / 3600:.2f} h of {a.time_budget_h:g} h); "
+                            f"best model from epoch {best['epoch']}")
         if (ep + 1) % 100 == 0 or ep == start_ep or ep == a.epochs - 1 or stop:
             # Norne: "Saving all models at epoch N" -- the best models for use, plus checkpoint.pth to resume
             logger.info(f"Saving all models at epoch {ep + 1} (best: epoch {best['epoch']}, "
@@ -1637,6 +1743,8 @@ def main(argv=None):
             eta = per * (a.epochs - ep - 1)
             logger.info(f"epoch {ep + 1}/{a.epochs}: {per:.0f} s/epoch, {el / 60:.1f} min elapsed, "
                         f"ETA {eta / 60:.0f} min ({time.strftime('%H:%M', time.localtime(time.time() + eta))})")
+        if dist is not None:  # every rank stops with rank 0
+            dist.broadcast(torch.tensor([1.0 if stop else 0.0]), 0)
         if stop:
             break
 

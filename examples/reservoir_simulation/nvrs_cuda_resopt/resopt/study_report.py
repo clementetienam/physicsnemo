@@ -35,6 +35,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 
 def _fig_b64(fig) -> str:
@@ -321,7 +322,7 @@ def stage_report(st):
             prior = st.out / "prior.npz"
             if truth.exists() and prior.exists():
                 nx, ny, nz = st.dims
-                tk = np.log(np.load(truth)).reshape(nz, ny, nx)
+                tk = ps.to_m(np.load(truth)).reshape(nz, ny, nx)
                 m0 = np.load(prior)["logk"].astype(float).mean(0).reshape(nz, ny, nx)
                 mp = np.load(f)["logk"].astype(float).mean(0).reshape(nz, ny, nx)
                 ks = [0, nz // 2, nz - 1]

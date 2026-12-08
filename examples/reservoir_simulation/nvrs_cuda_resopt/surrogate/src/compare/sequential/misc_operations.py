@@ -48,7 +48,7 @@ import yaml
 from shutil import rmtree
 from glob import glob
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 import numpy.ma as ma
 import pandas as pd
@@ -71,7 +71,7 @@ except ImportError:  # older releases
     from pyDOE import lhs
 import mpslib as mps
 
-# 📦 Local Modules
+# Local Modules
 from hydra.utils import to_absolute_path
 from imresize import imresize
 from FyeldGenerator import generate_field

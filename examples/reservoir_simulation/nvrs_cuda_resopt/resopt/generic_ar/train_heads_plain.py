@@ -25,7 +25,7 @@ from .dataset import load_run, scaled
 from .model import CCRHead, HEAD_OUT, WellHead
 from .train import head_targets_seq, well_features_seq
 
-N_PLAIN = 9 + 9  # train.well_features without pm: 9 completion / control columns + 9 dt features
+N_PLAIN = 9 + 9 + 3  # + So, phi, fault multiplier; train.well_features without pm: 9 completion / control columns + 9 dt features
 ON_COL = 5       # BHP-limit column: a well with no control this step has 0 there
 
 

@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from resopt import permspace as ps  # m <-> k: ln k or k / maxK
 
 
 # ----------------------------------------------------------------- simulator I/O
@@ -284,7 +285,7 @@ class CellAdjoint:
         extra = self.EXTRA if adjoint else self.base_extra
         if dtseq is not None:  # replay a run's accepted substeps (finite-difference checks)
             extra += f"DTSEQFILE {self._linux(dtseq)}\nDTSEQFALLBACK 100\nDTKEEP 1\n"
-        deck = st.case.member(self.work, tag, np.exp(x), st.poro_of(x) if poro is None else np.asarray(poro, float),
+        deck = st.case.member(self.work, tag, ps.to_k(x), st.poro_of(x) if poro is None else np.asarray(poro, float),
                               schedule=st.hist_schedule(),
                               tend=self.tend, extra=extra, kv_kh=self.kv_kh)
         env = self._env + (f"export NVRS_ADJ_CELLS=1 NVRS_ADJ_WELLOBS={self._linux(obsf)}; " if adjoint else "")
@@ -308,13 +309,14 @@ class CellAdjoint:
         """(F, dF/d ln k on the full grid) from an adjoint run's output at the field x."""
         x = np.asarray(x, float)
         F, pairs, gT, gWI, gPV = read_cell_gradient(out, int(self.act.sum()))
-        k = np.exp(x[self.act])
+        k = ps.to_k(x[self.act])
         phi = self.st.poro_of(x)[self.act]
         a, b = self.st.state["poro_fit"]
         raw = a + b * x[self.act]
         dpv = np.where((raw > 0.02) & (raw < 0.35), b / np.maximum(phi, 1e-6), 0.0)
         g = np.zeros(x.size)
-        g[self.act] = chain_to_lnk(k, pairs, gT, gWI, gPV, dpv)
+        # transmissibility / WI part from d/d ln k to d/dm; the pore-volume part is already d/dm (phi = a + b m)
+        g[self.act] = chain_to_lnk(k, pairs, gT, gWI, gPV, 0.0) * ps.dlnk_dm(x[self.act]) + gPV * dpv
         return float(F), g
 
     def grad_parts(self, out: Path, x):
@@ -324,7 +326,7 @@ class CellAdjoint:
         x = np.asarray(x, float)
         F, pairs, gT, gWI, gPV = read_cell_gradient(out, int(self.act.sum()))
         gk, gp = np.zeros(x.size), np.zeros(x.size)
-        gk[self.act] = chain_to_lnk(np.exp(x[self.act]), pairs, gT, gWI, gPV, 0.0)
+        gk[self.act] = chain_to_lnk(ps.to_k(x[self.act]), pairs, gT, gWI, gPV, 0.0) * ps.dlnk_dm(x[self.act])
         gp[self.act] = gPV
         return float(F), np.concatenate([gk, gp])
 

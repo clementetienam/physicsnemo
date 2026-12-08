@@ -190,8 +190,9 @@ history_matching:
   inflation: [multiplicative, 1.05]
   # Train the surrogate again even if one exists
   retrain_surrogate: No
-  # After a match on the surrogate, run the matched ensemble with NVRS to check it
-  verify_with_nvrs: Yes
+  # After a match on the surrogate, run the whole matched ensemble with NVRS (the user, 2026-12-06:
+  # never; NVRS checks only the MAP, the best member and the P10 / P50 / P90 members)
+  verify_with_nvrs: No
   # Observation errors: [relative, absolute floor]
   noise:
     WOPR: [0.10, 5.0]

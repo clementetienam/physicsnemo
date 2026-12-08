@@ -71,13 +71,14 @@ from utils.ensemble_utils import (
 )
 
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger."""
     logger = logging.getLogger(__name__)
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     if not logger.handlers:
         f_handler = logging.FileHandler(filename="read_vectors.log", mode="w")
         formatter = logging.Formatter(" %(asctime)s - %(levelname)s - %(message)s")

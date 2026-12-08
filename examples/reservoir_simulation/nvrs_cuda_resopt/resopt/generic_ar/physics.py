@@ -56,6 +56,7 @@ from resopt.physics import grid_residual as gr
 PSI_TO_BAR = 1.0 / 14.5038
 STB_TO_SM3 = 0.158987
 FT_TO_M = 0.3048
+MSCF_TO_SM3 = 28.3168  # 1 Mscf = 28.3168 sm3
 
 
 def _table(text, key):
@@ -78,17 +79,34 @@ class Physics:
 
     def __init__(self, field_deck: Path, run_deck: Path, scales, rs_max: float | None = None, kv_kh: float = 0.1):
         field_deck, run_deck = Path(field_deck), Path(run_deck)
-        ftxt = field_deck.read_text(errors="replace")
+        from .eclio import _expand
+        ftxt = "\n".join(_expand(field_deck))  # with its INCLUDE files (Norne keeps PVT, SCAL there)
         self.metric = bool(re.search(r"^\s*METRIC\b", ftxt, flags=re.M))
-        self.pvt = gr.read_deck_pvt(field_deck)  # METRIC field deck tables
+        # PVT: the field deck's own tables (an INCLUDE file holding PVTO on corner-point decks)
+        pvt_src = field_deck
+        if not re.search(r"^\s*PVTO\b", field_deck.read_text(errors="replace"), flags=re.M):
+            pvt_src = next((p for p in sorted(field_deck.parent.glob("*.INC"))
+                            if re.search(r"^\s*PVTO\b", p.read_text(errors="replace"), flags=re.M)), field_deck)
+        self.pvt = gr.read_deck_pvt(pvt_src)  # METRIC field deck tables
         if rs_max is None:
             m = re.search(r"^\s*RSVD\s*\n\s*[\d.eE+-]+\s+([\d.eE+-]+)", ftxt, flags=re.M)
             rs_max = float(m.group(1)) if m else None
         self.pvt.rs_max = rs_max
-        rtxt = run_deck.read_text(errors="replace")
-        self.swof, self.sgof = _table(rtxt, "SWOF"), _table(rtxt, "SGOF")
+        # relative permeability: the run deck's SWOF / SGOF (what NVRS-CUDA solves with), else the field's
+        rtxt = run_deck.read_text(errors="replace") if run_deck.exists() else ""
+        src = rtxt if re.search(r"^\s*SWOF\b", rtxt, flags=re.M) else ftxt
+        self.swof, self.sgof = _table(src, "SWOF"), _table(src, "SGOF")
         dx, dy, dz = _dims_from_deck(ftxt)
-        self.geom = gr.GridGeometry(dx=dx, dy=dy, dz=dz, kv_kh=1.0, gravity=True)
+        egrid = next(iter(sorted(field_deck.parent.glob(f"{field_deck.stem}*.EGRID"))), None)
+        if dx is None and egrid is not None:
+            # corner-point grid (Norne): per-cell DX / DY / DZ from the EGRID, NTG and MULTZ from the
+            # deck (grid_residual.deck_geometry).  The vertical permeability comes from the run's PERMZ
+            # (the INIT holds the deck's PERMZ multipliers), so kv_kh stays per cell from the static
+            self.geom = gr.deck_geometry(egrid, field_deck)
+            self.geom.kv_kh = 1.0
+            self.geom.gravity = True
+        else:
+            self.geom = gr.GridGeometry(dx=dx, dy=dy, dz=dz, kv_kh=1.0, gravity=True)
         self.s = scales
 
     def kr(self, sw, sg):
@@ -111,23 +129,28 @@ class Physics:
         phi = static[:, 2] * act
         p0, p1 = self._pressure(u0, act), self._pressure(u1, act)
         qw = self._rate(q[:, 1]).clamp(min=0)
+        # gas injection (control channel 4, Mscf/day -> sm3/day): its own source in the gas balance
+        qg = (self._rate(q[:, 4]) / STB_TO_SM3 * MSCF_TO_SM3).clamp(min=0) if q.shape[1] > 4 else None
+        # the member's fault multipliers (static channel 4 when the runs carry them), on the faces
+        fault = static[:, 4] * act + (1 - act) if static.shape[1] >= 6 else torch.ones_like(kx)
         # producers: a rate target or (on BHP control) only a BHP channel
         prod = ((q[:, 0].abs() > 0) | ((q[:, 2] > 0) if q.shape[1] > 2 else False)).float()
         geom = gr.GridGeometry(dx=self.geom.dx, dy=self.geom.dy, dz=self.geom.dz,
-                               kv_kh=(kz / kx.clamp(min=1e-6))[:, None], gravity=True)
+                               kv_kh=(kz / kx.clamp(min=1e-6))[:, None], ntg=self.geom.ntg,
+                               multz=self.geom.multz, gravity=True)
         add = lambda x: x[:, None]  # noqa: E731  (B,1,Z,X,Y): T = 1 step per sample
         dtt = dt.reshape(-1, 1, 1, 1, 1)
         res, pv, _, pr = gr.blackoil_residual_grid(
             add(p1), add(u1[:, 1]), add(u1[:, 2]), add(p0), add(u0[:, 1]), add(u0[:, 2]), dtt,
-            add(kx), add(phi), torch.ones_like(add(kx)), add(act), self.pvt, self.kr, geom,
-            qw_inj=add(qw), well_mask=None)
+            add(kx), add(phi), add(fault), add(act), self.pvt, self.kr, geom,
+            qw_inj=add(qw), qg_inj=add(qg) if qg is not None else None, well_mask=None)
         act5 = add(act)
         sc = gr.scaled_residuals(res, pv, act5, pr, dtt, self.pvt)
         sc = {k: v[:, 0] for k, v in sc.items()}
         # Injectors: the simulator splits the rate over the completions by kh and mobility,
         # the control map spreads it evenly, so only the column total is a constraint:
         # sum_z R / sum_z PV/dt on every completion of the column (vertical wells).
-        inj = (qw > 0).float()
+        inj = ((qw > 0) | (qg > 0)).float() if qg is not None else (qw > 0).float()
         if bool(inj.any()):
             scale = (pv[:, 0] / dtt[:, 0]).clamp(min=1e-6)
             cols = inj.amax(1, keepdim=True)  # (B,1,X,Y)

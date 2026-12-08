@@ -84,7 +84,7 @@ from utils.array_utils import (
 )
 
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 # ---------------------------------------------------------------------------
@@ -118,6 +118,7 @@ _RSM_GINJ_SEC1 = 73977            # gas-injection   RSM section
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger."""
     logger = logging.getLogger(__name__)
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     if not logger.handlers:
         f_handler = logging.FileHandler(filename="read_vectors.log", mode="w")
         formatter = logging.Formatter(" %(asctime)s - %(levelname)s - %(message)s")
@@ -630,7 +631,7 @@ def extract_qs(steppi, steppi_indices, filenameui, injectors, gas_injectors, fil
             "WGIR table contains no numeric rows; check vector summary file."
         )
     numeric_df = filtered_df.iloc[start_row:]
-    final_arrayg = numeric_df.to_numpy()
+    final_arrayg = numeric_df.to_numpy(copy=True)
     final_arrayg[final_arrayg <= 0] = 0
     outg = final_arrayg[steppi_indices - 1, :].astype(float)
     outg[outg <= 0] = 0
@@ -649,7 +650,7 @@ def extract_qs(steppi, steppi_indices, filenameui, injectors, gas_injectors, fil
             "WWIR table contains no numeric rows; check vector summary file."
         )
     numeric_df = filtered_df.iloc[start_row:]
-    final_arrayw = numeric_df.to_numpy()
+    final_arrayw = numeric_df.to_numpy(copy=True)
     final_arrayw[final_arrayw <= 0] = 0
     outw = final_arrayw[steppi_indices - 1, :].astype(float)
     outw[outw <= 0] = 0
@@ -830,6 +831,10 @@ def Get_data_FFNN(
         `(N, steppi, lenwels*N_pr)` respectively.
     """
     well_indices = process_data(unique_entries)
+    # NVRS-CUDA resopt (2026-12-07): the producers in the order of the labels (WOPR, WWPR, WGPR
+    # columns follow producer_wells), not first-COMPDAT order, so input well j is output well j
+    _order = [w[-1] for w in producer_wells]
+    well_indices = {n: well_indices[n] for n in _order if n in well_indices}
     ouut = np.zeros((N, steppi, lenwels * N_pr))
     innn = np.zeros((N, steppi, (4 * N_pr) + 2))
     producer_well_names = [well[-1] for well in producer_wells]
@@ -853,7 +858,7 @@ def Get_data_FFNN(
             start_row = find_first_numeric_row(filtered_df)
             if start_row is not None:
                 numeric_df = filtered_df.iloc[start_row:]
-                result_array = numeric_df.to_numpy()
+                result_array = numeric_df.to_numpy(copy=True)
                 # logger.info(f"Numeric data from {namey} processed successfully.")
             else:
                 # logger.warning(f"No numeric rows found in the DataFrame for {namey}.")
@@ -1143,7 +1148,7 @@ def process_dataframe(name, producer_well_names, vectors):
     start_row = find_first_numeric_row(filtered_df)
     if start_row is not None:
         numeric_df = filtered_df.iloc[start_row:]
-        result_array = numeric_df.to_numpy()
+        result_array = numeric_df.to_numpy(copy=True)
         # logger.info(f"Numeric data from {name} processed successfully.")
     else:
         # logger.warning(f"No numeric rows found in the DataFrame for {name}.")
@@ -1152,7 +1157,7 @@ def process_dataframe(name, producer_well_names, vectors):
     start_row = find_first_numeric_row(Time)
     if start_row is not None:
         numeric_df = Time.iloc[start_row:]
-        time_array = numeric_df.to_numpy()
+        time_array = numeric_df.to_numpy(copy=True)
         # logger.info(f"Numeric data from {name} processed successfully.")
     else:
         # logger.warning(f"No numeric rows found in the DataFrame for {name}.")
@@ -1185,6 +1190,10 @@ def Get_data_FFNN1(
     where UNSMRY files reside for all iterations.
     """
     well_indices = process_data(unique_entries)
+    # NVRS-CUDA resopt (2026-12-07): the producers in the order of the labels (WOPR, WWPR, WGPR
+    # columns follow producer_wells), not first-COMPDAT order, so input well j is output well j
+    _order = [w[-1] for w in producer_wells]
+    well_indices = {n: well_indices[n] for n in _order if n in well_indices}
     ouut = np.zeros((N, steppi, lenwels * N_pr))
     innn = np.zeros((N, steppi, (4 * N_pr) + 2))
     producer_well_names = [well[-1] for well in producer_wells]
@@ -1207,7 +1216,7 @@ def Get_data_FFNN1(
             start_row = find_first_numeric_row(filtered_df)
             if start_row is not None:
                 numeric_df = filtered_df.iloc[start_row:]
-                result_array = numeric_df.to_numpy()
+                result_array = numeric_df.to_numpy(copy=True)
                 print(f"Numeric data from {namey} processed successfully.")
             else:
                 print(f"No numeric rows found in the DataFrame for {namey}.")
@@ -1760,14 +1769,14 @@ def normalize_tensors_adjusted(tensor_dict):
         min_val = torch.min(tensor)
         max_val = torch.max(tensor)
         if max_val - min_val > 0:
-            tensor = (tensor - min_val) / (max_val - min_val)  # ✅ Out-of-place
+            tensor = (tensor - min_val) / (max_val - min_val)  # [OK] Out-of-place
             perturbation = torch.clamp(
                 torch.normal(
                     mean=0.1, std=0.01, size=tensor.size(), device=tensor.device
                 ),
                 min=0.1,
             )
-            tensor = tensor * 0.9 + perturbation  # ✅ Out-of-place
+            tensor = tensor * 0.9 + perturbation  # [OK] Out-of-place
         else:
             perturbation = torch.clamp(
                 torch.normal(
@@ -1775,7 +1784,7 @@ def normalize_tensors_adjusted(tensor_dict):
                 ),
                 min=0.1,
             )
-            tensor = torch.zeros_like(tensor) + perturbation  # ✅ Out-of-place
+            tensor = torch.zeros_like(tensor) + perturbation  # [OK] Out-of-place
         normalized_dict[key] = tensor
         del min_val, max_val, perturbation  # Free memory of intermediate variables
     return normalized_dict
@@ -2042,3 +2051,8 @@ def are_models_equal(model1, model2):
             model1.state_dict().values(), model2.state_dict().values(), strict=False
         )
     )
+
+
+# NVRS-CUDA resopt (2026-12-07): one get_dyna2 for every caller, the corrected one (rates matched to
+# wells by name, spread over each well's distinct completion cells); see compare/sequential/misc_gather.py
+from compare.sequential.misc_gather import get_dyna2  # noqa: E402,F811

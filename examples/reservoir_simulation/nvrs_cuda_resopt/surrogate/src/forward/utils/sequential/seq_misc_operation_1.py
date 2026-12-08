@@ -41,30 +41,34 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 import os
 import sys
 import pickle
 import logging
 import warnings
 import gzip
+import gc
 import math
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 from cpuinfo import get_cpu_info
 
-# 🔥 Torch & PhysicsNeMo
+# Torch & PhysicsNeMo
 import torch
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from torch.nn.parallel import DistributedDataParallel
 from hydra.utils import to_absolute_path
 
-# 📊 MLFlow & Logging
-import wandb
+# MLFlow & Logging
+try:  # optional: only watches the models when a wandb run is active
+    import wandb
+except ImportError:
+    wandb = None
 
-# 📦 Local Modules
+# Local Modules
 from forward.machine_extract import (
     create_fno_model,
     create_transolver_model,
@@ -83,6 +87,7 @@ from utils.io_utils import is_available
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("forward problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -121,14 +126,14 @@ def setup_logging() -> logging.Logger:
 gpu_available = is_available()
 use_gpu = 0 if gpu_available else 1
 
-# 🖥️ Display CPU Info
+# Display CPU Info
 logger = setup_logging()
 cpu_info = get_cpu_info()
 logger.info("CPU Info:")
 for k, v in cpu_info.items():
     logger.info(f"\t{k}: {v}")
 
-# 🚨 Suppress Warnings
+# Suppress Warnings
 warnings.filterwarnings("ignore")
 
 
@@ -212,7 +217,7 @@ def load_model_checkpoint(path, model, optimizer=None, scheduler=None, device="c
         scheduler.load_state_dict(ckpt["scheduler_state_dict"])
 
     epoch = int(np.asarray(ckpt.get("epoch", 0)).flat[0])
-    logger.info(f"  ✔ Loaded checkpoint: {path}  (epoch {epoch})")
+    logger.info(f"  [OK] Loaded checkpoint: {path}  (epoch {epoch})")
     return epoch
 
 def load_and_setup_training_data(
@@ -253,6 +258,26 @@ def load_and_setup_training_data(
         optimizers, schedulers, I/O keys, and helper tensors (e.g., dt, flows).
     """
     device = dist.device
+    # Ranks load one after another: each rank's host-memory peak while unpacking the pickles is
+    # several times its final footprint (a 200-member Norne set reached ~31 GB per rank), so
+    # concurrent loading under DDP exhausts host RAM.  Rank r waits for a flag file written by
+    # rank r-1 once its data are on its GPU.  A file flag, not a collective barrier, so a long
+    # load cannot trip the NCCL watchdog timeout.
+    _stagger = dist.world_size > 1
+    _run_id = os.environ.get("TORCHELASTIC_RUN_ID", os.environ.get("MASTER_PORT", "run"))
+    _flag = lambda r: os.path.join(  # noqa: E731
+        os.environ.get("TMPDIR", "/tmp"), f"norne_load_{_run_id}_rank{r}.done"
+    )
+    if _stagger and dist.rank > 0:
+        import time as _time
+
+        _t0 = _time.time()
+        while not os.path.exists(_flag(dist.rank - 1)):
+            _time.sleep(2.0)
+        logger.info(
+            f"Rank {dist.rank}: rank {dist.rank - 1} finished loading after "
+            f"{_time.time() - _t0:.0f} s; loading now"
+        )
     if dist.rank == 0:
         logger.info(
             "---------------------------------------------------------------------"
@@ -611,6 +636,13 @@ def load_and_setup_training_data(
         data["gas_sat"] = cSatg  # * active_mask_5d
     if "Oil_saturation" in X_data1:
         data["oil_sat"] = cSato
+    # Free the raw pickle and the per-member lists now that `data` holds the stacked arrays;
+    # only the key set of X_data1 is consulted from here on.
+    _keys_train = list(X_data1)
+    del mat, X_data1
+    del p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16
+    X_data1 = dict.fromkeys(_keys_train)
+    gc.collect()
     if dist.rank == 0:
         logger.info(
             "---------------------------------------------------------------------"
@@ -625,279 +657,325 @@ def load_and_setup_training_data(
     data2n = {key: value.transpose(0, 2, 1) for key, value in data2.items()}
     for key in data2n:
         data2n[key][data2n[key] <= 0] = 0
-    if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled test data from .gz file")
-    with gzip.open(to_absolute_path("../data/data_test.pkl.gz"), "rb") as f:
-        mat = pickle.load(f)
-    X_data1t = mat
-    for key, value in X_data1t.items():
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info(f"For key '{key}':")
-        logger.info(f"\tContains inf: {np.isinf(value).any()}")
-        logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-        logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-    unique_times = np.unique(X_data1t["Time"])
-    logger.info(f"Min time: {np.min(X_data1t['Time'])}")
-    logger.info(f"Max time: {np.max(X_data1t['Time'])}")
-    logger.info(f"Sorted unique time values: {unique_times}")
-    for key in X_data1t:
-        X_data1t[key][np.isnan(X_data1t[key])] = 0
-        X_data1t[key][np.isinf(X_data1t[key])] = 0
-        X_data1t[key] = clip_and_convert_to_float32(X_data1t[key])
-    if "PERM" in input_variables:
-        cPerm = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Permeability
-    if "PORO" in input_variables:
-        cPhi = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Porosity
-    if "PINI" in input_variables:
-        cPini = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Initial pressure
-    if "SINI" in input_variables:
-        cSini = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)
-    if "FAULT" in input_variables:
-        cfault = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Fault
-    if "SGINI" in input_variables:
-        cSgini = 1e-3 * np.ones(
-            (N_ens, 1, nz, nx, ny), dtype=np.float32
-        )  # Initial gas saturation
-        cSgini = clip_and_convert_to_float3(cSgini)
-    if "SOINI" in input_variables:
-        cSoini = cfg.custom.PROPS.SO1 * np.ones(
-            (N_ens, 1, nz, nx, ny), dtype=np.float32
-        )  # Initial gas saturation
-        cSoini = clip_and_convert_to_float3(cSoini)
-    cQ = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    cQw = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    cQg = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    cQo = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    cTime = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    if "PRESSURE" in output_variables:
-        cPress = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)  # Pressure
-    if "SWAT" in output_variables:
-        cSat = np.zeros(
-            (N_ens, steppi, nz, nx, ny), dtype=np.float32
-        )  # Water saturation
-    if "SGAS" in output_variables:
-        cSatg = np.zeros(
-            (N_ens, steppi, nz, nx, ny), dtype=np.float32
-        )  # gas saturation
-    if "SOIL" in output_variables:
-        cSato = np.zeros(
-            (N_ens, steppi, nz, nx, ny), dtype=np.float32
-        )  # oil saturation
-    for kk in range(N_ens):
-        for i in range(nz):
-            if "permeability" in X_data1t:
-                cPerm[kk, 0, i, :, :] = X_data1t["permeability"][kk, 0, :, :, i]
-            if "Fault" in X_data1t:
-                cfault[kk, 0, i, :, :] = X_data1t["Fault"][kk, 0, :, :, i]
-            if "porosity" in X_data1t:
-                cPhi[kk, 0, i, :, :] = X_data1t["porosity"][kk, 0, :, :, i]
-            if "Pini" in X_data1t:
-                cPini[kk, 0, i, :, :] = X_data1t["Pini"][kk, 0, :, :, i]
-            if "Sini" in X_data1t:
-                cSini[kk, 0, i, :, :] = X_data1t["Sini"][kk, 0, :, :, i]
-        for mv in range(steppi):
-            for i in range(nz):
-                if "Pressure" in X_data1t:
-                    cPress[kk, mv, i, :, :] = X_data1t["Pressure"][kk, mv, :, :, i]
-                if "Water_saturation" in X_data1t:
-                    cSat[kk, mv, i, :, :] = X_data1t["Water_saturation"][
-                        kk, mv, :, :, i
-                    ]
-                if "Gas_saturation" in X_data1t:
-                    cSatg[kk, mv, i, :, :] = X_data1t["Gas_saturation"][kk, mv, :, :, i]
-                if "Oil_saturation" in X_data1t:
-                    cSato[kk, mv, i, :, :] = X_data1t["Oil_saturation"][kk, mv, :, :, i]
-                cTime[kk, :, :, :, :] = time_values[mv] * np.ones(
-                    (steppi, nz, nx, ny), dtype=np.float32
-                )
-    X_data1t["Q"][X_data1t["Q"] <= 0] = 0
-    X_data1t["Qw"][X_data1t["Qw"] <= 0] = 0
-    X_data1t["Qg"][X_data1t["Qg"] <= 0] = 0
-    X_data1t["Qo"][X_data1t["Qo"] <= 0] = 0
-    for kk in range(N_ens):
-        for mv in range(steppi):
-            for i in range(nz):
-                X_data1t["Q"][kk, mv, :, :, i] = np.where(
-                    X_data1t["Q"][kk, mv, :, :, i] < 0,
-                    0,
-                    X_data1t["Q"][kk, mv, :, :, i],
-                )
-                X_data1t["Qw"][kk, mv, :, :, i] = np.where(
-                    X_data1t["Qw"][kk, mv, :, :, i] < 0,
-                    0,
-                    X_data1t["Qw"][kk, mv, :, :, i],
-                )
-                X_data1t["Qg"][kk, mv, :, :, i] = np.where(
-                    X_data1t["Qg"][kk, mv, :, :, i] < 0,
-                    0,
-                    X_data1t["Qg"][kk, mv, :, :, i],
-                )
-                X_data1t["Qo"][kk, mv, :, :, i] = np.where(
-                    X_data1t["Qo"][kk, mv, :, :, i] < 0,
-                    0,
-                    X_data1t["Qo"][kk, mv, :, :, i],
-                )
-                cQ[kk, mv, i, :, :] = X_data1t["Q"][kk, mv, :, :, i]
-                cQw[kk, mv, i, :, :] = X_data1t["Qw"][kk, mv, :, :, i]
-                cQg[kk, mv, i, :, :] = X_data1t["Qg"][kk, mv, :, :, i]
-                cQo[kk, mv, i, :, :] = X_data1t["Qo"][kk, mv, :, :, i]
-    cQ = cQ / maxQ
-    cQw = cQw / maxQw
-    cQg = cQg / maxQg
-    # Removed unused variable Tact
-    Timebefore = np.zeros(steppi)
-    Timebefore[1:] = time_values[:-1]
-    dT = time_values - Timebefore
-    cdT = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    cT = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
-    for kk in range(N_ens):
-        for tt in range(steppi):
-            cdT[kk, tt, :, :, :] = dT[tt] * np.ones((nz, nx, ny), dtype=np.float32)
-            cT[kk, tt, :, :, :] = time_values[tt] * np.ones((nz, nx, ny), dtype=np.float32)
-    cQ[cQ == 0] = 0.1
-    cQw[cQw == 0] = 0.1
-    cQg[cQg == 0] = 0.1
-    cQo[cQo == 0] = 0.1
-    cdT = cdT / maxT
-    cT = cT / maxT
-    neededMxt = {
-        "Q": torch.from_numpy(cQ[0:1, :, :, :, :]).to(device, torch.float32),
-        "Qw": torch.from_numpy(cQw[0:1, :, :, :, :]).to(device, dtype=torch.float32),
-        "Qg": torch.from_numpy(cQg[0:1, :, :, :, :]).to(device, dtype=torch.float32),
-        "Qo": torch.from_numpy(cQo[0:1, :, :, :, :]).to(device, dtype=torch.float32),
-        "dt": torch.from_numpy(cdT[0:1, :, :, :, :]).to(device, dtype=torch.float32),
-    }
-    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15,p16 = [
-        [] for _ in range(16)
-    ]
-    for yy in range(N_ens):
-        temp1 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # permeability
-        temp2 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # porosity
-        temp3 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial pressure
-        temp4 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial water sat
-        temp5 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial gas sat
-        temp6 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial oil sat
-        temp7 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Fault
-        temp8 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # QG
-        temp9 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Qw
-        temp10 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # dT
-        temp16 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # dT
-        temp11 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # pressure
-        temp12 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # water
-        temp13 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # gas
-        temp14 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # oil
-        temp15 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Qw
-        for kk in range(steppi):
-            temp1[kk, :, :, :] = cPerm[yy, 0, :, :, :]
-            temp2[kk, :, :, :] = cPhi[yy, 0, :, :, :]
-            temp7[kk, :, :, :] = cfault[yy, 0, :, :, :]
-            temp8[kk, :, :, :] = cQg[yy, kk, :, :, :]
-            temp9[kk, :, :, :] = cQw[yy, kk, :, :, :]
-            temp10[kk, :, :, :] = cdT[yy, kk, :, :, :]
-            temp16[kk, :, :, :] = cT[yy, kk, :, :, :]
-            temp11[kk, :, :, :] = cPress[yy, kk, :, :, :]
-            temp12[kk, :, :, :] = cSat[yy, kk, :, :, :]
-            temp13[kk, :, :, :] = cSatg[yy, kk, :, :, :]
-            temp14[kk, :, :, :] = cSato[yy, kk, :, :, :]
-            temp15[kk, :, :, :] = cQ[yy, kk, :, :, :]
-            if kk == 0:
-                temp3[kk, :, :, :] = cPini[yy, 0, :, :, :]
-                temp4[kk, :, :, :] = cSini[yy, 0, :, :, :]
-                temp5[kk, :, :, :] = cSgini[yy, 0, :, :, :]
-                temp6[kk, :, :, :] = cSoini[yy, 0, :, :, :]
-            else:
-                temp3[kk, :, :, :] = cPress[yy, kk - 1, :, :, :]
-                temp4[kk, :, :, :] = cSat[yy, kk - 1, :, :, :]
-                temp5[kk, :, :, :] = cSatg[yy, kk - 1, :, :, :]
-                temp6[kk, :, :, :] = cSato[yy, kk - 1, :, :, :]
-        p1.append(temp1)
-        p2.append(temp2)
-        p3.append(temp3)
-        p4.append(temp4)
-        p5.append(temp5)
-        p6.append(temp6)
-        p7.append(temp7)
-        p8.append(temp8)
-        p9.append(temp9)
-        p10.append(temp10)
-        p16.append(temp16)
-        p11.append(temp11)
-        p12.append(temp12)
-        p13.append(temp13)
-        p14.append(temp14)
-        p15.append(temp15)
+    # extract_data.py writes the same members to data_train and data_test (only the gzip header,
+    # which stores the file name, differs).  When the compressed payloads are identical, reuse the
+    # training arrays instead of loading and processing a second copy: at 200 members that copy
+    # raised a rank's host peak to about 56 GB, over the 62 GB WSL limit.
+    def _gz_payload_equal(fa, fb):
+        def _skip_header(fh):
+            hdr = fh.read(10)
+            flg = hdr[3]
+            if flg & 4:
+                xlen = int.from_bytes(fh.read(2), "little")
+                fh.read(xlen)
+            for bit in (8, 16):
+                if flg & bit:
+                    while fh.read(1) not in (b"\x00", b""):
+                        pass
+            if flg & 2:
+                fh.read(2)
+        try:
+            with open(fa, "rb") as ha, open(fb, "rb") as hb:
+                _skip_header(ha)
+                _skip_header(hb)
+                while True:
+                    ca, cb = ha.read(1 << 24), hb.read(1 << 24)
+                    if ca != cb:
+                        return False
+                    if not ca:
+                        return True
+        except OSError:
+            return False
 
-    if cfg.custom.unroll=="FALSE":
-        cPerm = np.concatenate(p1, axis=0)[:, None, :, :, :]
-        cPhi = np.concatenate(p2, axis=0)[:, None, :, :, :]
-        cPini = np.concatenate(p3, axis=0)[:, None, :, :, :]
-        cSini = np.concatenate(p4, axis=0)[:, None, :, :, :]
-        cSgini = np.concatenate(p5, axis=0)[:, None, :, :, :]
-        cSoini = np.concatenate(p6, axis=0)[:, None, :, :, :]
-        cfault = np.concatenate(p7, axis=0)[:, None, :, :, :]
-        cQg = np.concatenate(p8, axis=0)[:, None, :, :, :]
-        cQ = np.concatenate(p15, axis=0)[:, None, :, :, :]
-        cQw = np.concatenate(p9, axis=0)[:, None, :, :, :]
-        cdT = np.concatenate(p10, axis=0)[:, None, :, :, :]
-        cT = np.concatenate(p16, axis=0)[:, None, :, :, :]
-        cPress = np.concatenate(p11, axis=0)[:, None, :, :, :]
-        cSat = np.concatenate(p12, axis=0)[:, None, :, :, :]
-        cSatg = np.concatenate(p13, axis=0)[:, None, :, :, :]
-        cSato = np.concatenate(p14, axis=0)[:, None, :, :, :]
+    _test_is_train = os.environ.get("NORNE_TEST_COPY", "auto") != "load" and _gz_payload_equal(
+        to_absolute_path("../data/data_train.pkl.gz"), to_absolute_path("../data/data_test.pkl.gz")
+    )
+    if _test_is_train:
+        logger.info(f"Rank {dist.rank}: data_test.pkl.gz holds the same members as data_train.pkl.gz; "
+                    "reusing the training arrays for the test set")
+        data_test = data
+        neededMxt = neededMx
+        _keys_test = list(_keys_train)
+        X_data1t = dict.fromkeys(_keys_test)
     else:
-        cPerm  = np.stack(p1, axis=0)   # (N_ens, steppi, nz, nx, ny)
-        cPhi   = np.stack(p2, axis=0)
-        cPini  = np.stack(p3, axis=0)
-        cSini  = np.stack(p4, axis=0)
-        cSgini = np.stack(p5, axis=0)
-        cSoini = np.stack(p6, axis=0)
-        cfault = np.stack(p7, axis=0)
-        cQg    = np.stack(p8, axis=0)
-        cQw    = np.stack(p9, axis=0)
-        cdT    = np.stack(p10, axis=0)
-        cPress = np.stack(p11, axis=0)
-        cSat   = np.stack(p12, axis=0)
-        cSatg  = np.stack(p13, axis=0)
-        cSato  = np.stack(p14, axis=0)
-        cQ     = np.stack(p15, axis=0)
-        cT     = np.stack(p16, axis=0)
-    data_test = {}
-    if "permeability" in X_data1t:
-        data_test["perm"] = cPerm  # * active_mask_5d
-    if "porosity" in X_data1t:
-        data_test["poro"] = cPhi  # * active_mask_5d
-    if "Pini" in X_data1t:
-        data_test["pini"] = cPini  # * active_mask_5d
-    if "Sini" in X_data1t:
-        data_test["sini"] = cSini  # * active_mask_5d
-    if "SGAS" in output_variables:
-        data_test["sgini"] = cSgini
-    if "SOIL" in output_variables:
-        data_test["soini"] = cSoini
-    if "Fault" in X_data1t:
-        data_test["fault"] = cfault/100   # * active_mask_5d
-    if "Q" in X_data1t:
-        data_test["Q"] = cQ
-    if "Qg" in X_data1t:
-        data_test["Qg"] = cQg  # [:, 0:1, :, :, :]
-    if "Qw" in X_data1t:
-        data_test["Qw"] = cQw  # [:, 0:1, :, :, :]
-    if "Time" in X_data1t:
-        data_test["dt"] = cdT  # [:, 0:1, :, :, :]
-        data_test["t"] = cT  # [:, 0:1, :, :, :]
-    if "Pressure" in X_data1t:
-        data_test["pressure"] = cPress  # * active_mask_5d
-    if "Water_saturation" in X_data1t:
-        data_test["water_sat"] = cSat  # * active_mask_5d
-    if "Gas_saturation" in X_data1t:
-        data_test["gas_sat"] = cSatg  # * active_mask_5d
-    if "Oil_saturation" in X_data1t:
-        data_test["oil_sat"] = cSato
+        if dist.rank == 0:
+            logger.info(
+                "---------------------------------------------------------------------"
+            )
+            logger.info("Load simulated labelled test data from .gz file")
+        with gzip.open(to_absolute_path("../data/data_test.pkl.gz"), "rb") as f:
+            mat = pickle.load(f)
+        X_data1t = mat
+        for key, value in X_data1t.items():
+            logger.info(
+                "---------------------------------------------------------------------"
+            )
+            logger.info(f"For key '{key}':")
+            logger.info(f"\tContains inf: {np.isinf(value).any()}")
+            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
+            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+        unique_times = np.unique(X_data1t["Time"])
+        logger.info(f"Min time: {np.min(X_data1t['Time'])}")
+        logger.info(f"Max time: {np.max(X_data1t['Time'])}")
+        logger.info(f"Sorted unique time values: {unique_times}")
+        for key in X_data1t:
+            X_data1t[key][np.isnan(X_data1t[key])] = 0
+            X_data1t[key][np.isinf(X_data1t[key])] = 0
+            X_data1t[key] = clip_and_convert_to_float32(X_data1t[key])
+        if "PERM" in input_variables:
+            cPerm = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Permeability
+        if "PORO" in input_variables:
+            cPhi = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Porosity
+        if "PINI" in input_variables:
+            cPini = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Initial pressure
+        if "SINI" in input_variables:
+            cSini = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)
+        if "FAULT" in input_variables:
+            cfault = np.zeros((N_ens, 1, nz, nx, ny), dtype=np.float32)  # Fault
+        if "SGINI" in input_variables:
+            cSgini = 1e-3 * np.ones(
+                (N_ens, 1, nz, nx, ny), dtype=np.float32
+            )  # Initial gas saturation
+            cSgini = clip_and_convert_to_float3(cSgini)
+        if "SOINI" in input_variables:
+            cSoini = cfg.custom.PROPS.SO1 * np.ones(
+                (N_ens, 1, nz, nx, ny), dtype=np.float32
+            )  # Initial gas saturation
+            cSoini = clip_and_convert_to_float3(cSoini)
+        cQ = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        cQw = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        cQg = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        cQo = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        cTime = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        if "PRESSURE" in output_variables:
+            cPress = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)  # Pressure
+        if "SWAT" in output_variables:
+            cSat = np.zeros(
+                (N_ens, steppi, nz, nx, ny), dtype=np.float32
+            )  # Water saturation
+        if "SGAS" in output_variables:
+            cSatg = np.zeros(
+                (N_ens, steppi, nz, nx, ny), dtype=np.float32
+            )  # gas saturation
+        if "SOIL" in output_variables:
+            cSato = np.zeros(
+                (N_ens, steppi, nz, nx, ny), dtype=np.float32
+            )  # oil saturation
+        for kk in range(N_ens):
+            for i in range(nz):
+                if "permeability" in X_data1t:
+                    cPerm[kk, 0, i, :, :] = X_data1t["permeability"][kk, 0, :, :, i]
+                if "Fault" in X_data1t:
+                    cfault[kk, 0, i, :, :] = X_data1t["Fault"][kk, 0, :, :, i]
+                if "porosity" in X_data1t:
+                    cPhi[kk, 0, i, :, :] = X_data1t["porosity"][kk, 0, :, :, i]
+                if "Pini" in X_data1t:
+                    cPini[kk, 0, i, :, :] = X_data1t["Pini"][kk, 0, :, :, i]
+                if "Sini" in X_data1t:
+                    cSini[kk, 0, i, :, :] = X_data1t["Sini"][kk, 0, :, :, i]
+            for mv in range(steppi):
+                for i in range(nz):
+                    if "Pressure" in X_data1t:
+                        cPress[kk, mv, i, :, :] = X_data1t["Pressure"][kk, mv, :, :, i]
+                    if "Water_saturation" in X_data1t:
+                        cSat[kk, mv, i, :, :] = X_data1t["Water_saturation"][
+                            kk, mv, :, :, i
+                        ]
+                    if "Gas_saturation" in X_data1t:
+                        cSatg[kk, mv, i, :, :] = X_data1t["Gas_saturation"][kk, mv, :, :, i]
+                    if "Oil_saturation" in X_data1t:
+                        cSato[kk, mv, i, :, :] = X_data1t["Oil_saturation"][kk, mv, :, :, i]
+                    cTime[kk, :, :, :, :] = time_values[mv] * np.ones(
+                        (steppi, nz, nx, ny), dtype=np.float32
+                    )
+        X_data1t["Q"][X_data1t["Q"] <= 0] = 0
+        X_data1t["Qw"][X_data1t["Qw"] <= 0] = 0
+        X_data1t["Qg"][X_data1t["Qg"] <= 0] = 0
+        X_data1t["Qo"][X_data1t["Qo"] <= 0] = 0
+        for kk in range(N_ens):
+            for mv in range(steppi):
+                for i in range(nz):
+                    X_data1t["Q"][kk, mv, :, :, i] = np.where(
+                        X_data1t["Q"][kk, mv, :, :, i] < 0,
+                        0,
+                        X_data1t["Q"][kk, mv, :, :, i],
+                    )
+                    X_data1t["Qw"][kk, mv, :, :, i] = np.where(
+                        X_data1t["Qw"][kk, mv, :, :, i] < 0,
+                        0,
+                        X_data1t["Qw"][kk, mv, :, :, i],
+                    )
+                    X_data1t["Qg"][kk, mv, :, :, i] = np.where(
+                        X_data1t["Qg"][kk, mv, :, :, i] < 0,
+                        0,
+                        X_data1t["Qg"][kk, mv, :, :, i],
+                    )
+                    X_data1t["Qo"][kk, mv, :, :, i] = np.where(
+                        X_data1t["Qo"][kk, mv, :, :, i] < 0,
+                        0,
+                        X_data1t["Qo"][kk, mv, :, :, i],
+                    )
+                    cQ[kk, mv, i, :, :] = X_data1t["Q"][kk, mv, :, :, i]
+                    cQw[kk, mv, i, :, :] = X_data1t["Qw"][kk, mv, :, :, i]
+                    cQg[kk, mv, i, :, :] = X_data1t["Qg"][kk, mv, :, :, i]
+                    cQo[kk, mv, i, :, :] = X_data1t["Qo"][kk, mv, :, :, i]
+        cQ = cQ / maxQ
+        cQw = cQw / maxQw
+        cQg = cQg / maxQg
+        # Removed unused variable Tact
+        Timebefore = np.zeros(steppi)
+        Timebefore[1:] = time_values[:-1]
+        dT = time_values - Timebefore
+        cdT = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        cT = np.zeros((N_ens, steppi, nz, nx, ny), dtype=np.float32)
+        for kk in range(N_ens):
+            for tt in range(steppi):
+                cdT[kk, tt, :, :, :] = dT[tt] * np.ones((nz, nx, ny), dtype=np.float32)
+                cT[kk, tt, :, :, :] = time_values[tt] * np.ones((nz, nx, ny), dtype=np.float32)
+        cQ[cQ == 0] = 0.1
+        cQw[cQw == 0] = 0.1
+        cQg[cQg == 0] = 0.1
+        cQo[cQo == 0] = 0.1
+        cdT = cdT / maxT
+        cT = cT / maxT
+        neededMxt = {
+            "Q": torch.from_numpy(cQ[0:1, :, :, :, :]).to(device, torch.float32),
+            "Qw": torch.from_numpy(cQw[0:1, :, :, :, :]).to(device, dtype=torch.float32),
+            "Qg": torch.from_numpy(cQg[0:1, :, :, :, :]).to(device, dtype=torch.float32),
+            "Qo": torch.from_numpy(cQo[0:1, :, :, :, :]).to(device, dtype=torch.float32),
+            "dt": torch.from_numpy(cdT[0:1, :, :, :, :]).to(device, dtype=torch.float32),
+        }
+        p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15,p16 = [
+            [] for _ in range(16)
+        ]
+        for yy in range(N_ens):
+            temp1 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # permeability
+            temp2 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # porosity
+            temp3 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial pressure
+            temp4 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial water sat
+            temp5 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial gas sat
+            temp6 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Initial oil sat
+            temp7 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Fault
+            temp8 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # QG
+            temp9 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Qw
+            temp10 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # dT
+            temp16 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # dT
+            temp11 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # pressure
+            temp12 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # water
+            temp13 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # gas
+            temp14 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # oil
+            temp15 = np.zeros((steppi, nz, nx, ny), dtype=np.float32)  # Qw
+            for kk in range(steppi):
+                temp1[kk, :, :, :] = cPerm[yy, 0, :, :, :]
+                temp2[kk, :, :, :] = cPhi[yy, 0, :, :, :]
+                temp7[kk, :, :, :] = cfault[yy, 0, :, :, :]
+                temp8[kk, :, :, :] = cQg[yy, kk, :, :, :]
+                temp9[kk, :, :, :] = cQw[yy, kk, :, :, :]
+                temp10[kk, :, :, :] = cdT[yy, kk, :, :, :]
+                temp16[kk, :, :, :] = cT[yy, kk, :, :, :]
+                temp11[kk, :, :, :] = cPress[yy, kk, :, :, :]
+                temp12[kk, :, :, :] = cSat[yy, kk, :, :, :]
+                temp13[kk, :, :, :] = cSatg[yy, kk, :, :, :]
+                temp14[kk, :, :, :] = cSato[yy, kk, :, :, :]
+                temp15[kk, :, :, :] = cQ[yy, kk, :, :, :]
+                if kk == 0:
+                    temp3[kk, :, :, :] = cPini[yy, 0, :, :, :]
+                    temp4[kk, :, :, :] = cSini[yy, 0, :, :, :]
+                    temp5[kk, :, :, :] = cSgini[yy, 0, :, :, :]
+                    temp6[kk, :, :, :] = cSoini[yy, 0, :, :, :]
+                else:
+                    temp3[kk, :, :, :] = cPress[yy, kk - 1, :, :, :]
+                    temp4[kk, :, :, :] = cSat[yy, kk - 1, :, :, :]
+                    temp5[kk, :, :, :] = cSatg[yy, kk - 1, :, :, :]
+                    temp6[kk, :, :, :] = cSato[yy, kk - 1, :, :, :]
+            p1.append(temp1)
+            p2.append(temp2)
+            p3.append(temp3)
+            p4.append(temp4)
+            p5.append(temp5)
+            p6.append(temp6)
+            p7.append(temp7)
+            p8.append(temp8)
+            p9.append(temp9)
+            p10.append(temp10)
+            p16.append(temp16)
+            p11.append(temp11)
+            p12.append(temp12)
+            p13.append(temp13)
+            p14.append(temp14)
+            p15.append(temp15)
+
+        if cfg.custom.unroll=="FALSE":
+            cPerm = np.concatenate(p1, axis=0)[:, None, :, :, :]
+            cPhi = np.concatenate(p2, axis=0)[:, None, :, :, :]
+            cPini = np.concatenate(p3, axis=0)[:, None, :, :, :]
+            cSini = np.concatenate(p4, axis=0)[:, None, :, :, :]
+            cSgini = np.concatenate(p5, axis=0)[:, None, :, :, :]
+            cSoini = np.concatenate(p6, axis=0)[:, None, :, :, :]
+            cfault = np.concatenate(p7, axis=0)[:, None, :, :, :]
+            cQg = np.concatenate(p8, axis=0)[:, None, :, :, :]
+            cQ = np.concatenate(p15, axis=0)[:, None, :, :, :]
+            cQw = np.concatenate(p9, axis=0)[:, None, :, :, :]
+            cdT = np.concatenate(p10, axis=0)[:, None, :, :, :]
+            cT = np.concatenate(p16, axis=0)[:, None, :, :, :]
+            cPress = np.concatenate(p11, axis=0)[:, None, :, :, :]
+            cSat = np.concatenate(p12, axis=0)[:, None, :, :, :]
+            cSatg = np.concatenate(p13, axis=0)[:, None, :, :, :]
+            cSato = np.concatenate(p14, axis=0)[:, None, :, :, :]
+        else:
+            cPerm  = np.stack(p1, axis=0)   # (N_ens, steppi, nz, nx, ny)
+            cPhi   = np.stack(p2, axis=0)
+            cPini  = np.stack(p3, axis=0)
+            cSini  = np.stack(p4, axis=0)
+            cSgini = np.stack(p5, axis=0)
+            cSoini = np.stack(p6, axis=0)
+            cfault = np.stack(p7, axis=0)
+            cQg    = np.stack(p8, axis=0)
+            cQw    = np.stack(p9, axis=0)
+            cdT    = np.stack(p10, axis=0)
+            cPress = np.stack(p11, axis=0)
+            cSat   = np.stack(p12, axis=0)
+            cSatg  = np.stack(p13, axis=0)
+            cSato  = np.stack(p14, axis=0)
+            cQ     = np.stack(p15, axis=0)
+            cT     = np.stack(p16, axis=0)
+        data_test = {}
+        if "permeability" in X_data1t:
+            data_test["perm"] = cPerm  # * active_mask_5d
+        if "porosity" in X_data1t:
+            data_test["poro"] = cPhi  # * active_mask_5d
+        if "Pini" in X_data1t:
+            data_test["pini"] = cPini  # * active_mask_5d
+        if "Sini" in X_data1t:
+            data_test["sini"] = cSini  # * active_mask_5d
+        if "SGAS" in output_variables:
+            data_test["sgini"] = cSgini
+        if "SOIL" in output_variables:
+            data_test["soini"] = cSoini
+        if "Fault" in X_data1t:
+            data_test["fault"] = cfault/100   # * active_mask_5d
+        if "Q" in X_data1t:
+            data_test["Q"] = cQ
+        if "Qg" in X_data1t:
+            data_test["Qg"] = cQg  # [:, 0:1, :, :, :]
+        if "Qw" in X_data1t:
+            data_test["Qw"] = cQw  # [:, 0:1, :, :, :]
+        if "Time" in X_data1t:
+            data_test["dt"] = cdT  # [:, 0:1, :, :, :]
+            data_test["t"] = cT  # [:, 0:1, :, :, :]
+        if "Pressure" in X_data1t:
+            data_test["pressure"] = cPress  # * active_mask_5d
+        if "Water_saturation" in X_data1t:
+            data_test["water_sat"] = cSat  # * active_mask_5d
+        if "Gas_saturation" in X_data1t:
+            data_test["gas_sat"] = cSatg  # * active_mask_5d
+        if "Oil_saturation" in X_data1t:
+            data_test["oil_sat"] = cSato
+        _keys_test = list(X_data1t)
+        del mat, X_data1t
+        del p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16
+        X_data1t = dict.fromkeys(_keys_test)
+        gc.collect()
     if dist.rank == 0:
         logger.info(
             "---------------------------------------------------------------------"
@@ -1022,61 +1100,65 @@ def load_and_setup_training_data(
             # if batch_sizee < 1:
             batch_sizee = 1
     dataset_train = Labelledset(data, dist.device)
-    train_sampler = DistributedSampler(
-        dataset_train,
-        num_replicas=dist.world_size,
-        rank=dist.local_rank,
-        shuffle=True,
-        drop_last=False,
-    )
-    labelled_loader_train = DataLoader(
-        dataset_train,  # Pass the dataset here
-        batch_size=batch_sizee,
-        shuffle=False,  # No need for shuffle when using a sampler
-        sampler=train_sampler,  # Pass the sampler here
-    )
     datasetp_train = Labelledset(data2n, dist.device)
-    trainp_sampler = DistributedSampler(
-        datasetp_train,
-        num_replicas=dist.world_size,
-        rank=dist.local_rank,
-        shuffle=True,
-        drop_last=False,
-    )
-    labelled_loader_trainp = DataLoader(
-        datasetp_train,  # Pass the dataset here
-        batch_size=batch_sizee,
-        shuffle=False,  # No need for shuffle when using a sampler
-        sampler=trainp_sampler,  # Pass the sampler here
-    )
-    dataset_testt = Labelledset(data_test, dist.device)
-    test_sampler = DistributedSampler(
-        dataset_testt,
-        num_replicas=dist.world_size,
-        rank=dist.local_rank,
-        shuffle=True,
-        drop_last=False,
-    )
-    labelled_loader_testt = DataLoader(
-        dataset_testt,  # Pass the dataset here
-        batch_size=cfg.batch_size.test,
-        shuffle=False,  # No need for shuffle when using a sampler
-        sampler=test_sampler,  # Pass the sampler here
-    )
-    datasetp_testt = Labelledset(data2n_test, dist.device)
-    testp_sampler = DistributedSampler(
-        datasetp_testt,
-        num_replicas=dist.world_size,
-        rank=dist.local_rank,
-        shuffle=True,
-        drop_last=False,
-    )
-    labelled_loader_testtp = DataLoader(
-        datasetp_testt,  # Pass the dataset here
-        batch_size=cfg.batch_size.test,
-        shuffle=False,  # No need for shuffle when using a sampler
-        sampler=testp_sampler,  # Pass the sampler here
-    )
+    # Held-out validation (as the MPS flow maps): when data_test is a copy of data_train there is no
+    # independent test set, so the last NORNE_VAL_FRAC of the members (default 10 %) are held out
+    # of training.  Train, held-out and the training-run check set are index subsets of the one
+    # dataset already on the GPU, so no memory is added.
+    from torch.utils.data import Subset as _Subset
+    _n_all = len(dataset_train)
+    _val_frac = float(os.environ.get("NORNE_VAL_FRAC", "0.1"))
+    _n_val = int(round(_val_frac * _n_all)) if _test_is_train else 0
+    _peace_aligned = len(datasetp_train) == _n_all
+    if _n_val > 0 and _n_all - _n_val >= 1:
+        _idx_tr = list(range(_n_all - _n_val))
+        _idx_val = list(range(_n_all - _n_val, _n_all))
+        # training runs scored like the held-out ones: an evenly spaced subset of the same size
+        _idx_trev = [int(round(i)) for i in np.linspace(0, len(_idx_tr) - 1, _n_val)]
+        _sub = lambda ds, idx: _Subset(ds, idx)  # noqa: E731
+        _subp = (lambda ds, idx: _Subset(ds, idx)) if _peace_aligned else (lambda ds, idx: ds)  # noqa: E731
+        ds_tr, dsp_tr = _sub(dataset_train, _idx_tr), _subp(datasetp_train, _idx_tr)
+        ds_val, dsp_val = _sub(dataset_train, _idx_val), _subp(datasetp_train, _idx_val)
+        ds_trev, dsp_trev = _sub(dataset_train, _idx_trev), _subp(datasetp_train, _idx_trev)
+        if dist.rank == 0:
+            logger.info(f"Held-out validation: {len(_idx_tr)} training members, {_n_val} held out "
+                        f"(members {_idx_val[0]}-{_idx_val[-1]}); best model and early stopping use "
+                        f"0.5 x (training-run score + held-out score)")
+    else:
+        ds_tr, dsp_tr = dataset_train, datasetp_train
+        ds_val = dataset_train if _test_is_train else Labelledset(data_test, dist.device)
+        dsp_val = Labelledset(data2n_test, dist.device)
+        ds_trev, dsp_trev = None, None
+
+    def _dist_loader(ds, bs):
+        smp = DistributedSampler(ds, num_replicas=dist.world_size, rank=dist.local_rank,
+                                 shuffle=True, drop_last=False)
+        return DataLoader(ds, batch_size=bs, shuffle=False, sampler=smp)
+
+    labelled_loader_train = _dist_loader(ds_tr, batch_sizee)
+    labelled_loader_trainp = _dist_loader(dsp_tr, batch_sizee)
+    # Validation runs on rank 0 only, so its loaders see every held-out member (no sampler).
+    labelled_loader_testt = DataLoader(ds_val, batch_size=cfg.batch_size.test, shuffle=False)
+    labelled_loader_testtp = DataLoader(dsp_val, batch_size=cfg.batch_size.test, shuffle=False)
+    labelled_loader_trainev = (DataLoader(ds_trev, batch_size=cfg.batch_size.test, shuffle=False)
+                               if ds_trev is not None else None)
+    labelled_loader_trainevp = (DataLoader(dsp_trev, batch_size=cfg.batch_size.test, shuffle=False)
+                                if dsp_trev is not None else None)
+    # Data are now on this rank's GPU (Labelledset copies them).  The host NumPy copies are not
+    # read again, and at 200 members they held about 50 GB per rank, so two ranks exhausted the
+    # 62 GB WSL RAM.  Empty the dicts (they stay in the returned dict as empty placeholders) and
+    # drop the local arrays before releasing the next rank.
+    for _d in (data, data_test, data2n, data2n_test, data2, data2_test):
+        _d.clear()
+    X_data2 = X_data2t = mat = None
+    cPerm = cPhi = cPini = cSini = cSgini = cSoini = cfault = None
+    cQ = cQw = cQg = cQo = cTime = cdT = cT = None
+    cPress = cSat = cSatg = cSato = None
+    # Data are now on this rank's GPU; release the next rank (see the staggered load above).
+    gc.collect()
+    if _stagger:
+        with open(_flag(dist.rank), "w") as _fh:
+            _fh.write("loaded\n")
     if dist.rank == 0:
         logger.info(
             "|-----------------------------------------------------------------|"
@@ -1233,7 +1315,7 @@ def load_and_setup_training_data(
                 logger.info(
                     "|-----------------------------------------------------------------|"
                 )
-    if dist.rank == 0 and wandb.run is not None:
+    if dist.rank == 0 and wandb is not None and wandb.run is not None:
         if "PRESSURE" in output_variables:
             wandb.watch(surrogate_pressure, log="all", log_freq=1000, log_graph=(True))
         if "SWAT" in output_variables:
@@ -1299,22 +1381,37 @@ def load_and_setup_training_data(
             )
     
 
-    if cfg.custom.model_Distributed == 2:
-        # Single-GPU mode — use base LR as configured
-        lr = cfg.optimizer.lr
-        weight_decay = cfg.optimizer.weight_decay
-    else:
-        # Multi-GPU DDP — scale LR by sqrt(world_size)
-        # Rationale: linear scaling diverges for FNO past ~4 GPUs;
-        # sqrt scaling is the empirically stable choice for spectral models.
-        num_ranks = dist.world_size
-        if dist.rank == 0:
-            logger.info(f"Number of GPU ranks in use: {num_ranks}")
-        lr = cfg.optimizer.lr * math.sqrt(num_ranks)
-        weight_decay = cfg.optimizer.weight_decay
+    # Starting LR follows the global batch (members per optimiser step, all GPUs together) by the
+    # square-root rule used with Adam: lr = optimizer.lr * sqrt(global_batch / optimizer.lr_ref_batch).
+    # optimizer.lr is the LR for a global batch of lr_ref_batch, so changing the GPU count or the
+    # batch size rescales the start automatically (linear scaling diverges for FNO; sqrt is stable).
+    num_ranks = dist.world_size if cfg.custom.model_Distributed != 2 else 1
+    if dist.rank == 0 and num_ranks > 1:
+        logger.info(f"Number of GPU ranks in use: {num_ranks}")
+    _global_batch = max(1, int(batch_sizee)) * num_ranks
+    _ref_batch = max(1, int(cfg.optimizer.get("lr_ref_batch", 4)))
+    lr = float(cfg.optimizer.lr) * math.sqrt(_global_batch / _ref_batch)
+    weight_decay = cfg.optimizer.weight_decay
+    if dist.rank == 0:
+        logger.info(f"LR scaling: {num_ranks} GPU(s) x {int(batch_sizee)} members = global batch "
+                    f"{_global_batch}; lr = {float(cfg.optimizer.lr):.2e} x sqrt({_global_batch}/{_ref_batch}) "
+                    f"= {lr:.2e}")
 
+    # NVRS-CUDA resopt LR schedule (the one fixed for the MPS flow maps): from lr to
+    # optimizer.lr_final by the last optimiser step, exponentially per batch (the schedulers step
+    # once per batch).  Without lr_final: Norne's constant gamma per batch.
+    _gamma = float(cfg.optimizer.gamma)
+    _lr_final = cfg.optimizer.get("lr_final", None)
+    if _lr_final:
+        _epochs = (int(os.environ.get("NORNE_MAX_STEPS", 1000)) if str(cfg.custom.unroll) == "TRUE"
+                   else int(cfg.training.max_steps))
+        _nb = max(1, math.ceil(len(ds_tr) / _global_batch))  # optimiser steps per epoch (training members)
+        _gamma = (float(_lr_final) / lr) ** (1.0 / max(1, _epochs * _nb))
     if dist.rank == 0:
         logger.info(f"Effective learning rate: {lr:.3e} (base={cfg.optimizer.lr:.3e})")
+        if _lr_final:
+            logger.info(f"LR schedule: {lr:.1e} -> {float(_lr_final):.1e} over {_epochs} epochs x {_nb} batches "
+                        f"(gamma {_gamma:.8f} per batch)")
         # is_distributed = True
     optimizer_config = {
         "lr": lr,
@@ -1329,21 +1426,21 @@ def load_and_setup_training_data(
         )
 
         scheduler_pressure = torch.optim.lr_scheduler.ExponentialLR(
-            optimizer_pressure, gamma=cfg.optimizer.gamma
+            optimizer_pressure, gamma=_gamma
         )
     if "SGAS" in output_variables:
         optimizer_gas = torch.optim.AdamW(
             create_param_groupss(surrogate_gas, weight_decay), **optimizer_config
         )
         scheduler_gas = torch.optim.lr_scheduler.ExponentialLR(
-            optimizer_gas, gamma=cfg.optimizer.gamma
+            optimizer_gas, gamma=_gamma
         )
     if "SWAT" in output_variables:
         optimizer_saturation = torch.optim.AdamW(
             create_param_groupss(surrogate_saturation, weight_decay), **optimizer_config
         )
         scheduler_saturation = torch.optim.lr_scheduler.ExponentialLR(
-            optimizer_saturation, gamma=cfg.optimizer.gamma
+            optimizer_saturation, gamma=_gamma
         )
 
     if "SOIL" in output_variables:
@@ -1351,7 +1448,7 @@ def load_and_setup_training_data(
             create_param_groupss(surrogate_oil, weight_decay), **optimizer_config
         )
         scheduler_oil = torch.optim.lr_scheduler.ExponentialLR(
-            optimizer_oil, gamma=cfg.optimizer.gamma
+            optimizer_oil, gamma=_gamma
         )
 
     optimizer_peacemann = torch.optim.AdamW(
@@ -1359,7 +1456,7 @@ def load_and_setup_training_data(
     )
 
     scheduler_peacemann = torch.optim.lr_scheduler.ExponentialLR(
-        optimizer_peacemann, gamma=cfg.optimizer.gamma
+        optimizer_peacemann, gamma=_gamma
     )
 
     MODELS_C = {}
@@ -1455,7 +1552,7 @@ def load_and_setup_training_data(
         SCHEDULER["PRESSURE"] = scheduler_pressure
     if "SGAS" in output_variables:
         MODELS["SGAS"] = surrogate_gas
-        SCHEDULER["SGAS"] = scheduler_pressure
+        SCHEDULER["SGAS"] = scheduler_gas  # was scheduler_pressure: pressure LR stepped twice, gas never
     if "SWAT" in output_variables:
         MODELS["SATURATION"] = surrogate_saturation
         SCHEDULER["SATURATION"] = scheduler_saturation
@@ -1474,6 +1571,8 @@ def load_and_setup_training_data(
         "labelled_loader_trainp": labelled_loader_trainp,  # Training dataloader
         "labelled_loader_testt": labelled_loader_testt,  # Test dataloader
         "labelled_loader_testtp": labelled_loader_testtp,  # Test dataloader
+        "labelled_loader_trainev": labelled_loader_trainev,  # training-run check set (or None)
+        "labelled_loader_trainevp": labelled_loader_trainevp,
         "models": MODELS,  # Dictionary of FNO/PINO models
         "composite_model": composite_model,  # Combined model
         "combined_optimizer": combined_optimizer,  # Combined optimizer

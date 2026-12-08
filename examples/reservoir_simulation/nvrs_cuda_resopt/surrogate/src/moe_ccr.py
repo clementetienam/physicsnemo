@@ -48,7 +48,7 @@ Outputs:
     - Visualization plots for model performance
 """
 
-# -------------------- 📌 FUTURE IMPORTS -------------------------
+# -------------------- FUTURE IMPORTS -------------------------
 # from __future__ import print_function
 
 import os
@@ -61,7 +61,7 @@ from pathlib import Path
 from typing import Any
 from sklearn.metrics import r2_score as r2_score
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 from omegaconf import DictConfig
 import torch
@@ -76,7 +76,7 @@ from scipy.stats import rankdata, norm
 from scipy import interpolate
 import scipy.io as sio
 
-# 🔥 PhysicsNeMo & ML Libraries
+# PhysicsNeMo & ML Libraries
 from physicsnemo.distributed import DistributedManager
 import gpytorch
 from gpytorch.models import ExactGP
@@ -84,7 +84,7 @@ from gpytorch.likelihoods import GaussianLikelihood
 from gpytorch.mlls import VariationalELBO
 from gpytorch.variational import CholeskyVariationalDistribution, VariationalStrategy
 
-# 📦 Hydra & Configuration
+# Hydra & Configuration
 import hydra
 from hydra.utils import to_absolute_path
 from joblib import Parallel, delayed
@@ -93,7 +93,7 @@ from sklearn.cluster import MiniBatchKMeans
 from scipy.spatial.distance import cdist
 from kneed import KneeLocator
 
-# 🎯 Logging
+# Logging
 import logging
 from gpytorch.utils.cholesky import psd_safe_cholesky
 import warnings
@@ -128,10 +128,10 @@ def load_training_data(logger: logging.Logger) -> dict[str, Any]:
         "max_inn_fcn": mat["max_inn_fcn"],
         "min_out_fcn": mat["min_out_fcn"],
         "max_out_fcn": mat["max_out_fcn"],
-        "steppi": int(mat["steppi"]),
+        "steppi": int(np.asarray(mat["steppi"]).item()),
         "steppi_indices": mat["steppi_indices"],
-        "N_ens": int(mat["N_ens"]),
-        "N_pr": int(mat["N_pr"]),
+        "N_ens": int(np.asarray(mat["N_ens"]).item()),
+        "N_pr": int(np.asarray(mat["N_pr"]).item()),
         "lenwels": mat["lenwels"],
     }
 
@@ -1111,7 +1111,7 @@ class SparseGPModel(ExactGP):
         self.mean_module = gpytorch.means.ConstantMean()
         self.covar_module = gpytorch.kernels.ScaleKernel(gpytorch.kernels.RBFKernel())
 
-        # ✅ Use inducing points for sparse variational GP
+        # [OK] Use inducing points for sparse variational GP
         self.variational_distribution = CholeskyVariationalDistribution(
             inducing_points.size(0)
         )
@@ -1140,17 +1140,17 @@ class SparseGPModel(ExactGP):
         return gpytorch.distributions.MultivariateNormal(mean_x, covar_x)
 
     def _cholesky(self, A):
-        """✅ Fix Cholesky decomposition issue with jitter"""
+        """[OK] Fix Cholesky decomposition issue with jitter"""
         jitter = 1e-5  # Small positive value
         eye = torch.eye(A.size(-1), device=A.device)
-        return psd_safe_cholesky(A + jitter * eye)  # ✅ Safe Cholesky
+        return psd_safe_cholesky(A + jitter * eye)  # [OK] Safe Cholesky
 
     def _mean_cache(self):
-        """✅ Uses safe Cholesky for covariance matrix"""
+        """[OK] Uses safe Cholesky for covariance matrix"""
         train_train_covar = self.train_train_covar.evaluate_kernel()
         train_labels_offset = self.train_labels - self.train_mean
 
-        # ✅ Use the safe Cholesky function
+        # [OK] Use the safe Cholesky function
         jitter = 1e-5
         identity = torch.eye(
             train_train_covar.size(-1), device=train_train_covar.device
@@ -1186,10 +1186,10 @@ def fit_Gp(X, y, device, itery, percentage=50.0):
     X = torch.tensor(X, dtype=torch.float32, device=device, requires_grad=True)
     y = torch.tensor(y, dtype=torch.float32, device=device)
 
-    # ✅ Clone X but DO NOT detach it permanently
+    # [OK] Clone X but DO NOT detach it permanently
     X_clone = X.clone()
 
-    # ✅ Temporarily disable autograd inside no_grad()
+    # [OK] Temporarily disable autograd inside no_grad()
     with torch.no_grad():
         X_np = X_clone.cpu().numpy()  # Now safe to convert to NumPy
         num_inducing_points = max(
@@ -1205,7 +1205,7 @@ def fit_Gp(X, y, device, itery, percentage=50.0):
 
     # inducing_points = torch.tensor(kmeans.cluster_centers_, dtype=torch.float32, device=device)
 
-    # ✅ Initialize model and likelihood
+    # [OK] Initialize model and likelihood
     likelihood = GaussianLikelihood().to(device)
     model = SparseGPModel(X, y, likelihood, inducing_points).to(device)
 
@@ -1220,14 +1220,14 @@ def fit_Gp(X, y, device, itery, percentage=50.0):
 
     model.train()
     likelihood.train()
-    # ✅ Training loop
+    # [OK] Training loop
     for _epoch in range(itery):
         optimizer.zero_grad()
         output = model(X)
         loss = -mll(output, y)
 
         loss = loss.mean()  # Ensure loss is a scalar
-        # print(f"Epoch {epoch + 1}/{itery}, Loss: {loss.item()}")  # ✅ Print loss
+        # print(f"Epoch {epoch + 1}/{itery}, Loss: {loss.item()}")  # [OK] Print loss
         loss.backward()  # Keep the graph intact
         optimizer.step()
         scheduler.step()
@@ -1265,7 +1265,7 @@ def fit_Gp1(X, y, device, itery, percentage=50.0):
     X = torch.tensor(X, dtype=torch.float32, device=device, requires_grad=True)
     y = torch.tensor(y, dtype=torch.float32, device=device)
 
-    # ✅ Clone `X` before passing to KMeans (keeps computational graph intact)
+    # [OK] Clone `X` before passing to KMeans (keeps computational graph intact)
     X_clone = X.clone()
     num_inducing_points = max(
         int(X.shape[0] * (percentage / 100)), 1
@@ -1278,7 +1278,7 @@ def fit_Gp1(X, y, device, itery, percentage=50.0):
         kmeans.cluster_centers_, dtype=torch.float32, device=device
     )  # Move centroids to GPU
 
-    # ✅ Initialize model and likelihood
+    # [OK] Initialize model and likelihood
     likelihood = GaussianLikelihood().to(device)
     # model = SparseGPModel(X, y, likelihood, inducing_points).to(device)
     model = SparseGPModel(X, y, likelihood, inducing_points).to(device)
@@ -1295,14 +1295,14 @@ def fit_Gp1(X, y, device, itery, percentage=50.0):
 
     mll = VariationalELBO(likelihood, model, num_data=y.size(0))
 
-    # ✅ Training loop
+    # [OK] Training loop
     for _epoch in range(itery):
         optimizer.zero_grad(set_to_none=True)
         output = model(X)
         loss = -mll(output, y)
 
         loss = loss.mean()  # Ensure loss is a scalar
-        #print(f"Epoch {epoch + 1}/{itery}, Loss: {loss.item()}")  # ✅ Print loss
+        #print(f"Epoch {epoch + 1}/{itery}, Loss: {loss.item()}")  # [OK] Print loss
         loss.backward()  # Keep the graph intact
         optimizer.step()
         scheduler.step()
@@ -1447,8 +1447,8 @@ def PREDICTION_CCR__MACHINE(
             )
 
             # model.load_state_dict(torch.load(filename2,strict=False))
-            # checkpoint = torch.load(filename2, map_location=device)  # ✅ Load checkpoint
-            model.load_state_dict(checkpoint, strict=False)  # ✅ Pass strict=False here
+            # checkpoint = torch.load(filename2, map_location=device)  # [OK] Load checkpoint
+            model.load_state_dict(checkpoint, strict=False)  # [OK] Pass strict=False here
 
             os.chdir(oldfolder)
             model = model.to(device)
@@ -1662,7 +1662,7 @@ def main(cfg: DictConfig) -> None:
     max_inn_fcn = mat["max_inn_fcn"]
     min_out_fcn = mat["min_out_fcn"]
     max_out_fcn = mat["max_out_fcn"]
-    N_pr        = int(mat["N_pr"])
+    N_pr        = int(np.asarray(mat["N_pr"]).item())
     lenwels     = mat["lenwels"]
 
     target_min, target_max = 0.01, 1
@@ -1739,7 +1739,7 @@ def main(cfg: DictConfig) -> None:
     sio.savemat(to_absolute_path("../data/exper.mat"), {"expert": experts})
 
     num_cores = multiprocessing.cpu_count()
-    njobs     = max(1, (num_cores // 4) - 1)
+    njobs     = max(1, min(multiprocessing.cpu_count(), int(os.environ.get("NORNE_CPU_JOBS", 16))))  # NORNE_CPU_JOBS (default 16)
 
     # ── train CCR ────────────────────────────────────────────────────────────
     logger.info("=" * 68)
@@ -1857,6 +1857,10 @@ def main(cfg: DictConfig) -> None:
     logger.info("=" * 68)
     logger.info("  PROGRAM EXECUTED")
     logger.info("=" * 68)
+
+
+# One CCR prediction (soft mixture by default) shared with the inverse run.
+from utils.ccr_utils import PREDICTION_CCR__MACHINE  # noqa: E402,F811
 
 
 if __name__ == "__main__":

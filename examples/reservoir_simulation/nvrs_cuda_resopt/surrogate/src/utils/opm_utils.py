@@ -1838,14 +1838,14 @@ def process_dataframe(name, producer_well_names, vectors):
     start_row = find_first_numeric_row(filtered_df)
     if start_row is not None:
         numeric_df = filtered_df.iloc[start_row:]
-        result_array = numeric_df.to_numpy()
+        result_array = numeric_df.to_numpy(copy=True)
     else:
         result_array = None
     Time = vectors["TIME"]
     start_row = find_first_numeric_row(Time)
     if start_row is not None:
         numeric_df = Time.iloc[start_row:]
-        time_array = numeric_df.to_numpy()
+        time_array = numeric_df.to_numpy(copy=True)
     else:
         time_array = None
     return result_array, time_array
@@ -1897,7 +1897,7 @@ def extract_qs(steppi, steppi_indices, filenameui, injectors, gas_injectors, fil
             "WGIR table contains no numeric rows; check vector summary file."
         )
     numeric_df = filtered_df.iloc[start_row:]
-    final_arrayg = numeric_df.to_numpy()
+    final_arrayg = numeric_df.to_numpy(copy=True)
     final_arrayg[final_arrayg <= 0] = 0
     outg = final_arrayg[steppi_indices - 1, :].astype(float)
     outg[outg <= 0] = 0
@@ -1916,7 +1916,7 @@ def extract_qs(steppi, steppi_indices, filenameui, injectors, gas_injectors, fil
             "WWIR table contains no numeric rows; check vector summary file."
         )
     numeric_df = filtered_df.iloc[start_row:]
-    final_arrayw = numeric_df.to_numpy()
+    final_arrayw = numeric_df.to_numpy(copy=True)
     final_arrayw[final_arrayw <= 0] = 0
     outw = final_arrayw[steppi_indices - 1, :].astype(float)
     outw[outw <= 0] = 0
@@ -2020,3 +2020,12 @@ def process_task(k, x, y, z, seed, minn, maxx, minnp, maxxp, var, len_scale):
     clfy1.fit(foo)
     fout1 = clfy1.transform(foo)
     return np.ravel(fout), np.ravel(fout1)
+
+
+# NVRS-CUDA resopt (2026-12-07): one get_dyna2 for every caller, the corrected one (rates matched to
+# wells by name, spread over each well's distinct completion cells); see compare/sequential/misc_gather.py
+from compare.sequential.misc_gather import get_dyna2  # noqa: E402,F811
+
+
+# NVRS-CUDA resopt (2026-12-07): one UNRST reader (NVRS FIELD pressure -> bar)
+from compare.sequential.misc_gather_utils import parse_unrst  # noqa: E402,F811

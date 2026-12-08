@@ -62,8 +62,8 @@ banner() {
 }
 step() { STEP=$((STEP + 1)); printf '\n%s[%d] %s%s\n' "${GB}" "${STEP}" "$1" "${X}"; }
 log()  { printf '%s    ↳ %s%s\n' "${DIM}" "$1" "${X}"; }
-ok()   { printf '%s    ✓ %s%s\n' "${G}" "$1" "${X}"; }
-die()  { printf '\n%s    ✗ %s%s\n' "${R}" "$1" "${X}" >&2; exit 1; }
+ok()   { printf '%s    [OK] %s%s\n' "${G}" "$1" "${X}"; }
+die()  { printf '\n%s    [FAIL] %s%s\n' "${R}" "$1" "${X}" >&2; exit 1; }
 
 trap 'die "failed at line ${LINENO}: ${BASH_COMMAND}"' ERR
 

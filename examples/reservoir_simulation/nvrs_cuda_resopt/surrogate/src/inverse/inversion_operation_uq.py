@@ -64,6 +64,7 @@ from utils.opm_utils import (
 def setup_logging() -> logging.Logger:
     """Configure and return the main logger with green INFO console output."""
     logger = logging.getLogger("inverse problem")
+    logger.propagate = False  # own handlers: no second copy via hydra's root logger
     logger.setLevel(logging.INFO)
     logger.handlers.clear()  # avoid duplicate handlers on re-entry
 
@@ -349,7 +350,7 @@ def Reservoir_simulation(
     start_row = find_first_numeric_row(Time)
     if start_row is not None:
         numeric_df = Time.iloc[start_row:]
-        np_array2 = numeric_df.to_numpy()
+        np_array2 = numeric_df.to_numpy(copy=True)
     np_array2 = np_array2[steppi_indices - 1, :].ravel()
     unie = []
     for zz in range(steppi):
@@ -414,7 +415,7 @@ def Reservoir_simulation(
         start_row = find_first_numeric_row(filtered_df)
         if start_row is not None:
             numeric_df = filtered_df.iloc[start_row:]
-            result_array = numeric_df.to_numpy()
+            result_array = numeric_df.to_numpy(copy=True)
             logger.info(f"Numeric data from {namey} processed successfully.")
         else:
             logger.info(f"No numeric rows found in the DataFrame for {namey}.")

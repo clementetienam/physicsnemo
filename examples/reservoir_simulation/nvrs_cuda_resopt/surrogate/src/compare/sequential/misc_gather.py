@@ -42,13 +42,13 @@ Usage:
 @Author : Clement Etienam
 """
 
-# 🛠 Standard Library
+# Standard Library
 from collections import OrderedDict
 
-# 🔧 Third-party Libraries
+# Third-party Libraries
 import numpy as np
 
-# 📦 Local Modules
+# Local Modules
 from utils.logging_utils import setup_logging
 from utils.array_utils import find_first_numeric_row
 from utils.ecl_binary import EclBinaryParser
@@ -207,7 +207,7 @@ def process_dataframe(name, producer_well_names, vectors):
     start_row = find_first_numeric_row(filtered_df)
     if start_row is not None:
         numeric_df = filtered_df.iloc[start_row:]
-        result_array = numeric_df.to_numpy()
+        result_array = numeric_df.to_numpy(copy=True)
         logger = setup_logging(__name__)
         logger.info(f"Numeric data from {name} processed successfully.")
     else:
@@ -218,7 +218,7 @@ def process_dataframe(name, producer_well_names, vectors):
     start_row = find_first_numeric_row(Time)
     if start_row is not None:
         numeric_df = Time.iloc[start_row:]
-        time_array = numeric_df.to_numpy()
+        time_array = numeric_df.to_numpy(copy=True)
         logger = setup_logging(__name__)
         logger.info(f"Numeric data from {name} processed successfully.")
     else:
@@ -271,7 +271,7 @@ def extract_qs(steppi, steppi_indices, filenameui, injectors, gas_injectors, fil
     start_row = find_first_numeric_row(filtered_df)
     if start_row is not None:
         numeric_df = filtered_df.iloc[start_row:]
-        all_arrays = numeric_df.to_numpy()
+        all_arrays = numeric_df.to_numpy(copy=True)
     else:
         all_arrays = None
     final_arrayg = all_arrays
@@ -292,7 +292,7 @@ def extract_qs(steppi, steppi_indices, filenameui, injectors, gas_injectors, fil
     start_row = find_first_numeric_row(filtered_df)
     if start_row is not None:
         numeric_df = filtered_df.iloc[start_row:]
-        all_arrays = numeric_df.to_numpy()
+        all_arrays = numeric_df.to_numpy(copy=True)
     else:
         all_arrays = None
     final_arrayg = all_arrays
@@ -339,7 +339,8 @@ def get_dyna(steppi, well_indices, swatuse):
 
 
 def get_dyna2(
-    steppi, well_indices, well_indicesg, well_indiceso, swatuse, gasuse, oiluse, Q, Qg
+    steppi, well_indices, well_indicesg, well_indiceso, swatuse, gasuse, oiluse, Q, Qg,
+    names_w=None, names_g=None,
 ):
     """
     Distribute injection and production rates into 4-D grid arrays for all wells.
@@ -374,57 +375,29 @@ def get_dyna2(
     oiluse : np.ndarray
         Updated oil production flag grid, shape (steppi, nx, ny, nz).
     """
-    unique_well_names = OrderedDict()
-    for _idx, tuple_entry in enumerate(well_indices):
-        well_name = tuple_entry[0]
-        if well_name not in unique_well_names:
-            unique_well_names[well_name] = len(unique_well_names)
-    well_name_to_index = {name: index for index, name in enumerate(unique_well_names)}
-    for xx in range(steppi):
-        for well_name, q_idx in well_name_to_index.items():
-            entries_for_well = [t for t in well_indices if t[0] == well_name]
-            total_value = Q[xx, q_idx]
-            average_value = (
-                total_value / len(entries_for_well) if entries_for_well else 0
-            )
-            for _, i_idx, j_idx, k_idx, l_idx in entries_for_well:
-                # print(i_idx, j_idx, k_idx)
-                if int(k_idx) - 1 == int(l_idx) - 1:
-                    swatuse[xx, int(i_idx) - 1, int(j_idx) - 1, int(k_idx) - 1] = (
-                        average_value
-                    )
-                else:
-                    swatuse[
-                        xx,
-                        int(i_idx) - 1,
-                        int(j_idx) - 1,
-                        int(k_idx) - 1 : int(l_idx) - 1 + 1,
-                    ] = average_value
-    unique_well_namesg = OrderedDict()
-    for _idx, tuple_entry in enumerate(well_indicesg):
-        well_nameg = tuple_entry[0]
-        if well_nameg not in unique_well_namesg:
-            unique_well_namesg[well_nameg] = len(unique_well_namesg)
-    well_name_to_indexg = {name: index for index, name in enumerate(unique_well_namesg)}
-    for xx in range(steppi):
-        for well_nameg, q_idxg in well_name_to_indexg.items():
-            entries_for_wellg = [t for t in well_indicesg if t[0] == well_nameg]
-            total_valueg = Qg[xx, q_idxg]  # was Q: gas injectors took the water schedule
-            average_valueg = (
-                total_valueg / len(entries_for_wellg) if entries_for_wellg else 0
-            )
-            for _, i_idx, j_idx, k_idx, l_idx in entries_for_wellg:
-                if int(k_idx) - 1 == int(l_idx) - 1:
-                    gasuse[xx, int(i_idx) - 1, int(j_idx) - 1, int(k_idx) - 1] = (
-                        average_valueg
-                    )
-                else:
-                    gasuse[
-                        xx,
-                        int(i_idx) - 1,
-                        int(j_idx) - 1,
-                        int(k_idx) - 1 : int(l_idx) - 1 + 1,
-                    ] = average_valueg
+    # NVRS-CUDA resopt (2026-12-07 check, runs/norne_wf/check_rates.py): the columns of Q / Qg
+    # are the wells of names_w / names_g (extract_qs: the injector lists), and each well's rate is
+    # spread evenly over its DISTINCT completion cells.  Before, the columns were taken in first-
+    # COMPDAT order (C-4H's rate landed on C-1H, ...) and overlapping re-completions overwrote
+    # each other, so the grid summed to ~75 % of the well rates.
+    def _spread(use, entries, rates, names):
+        cells = OrderedDict()
+        for w, i_idx, j_idx, k_idx, l_idx in entries:
+            for kk in range(int(k_idx), int(l_idx) + 1):
+                cells.setdefault(w, OrderedDict())[(int(i_idx) - 1, int(j_idx) - 1, kk - 1)] = None
+        order = list(cells)
+        for col, w in enumerate(order if names is None else names):
+            if w not in cells:
+                continue
+            c = list(cells[w])
+            ii, jj, kk = (np.array([x[d] for x in c]) for d in range(3))
+            src = col if names is not None else order.index(w)
+            for xx in range(steppi):
+                use[xx, ii, jj, kk] = rates[xx, src] / len(c)
+        return use
+
+    swatuse = _spread(swatuse, well_indices, Q, names_w)
+    gasuse = _spread(gasuse, well_indicesg, Qg, names_g)
     unique_well_nameso = OrderedDict()
     for _idx, tuple_entry in enumerate(well_indiceso):
         well_nameo = tuple_entry[0]
