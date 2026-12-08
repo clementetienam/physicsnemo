@@ -410,7 +410,7 @@ and the setup phase is why:
 
 ![Backend scaling](docs/backend_scaling.png)
 
-(The interactive report behind these charts is `backend_study/index.html`: GitLab shows raw HTML in the browser, so download it and open locally; the charts above are rendered from the same committed `scaling.json` files by `../scripts/backend_figs.py`.)
+(The interactive report behind these charts is `backend_study/index.html`: the repository browser shows raw HTML, so download it and open it locally; the charts above are rendered from the same committed `scaling.json` files by `../scripts/backend_figs.py`.)
 
 ![Wall clock by phase](docs/runtime_BENCH3P.png)
 

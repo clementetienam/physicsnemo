@@ -35,3 +35,7 @@
 
 # Run logs that exceed 5 MB
 src/simulation_logs/**/06_inverse_FNO.log filter=lfs diff=lfs merge=lfs -text
+RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/Evolution.gif filter=lfs diff=lfs merge=lfs -text
+RESULTS/HM_RESULTS/ADAPT_REKI/Evolution.gif filter=lfs diff=lfs merge=lfs -text
+RESULTS/HM_RESULTS/BEST_RESERVOIR_MODEL/Evolution.gif filter=lfs diff=lfs merge=lfs -text
+RESULTS/HM_RESULTS/MEAN_RESERVOIR_MODEL/Evolution.gif filter=lfs diff=lfs merge=lfs -text

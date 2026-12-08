@@ -117,8 +117,8 @@ five parts, each usable on its own:
 \begin{enumerate}
 \item \textbf{Simulation.} NVRS-CUDA, the fully implicit black-oil simulator, with a CPR
 preconditioner whose algebraic multigrid runs in FP32 inside an FP64 Krylov method. It is the
-source of truth: it labels training data, supplies observed data in synthetic studies and confirms
-the final plans.
+source of truth: it labels training data, checks the matched members and confirms the final
+plans.
 \item \textbf{Learned solver aids.} A model of the largest convergent timestep, a Newton-start
 prior learned from earlier runs or online inside a run, and inexact-Newton forcing. These change
 how fast the simulator reaches its answer, not the answer.
@@ -175,7 +175,7 @@ Commands are shown for a Linux shell. On Windows, run them inside WSL~2.
 \section{Units}
 Units follow the case deck. Norne is METRIC: pressure in bar, rates in sm$^3$/day, lengths in
 metres, time in days. The optimisation economics are given per sm$^3$ in \file{config/resopt.yaml}
-(1~sm$^3$ = 6.29~stb, 1~sm$^3$ of gas = 0.0353~Mscf) and per stb in the field-study decks.
+(1~sm$^3$ = 6.29~stb, 1~sm$^3$ of gas = 0.0353~Mscf).
 
 \section{Related documents}
 \begin{itemize}
@@ -206,12 +206,12 @@ memory per rank and, during loading, about 30~GB of host memory per rank (Sectio
 You never choose a CUDA version or GPU architecture: both are read from the machine.
 
 \section{Getting the code}
-Only the resopt folder is needed:
+The resopt folder and \texttt{norne}, which holds the surrogate's training data:
 \begin{lstlisting}
 git clone --branch feature/norne-examples --single-branch --filter=blob:none --sparse \
   https://github.com/clementetienam/physicsnemo.git
 cd physicsnemo
-git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
+git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt examples/reservoir_simulation/reservoir_characterisation/norne
 cd examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
 \end{lstlisting}
 
@@ -245,8 +245,7 @@ Flow (from source), Nsight, and the binaries \cmd{nvrs\_cuda}, \cmd{nvrs\_cuda\_
 
 The installer resumes after a failure and only does what is missing. \texttt{TENSORCORE=0
 ./install.sh} skips the Tensor Core binary. The Norne surrogate's training tensors (about
-1.3~GB, Git LFS in \file{../norne}) are copied by \cmd{bash scripts/get\_surrogate\_data.sh};
-the field study does not need them.
+1.3~GB, Git LFS in \file{../norne}) are copied by \cmd{bash scripts/get\_surrogate\_data.sh}.
 
 \section{Without a container}
 On Linux or WSL~2 (Ubuntu 22.04 or 24.04) with the software above installed, run the same
@@ -670,12 +669,8 @@ matrices, so the cost is linear in the number of parameters.
 updated as $k/k_{\max}$, the variable the surrogate is trained on.
 
 \section{Comparing methods}
-\begin{lstlisting}
-CMP_FWD=states_lstm CMP_N=500 CMP_PARAMS=direct \
-  python scripts/study/hm_compare.py EKI EnRML IES2 aREKI IES ESMDA EnKF
-python scripts/study/final_report.py
-\end{lstlisting}
-Each method runs on the same prior, forward and data. The comparison table ranks them by data
+Set \key{history\_matching.method} in the deck and run \cmd{python -m resopt.pipeline hm} once
+per method. Each method runs on the same prior, forward and data. The comparison table ranks them by data
 misfit, the best fitting member of each method is kept, and the best of these seeds the samplers.
 The simulator is run only on the best member and on the P10, P50 and P90 members, never on the
 whole ensemble.
@@ -723,31 +718,39 @@ well's $(I,J)$ and over the rates, and the report adds 3-D placement views and t
 generation.
 
 % =================================================================== 8
-\chapter{The closed-loop field study}
+\chapter{The Norne study}
 
-\file{resopt/study.py} runs a closed loop on a case with a known truth (\file{resopt/cases}):
-\begin{lstlisting}
-python -m resopt.study --config config/small3p.yaml \
-  --stages truth,prior,surrogate,hm,optimise,report
-\end{lstlisting}
+Every stage of resopt runs on Norne: $46\times112\times22$ corner-point cells, 44\,431 active, and
+3\,312 days of history. The study chains the Norne surrogate (Chapter~\ref{ch:norne}), history
+matching (Chapter~\ref{ch:hm}) and optimisation (Chapter~\ref{ch:opt}):
 
-\begin{longtable}{@{}lp{0.74\textwidth}@{}}
-\toprule Stage & What it does\\\midrule
-\cmd{truth} & NVRS-CUDA runs the true rock over the history; its per-well rates and injector
-pressures are the observed data\\
-\cmd{prior} & the prior ensemble is run to the forecast end, each member under a random
-post-history plan; this is both the history-matching prior and the surrogate's training design\\
-\cmd{surrogate} & the autoregressive flow-map surrogate with learned well models
-(\file{resopt/generic\_ar}), physics loss always on\\
-\cmd{hm} & one history match (method, forward, parameterisation)\\
-\cmd{optimise} & well placement and rates over the forecast, on the matched realisations\\
-\cmd{report} & HTML report, Excel workbook and CSV tables\\
+\begin{longtable}{@{}clp{0.66\textwidth}@{}}
+\toprule Step & Stage & What it does\\\midrule
+1 & \cmd{sur-data} & 200 prior members (100 from \file{sgsim.out}, 100 from Equinor's
+\file{NorneInitialEnsemble}), each with its own permeability, porosity and 53 fault multipliers,
+run in NVRS-CUDA and packed into training tensors\\
+2 & \cmd{sur-train} & the PINO surrogate of pressure and saturations, physics loss always on\\
+3 & \cmd{sur-infer} & the surrogate and its learned well model against NVRS-CUDA on held-out
+members, and the forward on the reference rock against the observed data\\
+4 & \cmd{sur-hm} & aREKI through the surrogate on $k/k_{\max}$, porosity and the fault
+multipliers; the best member is run once in NVRS-CUDA\\
+5 & \cmd{optimise} & new-well locations and the rates of every well on NPV over the matched
+members; the top plans are confirmed in NVRS-CUDA\\
+6 & \cmd{report} & \file{runs/report.html}\\
 \bottomrule
 \end{longtable}
 
-The flow-map surrogate of the field study is deck-agnostic: it reads any NVRS-CUDA run through
-\file{resopt/generic\_ar/eclio.py} and trains on pairs of states separated by up to \key{J}
-report steps, unrolled over \key{K} steps.
+\begin{lstlisting}
+python -m resopt.pipeline sur-data
+python -m resopt.pipeline sur-train --ranks 2
+python -m resopt.pipeline sur-infer
+python -m resopt.pipeline sur-hm
+python -m resopt.pipeline optimise
+python -m resopt.pipeline report
+\end{lstlisting}
+
+Labelling the 200 members takes about five hours on one GPU, so keep a copy of the labelled
+tensors before changing the configuration (Section~\ref{ch:norne}).
 
 % =================================================================== 9
 \chapter{Deck reference}\label{ch:keys}
@@ -757,9 +760,6 @@ nested block. Long defaults are shortened; the file holds the full value.
 
 \section{Workflow deck}
 \input{keys_resopt.tex}
-
-\section{Field-study deck}
-\input{keys_small3p.tex}
 
 \section{Norne surrogate deck}
 \input{keys_surrogate.tex}
@@ -776,8 +776,7 @@ well-model tensors, \file{static.pkl.gz}, \file{conversions.mat})\\
 \file{surrogate/MODELS/<FNO|PINO>/} & trained pressure, saturation and well models\\
 \file{surrogate/src/mlruns/} & MLflow tracking of training\\
 \file{runs/norne\_wf/} & the Norne 200-member workflow: scripts, logs, labelled-data backup\\
-\file{runs/study/<case>/final\_report/Final.html} & the field study's final report\\
-\file{runs/hm\_compare*/} & history-matching comparisons\\
+\file{runs/hm/} & history matches: ensembles, misfits, the best member's NVRS-CUDA run\\
 \file{runs/optimise/} & optimisation runs, plans, NPV tables and GIFs\\
 \bottomrule
 \end{longtable}

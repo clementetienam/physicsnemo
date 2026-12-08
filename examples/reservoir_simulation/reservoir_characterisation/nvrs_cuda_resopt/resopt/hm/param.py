@@ -471,8 +471,8 @@ def _nets(nz, ny, nx, ld, variational=False):
 class Autoencoder(_Neural):
     """Convolutional (variational) autoencoder of ln k.  ``per_layer`` (default Yes): one 2-D network
     shared by all layers, each layer its own sample with its own ``layer_latent`` code (the code of
-    a field is the layers' codes side by side).  The MPS prior simulates every layer independently,
-    so this is exact for it and gives nz times the training images: a 3-D network on 500 stacks
+    a field is the layers' codes side by side).  A layer-by-layer prior such as the two-point one
+    makes this exact and gives nz times the training images: a 3-D network on 500 stacks
     memorised them (reconstruction RMSE 0.8 on the library, 3.3 on unseen prior members, worse
     than the mean field's 2.7)."""
     name = "autoencoder"

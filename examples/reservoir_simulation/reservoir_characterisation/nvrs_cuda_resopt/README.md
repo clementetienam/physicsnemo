@@ -18,9 +18,9 @@ One self-contained application for the whole reservoir workflow on NVIDIA GPUs:
   over the history-matched realisations, with the best plans confirmed in NVRS.
 
 Everything is driven by **one YAML deck**, `config/resopt.yaml`, from the command line or from a
-**browser app** in which every value of that deck is a button, toggle or stepper. The closed-loop
-field study (truth, prior, surrogate, history match, optimisation, report) has its own deck per
-case, `config/small3p.yaml` and `config/small3p_mps.yaml`.
+**browser app** in which every value of that deck is a button, toggle or stepper. The case is
+Equinor's Norne field throughout: the simulator runs, the surrogate, the history match and the
+well-placement study are all on Norne.
 
 Nothing outside the repository is needed. The simulator source, the surrogate code and the decks are
 in this folder. The Norne surrogate's training tensors and corner-point deck (about 1.3 GB) are
@@ -33,10 +33,8 @@ nvrs_cuda_resopt/
 ├── startup.sh            ← installs what is missing, then runs the deck or opens the app
 ├── build_container.sh    ← NVIDIA HPC SDK container with this folder mounted
 ├── config/
-│   ├── resopt.yaml       ← THE DECK: which tasks to run and every setting they use
-│   ├── small3p.yaml      ← field-study deck: synthetic three-phase case
-│   └── small3p_mps.yaml  ← field-study deck: channelised (MPS) case
-├── decks/                ← NVRS run decks: NORNE.DATA, SMALL3P*, with each case's truth rock
+│   └── resopt.yaml       ← THE DECK: which tasks to run and every setting they use
+├── decks/                ← NVRS run deck: NORNE.DATA
 ├── simulator/            ← NVRS-CUDA: mixed-precision studies and the full simulator (CUDA/C++)
 ├── surrogate/            ← Norne PINO/FNO surrogate: training, CCR, inference, alpha-REKI HM
 │   ├── src/              ←   extract_data.py, train.py, moe_ccr.py, inference.py, run_inverse.py
@@ -44,17 +42,14 @@ nvrs_cuda_resopt/
 │   └── simulator_data/   ←   the Norne corner-point deck (the same script)
 ├── resopt/               ← the Python application
 │   ├── app/              ←   browser app (FastAPI + Monaco), NVIDIA look
-│   ├── cases/            ←   the synthetic and MPS (channelised) cases, with known truths
 │   ├── deckassist/       ←   NVRS keyword database, deck linting, hover help
 │   ├── ml/               ←   timestep model, Newton-start / pressure priors
 │   ├── generic_ar/       ←   autoregressive flow-map surrogate, learned well models, rate proxies
 │   ├── hm/               ←   priors, the ensemble methods, parameterisations, NVRS-adjoint HM
 │   ├── optim/            ←   NPV, well space, CRM proxy, GA / PSO / EnOpt
 │   ├── physics/          ←   TPFA black-oil residuals (PINO loss)
-│   ├── study*.py         ←   the closed-loop field study and its optimisation and report stages
 │   └── pipeline.py       ←   every stage, and the deck runner
 ├── scripts/              ← install_nvrs.sh, get_norne.sh, get_surrogate_data.sh, nvrs_env.sh
-│   └── study/            ←   history-matching comparison, final report, live log watcher
 └── tests/                ← pytest suite (CPU)
 ```
 
@@ -65,13 +60,13 @@ nvrs_cuda_resopt/
 Do these in order on a Linux machine with an NVIDIA GPU, Docker or Podman, and `nvidia-smi`
 working. You do not choose a CUDA version or a GPU architecture: both are taken from your machine.
 
-**1. Get the code.** Only this folder, not the rest of the repository:
+**1. Get the code.** This folder and `norne`, which holds the surrogate's training data:
 
 ```bash
 git clone --branch feature/norne-examples --single-branch --filter=blob:none --sparse \
   https://github.com/clementetienam/physicsnemo.git
 cd physicsnemo
-git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
+git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt examples/reservoir_simulation/reservoir_characterisation/norne
 cd examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
 ```
 
@@ -99,10 +94,10 @@ joins the same container. `./build_container.sh check` proves MPI can send a GPU
 | `surrogate` | PhysicsNeMo and the surrogate's packages, into the same `.venv` | minutes |
 | `nvrs` | copies `simulator/` to an ext4 build tree and runs its installer: HYPRE, AmgX, Ginkgo, OPM Flow (from source), Nsight, `nvrs_cuda`, `nvrs_cuda_fp64`, `nvrs_cuda_tc` | 30-90 min the first time |
 | `data` | Equinor's open Norne model (about 50 MB) and runnable copies of `decks/` | 1 min |
+| `check` | what is ready: GPUs, compilers, binaries, data, packages | seconds |
 
 The Norne surrogate (`surrogate/`) also needs its training tensors: `bash scripts/get_surrogate_data.sh`
-(from `../norne`, Git LFS). The field study does not.
-| `check` | what is ready: GPUs, compilers, binaries, data, packages | seconds |
+(from `../norne`, Git LFS).
 
 It resumes after a failure, and only does what is missing. One part at a time:
 `./install.sh nvrs`, `./install.sh check`. `TENSORCORE=0 ./install.sh` skips the Tensor Core
@@ -201,7 +196,7 @@ mpirun -n 1 $NVRS_CUDA_DIR/nvrs_cuda $RESOPT_HOME/decks/NORNE.DATA
 | `run` | which tasks run, in this order: build, simulate, regression, solver_comparison, priors, forward, dataset, train_dt, train_prior, ml_check, surrogate, ar_surrogate, history_matching, nvrs_adjoint_hm, optimise, report |
 | `workflow` | the case (`NORNE` = `decks/NORNE.DATA`), GPUs, MPI ranks per run, stop on error |
 | `simulation` | binary (standard, Tensor Core, FP64), LINSOLVER, MIXED, EMULATE, Jacobian, Newton and linear tolerances, inexact-Newton forcing, online Newton start (on, cooldown, forgetting, cap), ML timestep file with fallback, prior file, ADJOINT, extra keywords |
-| `priors` | two-point, built-in multiple-point or mpslib; ensemble size, ranges, correlation, seed |
+| `priors` | two-point Gaussian fields as in Norne: ensemble size, ranges, correlation, seed |
 | `forward` | how many members, keep restarts, resume |
 | `ml` | timestep model (QuantileGBM, FNO1d), Newton-start model (Extrapolate, PODRidge, FNO3d) |
 | `surrogate` | Norne surrogate: labelling simulator (`nvrs` or `flow`), which steps run, GPUs, FNO or PINO, FNO or Transolver, ensemble size, any Hydra override |
@@ -309,31 +304,34 @@ The surrogate's mathematics, its configuration keys and its reproduced results a
 
 ---
 
-## The field study: history matching and optimisation (`resopt/study.py`)
+## The Norne study: history matching and well placement
 
-A closed loop on a case with a known truth (`resopt/cases`). Each stage runs on its own or in a
-chain, and every setting is in the case's deck (`config/small3p_mps.yaml`):
+Every stage runs on Norne (46 x 112 x 22 corner-point cells, 44,431 active, 3,312 days of
+history). The chain is the PhysicsNeMo Norne workflow with NVRS-CUDA as the simulator, followed by
+the optimisation:
+
+| Step | Stage | What it does |
+|---|---|---|
+| 1 | `sur-data` | 200 prior members (100 from `sgsim.out`, 100 from Equinor's `NorneInitialEnsemble`), each with its own permeability, porosity and 53 fault multipliers, run in NVRS-CUDA and packed into training tensors |
+| 2 | `sur-train` | the PINO surrogate of pressure and saturations, physics loss always on, DDP over the GPUs |
+| 3 | `sur-infer` | the surrogate and its learned well model (CCR or LSTM, `Train_Moe`) against NVRS-CUDA on held-out members; the forward on the reference rock is checked before any history match |
+| 4 | `sur-hm` | aREKI through the surrogate on permeability (as k/k<sub>max</sub>), porosity and the fault multipliers; the best member is run once in NVRS-CUDA |
+| 5 | `optimise` | new-well locations and the rates of every well, by GA, PSO, EnOpt or GA+EnOpt, on NPV over the matched members; the top plans are confirmed in NVRS-CUDA |
+| 6 | `report` | `runs/report.html` |
 
 ```bash
-python -m resopt.study --config config/small3p_mps.yaml --stages truth,prior,surrogate,hm,optimise,report
+python -m resopt.pipeline sur-data            # label: about five hours for 200 members on one GPU
+python -m resopt.pipeline sur-train --ranks 2
+python -m resopt.pipeline sur-infer
+python -m resopt.pipeline sur-hm
+python -m resopt.pipeline optimise
+python -m resopt.pipeline report
 ```
-
-| Stage | What it does |
-|---|---|
-| `truth` | NVRS-CUDA runs the true rock over the history; its per-well WOPR, WWPR, WGPR, WWCT, WGOR and injector WBHP are the observed data |
-| `prior` | the prior ensemble (two-point or MPS) is simulated to the forecast end, each member under a random post-history plan (new wells, rates): the history-matching prior and the surrogate's training design |
-| `surrogate` | the autoregressive flow-map surrogate (pressure, saturations) with learned well models, trained on those runs (`resopt/generic_ar`, physics loss always on) |
-| `hm` | one history match (method, forward, parameterisation) |
-| `optimise` | well placement and rates over the forecast, on the matched realisations |
-| `report` | HTML report, Excel workbook and CSVs |
 
 **Forward model.** As in the Norne example (`ensemble_pytorch` then `Forward_model_ensemble`), the
 whole ensemble is gathered into tensors and run through the states surrogate, and a learned well
-model maps the predicted states to well rates (`history_matching.well_model`: `states_lstm`,
-`states_gp_fno1d`, `states_ccr`). There is no analytical Peaceman term anywhere. Rock-to-rates
-proxies (`ccr`, `gp_ccr_ar`, `lstm`, `fno1d`) are there for screening. Before a long run, check a
-forward on the true rock against the observed data: an autoregressive proxy that collapses after
-its first step (as `ccr_ar` does on SMALL3P_MPS) matches nothing.
+model maps the predicted states to well rates. There is no analytical Peaceman term anywhere in the
+learned forward.
 
 **Ensemble methods** (`resopt/hm/ensemble.py`), all with Norne's setup:
 - the data kept above 1e-4, each row scaled into [1, 10), and C<sub>D</sub> = 0.05 &times; the
@@ -345,37 +343,18 @@ its first step (as `ccr_ar` does on SMALL3P_MPS) matches nothing.
 - Norne's keep-or-discard rule: an iteration's ensemble is kept only when its mean-prediction RMSE
   improves, and the last one kept is the calibrated ensemble.
 
-**Parameterisations** (`resopt/hm/param.py`): `direct` (the ln k and porosity fields themselves),
-`vcae` (a joint permeability + porosity variational convolutional autoencoder), `level_set`, `pca`,
-`dct`, and others.
+**Parameterisations** (`resopt/hm/param.py`): `direct` (the cell fields themselves), `vcae` (a
+joint permeability + porosity variational convolutional autoencoder), `level_set`, `pca`, `dct`,
+and others.
 
-**Checks.** Each run's best-fitting member is run once in NVRS-CUDA. The report compares it with the
-observed data, next to the ensembles' production curves (Norne's `plot_rsm`).
-
-**Comparing the methods and building the report** (`scripts/study`):
-
-```bash
-# every method, direct then VCAE, on the states surrogate: 500 members, cap 20, best member in NVRS
-CMP_FWD=states_lstm CMP_N=500 CMP_PARAMS=direct python scripts/study/hm_compare.py EKI EnRML IES2 aREKI IES ESMDA EnKF
-# the forward surrogate, the history matches and the optimisation on one page
-python scripts/study/final_report.py      # runs/study/SMALL3P_MPS/final_report/Final.html
-```
-
-`scripts/study/run_hm_compare.ps1` runs the comparison overnight on Windows. `watch_hm.ps1` follows
-its log (iterations, loss per member, the calibrated ensemble).
-
-**Optimisation** (`resopt/study_optimise.py`, deck section `optimisation`):
+**Optimisation** (deck section `optimisation`):
 - the objective is NPV of oil and gas, net of water handling and new-well capex;
 - it averages over `realisations` matched members, best fit first;
 - GA places 0 to `max_new_wells` new wells and EnOpt tunes the rates (`GA+EnOpt`), or GA, PSO or
   EnOpt alone;
-- the top plans are confirmed in NVRS-CUDA;
-- sweeps map NPV over a new well's (I, J) and over the rates;
-- the report adds 3-D placement views, the placement's evolution per generation and the NPV rise
-  as GIFs.
+- the top plans are confirmed in NVRS-CUDA.
 
 **Other routes.**
-* alpha-REKI over the Norne PINO/FNO + CCR surrogate (`surrogate` step 6).
 * DDPM-DSI.
 * With NVRS gradients (experimental), `ADJOINT 1` records the trajectory. The discrete adjoint
   returns dF/dlog(m) for per-layer transmissibility and pore-volume multipliers, and `nvrs-hm`

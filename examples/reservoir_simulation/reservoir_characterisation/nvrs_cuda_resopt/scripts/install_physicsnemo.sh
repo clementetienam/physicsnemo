@@ -45,7 +45,7 @@ print("Transformer Engine shim at", p)
 PY
 pip install -q nvidia-physicsnemo==1.3.0 cupy-cuda12x
 pip install -q vtk termcolor
-pip install -q xlsxwriter PyWavelets scikit-mps kneed pyDOE FyeldGenerator py-cpuinfo gdown pyvista \
+pip install -q xlsxwriter PyWavelets kneed pyDOE FyeldGenerator py-cpuinfo gdown pyvista \
   gstools scikit-image accelerate einops loky xgboost numba scikit-learn pandas openpyxl \
   gpytorch mlflow tqdm pillow sympy pyaml
 pip install -q hydra-core h5py "filelock==3.14" scipy matplotlib
@@ -58,8 +58,6 @@ from physicsnemo.models.transolver import Transolver
 m = Transolver(functional_dim=4, out_dim=1, n_layers=2, n_hidden=64, n_head=4, use_te=False,  # Norne configuration: 2-D unified positions
                unified_pos=True, structured_shape=(46, 112))
 print("PhysicsNeMo", physicsnemo.__version__, "- FNO and Transolver import OK")
-import mpslib
-print("scikit-mps (mpslib) OK")
 PY
 pip freeze > "$VENV/installed_physicsnemo_env.txt"
 echo "PHYSICSNEMO_DONE  (activate: source $VENV/bin/activate)"

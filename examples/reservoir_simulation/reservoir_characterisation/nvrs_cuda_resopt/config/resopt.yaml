@@ -137,11 +137,8 @@ solver:
   tcprecision: 32
 
 priors:
-  # Prior geostatistics: two-point (Gaussian random fields, as in Norne), multiple-point
-  # (built-in Direct Sampling) or mpslib (SNESIM / GENESIM via scikit-mps)
+  # Prior geostatistics: two-point (Gaussian random fields, as in Norne)
   prior_method: two-point
-  # mpslib algorithm when prior_method is mpslib
-  mpslib_method: mps_snesim_tree
   # Number of prior realisations to simulate
   ensemble_size: 200
   # Correlation range of the Gaussian fields, in cells

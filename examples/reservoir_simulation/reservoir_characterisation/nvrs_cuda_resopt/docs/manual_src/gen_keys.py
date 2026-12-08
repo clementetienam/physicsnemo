@@ -14,7 +14,6 @@ ROOT = HERE.parents[1]
 
 DECKS = {
     "resopt": ROOT / "config" / "resopt.yaml",
-    "small3p": ROOT / "config" / "small3p.yaml",
     "surrogate": ROOT / "surrogate" / "src" / "conf" / "DECK_CONFIG.yaml",
 }
 
@@ -92,7 +91,6 @@ def table(rows, caption, label):
 def main():
     caps = {
         "resopt": ("Keys of the workflow deck \\texttt{config/resopt.yaml}.", "tab:keys-resopt"),
-        "small3p": ("Keys of the field-study deck \\texttt{config/small3p.yaml}.", "tab:keys-small3p"),
         "surrogate": ("Keys of the Norne surrogate deck \\texttt{surrogate/src/conf/DECK\\_CONFIG.yaml}.",
                       "tab:keys-surrogate"),
     }

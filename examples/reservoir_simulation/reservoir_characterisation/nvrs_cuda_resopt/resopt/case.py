@@ -18,7 +18,7 @@
 
 """A field case: its run deck, its ECLIPSE field deck, and how to make member runs of it.
 
-    case = Case("SMALL3P")              # decks/SMALL3P.DATA -> FIELDDECK SMALL3P/SMALL3P_FIELD.DATA
+    case = Case("NORNE")                # decks/NORNE.DATA -> its FIELDDECK
     case.dims, case.actnum              # (nx, ny, nz), bool (nx*ny*nz,) natural order
     deck = case.member(out, k, perm, poro, schedule=..., tend=...)
     Ensemble(gpus=[0, 1], per_gpu=4).run([deck, ...])
@@ -73,6 +73,16 @@ def _dims(text: str):
     return tuple(int(x) for x in m.groups())
 
 
+def _arr(kw, v, per=8):
+    body = "\n".join(" ".join(f"{x:.5g}" for x in v[i:i + per]) for i in range(0, len(v), per))
+    return f"{kw}\n{body}\n/\n"
+
+
+def rock_include(perm, poro, kv_kh=0.1) -> str:
+    """PERMX/Y/Z (mD) and PORO, natural order."""
+    return _arr("PERMX", perm) + _arr("PERMY", perm) + _arr("PERMZ", kv_kh * np.asarray(perm)) + _arr("PORO", poro)
+
+
 class Case:
     def __init__(self, name: str, decks: Path | None = None):
         self.name = name
@@ -114,7 +124,6 @@ class Case:
         d.mkdir(parents=True, exist_ok=True)
         txt = self._relocate_includes(self.field_text, d)
         if perm is not None:
-            from resopt.cases.synthetic import rock_include
             p = np.asarray(perm, float)
             phi = np.asarray(poro if poro is not None else np.full(p.size, 0.2), float)
             (d / "MEMBER.INC").write_text(rock_include(p, phi, kv_kh))
@@ -222,7 +231,7 @@ class Ensemble:
     def warm_up(self):
         """Boot WSL and bring up each GPU once before any member is timed.  On Windows an idle
         WSL VM shuts down; its cold boot plus the first CUDA context inside it cost ~23 s, which
-        was being charged to the first member (SMALL3P truth: 40.8 s wall for a 17.9 s solve)."""
+        was being charged to the first member (40.8 s wall for a 17.9 s solve in one test)."""
         if Ensemble._warm:
             return
         t = time.time()

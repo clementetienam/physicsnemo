@@ -22,7 +22,7 @@
 #
 # backend_figs.py -- the backend study's two headline charts as PNGs.
 #
-# The study's real report is benchmark/backend_study/index.html, but GitLab
+# The study's real report is benchmark/backend_study/index.html, but a repository browser
 # renders an HTML file as raw source in the browser, so a README cannot show
 # it inline.  These two PNGs are the same data in embeddable form: they are
 # generated from the committed scaling.json files -- never typed in -- and

@@ -189,7 +189,7 @@ def fields(Y, n, ra, rb, codec_k, codec_p, cut_k, cut_p, means_k, means_p, bound
     P = _T(codec_p.decode(b), dev).clamp(*bounds_p)
     K, dk = recombine(K, _T(fk, dev), cut_k, means_k)
     P, dp = recombine(P, _T(fp, dev), cut_p, means_p)
-    if honour is not None:  # the well voxels keep their well-log values (resopt.hm.honour)
+    if honour is not None:  # the well voxels keep their well-log values
         K, P = honour(K, P)
     return K.cpu().numpy().astype(float), P.cpu().numpy().astype(float), (dk, dp)
 

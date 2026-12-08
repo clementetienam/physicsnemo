@@ -185,7 +185,7 @@ const STAGES = [
   ["build","Build","NVRS-CUDA from simulator/ with HYPRE, AmgX, Ginkgo, OPM Flow (source), Tensor Core and FP64 arms; Norne data."],
   ["regression","Precision regression","Norne with AmgX: mixed vs fully FP64 vs Tensor Core Jacobian."],
   ["solvers","Multigrid comparison","Norne on one GPU: AmgX vs HYPRE vs Ginkgo."],
-  ["priors","Priors","Prior realisations by two-point or multiple-point statistics."],
+  ["priors","Priors","Prior realisations of the Norne rock: Gaussian fields, as in the Norne example."],
   ["forward","Forward ensemble","NVRS-CUDA on every prior member, spread over the GPUs."],
   ["dataset","Dataset","Pack runs into training pairs: states, rates, timesteps."],
   ["train-dt","Train dt model","Learn the timestep that avoids chopping; writes DTSEQFILE."],

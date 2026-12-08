@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 
 from resopt.hm.ensemble import gaspari_cohn, history_match
-from resopt.hm.priors import channel_training_image, direct_sampling_2d, two_point_ensemble
+from resopt.hm.priors import two_point_ensemble
 
 
 def _linear_problem(seed=0, n_m=30, n_d=12):
@@ -55,11 +55,3 @@ def test_two_point_ensemble_stats():
     assert perm.shape == (8, act.size) and f.shape == (8, 53)
     c = np.corrcoef(np.log(perm[0]), poro[0])[0, 1]
     assert c > 0.4  # rho = 0.7 coupling, minus clipping
-
-
-def test_direct_sampling_reproduces_facies_proportion():
-    ti = channel_training_image(60, 60, n_channels=5, seed=1)
-    rng = np.random.default_rng(0)
-    sims = [direct_sampling_2d(ti, (30, 30), rng=rng, max_frac=0.2) for _ in range(6)]
-    assert not any(np.isnan(s).any() for s in sims)
-    assert abs(np.mean(sims) - ti.mean()) < 0.12  # proportion over realisations

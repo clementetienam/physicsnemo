@@ -199,23 +199,11 @@ def st_priors(a):
     act = _norne_array("ACTNUM_0704.prop", nx * ny * nz).astype(bool)
     poro0 = _norne_array("porosity.dat", nx * ny * nz)
     logk0 = np.log(np.maximum(_norne_array("permx.dat", nx * ny * nz), 1e-3))
-    if c["prior_method"] == "two-point":
-        perm, poro, flt = priors.two_point_ensemble((nx, ny, nz), act, poro0, logk0, c["ensemble_size"],
-                                                    rho=c["poro_perm_corr"], range_cells=c["range_cells"],
-                                                    seed=c["seed"])
-    elif c["prior_method"] == "mpslib":
-        ti = priors.channel_training_image(160, 160, seed=c["seed"])
-        perm, poro, _ = priors.mpslib_ensemble((nx, ny, nz), act, ti, c["ensemble_size"],
-                                               {0: (np.log(50), 0.5, 0.12, 0.03), 1: (np.log(800), 0.6, 0.27, 0.03)},
-                                               method=c.get("mpslib_method", "mps_snesim_tree"), seed=c["seed"])
-        flt = np.full((c["ensemble_size"], 53), 0.6)
-    else:
-        ti = priors.channel_training_image(160, 160, seed=c["seed"])
-        perm, poro, _ = priors.mps_ensemble((nx, ny, nz), act, ti, c["ensemble_size"],
-                                            {0: (np.log(50), 0.5, 0.12, 0.03), 1: (np.log(800), 0.6, 0.27, 0.03)},
-                                            seed=c["seed"], n_neigh=c["ds_neighbours"],
-                                            threshold=c["ds_threshold"], max_frac=c["ds_scan_fraction"])
-        flt = np.full((c["ensemble_size"], 53), 0.6)
+    if c["prior_method"] != "two-point":
+        raise ValueError(f"priors.prior_method {c['prior_method']}: only two-point (Norne's Gaussian fields)")
+    perm, poro, flt = priors.two_point_ensemble((nx, ny, nz), act, poro0, logk0, c["ensemble_size"],
+                                                rho=c["poro_perm_corr"], range_cells=c["range_cells"],
+                                                seed=c["seed"])
     out = run_dir("priors")
     np.savez_compressed(out / "prior.npz", perm=perm.astype(np.float32), poro=poro.astype(np.float32),
                         faults=flt.astype(np.float32), actnum=act)
@@ -542,8 +530,8 @@ def st_hm(a):
     ds = sorted((paths.RUNS / "forward").glob("M*/OUTPUT"))
     pr = np.load(paths.RUNS / "priors" / "prior.npz")
     from resopt.hm import observations as obs
-    # The observed field: an NVRS output directory holding the history (observed_run), or, in a
-    # synthetic study, member 0 of runs/forward plays the truth and is left out of the prior.
+    # The observed field: an NVRS output directory holding the history (observed_run), or else
+    # member 0 of runs/forward plays the truth and is left out of the prior.
     truth = Path(c["observed_run"]) if c.get("observed_run") else (ds[0] if ds else None)
     if truth is None:
         print("  no observed run: set history_matching.observed_run, or run priors + forward first")
@@ -947,19 +935,19 @@ def _deck_forward(a):
     return st_forward(a)
 
 
-DECK_TASKS = [("build", _need_build), ("simulate", _deck_simulate), ("regression", lambda a: st_regression(a)),
+def _need_build(a):
+    if paths.nvrs_binary() and yes(sec("run").get("skip_build_if_present", "Yes")):
+        return 0
+    return st_build(a)
+
+
+DECK_TASKS =[("build", _need_build), ("simulate", _deck_simulate), ("regression", lambda a: st_regression(a)),
               ("solver_comparison", lambda a: st_solvers(a)), ("priors", lambda a: st_priors(a)),
               ("forward", _deck_forward), ("dataset", lambda a: st_dataset(a)),
               ("train_dt", lambda a: st_train_dt(a)), ("train_prior", lambda a: st_train_prior(a)),
               ("ml_check", lambda a: st_ml_check(a)), ("surrogate", _deck_surrogate), ("ar_surrogate", _deck_ar),
               ("history_matching", lambda a: st_hm(a)), ("nvrs_adjoint_hm", lambda a: st_nvrs_hm(a)),
               ("optimise", lambda a: st_optimise(a)), ("report", lambda a: st_report(a))]
-
-
-def _need_build(a):
-    if paths.nvrs_binary() and yes(sec("run").get("skip_build_if_present", "Yes")):
-        return 0
-    return st_build(a)
 
 
 def _mode_tasks(mode: str):

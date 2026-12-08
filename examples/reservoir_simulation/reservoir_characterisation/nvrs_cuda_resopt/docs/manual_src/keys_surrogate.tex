@@ -158,7 +158,8 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{max\_steps} & \texttt{1000} & maximum training iterations\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{optimizer}}}\\[1pt]
 \texttt{weight\_decay} & \texttt{1e-4} & L2 regularisation strength\\
-\texttt{lr} & \texttt{5e-4} & initial learning rate (NVRS-CUDA resopt schedule)\\
+\texttt{lr} & \texttt{5e-4} & initial learning rate at a global batch of lr\_ref\_batch\\
+\texttt{lr\_ref\_batch} & \texttt{4} & global batch (GPUs x members per GPU) that lr is set for; the start LR is lr*sqrt(global/lr\_ref\_batch)\\
 \texttt{lr\_final} & \texttt{5e-5} & reached at the last optimiser step (exponential per batch)\\
 \texttt{gamma} & \texttt{1.0} & LR decay factor per epoch\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{cuda\_graphs}}}\\[1pt]

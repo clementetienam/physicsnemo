@@ -53,8 +53,7 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{tensorcore} & \texttt{No} & Connection-block Jacobian by Tensor Core GEMM (needs the TENSORCORE=1 build)\\
 \texttt{tcprecision} & \texttt{32} & Tensor Core precision: 32 = TF32 GEMM, 0 = FP32 on CUDA cores\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{priors}}}\\[1pt]
-\texttt{prior\_method} & \texttt{two-point} & Prior geostatistics: two-point (Gaussian random fields, as in Norne), multiple-point (built-in Direct Sampling) or mpslib (SNESIM / GENESIM via scikit-mps)\\
-\texttt{mpslib\_method} & \texttt{mps\_snesim\_tree} & mpslib algorithm when prior\_method is mpslib\\
+\texttt{prior\_method} & \texttt{two-point} & Prior geostatistics: two-point (Gaussian random fields, as in Norne)\\
 \texttt{ensemble\_size} & \texttt{200} & Number of prior realisations to simulate\\
 \texttt{range\_cells} & \texttt{26.0} & Correlation range of the Gaussian fields, in cells\\
 \texttt{poro\_perm\_corr} & \texttt{0.7} & Porosity / log-permeability correlation\\
