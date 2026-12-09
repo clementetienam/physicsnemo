@@ -9,6 +9,7 @@
 // six-face stencil.  Everything the solver needs downstream -- the coupled CSR,
 // the pressure sub-block, the CPR column maps -- is derived from that list, so
 // the linear algebra never learns that the grid was unstructured.
+#include <cstdlib>
 #include <set>
 #include "field_model.hpp"
 
@@ -363,6 +364,71 @@ Reservoir make_reservoir_field(const Deck& d, FieldModel& fm) {
   }
 
   r.use_hysteresis = d.use_hysteresis;
+
+
+  // ---- capillary transition zone at equilibration -------------------------
+  // Without SWATINIT, Equilibration::initialise() builds sharp contacts:
+  // connate water everywhere above the OWC.  OPM Flow and Eclipse instead
+  // invert each cell's Pcow curve against the hydrostatic oil-water pressure
+  // difference, so the 30-40 m above a Norne contact holds Sw of 0.3-0.5, not
+  // SWL.  Do the same here: Pcow_target = p_o(z) - p_w(z) [psi], invert the
+  // deck's SWOF Pcow (decreasing in Sw), and map the table saturation onto the
+  // cell's own SWL..SWU, the two-point scaling the flux applies to Pcow.  Cells
+  // with free gas or below the OWC (Sw = 1) keep the contact values.
+  // NVRS_EQUIL_SHARP=1 restores the sharp contacts.
+  {
+    const char* sharp = std::getenv("NVRS_EQUIL_SHARP");
+    const bool want = !(sharp && sharp[0] == '1');
+    if (want && fm.have_initial && fm.initial.n_swatinit == 0 &&
+        d.swof.size() > 1 && d.swof_pcow.size() == d.swof.size() &&
+        fm.initial.pcow_target.size() == (size_t)g.n_active()) {
+      const size_t m = d.swof.size();
+      std::vector<Real> tsw(m), tpc(m);
+      for (size_t i = 0; i < m; ++i) { tsw[i] = d.swof[i][0]; tpc[i] = d.swof_pcow[i]; }
+      const Real tlo = tsw.front(), thi = tsw.back();
+      Real pcmax = 0;
+      for (Real v : tpc) pcmax = std::max(pcmax, v);
+      if (pcmax > (Real)1e-9 && thi > tlo + (Real)1e-12) {
+        const std::vector<Real> swl = g.has_array("SWL") ? g.active_array("SWL")
+                                                         : std::vector<Real>();
+        const std::vector<Real> swu = g.has_array("SWU") ? g.active_array("SWU")
+                                                         : std::vector<Real>();
+        int nchg = 0;
+        Real dsum = 0;
+        for (int a = 0; a < g.n_active(); ++a) {
+          Real& sw = fm.initial.sw[(size_t)a];
+          const Real sg = fm.initial.sg[(size_t)a];
+          if (sg > (Real)1e-12 || sw >= (Real)1 - (Real)1e-9) continue;
+          const Real target = fm.initial.pcow_target[(size_t)a];
+          if (!(target > (Real)0)) continue;
+          Real st = tlo;
+          if (target < tpc.front()) {
+            st = thi;
+            for (size_t i = 0; i + 1 < m; ++i) {
+              const Real p0 = tpc[i], p1 = tpc[i + 1];
+              if (p0 >= target && p1 <= target) {
+                st = (p0 > p1) ? tsw[i] + (p0 - target) * (tsw[i + 1] - tsw[i]) / (p0 - p1)
+                               : tsw[i];
+                break;
+              }
+            }
+          }
+          const Real lo = swl.empty() ? tlo : swl[(size_t)a];
+          const Real hi = swu.empty() ? thi : swu[(size_t)a];
+          Real s = lo + (st - tlo) * (hi - lo) / (thi - tlo);
+          s = std::min(std::max(s, lo), hi);
+          if (s > sw + (Real)1e-9) { dsum += s - sw; ++nchg; }
+          sw = std::max(sw, s);
+          fm.initial.so[(size_t)a] = (Real)1 - sw - sg;
+        }
+        if (P.rank == 0)
+          std::printf("  [equil] capillary transition zone from Pcow (no SWATINIT): "
+                      "Sw raised in %d cells, mean +%.4f; Pcow max %.3f psi "
+                      "(NVRS_EQUIL_SHARP=1 for sharp contacts)\n",
+                      nchg, nchg ? (double)(dsum / nchg) : 0.0, (double)pcmax);
+      }
+    }
+  }
 
   // ---- state -------------------------------------------------------------
   const size_t nu = (size_t)cells_ext * r.bs;
