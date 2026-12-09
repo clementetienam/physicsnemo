@@ -35,6 +35,7 @@ import gzip
 import scipy.io as sio
 import numpy as np
 import multiprocessing
+import shutil
 from shutil import rmtree
 from cpuinfo import get_cpu_info
 from filelock import FileLock
@@ -497,6 +498,19 @@ def main(cfg: DictConfig) -> None:
                     from inverse.utils.ensemble_generation import NorneInitialEnsemble
                     n_more = N_ens - perm_ensemble.shape[1]
                     pm_, po_, fm_ = NorneInitialEnsemble(nx, ny, nz, ensembleSize=n_more, randomNumber=1.2345e5)
+                    # Bound the top-up exactly as Norne's generate_ensemble does (clip_ensemble_params):
+                    # perm to [minK, maxK] of the sgsim members, poro to [Low_P, High_P] = [0.05, 0.5],
+                    # active cells only.  Fault multipliers as Norne's history matching treats the
+                    # generator's draws: raw values clipped to [0, 1] (np.clip(ensemblef, 0, 1)), with the
+                    # floor at the sgsim members' smallest multiplier so no fault is fully sealed by a clip.
+                    _act = np.where(pm_.any(axis=1) | po_.any(axis=1))[0]
+                    _act_o = perm_ensemble[:, :] > 0
+                    _kmin = float(perm_ensemble[_act_o].min()); _kmax = float(perm_ensemble.max())
+                    pm_[_act] = np.clip(pm_[_act], _kmin, _kmax)
+                    po_[_act] = np.clip(po_[_act], 0.05, 0.5)
+                    fm_ = np.clip(fm_, float(fault_ensemble.min()), 1.0)
+                    logger.info(f"top-up bounded: perm [{_kmin:.4g}, {_kmax:.4g}] mD, poro [0.05, 0.5], "
+                                f"fault [{fault_ensemble.min():.3g}, 1]")
                     perm_ensemble = np.hstack((perm_ensemble, pm_))
                     poro_ensemble = np.hstack((poro_ensemble, po_))
                     fault_ensemble = np.hstack((fault_ensemble, fm_))
@@ -1057,7 +1071,19 @@ def main(cfg: DictConfig) -> None:
             "|-----------------------------------------------------------------|"
         )
 
-        # NORNE_KEEP_RUNS=1 keeps the NVRS-CUDA run folders (checks, plots, NVRS comparisons)
+        # NORNE_KEEP_RUNS=1 keeps the NVRS-CUDA run folders (checks, plots, NVRS comparisons).
+        # NORNE_KEEP_RUNS=val keeps only the held-out members (the last NORNE_VAL_FRAC of the
+        # ensemble, as train.py holds them out), copied to NORNE_VAL_RUNS_DIR, so inference can be
+        # checked against their NVRS restarts; every other run folder is removed as usual.
+        if os.environ.get("NORNE_KEEP_RUNS", "0") == "val":
+            _nval = int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * N_ens))
+            _dst = os.environ.get("NORNE_VAL_RUNS_DIR", to_absolute_path("../../runs/norne_wf/val_runs"))
+            os.makedirs(_dst, exist_ok=True)
+            for jj in range(N_ens - _nval, N_ens):
+                _src = to_absolute_path("../RUNS/Realisation" + str(jj))
+                if os.path.isdir(_src):
+                    shutil.copytree(_src, os.path.join(_dst, "Realisation" + str(jj)), dirs_exist_ok=True)
+            logger.info(f"kept the NVRS runs of held-out members {N_ens - _nval}-{N_ens - 1} in {_dst}")
         if os.environ.get("NORNE_KEEP_RUNS", "0") != "1":
             for jj in range(N_ens):
                 folderr = to_absolute_path("../RUNS/Realisation" + str(jj))
