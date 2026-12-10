@@ -276,6 +276,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     exper = sio.loadmat(to_absolute_path("../data/exper.mat"))
     experts = exper["expert"]
     mat = sio.loadmat(to_absolute_path("../data/conversions.mat"))
+    from utils.array_utils import log_conversions; log_conversions(mat, logger)
     for key in mat:
         logger.info(f"For key '{key}':")
     minK = mat["minK"]
@@ -318,11 +319,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     Ne = 1
     with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
         X_data1 = pickle.load(f2)
-    for key, value in X_data1.items():
-        logger.info(f"For key '{key}':")
-        logger.info("\tContains inf: %s", np.isinf(value).any())
-        logger.info("\tContains -inf: %s", np.isinf(-value).any())
-        logger.info("\tContains NaN: %s", np.isnan(value).any())
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
     perm_ensemble = X_data1["ensemble"]
     logger.info("Permeability ensemble shape: %s", perm_ensemble.shape)
     poro_ensemble = X_data1["ensemblep"]
@@ -342,12 +339,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     gas_injectors, producers, injectors = read_compdats2(
         cfg.custom.COMPLETIONS_DATA, cfg.custom.SUMMARY_DATA
     )  # filename
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                         PRINT WELLS                           : |")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("gas injectors wells: %s", gas_injectors)
-    logger.info("producer well: %s", producers)
-    logger.info("water injector well: %s", injectors)
+    from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
     N_injw = len(injectors)
     N_pr = len(producers)  # Number of producers
     logger.info("Number of producers: %s", N_pr)
@@ -355,12 +347,6 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     well_names = [entry[-1] for entry in producers]
     well_namesg = [entry[-1] for entry in gas_injectors]  # Adjust index as needed
     well_namesw = [entry[-1] for entry in injectors]  # Adjust index as needed
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                         PRINT WELL NAMES                      : |")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("producer well names: %s", well_names)
-    logger.info("gas injectors well names: %s", well_namesg)
-    logger.info("water injector well names: %s", well_namesw)
     columns = well_names
     compdat_data = read_compdats(filename, well_names)
     compdat_datag = read_compdats(filename, well_namesg)
@@ -559,24 +545,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         input_variables,
         cfg,
     )
-    for key, value in inn.items():
-        logger.info(f"For key in Training Data '{key}':")
-
-        # value is a torch.Tensor
-        has_inf = torch.isinf(value).any().item()
-        has_ninf = torch.isinf(value).any().item()
-        has_nan = torch.isnan(value).any().item()
-
-        vmin = torch.min(value).item()
-        vmax = torch.max(value).item()
-
-        logger.info(f"\tContains inf: {has_inf}")
-        logger.info(f"\tContains -inf: {has_ninf}")
-        logger.info(f"\tContains NaN: {has_nan}")
-        logger.info(f"\tSize = : {tuple(value.shape)}")
-        logger.info(f"\tMin value: {vmin}")
-        logger.info(f"\tMax value: {vmax}")
-        logger.info("--------------------------------------------------------------")
+    from utils.array_utils import log_data_check; log_data_check(inn, logger, "Inference inputs")
 
 
     logger.info("Finished constructing Pytorch inputs")

@@ -26,8 +26,8 @@ This filter rewrites that line into one row per group, fields in a fixed order:
     |-----------------------------------------------------------------|
       data loss       pressure  4.123e+00   water  4.949e+00   oil  3.955e+00   gas  4.001e+00
       physics loss    pressure  1.000e-01   water  1.000e-01   gas  1.000e-01
-      learned lambda  pressure  1.810e+00   water  1.810e+00   oil  9.055e-01   gas  1.810e+00
-                      res p     1.909e-11   res w  1.539e-06   res g  1.909e-11
+      lambda x loss   pressure 5.622e-01 x 1.782e+00 | water 4.649e-01 x 2.151e+00 | ...
+                      res p 1.653e-09 x 6.393e+04 | res w 1.684e-05 x 1.607e+03 | ...
       learning rate   pressure  5.000e-05   saturation  1.581e-04   well  1.581e-04
       total           5.078e+01   (increased by 5.078e+01)
     |-----------------------------------------------------------------|
@@ -38,7 +38,6 @@ from __future__ import annotations
 import logging
 import re
 
-_RULE = "|" + "-" * 65 + "|"
 _LINE = re.compile(r"^Epoch (\d+) Metrics:?(.*)$", re.S)
 _ORDER = ("pressure", "water", "oil", "gas", "peacemann")
 _LAMBDA = (("pressure", "pressure"), ("water_sat", "water"), ("oil_sat", "oil"), ("gas_sat", "gas"),
@@ -57,17 +56,38 @@ def _parse(body):
     return out
 
 
-def _row(label, items):
-    items = [(n, v) for n, v in items if v is not None]
-    if not items:
+_COLS = ("pressure", "water", "oil", "gas", "well")
+_W = 78
+# Epoch n/N            (column 2; train opens the epoch, validation follows under it)
+#     train | validation (column 6)
+#         values         (column 10)
+_EP, _SEC, _IN = " " * 2, " " * 6, " " * 10
+
+
+def _f(v):
+    return "-" if v is None else f"{v:.3e}"
+
+
+def _trow(label, vals):
+    """One table row: label then a value per column of _COLS (None prints '-')."""
+    if all(v is None for v in vals):
         return []
-    head = f"{label}:" if label else ""
-    return [f"  {head:<16} " + " | ".join(f"{n} {v:.3e}" for n, v in items)]
+    return [f"{_IN}{label:<16s}" + "".join(f"{_f(v):>10s}" for v in vals)]
+
+
+def _pretty(k):
+    k = k.strip()
+    for a in ("training_", "Validation_"):
+        if k.startswith(a):
+            k = k[len(a):]
+    return k.replace("_", " ")
 
 
 def format_epoch(name, epoch, m):
     ep = f"{epoch}/{_TOTAL[0]}" if _TOTAL[0] else f"{epoch}"
-    rows = [_RULE, f"  Epoch {ep} metrics ({name})", _RULE]
+    rows = (["=" * _W, f"{_EP}Epoch {ep}"] if name != "validation" else [])
+    rows += [f"{_SEC}{name}", f"{_IN}{'':<16s}" + "".join(f"{c:>10s}" for c in _COLS),
+             _IN + "-" * (16 + 10 * len(_COLS))]
     used = set()
 
     def take(key):
@@ -77,28 +97,34 @@ def format_epoch(name, epoch, m):
         return None
 
     pre = "Validation_data_" if name == "validation" else "training_data_"
-    rows += _row("data loss", [(q if q != "peacemann" else "well", take(f"{pre}{q}_loss")) for q in _ORDER])
-    rows += _row("physics loss", [(q, take(f"training_physics_{q}_loss")) for q in ("pressure", "water", "gas")])
-    lam = [(lbl, take(f"lambda_{k}")) for k, lbl in _LAMBDA]
-    rows += _row("learned lambda", lam[:4])
-    rows += _row("", lam[4:])
-    rows += _row("learning rate", [("pressure", take("Learning Rate - pressure")),
-                                   ("saturation", take("Learning Rate - saturation")),
-                                   ("well", take("Learning Rate - peacemann"))])
+    rows += _trow("data loss", [take(f"{pre}{q}_loss") for q in _ORDER])
+    ph = {q: take(f"training_physics_{q}_loss") for q in ("pressure", "water", "gas")}
+    rows += _trow("physics loss", [ph["pressure"], ph["water"], None, ph["gas"], None])
+    # learned weight and epoch-mean unweighted loss of each term (forward/learned_weights.py)
+    lam = {lbl: (take(f"lambda_{k}"), take(f"termloss_{k}")) for k, lbl in _LAMBDA}
+    rows += _trow("data weight", [lam["pressure"][0], lam["water"][0], lam["oil"][0], lam["gas"][0], None])
+    rows += _trow("data term", [lam["pressure"][1], lam["water"][1], lam["oil"][1], lam["gas"][1], None])
+    rows += _trow("residual weight", [lam["res p"][0], lam["res w"][0], None, lam["res g"][0], None])
+    rows += _trow("residual term", [lam["res p"][1], lam["res w"][1], None, lam["res g"][1], None])
+    lr_p, lr_s, lr_w = take("Learning Rate - pressure"), take("Learning Rate - saturation"), take("Learning Rate - peacemann")
+    rows += _trow("learning rate", [lr_p, lr_s, lr_s, lr_s, lr_w])
     total = take("training_loss") if name != "validation" else take("Validation_loss")
-    change = []
+    change = None
     for k in list(m):
         kl = k.lower()
         if "increased" in kl or "decreased" in kl or "no change" in kl:
             used.add(k)
-            change.append(f"{k.strip().lower()} {m[k]:.3e}")
+            word = "up" if "increased" in kl else ("down" if "decreased" in kl else "unchanged")
+            change = f"{word} {m[k]:.3e}" if word != "unchanged" else word
+    rows.append(_IN + "-" * (16 + 10 * len(_COLS)))
     if total is not None:
-        rows.append(f"  {'total:':<16} {total:.3e}" + (f"   ({'; '.join(change)})" if change else ""))
+        rows.append(f"{_IN}{'total':<16s}{total:>10.3e}" + (f"   ({change} on the previous epoch)" if change else ""))
     rest = [(k, v) for k, v in m.items() if k not in used]
-    rows += _row("other", rest)
-    if len(rows) == 3:
-        rows.append("  (metrics are logged every NORNE_LOG_EVERY epochs)")
-    rows.append(_RULE)
+    for k, v in rest:
+        val = f"{int(v)}" if float(v).is_integer() and abs(v) < 1e9 else f"{v:.3e}"
+        rows.append(f"{_IN}{_pretty(k):<25s}{val:>10s}")
+    if not any(r.startswith(_IN) and not r.strip().startswith("-") for r in rows[-1:]) and len(rows) <= 5:
+        rows.append(f"{_IN}(metrics are logged every NORNE_LOG_EVERY epochs)")
     return "\n".join(rows)
 
 

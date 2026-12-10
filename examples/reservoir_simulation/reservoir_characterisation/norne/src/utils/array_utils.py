@@ -24,6 +24,7 @@ Pure array/tensor manipulation utilities shared across all sub-modules.
 import re
 
 # Third-party Libraries
+import os
 import numpy as np
 import torch
 
@@ -393,3 +394,249 @@ def find_first_numeric_row(df):
         if df.iloc[i].apply(np.isreal).all():
             return i
     return None
+
+
+# ── readable log blocks: conversions.mat, wells, data checks, system ─────────────────────
+
+def well_input_blocks(n_pr):
+    """Column slices of the well-model input: perm, pressure, So, Sg, Sw, time."""
+    return [slice(0, n_pr), slice(n_pr, n_pr + 1), slice(n_pr + 1, 2 * n_pr + 1),
+            slice(2 * n_pr + 1, 3 * n_pr + 1), slice(3 * n_pr + 1, 4 * n_pr + 1),
+            slice(4 * n_pr + 1, 4 * n_pr + 2)]
+
+
+def format_conversions(mat, title="conversions.mat"):
+    """Readable tables of conversions.mat (a dict from scipy.io.loadmat), grouped by role, for the
+    logs of every script that writes or reads it."""
+    def g(k):
+        v = mat.get(k)
+        if v is None:
+            return None
+        a = np.asarray(v)
+        return a.ravel()[0] if a.dtype.kind in "US" else a.astype(np.float64).ravel()
+
+    def num(x):
+        x = float(x)
+        if x == int(x) and abs(x) < 1e12:
+            return str(int(x))
+        r = f"{x:.4f}".rstrip("0").rstrip(".")
+        return r if abs(x) >= 1 else f"{x:.4g}"
+
+    def v1(k):
+        a = g(k)
+        return "-" if a is None else num(a[0])
+
+    def table(heading, header, rows):
+        rows = [[str(c) for c in r] for r in rows]
+        w = [max(len(header[c]), *(len(r[c]) for r in rows)) for c in range(len(header))]
+        fmt = lambda r: ("  " + "   ".join(r[c].ljust(w[c]) for c in range(len(r)))).rstrip()
+        out = ["", heading, "-" * len(heading), fmt(header), "  " + "   ".join("-" * x for x in w)]
+        return out + [fmt(r) for r in rows]
+
+    n_pr = int(g("N_pr")[0]) if g("N_pr") is not None else 0
+    nl = int(g("lenwels")[0]) if g("lenwels") is not None else 3
+    L = ["=" * 78, f"  {title}", "=" * 78]
+
+    rows = [["N_ens", v1("N_ens"), "members"], ["N_pr", v1("N_pr"), "producers"],
+            ["lenwels", v1("lenwels"), "rate types per producer (oil, water, gas)"],
+            ["steppi", v1("steppi"), "report steps"]]
+    si = g("steppi_indices")
+    if si is not None:
+        rows.append(["steppi_indices", ", ".join(str(int(x)) for x in si), "which simulator steps are kept"])
+    if g("train_interest") is not None:
+        rows.append(["train_interest", v1("train_interest"), "flag"])
+    eff = mat.get("effective")
+    if eff is not None:
+        e = np.asarray(eff)
+        rows.append(["effective", f"array {tuple(e.shape)}, values {num(e.min())}-{num(e.max())}, mean {e.mean():.3f}",
+                     "active-cell mask per member"])
+    ver = g("scaling_version")
+    rows.append(["scaling_version", ver if ver is not None else "none", "scaling tag (none = before 2026-12-10)"])
+    L += table("Run layout", ["Key", "Value", "Meaning"], rows)
+
+    L += table("State scaling (the 3-D surrogate inputs and outputs)", ["Key", "Min", "Max", "Note"], [
+        ["perm minK / maxK", v1("minK"), v1("maxK") + " mD", "k / maxK"],
+        ["pressure minP / maxP", v1("minP"), v1("maxP") + " bar", "p / maxP" + (", clipped at 1" if g("scaling_version") is not None else "")],
+        ["time minT / maxT", v1("minT"), v1("maxT") + " days", ""],
+        ["water injection minQW / maxQW", v1("minQW"), v1("maxQW"), ""],
+        ["gas injection minQg / maxQg", v1("minQg"), v1("maxQg"), ""],
+        ["source term minQ / maxQ", v1("minQ"), v1("maxQ"), ""]])
+
+    L += table("Field statistics (data summaries; they don't scale anything)", ["Quantity", "Mean", "Std"], [
+        ["pressure (meanPp, stdPp)", v1("meanPp") + " bar", v1("stdPp")],
+        ["Sw (meanSwp, stdSwp)", v1("meanSwp"), v1("stdSwp")],
+        ["So (meanSop, stdSop)", v1("meanSop"), v1("stdSop")],
+        ["Sg (meanSgp, stdSgp)", v1("meanSgp"), v1("stdSgp")],
+        ["well inputs (meanX, stdX)", v1("meanX"), v1("stdX")],
+        ["well outputs (meanY, stdY)", v1("meanY"), v1("stdY")]])
+
+    mx, mn = g("max_inn_fcn"), g("min_inn_fcn")
+    names = ("perm", "mean pressure", "So", "Sg", "Sw", "time")
+    if mx is not None and n_pr:
+        per_q = mx.size > 1
+        rows = []
+        for name, sl in zip(names, well_input_blocks(n_pr)):
+            hi = np.unique(mx[sl]) if per_q else mx[:1]
+            lo = np.unique(mn[sl]) if (mn is not None and mn.size > 1) else (mn[:1] if mn is not None else np.zeros(1))
+            cols = f"{sl.start + 1}" if sl.stop - sl.start == 1 else f"{sl.start + 1}-{sl.stop}"
+            rows.append([name, cols, num(hi[0]) if len(hi) == 1 else f"{num(hi.min())}..{num(hi.max())} (NOT one scale)",
+                         num(lo[0])])
+        L += table(f"Well model inputs ({4 * n_pr + 2} columns, "
+                   + ("one scale per quantity)" if per_q else "one scalar scale for all)"),
+                   ["Block", "Columns", "max_inn_fcn", "min_inn_fcn"], rows)
+    mx2, mn2 = g("max_inn_fcn2"), g("min_inn_fcn2")
+    if mx2 is not None and mx2.size == 6:
+        L += ["", "  max_inn_fcn2 / min_inn_fcn2: per-block range from extract_data, not used by the models"]
+        L += table("", ["", *names], [["max", *map(num, mx2)],
+                                       ["min", *map(num, mn2 if mn2 is not None else np.zeros(6))]])[2:]
+
+    mo, mn_o, mo2, mn_o2 = g("max_out_fcn"), g("min_out_fcn"), g("max_out_fcn2"), g("min_out_fcn2")
+    if mo is not None and n_pr:
+        per_t = mo.size > 1
+        rows = []
+        for k, name in enumerate(("WOPR (oil)", "WWPR (water)", "WGPR (gas)")[:nl]):
+            sl = slice(k * n_pr, (k + 1) * n_pr)
+            hi = np.unique(mo[sl]) if per_t else mo[:1]
+            lo = np.unique(mn_o[sl]) if (mn_o is not None and mn_o.size > 1) else (mn_o[:1] if mn_o is not None else np.zeros(1))
+            rows.append([name, f"{sl.start + 1}-{sl.stop}",
+                         num(hi[0]) if len(hi) == 1 else f"{num(hi.min())}..{num(hi.max())} (NOT one scale)", num(lo[0])])
+        L += table(f"Well model outputs ({nl * n_pr} rate columns, "
+                   + ("one scale per rate type)" if per_t else "one scalar scale for all)"),
+                   ["Rate", "Columns", "max_out_fcn", "min_out_fcn"], rows)
+    if mo2 is not None and mo2.size == 3:
+        L += ["", "  max_out_fcn2 / min_out_fcn2: per-type range from extract_data, not used by the models",
+              f"  max {num(mo2[0])} (oil), {num(mo2[1])} (water), {num(mo2[2])} (gas); "
+              f"min {', '.join(num(x) for x in (mn_o2 if mn_o2 is not None else np.zeros(3)))}"]
+    L.append("=" * 78)
+    return "\n".join(L)
+
+
+def log_conversions(mat_or_path, logger=None, title="conversions.mat"):
+    """Print (or log) format_conversions for a loaded dict or a path to the .mat file."""
+    if os.environ.get("RANK", "0") != "0":
+        return
+    if isinstance(mat_or_path, (str, os.PathLike)):
+        import scipy.io as _sio
+        title = f"{title}  ({os.path.abspath(mat_or_path)})"
+        mat_or_path = _sio.loadmat(mat_or_path)
+    text = format_conversions(mat_or_path, title)
+    for line in text.splitlines():
+        (logger.info if logger is not None else print)(line)
+
+
+def format_wells(producers, injectors, gas_injectors):
+    """One table of the wells read from the deck: name, role(s) and (i, j) location.  Entries are
+    (i, j, name) as read_compdats2 returns them."""
+    roles, loc, order = {}, {}, []
+    for group, role in ((producers, "producer"), (injectors, "water injector"), (gas_injectors, "gas injector")):
+        for e in group:
+            name = str(e[-1])
+            if name not in roles:
+                roles[name], loc[name] = [], (e[0], e[1])
+                order.append(name)
+            roles[name].append(role)
+    rows = [[str(n + 1), name, " + ".join(roles[name]), str(loc[name][0]), str(loc[name][1])]
+            for n, name in enumerate(order)]
+    head = ["#", "Well", "Role", "i", "j"]
+    w = [max(len(head[c]), *(len(r[c]) for r in rows)) if rows else len(head[c]) for c in range(5)]
+    fmt = lambda r: ("  " + "   ".join(r[c].rjust(w[c]) if c in (0, 3, 4) else r[c].ljust(w[c]) for c in range(5))).rstrip()
+    L = ["=" * 78, "  Wells", "=" * 78,
+         f"  {len(producers)} producers | {len(injectors)} water injectors | {len(gas_injectors)} gas injectors",
+         "  (a well listed as water + gas injector alternates water and gas)", "",
+         fmt(head), "  " + "   ".join("-" * x for x in w)] + [fmt(r) for r in rows]
+    import textwrap
+    L.append("")
+    for label, group in (("producers", producers), ("water injectors", injectors), ("gas injectors", gas_injectors)):
+        lines = textwrap.wrap(", ".join(str(e[-1]) for e in group), width=56) or ["-"]
+        L.append(f"  {label:<16s}: {lines[0]}")
+        L += [f"  {'':<16s}  {x}" for x in lines[1:]]
+    L.append("=" * 78)
+    return "\n".join(L)
+
+
+def log_wells(producers, injectors, gas_injectors, logger=None):
+    if os.environ.get("RANK", "0") != "0":
+        return
+    for line in format_wells(producers, injectors, gas_injectors).splitlines():
+        (logger.info if logger is not None else print)(line)
+
+
+def format_data_check(data, title="data"):
+    """One table for a dict of arrays (numpy or torch): shape, min, max, mean and the number of
+    +inf, -inf and NaN entries per key."""
+    rows = []
+    for key, v in data.items():
+        try:
+            if hasattr(v, "detach"):
+                v = v.detach().float().cpu().numpy()
+            a = np.asarray(v)
+            if a.dtype.kind not in "fiub":
+                rows.append([str(key), str(tuple(a.shape)), "-", "-", "-", "-", "-", "-"]); continue
+            af = a.astype(np.float64, copy=False) if a.dtype.kind != "f" else a
+            fin = np.isfinite(af)
+            pinf, ninf, nan = int(np.isposinf(af).sum()), int(np.isneginf(af).sum()), int(np.isnan(af).sum())
+            ok = af[fin] if not fin.all() else af
+            mn, mx, me = (f"{float(ok.min()):.6g}", f"{float(ok.max()):.6g}", f"{float(ok.mean(dtype=np.float64)):.6g}") \
+                if ok.size else ("-", "-", "-")
+            rows.append([str(key), str(tuple(a.shape)), mn, mx, me, str(pinf), str(ninf), str(nan)])
+        except Exception as e:  # never let a log line stop a run
+            rows.append([str(key), "?", f"({type(e).__name__})", "", "", "", "", ""])
+    head = ["Key", "Shape", "Min", "Max", "Mean", "+inf", "-inf", "NaN"]
+    w = [max(len(head[c]), *(len(r[c]) for r in rows)) if rows else len(head[c]) for c in range(8)]
+    fmt = lambda r: ("  " + "   ".join(r[c].rjust(w[c]) if c >= 2 else r[c].ljust(w[c]) for c in range(8))).rstrip()
+    bad = sum(int(r[5]) + int(r[6]) + int(r[7]) for r in rows if r[5].isdigit())
+    L = ["=" * 78, f"  {title}", "=" * 78, fmt(head), "  " + "   ".join("-" * x for x in w)]
+    L += [fmt(r) for r in rows]
+    L += [f"  {'all finite' if bad == 0 else f'{bad} non-finite values (set to 0 / clipped downstream)'}", "=" * 78]
+    return "\n".join(L)
+
+
+def log_data_check(data, logger=None, title="data"):
+    if os.environ.get("RANK", "0") != "0":
+        return
+    for line in format_data_check(data, title).splitlines():
+        (logger.info if logger is not None else print)(line)
+
+
+_SYSTEM_LOGGED = False
+
+
+def format_system_info():
+    """A short block: CPU, software versions and the GPUs this process can see."""
+    import platform
+    L = ["=" * 78, "  System", "=" * 78]
+    try:
+        from cpuinfo import get_cpu_info
+        c = get_cpu_info()
+        l3 = c.get("l3_cache_size")
+        l3s = f", L3 {int(l3) / 2**20:.0f} MiB" if isinstance(l3, (int, float)) else ""
+        L.append(f"  CPU      {c.get('brand_raw', platform.processor())}, {c.get('count', os.cpu_count())} cores, "
+                 f"{c.get('hz_advertised_friendly', '?')}{l3s}")
+    except Exception:
+        L.append(f"  CPU      {platform.processor() or 'unknown'}, {os.cpu_count()} cores")
+    try:
+        import torch
+        cud = torch.backends.cudnn.version()
+        cud_s = f"{cud // 10000}.{cud // 100 % 100}.{cud % 100}" if cud else "-"
+        L.append(f"  Python   {platform.python_version()} | PyTorch {torch.__version__} | CUDA {torch.version.cuda} | cuDNN {cud_s}")
+        if torch.cuda.is_available():
+            vis = os.environ.get("CUDA_VISIBLE_DEVICES", "all")
+            for i in range(torch.cuda.device_count()):
+                p = torch.cuda.get_device_properties(i)
+                L.append(f"  GPU {i}    {p.name}, {p.total_memory / 2**30:.0f} GB" + (f"   (CUDA_VISIBLE_DEVICES={vis})" if i == 0 else ""))
+        else:
+            L.append("  GPU      none visible")
+    except Exception as e:
+        L.append(f"  PyTorch  unavailable ({type(e).__name__})")
+    L.append("=" * 78)
+    return "\n".join(L)
+
+
+def log_system_info(logger=None):
+    """Once per process, rank 0 only."""
+    global _SYSTEM_LOGGED
+    if _SYSTEM_LOGGED or os.environ.get("RANK", "0") != "0":
+        return
+    _SYSTEM_LOGGED = True
+    for line in format_system_info().splitlines():
+        (logger.info if logger is not None else print)(line)

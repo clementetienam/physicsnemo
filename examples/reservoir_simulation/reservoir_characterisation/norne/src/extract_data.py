@@ -155,21 +155,8 @@ def main(cfg: DictConfig) -> None:
     """
     # Environment introspection (moved from import time)
     logger = setup_logging()
-    logger.info("PyTorch Version: %s", torch.__version__)
-    logger.info("CUDA Version: %s", torch.version.cuda)
-    logger.info("cuDNN Version: %s", torch.backends.cudnn.version())
-    logger.info("CUDA Available: %s", torch.cuda.is_available())
-    # GPU detection and selection of array backend
-    if is_available():
-        logger.info("GPU Available with CUDA")
-    else:
-        logger.info("No GPU Available")
-
-    # CPU info
-    cpu_info = get_cpu_info()
-    logger.info("CPU Info:")
-    for k, v in cpu_info.items():
-        logger.info(f"\t{k}: {v}")
+    from utils.array_utils import log_system_info
+    log_system_info(logger)
 
     directories_to_check = [
         "__pycache__/",
@@ -342,21 +329,7 @@ def main(cfg: DictConfig) -> None:
     )  # filename
 
     if dist.rank == 0:
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info(
-            "|                         PRINT WELLS                           : |"
-        )
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info("gas injectors wells")
-        logger.info(str(gas_injectors))
-        logger.info("producer well")
-        logger.info(str(producers))
-        logger.info("water injector well")
-        logger.info(str(injectors))
+        from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
 
     well_measurements = cfg.custom.well_measurements
     lenwels = len(well_measurements)
@@ -370,22 +343,6 @@ def main(cfg: DictConfig) -> None:
     well_namesg = [entry[-1] for entry in gas_injectors]  # gas injectors well names
     well_namesw = [entry[-1] for entry in injectors]  # water injectors well names
 
-    if dist.rank == 0:
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info(
-            "|                         PRINT WELL NAMES                      : |"
-        )
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info("producer well names")
-        logger.info(str(well_names))
-        logger.info("gas injectors well names")
-        logger.info(str(well_namesg))
-        logger.info("water injector well names")
-        logger.info(str(well_namesw))
 
     compdat_data = read_compdats(filename, well_names)  # OIl
     compdat_datag = read_compdats(filename, well_namesg)  # gas
@@ -514,15 +471,7 @@ def main(cfg: DictConfig) -> None:
 
     X_data1 = mat
     del mat
-    for key, value in X_data1.items():
-        if dist.rank == 0:
-            logger.info(f"For key '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
 
     perm_ensemble = X_data1["ensemble"]
     poro_ensemble = X_data1["ensemblep"]
@@ -1024,6 +973,7 @@ def main(cfg: DictConfig) -> None:
             },
             do_compression=True,
         )
+        from utils.array_utils import log_conversions; log_conversions(to_absolute_path("../data/conversions.mat"), logger)
 
         logger.info(
             "|-----------------------------------------------------------------|"

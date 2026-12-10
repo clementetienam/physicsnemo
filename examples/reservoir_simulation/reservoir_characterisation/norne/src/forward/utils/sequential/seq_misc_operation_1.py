@@ -121,10 +121,8 @@ use_gpu = 0 if gpu_available else 1
 
 # Display CPU Info
 logger = setup_logging()
-cpu_info = get_cpu_info()
-logger.info("CPU Info:")
-for k, v in cpu_info.items():
-    logger.info(f"\t{k}: {v}")
+from utils.array_utils import log_system_info
+log_system_info(logger)
 
 # Suppress Warnings
 warnings.filterwarnings("ignore")
@@ -252,30 +250,18 @@ def load_and_setup_training_data(
     """
     device = dist.device
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled training data")
+        logger.info("")
+        logger.info("Loading labelled training data")
     with gzip.open(to_absolute_path("../data/data_train.pkl.gz"), "rb") as f2:
         mat = pickle.load(f2)
     X_data1 = mat
-    for key, value in X_data1.items():
-        if dist.rank == 0:
-            logger.info(
-                "---------------------------------------------------------------------"
-            )
-            logger.info(f"For key '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "data_train.pkl.gz")
     for key in X_data1:
         X_data1[key][np.isnan(X_data1[key])] = 0.0
         X_data1[key][np.isinf(X_data1[key])] = 0.0
         X_data1[key] = clip_and_convert_to_float32(X_data1[key])
     unique_times = np.unique(X_data1["Time"])
-    logger.info(f"Min time: {np.min(X_data1['Time'])}")
-    logger.info(f"Max time: {np.max(X_data1['Time'])}")
-    logger.info(f"Sorted unique time values: {unique_times}")
+    logger.info(f"  report times ({len(unique_times)} steps, days): " + ", ".join(f"{t:g}" for t in unique_times))
     time_values = np.array(
         [8.0, 252.0, 475.0, 637.0, 846.0, 1039.0, 1334.0, 1576.0, 1851.0, 2105.0]
     )
@@ -610,10 +596,8 @@ def load_and_setup_training_data(
     if "Oil_saturation" in X_data1:
         data["oil_sat"] = cSato
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled training data for peacemann")
+        logger.info("")
+        logger.info("Loading labelled training data for peacemann")
     with gzip.open(
         to_absolute_path("../data/data_train_peaceman.pkl.gz"), "rb"
     ) as f:
@@ -624,25 +608,14 @@ def load_and_setup_training_data(
     for key in data2n:
         data2n[key][data2n[key] <= 0] = 0
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled test data from .gz file")
+        logger.info("")
+        logger.info("Loading labelled test data from .gz file")
     with gzip.open(to_absolute_path("../data/data_test.pkl.gz"), "rb") as f:
         mat = pickle.load(f)
     X_data1t = mat
-    for key, value in X_data1t.items():
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info(f"For key '{key}':")
-        logger.info(f"\tContains inf: {np.isinf(value).any()}")
-        logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-        logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+    from utils.array_utils import log_data_check; log_data_check(X_data1t, logger, "data_test.pkl.gz")
     unique_times = np.unique(X_data1t["Time"])
-    logger.info(f"Min time: {np.min(X_data1t['Time'])}")
-    logger.info(f"Max time: {np.max(X_data1t['Time'])}")
-    logger.info(f"Sorted unique time values: {unique_times}")
+    logger.info(f"  report times ({len(unique_times)} steps, days): " + ", ".join(f"{t:g}" for t in unique_times))
     for key in X_data1t:
         X_data1t[key][np.isnan(X_data1t[key])] = 0
         X_data1t[key][np.isinf(X_data1t[key])] = 0
@@ -897,10 +870,8 @@ def load_and_setup_training_data(
     if "Oil_saturation" in X_data1t:
         data_test["oil_sat"] = cSato
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled test data for peacemann modelling")
+        logger.info("")
+        logger.info("Loading labelled test data for peacemann modelling")
     with gzip.open(to_absolute_path("../data/data_test_peaceman.pkl.gz"), "rb") as f:
         mat = pickle.load(f)
     X_data2t = mat
@@ -955,18 +926,7 @@ def load_and_setup_training_data(
         data[key][np.isinf(data[key])] = np.min(data[key])  # Convert infinity to 0
         data[key] = clip_and_convert_to_float32(data[key])
         data[key] = np.clip(data[key], 0, None)  # Clip negative values to 0
-    for key, value in data.items():
-        if dist.rank == 0:
-            logger.info(f"For key in Training Data '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(f"\tSize = : {value.shape}")
-            logger.info(f"\tMin value: {np.min(value)}")
-            logger.info(f"\tMax value: {np.max(value)}")
-            logger.info(
-                "--------------------------------------------------------------"
-            )
+    from utils.array_utils import log_data_check; log_data_check(data, logger, "Training data (after cleaning)")
     for key in data_test:
         data_test[key][np.isnan(data_test[key])] = np.min(
             data_test[key]
@@ -976,18 +936,7 @@ def load_and_setup_training_data(
         )  # Convert infinity to 0
         data_test[key] = clip_and_convert_to_float32(data_test[key])
         data_test[key] = np.clip(data_test[key], 0, None)
-    for key, value in data_test.items():
-        if dist.rank == 0:
-            logger.info(f"For key in Test Data '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(f"\tSize = : {value.shape}")
-            logger.info(f"\tMin value: {np.min(value)}")
-            logger.info(f"\tMax value: {np.max(value)}")
-            logger.info(
-                "--------------------------------------------------------------"
-            )
+    from utils.array_utils import log_data_check; log_data_check(data_test, logger, "Test data (after cleaning)")
     if dist.rank == 0:
         logger.info(
             "|-----------------------------------------------------------------|"
