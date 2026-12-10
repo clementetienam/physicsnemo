@@ -54,6 +54,14 @@ NORNE = ROOT / "surrogate"             # Norne surrogate (src/, data/, simulator
 NORNE_CONFIG = NORNE / "src" / "conf" / "DECK_CONFIG.yaml"
 DECKS = ROOT / "decks"                 # decks shipped with resopt (NORNE.DATA, ...)
 USER_DECKS = DECKS / "user"            # decks saved from the app
+
+
+def case_deck(name: str) -> Path:
+    """The deck of workflow.case: decks/<name>.DATA, else one saved from the app (decks/user)."""
+    for d in (DECKS, USER_DECKS):
+        if (d / f"{name}.DATA").exists():
+            return d / f"{name}.DATA"
+    return DECKS / f"{name}.DATA"
 RUNS = Path(os.environ.get("RESOPT_RUNS", ROOT / "runs"))
 
 # ---- install locations (Linux paths) --------------------------------------

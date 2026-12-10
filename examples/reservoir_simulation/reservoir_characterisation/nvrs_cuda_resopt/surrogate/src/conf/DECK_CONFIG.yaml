@@ -59,35 +59,35 @@ custom:
 
     # Water-Oil relative permeability — drainage curve [Sw, Krw, Kro]
     SWOW:
-      - [0.00, 1.000,  0.000]   # connate water saturation
-      - [0.30, 1.000,  0.000]   # residual oil region
-      - [0.35, 0.590,  0.010]   # transition zone — onset
-      - [0.40, 0.320,  0.020]
-      - [0.45, 0.180,  0.034]
-      - [0.50, 0.080,  0.046]
-      - [0.55, 0.030,  0.068]
-      - [0.60, 0.010,  0.090]
-      - [0.65, 0.001,  0.128]
-      - [0.70, 0.0001, 0.166]
-      - [0.75, 0.0000, 0.200]   # residual water region
-      - [0.80, 0.0000, 0.240]
-      - [1.00, 0.0000, 0.240]   # maximum water saturation
+    - [0.00, 1.000, 0.000]      # connate water saturation
+    - [0.30, 1.000, 0.000]      # residual oil region
+    - [0.35, 0.590, 0.010]      # transition zone — onset
+    - [0.40, 0.320, 0.020]
+    - [0.45, 0.180, 0.034]
+    - [0.50, 0.080, 0.046]
+    - [0.55, 0.030, 0.068]
+    - [0.60, 0.010, 0.090]
+    - [0.65, 0.001, 0.128]
+    - [0.70, 0.0001, 0.166]
+    - [0.75, 0.0000, 0.200]     # residual water region
+    - [0.80, 0.0000, 0.240]
+    - [1.00, 0.0000, 0.240]     # maximum water saturation
 
     # Oil-Gas relative permeability — drainage curve [Sg, Kro, Krg]
     SWOG:
-      - [0.00, 1.000, 0.000]    # critical gas saturation
-      - [0.03, 0.750, 0.000]
-      - [0.05, 0.590, 0.020]    # transition zone — onset
-      - [0.10, 0.320, 0.090]
-      - [0.15, 0.180, 0.160]
-      - [0.20, 0.080, 0.240]
-      - [0.25, 0.030, 0.330]
-      - [0.30, 0.010, 0.430]
-      - [0.35, 0.001, 0.550]
-      - [0.40, 0.000, 0.670]    # residual oil saturation
-      - [0.45, 0.000, 0.810]
-      - [0.50, 0.000, 1.000]
-      - [1.00, 0.000, 1.000]    # maximum gas saturation
+    - [0.00, 1.000, 0.000]      # critical gas saturation
+    - [0.03, 0.750, 0.000]
+    - [0.05, 0.590, 0.020]      # transition zone — onset
+    - [0.10, 0.320, 0.090]
+    - [0.15, 0.180, 0.160]
+    - [0.20, 0.080, 0.240]
+    - [0.25, 0.030, 0.330]
+    - [0.30, 0.010, 0.430]
+    - [0.35, 0.001, 0.550]
+    - [0.40, 0.000, 0.670]      # residual oil saturation
+    - [0.45, 0.000, 0.810]
+    - [0.50, 0.000, 1.000]
+    - [1.00, 0.000, 1.000]      # maximum gas saturation
 
 
   # ==============================================================================
@@ -118,23 +118,23 @@ custom:
     # ── Initial saturations ──────────────────────────────────────────────────
     SWI: 0.1                   # initial  water saturation [fraction]
     SWR: 0.1                   # residual water saturation [fraction]
-    S1:  0.2                   # alternative initial water saturation [fraction]
+    S1: 0.2                    # alternative initial water saturation [fraction]
     SG1: 0.01                  # initial gas saturation [fraction]
     SO1: 0.8                   # initial oil saturation [fraction]
 
     # ── Fluid / rock compressibilities ───────────────────────────────────────
     CFW: 1e-05                 # water compressibility [1/psi]
     CFO: 1e-05                 # oil   compressibility [1/psi]
-    CT:  2e-05                 # total system compressibility [1/psi]
+    CT: 2e-05                  # total system compressibility [1/psi]
 
     # ── Pressure conditions ──────────────────────────────────────────────────
-    P1:    268.56              # initial reservoir pressure [bar]: EQUIL datum, region 1 (C+D Garn), owc.dat;
+    P1: 268.56                 # initial reservoir pressure [bar]: EQUIL datum, region 1 (C+D Garn), owc.dat;
                                # regions 1-5 span 236.92-269.46 bar. The surrogate's pini channel is NVRS's own
                                # initial field / maxP (utils/initial_state.py), not this value
-    PB:    3000.0              # bubble-point pressure [psi]
-    PATM:    14.7              # atmospheric pressure [psi]
-    initial_pressure:          268.56                # alias for P1 [bar]
-    initial_water_saturation:  0.20000000298023224   # alias for SWI [fraction]
+    PB: 3000.0                 # bubble-point pressure [psi]
+    PATM: 14.7                 # atmospheric pressure [psi]
+    initial_pressure: 268.56                         # alias for P1 [bar]
+    initial_water_saturation: 0.20000000298023224    # alias for SWI [fraction]
 
     # ── Fluid densities (specific gravity ⇒ relative to water) ──────────────
     RHOW: 1.0                  # water [g/cc]
@@ -153,14 +153,14 @@ custom:
     KVKH: 1.0                  # PERMZ/PERMX for the single predicted permeability
 
     # ── Reservoir grid dimensions [grid blocks] ──────────────────────────────
-    nx: 46                     # cells in X
-    ny: 112                    # cells in Y
-    nz: 22                     # cells in Z (layers)
+    nx: 46                     # cells in X; the prior is generated on this grid (must match the deck)
+    ny: 112                    # cells in Y (must match the deck)
+    nz: 22                     # cells in Z, layers; MPS simulates each layer (must match the deck)
 
     # ── Rock-property bounds (used to clip / honour ensemble updates) ───────
-    minn:  50.0                # minimum permeability [mD]
-    maxx:  20000.0             # maximum permeability [mD]
-    minnp: 0.01                # minimum porosity     [fraction]
+    minn: 50.0                 # minimum permeability [mD]; the prior's permeability is clipped to [minn, maxx]
+    maxx: 20000.0              # maximum permeability [mD]
+    minnp: 0.01                # minimum porosity     [fraction]; the prior's porosity is clipped to [minnp, maxxp]
     maxxp: 0.6                 # maximum porosity     [fraction]
 
 
@@ -169,7 +169,7 @@ custom:
   # ==============================================================================
   #
   # geostats controls the spatial variability of the permeability and porosity
-  # fields used to generate the prior ensemble. Two generation modes are
+  # fields used to generate the prior ensemble. Three generation modes are
   # supported:
   #
   #   type_geo = 1 : Gaussian random field with exponential variogram,
@@ -179,11 +179,32 @@ custom:
   #   type_geo = 2 : Norne field geostatistical prior, conditioned to the
   #                  published Norne field geological model (Equinor open dataset).
   #                  Ignores varr and len_scale.
+  #
+  #   type_geo = 3 : multiple-point statistics with MPSlib: every layer is
+  #                  simulated from a 2-D training image (geostats.mps), and each
+  #                  facies gets its own permeability and porosity.
   #  
   geostats:
-    varr:     4                # log-normal variance of permeability field
+    varr: 4                    # log-normal variance of permeability field
     len_scale: 5               # spatial correlation length [grid blocks]
-    type_geo: 2                # 1 = Gaussian random field, 2 = Norne field prior
+    type_geo: 2                # 1 = Gaussian random field, 2 = Norne field prior, 3 = multiple-point statistics (MPSlib)
+    # type_geo 3: each layer simulated from a 2-D training image with MPSlib, then rock per facies
+    mps:
+      # channels / checkerboard are made locally; strebelle, lines, bangladesh, stones, maze come from MPSlib's library (downloaded once from GitHub); file = ti_file
+      training_image: lines
+      ti_file: ""              # your own training image (.npy 2-D array or GSLIB / SGeMS file) when training_image is file
+      ti_channels: 8           # channels: number of channels in the made training image
+      ti_width: 4              # channels: half-width of a channel [cells]
+      method: mps_snesim_tree  # MPSlib algorithm: mps_snesim_tree, mps_snesim_list or mps_genesim
+      template: [15, 15]       # SNESIM search template [cells]
+      n_multiple_grids: 4      # SNESIM multigrids (more keeps long channels continuous)
+      n_cond: 16               # conditioning points in a data event
+      facies_perm: [100.0, 3000.0]   # mean permeability of each facies, lowest code first [mD]
+      facies_poro: [0.12, 0.28]      # mean porosity of each facies, lowest code first
+      perm_log_sd: 0.4         # spread of ln k within a facies
+      poro_sd: 0.02            # spread of porosity within a facies
+      exe_folder: /root/mpslib_src   # folder with the MPSlib programs (mps_snesim_tree, ...); the app lists the folders where it finds them
+      seed: 1
 
   # ==============================================================================
   # 1.4  INVERSE PROBLEM — HISTORY MATCHING AND PARAMETER ESTIMATION
@@ -214,37 +235,36 @@ custom:
   INVERSE_PROBLEM:
 
     # ── Workflow toggles ─────────────────────────────────────────────────────
-    DEFAULT:                   "Yes"           # enable default inversion framework
-    parametrization_options:   "No"            # apply domain parametrisation [Yes/No]
-    DO_DCT:                    "Yes"           # use Discrete Cosine Transform [Yes/No]
-    Do_param_method:           "VCAE"          # parametrisation: "DCT" | "VCAE"
-    DCT:                       15              # % of DCT coefficients retained (10–50)
-    assimilation:              "aREKI"  # Inversion algorithm: "aREKI" or "ESMDA"
+    DEFAULT: "Yes"                             # enable default inversion framework
+    parametrization_options: "No"              # apply domain parametrisation [Yes/No]
+    DO_DCT: "Yes"                              # use Discrete Cosine Transform [Yes/No]
+    Do_param_method: "VCAE"                    # parametrisation: "DCT" | "VCAE"
+    DCT: 15                                    # % of DCT coefficients retained (10–50)
+    assimilation: "aREKI"               # Inversion algorithm: "aREKI" or "ESMDA"
     # History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs
     # them, plus EKI, EnKF, EnRML, IES, IES2 and RML, all from the same prior and data (WOPR, WWPR, WGPR, zeros
     # removed, Norne's row scaling and Cd); the best of the best refined by pCN-MCMC, SMC and L-BFGS;
     # the champion is written as CHAMPION_RESERVOIR_MODEL for well placement. Every ensemble is saved.
     # NVRS-CUDA never runs inside the loops: one run per method's best member (8), one per refiner
     # result (3), so at most 11; the best of the best and the champion are chosen on those runs.
-    competition:               "Yes"
-    competition_settings:      {max_iter: 10, enkf_windows: 4, rml_samples: 10, rml_iters: 25, k: 30,
-                                pcn_chains: 20, pcn_steps: 40, smc_particles: 60, lbfgs_iters: 40}
+    competition: "Yes"
+    competition_settings: {max_iter: 10, enkf_windows: 4, rml_samples: 10, rml_iters: 25, k: 30, pcn_chains: 20, pcn_steps: 40, smc_particles: 60, lbfgs_iters: 40}
 
     # ── Generative-model & training options ──────────────────────────────────
-    Pretrained_Model:          "Yes"           # load a pretrained generative model
-    Train_Moe:                 "BOTH"           # training mode: "FNO" | "MoE" | "BOTH"
-    Generate_ensemble:         "pre-trained"   # ensemble source: "afresh" | "pre-trained"
+    Pretrained_Model: "Yes"                    # load a pretrained generative model
+    Train_Moe: "BOTH"                           # training mode: "FNO" | "MoE" | "BOTH"
+    Generate_ensemble: "pre-trained"           # ensemble source: "afresh" | "pre-trained"
 
     # ── Statistical post-processing ──────────────────────────────────────────
-    Decorrelationn:            "No"            # apply ensemble decorrelation
-    Covariance_localisation:   "Yes"           # apply covariance localisation
-    CD_matrix:                 "Percentage of data value"   # CD construction method
+    Decorrelationn: "No"                       # apply ensemble decorrelation
+    Covariance_localisation: "Yes"             # apply covariance localisation
+    CD_matrix: "Percentage of data value"                   # CD construction method
 
     # ── Ensemble & iteration controls ────────────────────────────────────────
-    Ensemble_size:             1000            # number of ensemble realisations
-    Recommend_alpha:           "Yes"           # use recommended inflation factor
-    iteration_count:           20              # max outer iterations
-    Noise_level:               25.0            # measurement-noise level [%]
+    Ensemble_size: 1000                        # number of ensemble realisations
+    Recommend_alpha: "Yes"                     # use recommended inflation factor
+    iteration_count: 20                        # max outer iterations
+    Noise_level: 25.0                          # measurement-noise level [%]
 
 
   # ────────────────────────────────────────────────────────────────────────────
@@ -253,19 +273,19 @@ custom:
   # Paths to ECLIPSE-style include files plus the choice of numerical engine
   # used when the surrogate is bypassed or benchmarked against a full solver.
   # ────────────────────────────────────────────────────────────────────────────
-  PERMX_INCLUDE:    "permx.dat"                          # permeability field
-  PORO_INCLUDE:     "porosity.dat"                       # porosity field
-  FAULT_INCLUDE:    "multflt.dat"                        # fault-multiplier file (active)
-  FAULT_INCLUDEE:   "../simulator_data/multflt.dat"      # fault-multiplier file (permanent)
+  PERMX_INCLUDE: "permx.dat"                             # permeability field
+  PORO_INCLUDE: "porosity.dat"                           # porosity field
+  FAULT_INCLUDE: "multflt.dat"                           # fault-multiplier file (active)
+  FAULT_INCLUDEE: "../simulator_data/multflt.dat"        # fault-multiplier file (permanent)
 
-  interest:         "No"                                 # invoke numerical solver [Yes/No]
-  file_location:    "../simulator_data"                  # root directory for deck files
+  interest: "No"                                         # invoke numerical solver [Yes/No]
+  file_location: "../simulator_data"                     # root directory for deck files
   numerical_solver: "nvrs"                               # "nvrs" (NVRS-CUDA, GPU) | "flow" | "IX" | "echelon"
 
   COMPLETIONS_DATA: "../simulator_data/NORPT_NOKH.SCH"   # well completions schedule
-  FAULT_DATA:       "../simulator_data/FAULT_JUN_05.INC" # fault definitions
-  DECK:             "../simulator_data/FULLNORNE.DATA"   # main simulation deck
-  SUMMARY_DATA:     "../simulator_data/summaryShort.inc" # summary-output template
+  FAULT_DATA: "../simulator_data/FAULT_JUN_05.INC"       # fault definitions
+  DECK: "../simulator_data/FULLNORNE.DATA"               # main simulation deck
+  SUMMARY_DATA: "../simulator_data/summaryShort.inc"     # summary-output template
 
 
   # ────────────────────────────────────────────────────────────────────────────
@@ -280,9 +300,9 @@ custom:
   #   WWIRH, WWPR, WWPRH, YEARS
   # ────────────────────────────────────────────────────────────────────────────
   well_measurements:
-    - "WOPR"   # well oil   production rate [STB/day]
-    - "WWPR"   # well water production rate [STB/day]
-    - "WGPR"   # well gas   production rate [MSCF/day]
+  - "WOPR"     # well oil   production rate [STB/day]
+  - "WWPR"     # well water production rate [STB/day]
+  - "WGPR"     # well gas   production rate [MSCF/day]
 
 
   # ==============================================================================
@@ -298,19 +318,19 @@ custom:
   # This is the non-sequential (teacher-forced) training mode.
   #
   input_properties:            # static reservoir inputs
-    - "PERM"                   # permeability field
-    - "PORO"                   # porosity     field
-    - "FAULT"                  # fault transmissibility multipliers
-    - "PINI"                   # initial pressure          distribution
-    - "SINI"                   # initial water saturation  distribution
-    - "SGINI"                  # initial gas   saturation  distribution
-    - "SOINI"                  # initial oil   saturation  distribution
+  - "PERM"                     # permeability field
+  - "PORO"                     # porosity     field
+  - "FAULT"                    # fault transmissibility multipliers
+  - "PINI"                     # initial pressure          distribution
+  - "SINI"                     # initial water saturation  distribution
+  - "SGINI"                    # initial gas   saturation  distribution
+  - "SOINI"                    # initial oil   saturation  distribution
 
   output_properties:           # dynamic reservoir outputs
-    - "PRESSURE"               # pressure         field evolution
-    - "SWAT"                   # water saturation field evolution
-    - "SGAS"                   # gas   saturation field evolution
-    - "SOIL"                   # oil   saturation field evolution
+  - "PRESSURE"                 # pressure         field evolution
+  - "SWAT"                     # water saturation field evolution
+  - "SGAS"                     # gas   saturation field evolution
+  - "SOIL"                     # oil   saturation field evolution
 
 
   # ────────────────────────────────────────────────────────────────────────────
@@ -336,28 +356,28 @@ custom:
   # training mode, controlled by the unroll / K_unroll parameters in Section 1.9.
   #  
   input_properties2:           # sequential model inputs (time t)
-    - "PERM"                   # static permeability
-    - "PORO"                   # static porosity
-    - "FAULT"                  # static fault multipliers
-    - "PRESSURE_PRIOR"         # pressure         at time t  [P_t]
-    - "SWAT_PRIOR"             # water saturation at time t  [SW_t]
-    - "SGAS_PRIOR"             # gas   saturation at time t  [SG_t]
-    - "SOIL_PRIOR"             # oil   saturation at time t  [SO_t]
-    - "WGIR"                   # well gas   injection rate
-    - "WWIR"                   # well water injection rate
-    - "WTIR"                   # well total injection rate
-    - "DELTA_TIME"             # timestep size [Δt]
-    - "TIME"                   # current simulation time [t]
+  - "PERM"                     # static permeability
+  - "PORO"                     # static porosity
+  - "FAULT"                    # static fault multipliers
+  - "PRESSURE_PRIOR"           # pressure         at time t  [P_t]
+  - "SWAT_PRIOR"               # water saturation at time t  [SW_t]
+  - "SGAS_PRIOR"               # gas   saturation at time t  [SG_t]
+  - "SOIL_PRIOR"               # oil   saturation at time t  [SO_t]
+  - "WGIR"                     # well gas   injection rate
+  - "WWIR"                     # well water injection rate
+  - "WTIR"                     # well total injection rate
+  - "DELTA_TIME"               # timestep size [Δt]
+  - "TIME"                     # current simulation time [t]
 
   output_properties2:          # sequential model outputs (time t+1)
-    - "PRESSURE"               # pressure         at t+1  [P_t+1]
-    - "SWAT"                   # water saturation at t+1  [SW_t+1]
-    - "SGAS"                   # gas   saturation at t+1  [SG_t+1]
-    - "SOIL"                   # oil   saturation at t+1  [SO_t+1]
-    - "DELTA_PRESSURE"         # pressure         change |P_t+1 − P_t|
-    - "DELTA_SWAT"             # water saturation change |SW_t+1 − SW_t|
-    - "DELTA_SGAS"             # gas   saturation change |SG_t+1 − SG_t|
-    - "DELTA_SOIL"             # oil   saturation change |SO_t+1 − SO_t|
+  - "PRESSURE"                 # pressure         at t+1  [P_t+1]
+  - "SWAT"                     # water saturation at t+1  [SW_t+1]
+  - "SGAS"                     # gas   saturation at t+1  [SG_t+1]
+  - "SOIL"                     # oil   saturation at t+1  [SO_t+1]
+  - "DELTA_PRESSURE"           # pressure         change |P_t+1 − P_t|
+  - "DELTA_SWAT"               # water saturation change |SW_t+1 − SW_t|
+  - "DELTA_SGAS"               # gas   saturation change |SG_t+1 − SG_t|
+  - "DELTA_SOIL"               # oil   saturation change |SO_t+1 − SO_t|
 
 
   # ==============================================================================
@@ -378,45 +398,44 @@ custom:
 
   # ── Distributed compute ────────────────────────────────────────────────────
   model_Distributed: 1         # 1 = multi-GPU (DDP), 2 = single-GPU
-  enter:            "Yes"      # interactive prompt before launch [Yes/No]
+  enter: "Yes"                 # interactive prompt before launch [Yes/No]
   file_response: "yes"         # confirm folder management on launch [yes/no]
   reset_models: "No"           # Wipe model = Yes, Dont wipe = No
   reset_mlruns: "No"           # "Yes" wipes MLflow run history, "No" is opposite
-  
   # ── Architecture selection ─────────────────────────────────────────────────
-  model_type:        "FNO"     # backbone: "FNO" | "TRANSOLVER"
-  fno_type:          "FNO"     # variant : "FNO" (data-driven) | "PINO" (physics-informed)
+  model_type: "FNO"            # backbone: "FNO" | "TRANSOLVER"
+  fno_type: "FNO"              # variant : "FNO" (data-driven) | "PINO" (physics-informed)
 
   # ── Autoregressive training ────────────────────────────────────────────────
-  unroll:            "TRUE"    # enable truncated-BPTT rollout [TRUE/FALSE]
-  K_unroll:          4         # TBPTT window length (1 … steppi)
-  unroll_cost:       "AUTO"    # rollout strategy: "AUTO" (predicted)  | "BOTH" (mixed)
-  allowable_size:    30        # max nz dimension supported by the FNO architecture
+  unroll: "TRUE"               # enable truncated-BPTT rollout [TRUE/FALSE]
+  K_unroll: 4                  # TBPTT window length (1 … steppi)
+  unroll_cost: "AUTO"          # rollout strategy: "AUTO" (predicted)  | "BOTH" (mixed)
+  allowable_size: 30           # max nz dimension supported by the FNO architecture
 
   # ── Physics & numerical-method selection ──────────────────────────────────
-  train_interest:    1         # PhysicsNeMo config: 1 = fixed, 2 = flexible
-  fno_typee:         2         # loss form    : 1 = Peaceman + Darcy, 2 = flexible PhysicsNeMo
-  Relperm:           2         # relperm model: 1 = Corey, 2 = Stone II
-  pde_method:        1         # PDE gradients: 1 = approximate, 2 = extensive
-  gradient_method:   "fdm"     # gradient discretisation: "fdm" (finite difference)
+  train_interest: 1            # PhysicsNeMo config: 1 = fixed, 2 = flexible
+  fno_typee: 2                 # loss form    : 1 = Peaceman + Darcy, 2 = flexible PhysicsNeMo
+  Relperm: 2                   # relperm model: 1 = Corey, 2 = Stone II
+  pde_method: 1                # PDE gradients: 1 = approximate, 2 = extensive
+  gradient_method: "fdm"       # gradient discretisation: "fdm" (finite difference)
 
   # ── Dataset partitioning ──────────────────────────────────────────────────
   ntrain: 100                  # number of training   samples
-  nval:   1                    # number of validation samples
-  ntest:  1                    # number of test       samples
-  seed:   42                   # RNG seed for reproducibility
+  nval: 1                      # number of validation samples
+  ntest: 1                     # number of test       samples
+  seed: 42                     # RNG seed for reproducibility
 
   # ── Mixture of Experts (when Train_Moe = "MoE") ───────────────────────────
-  Number_of_experts:  1        # expert-count strategy: 1 = elbow method, 2 = constant
-  Type_of_experts:    3        # expert family        : 1 = polynomial, 2 = sparseGP, 3 = XGBoost, 4 = sparseGP experts + XGBoost gate
-  iteration_experts:  1000     # max optimisation iterations per expert
+  Number_of_experts: 1         # expert-count strategy: 1 = elbow method, 2 = constant
+  Type_of_experts: 3           # expert family        : 1 = polynomial, 2 = sparseGP, 3 = XGBoost, 4 = sparseGP experts + XGBoost gate
+  iteration_experts: 1000      # max optimisation iterations per expert
 
   # ── Output & I/O cadence ───────────────────────────────────────────────────
-  steppi:        10            # number of recorded timesteps
+  steppi: 10                   # number of recorded timesteps
 
 
   # ── Graph Neural Network sub-config ───────────────────────────────────────
-  num_edges:         5         # edges per node in graph construction
+  num_edges: 5                 # edges per node in graph construction
   edge_feature_size: 3         # edge-feature embedding dimension
 
   # ── Long-horizon rollout strategy ─────────────────────────────────────────
@@ -461,10 +480,10 @@ loss:
   #            and the states the state heads predict (predicted), as seen at inference.
   #            Only nvrs is used when custom.unroll is FALSE.
   well_loss:
-    learned:  false
-    outputs:  [WOPR, WWPR, WGPR]
-    start:    {WOPR: 1.0, WWPR: 1.0, WGPR: 1.0}
-    sources:  {nvrs: 0.9, predicted: 0.1}
+    learned: false
+    outputs: [WOPR, WWPR, WGPR]
+    start: {WOPR: 1.0, WWPR: 1.0, WGPR: 1.0}
+    sources: {nvrs: 0.9, predicted: 0.1}
 
   # ── Caps on the learned data weights ─────────────────────────────────────
   # A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it
@@ -474,53 +493,53 @@ loss:
   # learned_weights: false holds every weight at its value under loss.weights below (pressure 10,
   # water/oil/gas 2, physics residuals 1e-3, Peaceman Y 1): the data always outweigh the physics.
   # true learns them (uncertainty weighting) within the caps that follow.
-  learned_weights:   false
-  lambda_max:        2.0
-  lambda_max_terms:  {}
-  fixed_weights:     {}                 # used only with learned_weights: true
+  learned_weights: false
+  lambda_max: 2.0
+  lambda_max_terms: {}
+  fixed_weights: {}                     # used only with learned_weights: true
   # Each physics residual term is held at or below phys_max_frac x the smallest data term (pressure,
   # water, oil, gas) on the same batch, so physics is below every data term at every step.  Physics
   # stays on; only its pull is limited.  0 turns the cap off.
-  phys_max_frac:     0.1
+  phys_max_frac: 0.1
 
   weights:
 
     # ── Primary data-fitting terms (raise for stronger data match) ──────────
-    pressure:               10.0    # pressure         field reconstruction
-    water_sat:              2.0     # water saturation matching
-    oil_sat:                2.0     # oil   saturation matching
-    gas_sat:                2.0     # gas   saturation matching
-    Y:                      1.0     # Peaceman well-model matching
-    autoregressive_weight:  0.1     # autoregressive prediction penalty
+    pressure: 10.0                  # pressure         field reconstruction
+    water_sat: 2.0                  # water saturation matching
+    oil_sat: 2.0                    # oil   saturation matching
+    gas_sat: 2.0                    # gas   saturation matching
+    Y: 1.0                          # Peaceman well-model matching
+    autoregressive_weight: 0.1      # autoregressive prediction penalty
 
     # ── Sequential-model data terms ─────────────────────────────────────────
-    pafter:    1.0                  # sequential pressure         prediction
-    dp:        1.0                  # pressure         change prediction
-    swafter:   1e-1                 # sequential water saturation prediction
-    dsww:      1e-1                 # water saturation change prediction
-    sgafter:   5e-1                 # sequential gas   saturation prediction
-    dsgg:      5e-1                 # gas   saturation change prediction
-    soafter:   1e-1                 # sequential oil   saturation prediction
-    dsoo:      1e-1                 # oil   saturation change prediction
+    pafter: 1.0                     # sequential pressure         prediction
+    dp: 1.0                         # pressure         change prediction
+    swafter: 1e-1                   # sequential water saturation prediction
+    dsww: 1e-1                      # water saturation change prediction
+    sgafter: 5e-1                   # sequential gas   saturation prediction
+    dsgg: 5e-1                      # gas   saturation change prediction
+    soafter: 1e-1                   # sequential oil   saturation prediction
+    dsoo: 1e-1                      # oil   saturation change prediction
 
     # ── Physics-informed regularisers (recommended range: 1e-7 – 1e-3) ─────
-    pressured:    1e-3              # pressure PDE residual
-    pressuredd:   1e-3              # alternative pressure constraint
-    oild:         1e-3              # oil-mass conservation
-    saturationd:  1e-3              # water saturation transport
+    pressured: 1e-3                 # pressure PDE residual
+    pressuredd: 1e-3                # alternative pressure constraint
+    oild: 1e-3                      # oil-mass conservation
+    saturationd: 1e-3               # water saturation transport
     saturationdd: 1e-3              # alternative water constraint
-    waterd:       1e-3              # water-phase closure
+    waterd: 1e-3                    # water-phase closure
     saturationdg: 1e-3              # gas saturation transport
     saturationdgd: 1e-3             # alternative gas constraint
-    gasd:         1e-3              # gas-phase closure
-    peacemanned:  0.0               # Peaceman well-model constraint (off: well models learn from NVRS data only)
+    gasd: 1e-3                      # gas-phase closure
+    peacemanned: 0.0                # Peaceman well-model constraint (off: well models learn from NVRS data only)
 
   # ── Robust training via state-space noise injection ──────────────────────
-  noise_std:          0.02          # Gaussian-noise std for state variables
+  noise_std: 0.02                   # Gaussian-noise std for state variables
   noise_cycle_weight: 0.01          # weight of the noisy training pass (≈ 0.5–1.0)
-  noise_prob:         0.5           # per-batch probability of noise injection (0–1)
-  noise_rel:          0.05          # relative noise magnitude
-  noise_abs:          0.001         # absolute noise floor
+  noise_prob: 0.5                   # per-batch probability of noise injection (0–1)
+  noise_rel: 0.05                   # relative noise magnitude
+  noise_abs: 0.001                  # absolute noise floor
 
 
 # ================================================================================
@@ -536,7 +555,7 @@ loss:
 # without premature learning rate collapse.
 #
 scheduler:
-  decay_rate:  0.949999988079071    # multiplicative decay factor per window
+  decay_rate: 0.949999988079071     # multiplicative decay factor per window
   decay_steps: 1000                 # steps between LR updates
 
 
@@ -550,10 +569,10 @@ scheduler:
 # due to variable graph topology across geological realisations.
 #
 batch_size:
-  grid_fno:   16                    # FNO  training batch
-  grid_gnn:   1                     # GNN  training batch
+  grid_fno: 16                      # FNO  training batch
+  grid_gnn: 1                       # GNN  training batch
   validation: 1                     # validation batch
-  test:       1                     # testing    batch
+  test: 1                           # testing    batch
 
 
 # ================================================================================
@@ -582,10 +601,10 @@ training:
 #
 optimizer:
   weight_decay: 1e-4                # L2 regularisation strength
-  lr:           5e-4                # initial learning rate at a global batch of lr_ref_batch
+  lr: 5e-4                          # initial learning rate at a global batch of lr_ref_batch
   lr_ref_batch: 4                   # global batch (GPUs x members per GPU) that lr is set for; the start LR is lr*sqrt(global/lr_ref_batch)
-  lr_final:     5e-5                # reached at the last optimiser step (exponential per batch)
-  gamma:        1.0                 # LR decay factor per epoch
+  lr_final: 5e-5                    # reached at the last optimiser step (exponential per batch)
+  gamma: 1.0                        # LR decay factor per epoch
 
 
 # ================================================================================
@@ -603,7 +622,7 @@ optimizer:
 # with dynamic physics residual assembly; enable only for static computation graphs.
 #
 cuda_graphs: true                   # CUDA-graph capture for fixed-shape speedup
-jit:         false                  # TorchScript JIT compilation
-use_mlflow:  True                   # MLflow experiment tracking
-use_default: True                   # fall back to default config when keys missing
-ckpt_path:   ./checkpoints          # model-checkpoint directory
+jit: false                          # TorchScript JIT compilation
+use_mlflow: true                    # MLflow experiment tracking
+use_default: true                   # fall back to default config when keys missing
+ckpt_path: ./checkpoints            # model-checkpoint directory

@@ -20,6 +20,7 @@
 
     python -m resopt.app.server            # http://127.0.0.1:8770
     python -m resopt.app.server --host 0.0.0.0 --port 8770   # serve to the LAN
+    python -m resopt.app.server --nvrs-home /root/nvrs_build # NVRS built outside ~/.resopt/nvrs
 
 Everything heavy (NVRS runs, training, history matching, optimisation) runs as a
 job: a subprocess whose stdout is captured line by line and streamed to the page
@@ -40,7 +41,24 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+# --nvrs-home must be in the environment before resopt.paths is imported (it fixes the build
+# paths at import), and the jobs this server starts inherit it.
+if "--nvrs-home" in sys.argv[:-1]:
+    os.environ["RESOPT_NVRS_HOME"] = sys.argv[sys.argv.index("--nvrs-home") + 1]
+elif not (os.environ.get("RESOPT_NVRS_HOME") or os.environ.get("RESOPT_NVRS_BUILD")):
+    # No build named: take the first usual location that holds nvrs_cuda (one WSL call).
+    _cands = ["$HOME/.resopt/nvrs", "/root/nvrs_build", "/opt/nvrs"]
+    _probe = " ".join(f'[ -x "{c}/full_reservoir_simulator/GPU_reservoir_simulator/cuda/nvrs_cuda" ] && '
+                      f'{{ echo "{c}"; exit 0; }};' for c in _cands)
+    try:
+        _cmd = (["wsl", "-d", os.environ.get("RESOPT_WSL_DISTRO", "Ubuntu-24.04"), "--", "bash", "-c", _probe] if sys.platform == "win32" else ["bash", "-c", _probe])
+        _home = subprocess.run(_cmd, capture_output=True, text=True, timeout=20).stdout.strip().splitlines()
+        if _home and not _home[0].startswith("$"):
+            os.environ["RESOPT_NVRS_HOME"] = _home[0]
+    except Exception:
+        pass
+
+from fastapi import FastAPI, HTTPException  # noqa: E402
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -75,7 +93,7 @@ class Job:
 
     def info(self):
         return {"id": self.id, "name": self.name, "status": self.status, "rc": self.rc,
-                "cmd": " ".join(self.cmd), "elapsed": (self.t1 or time.time()) - self.t0,
+                "cmd": " ".join(self.cmd), "elapsed": (self.t1 or time.time()) - self.t0, "t0": self.t0,
                 "nlines": len(self.lines)}
 
 
@@ -134,6 +152,26 @@ class AskReq(BaseModel):
     excerpt: str | None = None
 
 
+class CompleteReq(BaseModel):
+    before: str
+    after: str = ""
+    kind: str = "deck"
+
+
+@app.post("/api/complete")
+def complete(req: CompleteReq):
+    """LLM ghost-text completion at the cursor (Deck Studio)."""
+    return llm_help.complete(req.before, req.after, req.kind)
+
+
+GUIDE = paths.ROOT / "docs" / "GUI_AND_YAML_GUIDE.md"
+
+
+@app.get("/api/guide")
+def guide():
+    return {"text": GUIDE.read_text(encoding="utf-8") if GUIDE.exists() else "Guide not found."}
+
+
 @app.get("/api/keywords")
 def keywords():
     return llm_help.keyword_db()
@@ -149,12 +187,53 @@ def ask(req: AskReq):
     return llm_help.ask(req.question, req.excerpt)
 
 
+@app.get("/api/browse")
+def browse(dir: str, base: str = "", linux: int = 0):
+    """One folder for the file pickers: its subfolders and files (names only), anywhere on the machine.
+
+    Each entry carries the value to write. Inside the folder tree of ``base`` (the folder the code
+    reads the setting from) it is a relative path, as the configs use; elsewhere an absolute path,
+    in the WSL form (/mnt/c/...) when the config is read on the Linux side (``linux``)."""
+    d = Path(dir).resolve()
+    if not d.is_dir():
+        raise HTTPException(404, f"no folder {dir}")
+    b = Path(base).resolve() if base else None
+
+    def val(p: Path) -> str:
+        if b is not None and p.drive == b.drive:
+            return os.path.relpath(p, b).replace("\\", "/")
+        return paths.to_wsl(p) if linux and sys.platform == "win32" else p.as_posix()
+    try:
+        ents = [e for e in d.iterdir() if not e.name.startswith((".", "__", "$"))]
+    except PermissionError:
+        ents = []
+    dirs, files = [], []
+    for e in ents:
+        try:
+            (dirs if e.is_dir() else files).append(e)
+        except OSError:
+            pass
+    dirs.sort(key=lambda e: e.name.lower()); files.sort(key=lambda e: e.name.lower())
+    at_top = d.parent == d
+    drives = ([f"{c}:/" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{c}:/").exists()]
+              if at_top and sys.platform == "win32" else [])
+    return {"dir": str(d), "shown": d.as_posix().rstrip("/"), "here": val(d),
+            "parent": None if at_top else str(d.parent),
+            "dirs": [{"name": x.rstrip("/"), "path": x} for x in drives if Path(x).resolve() != d]
+                    + [{"name": e.name, "path": str(e)} for e in dirs][:500],
+            "files": [{"name": e.name, "value": val(e)} for e in files][:800]}
+
+
 @app.get("/api/decks")
 def decks():
     out = []
-    for base in (paths.DECKS, paths.NORNE / "simulator_data", paths.USER_DECKS):
+    groups = [(paths.DECKS, "workflow cases"), (paths.NORNE / "simulator_data", "Norne surrogate decks"),
+              (paths.USER_DECKS, "saved from Deck Studio")]
+    for base, what in groups:
         if base.exists():
-            out += [{"name": f.name, "path": str(f)} for f in sorted(base.glob("*.DATA"))]
+            rel = base.resolve().relative_to(paths.ROOT.resolve()).as_posix()
+            out += [{"name": f.name, "path": str(f), "rel": f"{rel}/{f.name}", "group": f"{rel}/ ({what})"}
+                    for f in sorted(base.glob("*.DATA"))]
     return out
 
 
@@ -183,7 +262,8 @@ def save_deck(req: SaveDeck):
 
 
 # ---------------------------------------------------------------- configs
-CONFIGS = {"norne": lambda: paths.NORNE_CONFIG, "resopt": lambda: paths.RESOPT_CONFIG}
+CONFIGS = {"norne": lambda: paths.NORNE_CONFIG, "resopt": lambda: paths.RESOPT_CONFIG,
+           "placement": lambda: paths.ROOT / "runs" / "norne_wf" / "placement.yaml"}
 
 
 @app.get("/api/config/{which}")
@@ -192,6 +272,26 @@ def get_config(which: str):
         raise HTTPException(404)
     p = CONFIGS[which]()
     return {"path": str(p), "fields": config_schema.schema(p)}
+
+
+@app.get("/api/deck_files")
+def deck_files(deck: str):
+    """DECK_CONFIG's file settings read off a deck (its INCLUDE files), for the Fill from deck button."""
+    return config_schema.deck_files(CONFIGS["norne"](), deck)
+
+
+@app.get("/api/summary_info")
+def summary_info(summary: str, completions: str):
+    return config_schema.summary_info(CONFIGS["norne"](), summary, completions)
+
+
+@app.post("/api/summary_file")
+def summary_file(body: dict):
+    try:
+        return config_schema.write_summary(CONFIGS["norne"](), body.get("folder", ""), body["name"], body["text"],
+                                           body["deck"], body.get("old", ""))
+    except (ValueError, KeyError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/config/{which}")
@@ -282,14 +382,280 @@ def stop_job(jid: str):
     return j.info()
 
 
+# ------------------------------------------------------- Norne stages
+# One tab per step of the Norne surrogate workflow (surrogate/src/well_modeling.sh), each run on its own by
+# resopt/app/norne_stage.sh with the environment and overrides of the full chain.
+NORNE_STAGE_SH = Path(__file__).with_name("norne_stage.sh")
+NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
+NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1]}
+
+
+def _norne_settings_file() -> Path:
+    return paths.RUNS / "norne_gui.json"
+
+
+def _norne_deck() -> dict:
+    """The deck the Norne steps use (DECK_CONFIG custom.DECK), as written and in full."""
+    try:
+        from ruamel.yaml import YAML
+        v = str(YAML().load(paths.NORNE_CONFIG.read_text(encoding="utf-8"))["custom"]["DECK"])
+        full = Path(v) if Path(v).is_absolute() else (paths.NORNE_CONFIG.resolve().parents[1] / v).resolve()
+        return {"value": v, "full": str(full), "exists": full.is_file()}
+    except Exception as e:
+        return {"value": "", "full": str(e), "exists": False}
+
+
+def _norne_settings() -> dict:
+    f = _norne_settings_file()
+    s = dict(NORNE_DEFAULTS)
+    if f.exists():
+        try:
+            s.update(json.loads(f.read_text()))
+        except ValueError:
+            pass
+    s["deck"] = _norne_deck()
+    return s
+
+
+@app.get("/api/norne/settings")
+def norne_settings():
+    return _norne_settings()
+
+
+@app.post("/api/norne/settings")
+def put_norne_settings(upd: dict):
+    s = _norne_settings()
+    s.update({k: v for k, v in upd.items() if k in NORNE_DEFAULTS})
+    paths.RUNS.mkdir(parents=True, exist_ok=True)
+    _norne_settings_file().write_text(json.dumps(s, indent=1))
+    return s
+
+
+class NorneRun(BaseModel):
+    step: str
+    force: bool = False
+
+
+@app.post("/api/norne/run")
+def norne_run(req: NorneRun):
+    if req.step not in NORNE_STEPS:
+        raise HTTPException(400, f"unknown step {req.step}")
+    s = _norne_settings()
+    running = [j for j in JOBS.values() if j.status == "running" and j.name.startswith("norne:")]
+    if running and req.step not in ("metrics", "preview"):
+        raise HTTPException(409, f"{running[0].name} is still running; wait for it or stop it in Jobs")
+    ps1 = paths.ROOT / "runs" / "norne_wf" / "placement.ps1"
+    if req.step == "place" and sys.platform == "win32" and ps1.exists():
+        return start_job("norne:place", ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)])
+    kv = {"NTRAIN": int(s["ntrain"]), "NORNE_VAL_FRAC": float(s["val_frac"]), "GPU": int(s["gpu"]),
+          "TRAIN_GPUS": ",".join(str(int(g)) for g in s["train_gpus"]) or str(int(s["gpu"])),
+          "SOLVER": _norne_solver()}
+    if os.environ.get("RESOPT_NVRS_HOME"):
+        kv["RESOPT_NVRS_HOME"] = os.environ["RESOPT_NVRS_HOME"]
+    if req.force:
+        kv["FORCE"] = 1
+    cmd = f"bash {paths.to_wsl(NORNE_STAGE_SH)} {req.step} " + " ".join(f"{k}={v}" for k, v in kv.items())
+    return start_job(f"norne:{req.step}", paths.shell(cmd))
+
+
+def _norne_solver() -> str:
+    """The labelling simulator, custom.numerical_solver in the surrogate's DECK_CONFIG.yaml."""
+    try:
+        import yaml
+        v = str((yaml.safe_load(paths.NORNE_CONFIG.read_text(encoding="utf-8")).get("custom") or {})
+                .get("numerical_solver", "nvrs"))
+    except Exception:
+        v = "nvrs"
+    return v if v in ("nvrs", "flow") else "nvrs"
+
+
+@app.get("/api/norne/summary")
+def norne_summary():
+    """What the tabs show next to their Run buttons: training curves, the HM competition, the placement check."""
+    N = paths.NORNE
+    out = {}
+    pngs = sorted((N / "MODELS" / "PINO").glob("metrics_grid_*.png"), key=lambda f: f.stat().st_mtime)
+    out["metrics_png"] = str(pngs[-1]) if pngs else None
+    f = N / "RESULTS" / "HM_RESULTS" / "COMPETITION" / "competition.json"
+    out["competition"] = json.loads(f.read_text()) if f.exists() else None
+    f = paths.RUNS / "optimise" / "nvrs_check.json"
+    out["placement"] = json.loads(f.read_text()) if f.exists() else None
+    out["allsteps"] = [str(p) for p in sorted((N / "RESULTS" / "COMPARE_RESULTS").glob("*/ALL_STEPS_*/index.html"))]
+    out["solver"] = _norne_solver()
+    f = N / "data" / "mps_preview.png"
+    out["mps_preview"] = str(f) if f.exists() else None
+    return out
+
+
+def _newest(p: Path, pattern="*"):
+    fs = [f for f in p.glob(pattern) if f.is_file()] if p.is_dir() else ([p] if p.is_file() else [])
+    return max((f.stat().st_mtime for f in fs), default=None)
+
+
+@app.get("/api/norne/status")
+def norne_status():
+    N = paths.NORNE
+    hm = N / "RESULTS" / "HM_RESULTS"
+    allsteps = sorted((N / "RESULTS" / "COMPARE_RESULTS").glob("*/ALL_STEPS_*/index.html"))
+    out = {
+        "preview": _newest(N / "data" / "mps_preview.png"),
+        "label": _newest(N / "data" / "data_train.pkl.gz"),
+        "train": _newest(N / "MODELS" / "PINO" / "checkpoints_pressure", "pino_pressure_forward_model.pth"),
+        "metrics": _newest(N / "MODELS" / "PINO", "metrics_grid_*.png"),
+        "ccr": _newest(N / "ML_MACHINE"),
+        "compare": _newest(N / "RESULTS" / "FORWARD_RESULTS", "**/*.png"),
+        "allsteps": allsteps[-1].stat().st_mtime if allsteps else None,
+        "truedata": _newest(N / "TRUE_MODEL_NVRS" / "FULLNORNE.UNSMRY"),
+        "hm": _newest(hm / "COMPETITION" / "competition.json") or _newest(hm / "CHAMPION_RESERVOIR_MODEL"),
+        "place": _newest(paths.RUNS / "optimise" / "nvrs_check.json"),
+    }
+    jobs = {j.name.split(":", 1)[1]: j.info() for j in sorted(JOBS.values(), key=lambda j: j.t0)
+            if j.name.startswith("norne:")}
+    mine = {j.proc.pid for j in JOBS.values() if j.status == "running"}
+    return {"done": out, "jobs": jobs, "settings": _norne_settings(), "external": _EXT["steps"], "gui_pids": sorted(mine)}
+
+
+# Norne steps running anywhere (also norne110.sh / post_train.sh outside the GUI), refreshed by one
+# background thread every 20 s so the status calls never wait on WSL.
+_EXT = {"lines": [], "steps": [], "t": 0.0}
+_EXT_STEP = [("extract_data.py", "label"), ("train.py", "train"), ("moe_ccr.py", "ccr"), ("NORNE_ALL_STEPS", "allsteps"),
+             ("inference.py", "compare"), ("make_true_data.py", "truedata"), ("run_inverse.py", "hm")]
+
+
+def _ext_poll():
+    cmd = f"bash {paths.to_wsl(Path(__file__).with_name('norne_ps.sh'))}"
+    while True:
+        try:
+            r = subprocess.run(paths.shell(cmd), capture_output=True, text=True, timeout=25)
+            lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+            steps = []
+            for ln in lines:
+                for key, step in _EXT_STEP:
+                    if key in ln:
+                        steps.append(step)
+                        break
+            _EXT.update(lines=lines, steps=sorted(set(steps)), t=time.time())
+        except Exception:
+            pass
+        time.sleep(20)
+
+
+threading.Thread(target=_ext_poll, daemon=True).start()
+
+
+@app.get("/api/norne/running")
+def norne_running():
+    """Norne steps running anywhere, also outside the GUI (norne110.sh, post_train.sh)."""
+    return _EXT
+
+
+# ------------------------------------------------------------- MLflow
+MLRUNS = paths.NORNE / "src" / "mlruns"
+_ML_STATUS = {"1": "running", "2": "scheduled", "3": "finished", "4": "failed", "5": "killed"}
+
+
+def _meta(f: Path) -> dict:
+    out = {}
+    for ln in f.read_text(errors="replace").splitlines():
+        if ":" in ln and not ln.startswith(" "):
+            k, v = ln.split(":", 1)
+            out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def _last(f: Path):
+    try:
+        with open(f, "rb") as fh:
+            fh.seek(0, 2)
+            n = fh.tell()
+            fh.seek(max(0, n - 400))
+            ln = fh.read().decode(errors="replace").strip().splitlines()[-1].split()
+        return float(ln[1]), int(ln[2])
+    except Exception:
+        return None, None
+
+
+@app.get("/api/mlflow")
+def mlflow_runs(limit: int = 40):
+    runs = []
+    if not MLRUNS.is_dir():
+        return {"runs": [], "store": str(MLRUNS)}
+    for e in MLRUNS.iterdir():
+        if not (e / "meta.yaml").exists() or e.name == ".trash":
+            continue
+        em = _meta(e / "meta.yaml")
+        if em.get("lifecycle_stage") == "deleted":
+            continue
+        for r in e.iterdir():
+            if not (r / "meta.yaml").exists() or not (r / "metrics").is_dir():
+                continue
+            m = _meta(r / "meta.yaml")
+            if m.get("lifecycle_stage") == "deleted":
+                continue
+            last = {}
+            for k in ("selection_score", "training_loss", "Validation_loss"):
+                v, st = _last(r / "metrics" / k)
+                if v is not None:
+                    last[k] = v
+                    last["step"] = max(last.get("step", 0), st)
+            upd = max((f.stat().st_mtime for f in (r / "metrics").iterdir()), default=0)
+            st = _ML_STATUS.get(m.get("status", ""), m.get("status", ""))
+            if st == "running" and time.time() - upd > 3600:  # never closed (killed or crashed)
+                st = "ended"
+            runs.append({"exp": e.name, "exp_name": em.get("name", e.name), "run": r.name, "updated": upd,
+                         "name": m.get("run_name", r.name), "status": st,
+                         "start": int(m.get("start_time") or 0) / 1000, "last": last,
+                         "metrics": sorted(f.name for f in (r / "metrics").iterdir())})
+    runs.sort(key=lambda x: -x["start"])
+    return {"runs": runs[:limit], "store": str(MLRUNS)}
+
+
+@app.get("/api/mlflow/{exp}/{run}")
+def mlflow_series(exp: str, run: str, metrics: str = "training_loss,Validation_loss,selection_score"):
+    d = (MLRUNS / exp / run / "metrics").resolve()
+    if MLRUNS.resolve() not in d.parents or not d.is_dir():
+        raise HTTPException(404)
+    out = {}
+    for k in metrics.split(","):
+        f = d / Path(k).name
+        if f.is_file():
+            pts = []
+            for ln in f.read_text(errors="replace").splitlines():
+                p = ln.split()
+                if len(p) >= 3:
+                    try:
+                        pts.append([int(p[2]), float(p[1])])
+                    except ValueError:
+                        pass
+            out[k] = pts
+    return out
+
+
+# ------------------------------------------------- live well placement
+@app.get("/api/opt/live")
+def opt_live():
+    f = paths.RUNS / "optimise" / "live.json"
+    if not f.exists():
+        return {"frames": [], "status": "none"}
+    try:
+        return json.loads(f.read_text())
+    except ValueError:  # being written: the next poll gets it
+        return {"frames": [], "status": "busy"}
+
+
 # ---------------------------------------------------------------- results
 @app.get("/api/results")
-def results():
+def results(under: str = ""):
+    """Figures and reports the stages wrote; `under` keeps those whose path contains one of its
+    comma-separated parts (a tab shows only its own step's results)."""
     out = []
+    parts = [u for u in under.split(",") if u]
     for base in paths.RESULT_DIRS():
         if not base.exists():
             continue
         for f in base.rglob("*"):
+            if parts and not any(u in f.as_posix() for u in parts):
+                continue
             if f.suffix.lower() in (".png", ".gif", ".html", ".json", ".csv", ".txt", ".jpg") and f.stat().st_size < 50e6:
                 out.append({"path": str(f), "name": f.name, "group": f.parent.name,
                             "mtime": f.stat().st_mtime, "size": f.stat().st_size})
@@ -299,6 +665,9 @@ def results():
 @app.get("/api/file")
 def get_file(path: str):
     f = Path(path).resolve()
+    models = (paths.NORNE / "MODELS").resolve()  # the training-curve figures live next to the models
+    if f.suffix.lower() == ".png" and (f.is_relative_to(models) or f == (paths.NORNE / "data" / "mps_preview.png").resolve()):
+        return FileResponse(f)
     if not any(f.is_relative_to(b.resolve()) for b in paths.RESULT_DIRS() if b.exists()):
         raise HTTPException(403)
     return FileResponse(f)
@@ -309,6 +678,8 @@ def main():
     # In the container the port is published to the host, which needs 0.0.0.0 inside.
     ap.add_argument("--host", default="0.0.0.0" if os.environ.get("NVRS_IN_CONTAINER") else "127.0.0.1")
     ap.add_argument("--port", type=int, default=8765 if os.environ.get("NVRS_IN_CONTAINER") else 8770)
+    ap.add_argument("--nvrs-home", default=None,
+                    help="NVRS build tree when it is not ~/.resopt/nvrs (same as RESOPT_NVRS_HOME)")
     a = ap.parse_args()
     import uvicorn
     print(f"NVRS_CUDA_RESOPT on http://{a.host}:{a.port}")

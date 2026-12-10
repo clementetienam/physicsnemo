@@ -81,9 +81,16 @@ def _client():
     except ImportError:
         return None
     try:
-        return anthropic.Anthropic()
+        c = anthropic.Anthropic()
     except Exception:  # no credentials resolvable
         return None
+    # The client builds even with nothing to authenticate with and only fails on the first
+    # request, so look for a credential: a key, a token, or an `ant auth login` profile.
+    prof = Path(os.environ.get("ANTHROPIC_CONFIG_DIR") or Path.home() / ".config" / "anthropic")
+    if getattr(c, "api_key", None) or getattr(c, "auth_token", None) or os.environ.get("ANTHROPIC_PROFILE") \
+            or (prof.exists() and any(prof.rglob("*"))):
+        return c
+    return None
 
 
 def ask(question: str, deck_excerpt: str | None = None) -> dict:
@@ -115,11 +122,62 @@ def ask(question: str, deck_excerpt: str | None = None) -> dict:
         return {"answer": "Rate limited; try again shortly.", "source": "error"}
     except anthropic.APIStatusError as e:
         return {"answer": f"API error {e.status_code}: {e.message}", "source": "error"}
-    except anthropic.APIConnectionError:
+    except (anthropic.APIConnectionError, TypeError):
         word = question.strip().split()[0] if question.strip() else ""
-        return {"answer": offline_answer(word), "source": "database (API unreachable)"}
+        return {"answer": offline_answer(word), "source": "database (LLM not reachable)"}
 
     if resp.stop_reason == "refusal":
         return {"answer": "The model declined this request.", "source": "refusal"}
     text = "".join(b.text for b in resp.content if b.type == "text")
     return {"answer": text, "source": resp.model}
+
+
+COMPLETE_PREAMBLE = """You complete NVRS-CUDA input decks and NVRS_CUDA_RESOPT YAML configs inline, \
+like an editor's ghost text. You are given the text before the cursor and the text after it. \
+Reply with only the characters to insert at the cursor: no explanation, no code fences, no \
+repetition of text already before the cursor. Keep it short: finish the current line, or at most \
+one keyword block (a keyword, its record lines and its closing slash). Use only keywords and \
+values in the database below; respect the deck's units. If nothing useful fits, reply with an \
+empty string.
+
+KEYWORD DATABASE (JSON):
+"""
+
+
+def complete(before: str, after: str = "", kind: str = "deck") -> dict:
+    """Inline completion for the editor: {'text', 'source'}.  Empty text when no LLM."""
+    client = _client()
+    if client is None:
+        return {"text": "", "source": "no LLM credentials"}
+    import anthropic
+
+    system = [{
+        "type": "text",
+        "text": COMPLETE_PREAMBLE + json.dumps(keyword_db(), separators=(",", ":")),
+        "cache_control": {"type": "ephemeral"},
+    }]
+    user = (f"File type: {'NVRS deck' if kind == 'deck' else 'resopt YAML'}\n"
+            f"<before>\n{before[-6000:]}</before>\n<after>\n{after[:1500]}</after>")
+    try:
+        resp = client.beta.messages.create(
+            model=MODEL,
+            max_tokens=4000,
+            system=system,
+            messages=[{"role": "user", "content": user}],
+            output_config={"effort": "low"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
+    except anthropic.APIConnectionError:
+        return {"text": "", "source": "API unreachable"}
+    except TypeError:  # credentials not resolvable after all
+        return {"text": "", "source": "no LLM credentials"}
+    except anthropic.APIStatusError as e:
+        return {"text": "", "source": f"API error {e.status_code}"}
+    if resp.stop_reason == "refusal":
+        return {"text": "", "source": "refusal"}
+    text = "".join(b.text for b in resp.content if b.type == "text")
+    text = text.strip("\n") if text.strip() else ""
+    if text.startswith("```"):
+        text = "\n".join(l for l in text.splitlines() if not l.startswith("```"))
+    return {"text": text, "source": resp.model}

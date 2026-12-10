@@ -7,7 +7,7 @@
 <style>
 :root{
   --bg:#0a0a0a; --panel:#121212; --panel2:#181818; --line:#262626; --text:#e8e8e8; --dim:#9a9a9a;
-  --green:#76b900; --green2:#9be22d; --greendim:#2c4400; --red:#ff5a4e; --amber:#f2b632;
+  --green:#76b900; --green2:#9be22d; --greendim:#2c4400; --red:#ff5a4e; --amber:#f2b632; --blue:#4aa3ff;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
 }
 *{box-sizing:border-box}
@@ -20,20 +20,23 @@ header .status{margin-left:auto;display:flex;gap:10px;font-size:12px;color:var(-
 .pill{padding:2px 8px;border:1px solid var(--line);border-radius:10px}
 .pill.ok{border-color:var(--green);color:var(--green2)} .pill.bad{border-color:var(--red);color:var(--red)}
 nav{display:flex;gap:2px;padding:0 12px;background:#050505;border-bottom:1px solid var(--line);overflow-x:auto}
-nav button{background:none;border:0;color:var(--dim);padding:11px 14px;cursor:pointer;font:inherit;border-bottom:2px solid transparent;white-space:nowrap}
+nav button{background:none;border:0;color:var(--dim);padding:11px 12px;cursor:pointer;font:inherit;border-bottom:2px solid transparent;white-space:nowrap}
 nav button.on{color:var(--green2);border-bottom-color:var(--green)}
 nav button:hover{color:var(--text)}
+nav button .n{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--green);color:var(--green2);font-size:11px;margin-right:6px}
+nav .sep{width:1px;background:var(--line);margin:8px 6px}
 main{padding:16px;max-width:1500px;margin:0 auto}
 section{display:none} section.on{display:block}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px;margin-bottom:14px}
 .card h3{margin:0 0 6px;font-size:14px;color:var(--green2)}
 .card p{margin:0 0 10px;color:var(--dim);font-size:13px}
-.btn{background:var(--green);color:#000;border:0;border-radius:4px;padding:7px 14px;font-weight:600;cursor:pointer;font:inherit;font-weight:600}
+.btn{background:var(--green);color:#000;border:0;border-radius:4px;padding:7px 14px;cursor:pointer;font:inherit;font-weight:600}
 .btn:hover{background:var(--green2)} .btn.ghost{background:none;color:var(--green2);border:1px solid var(--green)}
 .btn.red{background:var(--red);color:#000} .btn:disabled{opacity:.4;cursor:default}
+.btn.sm{padding:2px 9px;font-size:12.5px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;flex-wrap:wrap}
 .seg button{background:var(--panel2);color:var(--dim);border:0;border-right:1px solid var(--line);padding:6px 11px;cursor:pointer;font:inherit}
 .seg button:last-child{border-right:0}
 .seg button.on{background:var(--green);color:#000;font-weight:600}
@@ -55,6 +58,7 @@ details.sec .body{padding:0 14px 8px}
 table.t{border-collapse:collapse;font-family:var(--mono);font-size:12px}
 table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;background:#0d0d0d;color:var(--text);border:0;padding:4px}
 .log{background:#000;border:1px solid var(--line);border-radius:4px;height:420px;overflow:auto;padding:8px 10px;font:12px/1.4 var(--mono);white-space:pre-wrap;color:#cfe8a8}
+.log.sm{height:240px}
 .jobs{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
 .job{display:flex;gap:8px;align-items:center;padding:7px 10px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;cursor:pointer;font-size:13px}
 .job.sel{border-color:var(--green)} .job .st{font-size:11px;padding:1px 7px;border-radius:8px;border:1px solid}
@@ -62,15 +66,78 @@ table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;back
 .studio{display:grid;grid-template-columns:1fr 360px;gap:12px;height:calc(100vh - 190px);min-height:520px}
 #editor{border:1px solid var(--line);border-radius:6px;overflow:hidden;min-height:400px}
 .side{display:flex;flex-direction:column;gap:10px;min-height:0}
-.side .card{display:flex;flex-direction:column;min-height:0}
+.side .card{display:flex;flex-direction:column;min-height:0;margin:0}
 #kwinfo{font-size:13px;overflow:auto} #kwinfo code{color:var(--green2)}
 #aiout{white-space:pre-wrap;font-size:13px;overflow:auto;max-height:42vh}
 .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
-.gallery a{display:block;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px;color:var(--dim);font-size:12px;text-decoration:none}
+.gallery a{display:block;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px;color:var(--dim);font-size:12px;text-decoration:none;word-break:break-all}
 .gallery img{width:100%;height:150px;object-fit:contain;background:#000}
+.filepick select{width:100%;font-family:var(--mono);font-size:12.5px}
+.multi{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 10px;border:1px solid var(--green);border-radius:12px;background:#16210a;color:var(--green2);font-family:var(--mono);font-size:12px}
+.chip button{background:none;border:0;color:var(--dim);cursor:pointer;font-size:14px;line-height:1;padding:0 4px} .chip button:hover{color:var(--red)}
+.multi{position:relative}
+.ticks{display:flex;flex-wrap:wrap;gap:4px 12px} .tk{display:inline-flex;gap:5px;align-items:center;font-family:var(--mono);font-size:12px;cursor:pointer}
+.multi .pick{padding:3px 10px;font-size:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--fg);cursor:pointer}
+.multi .pick:hover{border-color:var(--green)}
+.multi .menu{position:absolute;top:100%;left:0;z-index:30;margin-top:4px;min-width:340px;max-height:280px;overflow:auto;background:var(--panel2);border:1px solid var(--green);border-radius:6px;padding:4px;box-shadow:0 6px 18px #000a}
+.multi .menu label{display:flex;gap:8px;align-items:center;padding:4px 8px;border-radius:4px;cursor:pointer;font-family:var(--mono);font-size:12px}
+.multi .menu label:hover{background:#16210a} .multi .menu label.on{color:var(--green2)}
+.gpusel{display:flex;gap:6px;flex-wrap:wrap}
+.gpusel label{display:flex;gap:6px;align-items:center;padding:5px 10px;border:1px solid var(--line);border-radius:4px;background:var(--panel2);cursor:pointer;font-size:12.5px}
+.gpusel label.on{border-color:var(--green);color:var(--green2)}
+.guide{max-width:980px;margin:0 auto;line-height:1.6}
+.guide h1{color:var(--green2);font-size:22px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.guide h2{color:var(--green2);font-size:17px;margin-top:26px} .guide h3{font-size:14.5px;margin-top:18px}
+.guide code{font-family:var(--mono);background:#161616;padding:1px 5px;border-radius:3px;color:#d8f0b0}
+.guide pre{background:#000;border:1px solid var(--line);border-radius:4px;padding:10px;overflow:auto}
+.guide pre code{background:none;padding:0}
+.guide table{border-collapse:collapse;margin:8px 0} .guide td,.guide th{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}
+.guide th{background:var(--panel2);color:var(--green2)}
+.kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:3px;padding:0 5px;color:var(--dim)}
+.start{background:linear-gradient(180deg,#121a06,#101010);border:1px solid var(--greendim);border-radius:8px;padding:16px 20px;margin-bottom:16px}
+.start h2{margin:0 0 6px;color:var(--green2);font-size:18px}
+.start a,.guide a,.card a{color:var(--green2)}
+.start .dh{color:var(--text);font-size:14.5px;margin:16px 0 6px;padding-top:12px;border-top:1px solid #1f2a10}
+.steps{margin:0;padding-left:22px;color:var(--dim);font-size:13.5px} .steps li{margin:5px 0} .steps b{color:var(--text)}
 .muted{color:var(--dim)} .mono{font-family:var(--mono)}
-.two{display:grid;grid-template-columns:340px 1fr;gap:14px}
-@media (max-width:900px){.studio,.two{grid-template-columns:1fr}.studio{height:auto}#editor{height:60vh}.field{grid-template-columns:1fr}}
+.two{display:grid;grid-template-columns:minmax(440px,560px) 1fr;gap:14px;align-items:start}
+.two .field{grid-template-columns:150px 1fr}
+.intro{border-left:3px solid var(--green);padding:4px 0 4px 12px;margin:0 0 14px;color:var(--dim);font-size:13.5px;max-width:1100px}
+.intro b{color:var(--text)}
+/* the workflow map */
+.flow{display:flex;gap:0;align-items:stretch;flex-wrap:wrap;margin:6px 0 4px}
+.flow .box{flex:1 1 150px;min-width:140px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:10px 12px;cursor:pointer}
+.flow .box:hover{border-color:var(--green)}
+.flow .box .t{font-weight:600;color:var(--text)} .flow .box .d{font-size:12px;color:var(--dim);margin:3px 0 6px}
+.flow .badge{white-space:normal;line-height:1.3}
+.flow .arr{display:grid;place-items:center;color:var(--green);padding:0 4px;font-size:18px}
+.flow .num{color:var(--green2);font-family:var(--mono);margin-right:5px}
+.badge{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:9px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.badge.done{border-color:var(--green);color:var(--green2)} .badge.running{border-color:var(--amber);color:var(--amber)}
+.badge.failed{border-color:var(--red);color:var(--red)}
+.stage{border-top:3px solid var(--green)}
+.stage h3{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.needs{font-size:12.5px;color:var(--amber);margin:0 0 8px} .needs a{color:var(--amber)}
+.nset{display:flex;gap:16px;flex-wrap:wrap;align-items:center;background:#0d0d0d;border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin:0 0 12px;font-size:12.5px}
+.nset label{display:flex;gap:6px;align-items:center;color:var(--dim)} .nset input{width:90px}
+.ext{background:#1a1406;border:1px solid #4a3a10;border-radius:6px;padding:8px 12px;font-size:12.5px;margin:10px 0;display:none}
+.ext pre{margin:4px 0 0;white-space:pre-wrap;font-family:var(--mono);font-size:11.5px;color:var(--amber)}
+table.list{border-collapse:collapse;width:100%;font-size:12.5px}
+table.list th,table.list td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;white-space:nowrap}
+table.list th{color:var(--dim);font-weight:500} table.list td.num{text-align:right;font-family:var(--mono)}
+table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} table.list tbody tr:hover td{background:#141414}
+.chart{position:relative} .chart svg{width:100%;height:auto;display:block}
+.tip{position:absolute;pointer-events:none;background:#000;border:1px solid var(--line);border-radius:4px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap;z-index:5}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin:4px 0}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.live{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}
+.cvwrap{position:relative;display:flex;gap:8px}
+#livecv{background:#000;border:1px solid var(--line);border-radius:4px;image-rendering:pixelated}
+.cbar{display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--dim);font-family:var(--mono)}
+.cbar canvas{border:1px solid var(--line)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px} .kv b{color:var(--text);font-family:var(--mono);font-weight:500}
+@media (max-width:1000px){.studio,.two,.live{grid-template-columns:1fr}.studio{height:auto}#editor{height:60vh}.field{grid-template-columns:1fr}.flow .arr{display:none}}
 </style>
 </head>
 <body>
@@ -81,10 +148,50 @@ table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;back
 </header>
 <nav id="tabs"></nav>
 <main>
+
+  <!-- ============================================================ dashboard -->
   <section id="dash">
-    <div class="grid" id="stages"></div>
+    <div class="start">
+      <h2>Start here</h2>
+      <p class="muted">This app runs a reservoir model on the GPU with NVRS-CUDA, builds a fast surrogate of it, history matches it to the observed production, and then chooses where to drill new wells and at what rates. Every setting lives in a YAML file; the tabs edit those files with switches and buttons, so you never need to open them by hand. The <a href="#" data-goto="guide">Guide</a> tab explains every tab and every setting.</p>
+
+      <h3 class="dh">First time on this machine</h3>
+      <ol class="steps">
+        <li><b>Check the machine.</b> <button class="btn ghost sm" data-stage="check">Check the machine</button> lists the GPUs, WSL and whether NVRS-CUDA is built. The pills at the top right show the same at all times: green is ready, red needs fixing.</li>
+        <li><b>Build the simulator</b> if the pill says <i>nvrs_cuda not built</i>: <button class="btn ghost sm" data-stage="build">Build NVRS-CUDA and the data</button>. One time, about 30 minutes.</li>
+      </ol>
+      <div class="log sm" data-log style="margin:6px 0 10px;display:none"></div>
+
+      <h3 class="dh">The surrogate workflow (Norne)</h3>
+      <p class="muted" style="margin:0 0 6px">Seven steps, one tab each, numbered in the order they run. Each step needs the ones before it; its tab says what is missing, has a Run button, shows the log live and holds only that step's settings. The boxes show where you are; click one to open its tab.</p>
+      <div class="flow" id="flow"></div>
+      <div class="card" id="dashtrain" style="display:none;margin:12px 0 0;background:#0d0d0d"><h3>Surrogate training, latest run <span class="badge" id="dt_badge"></span></h3>
+        <div class="kv" id="dt_kv"></div><div class="legend" id="dt_legend"></div><div class="chart" id="dt_chart"></div>
+        <p class="muted" style="margin:4px 0 0">From MLflow, refreshed every 30 s. All runs and their curves are in <a href="#" data-goto="train">3 · Train surrogate</a>.</p></div>
+      <ol class="steps" style="margin-top:10px">
+        <li><a href="#" data-goto="solver"><b>Simulate</b></a>: run the black-oil model once in NVRS-CUDA, to see that it runs and how fast. Optional, but a good first check.</li>
+        <li><a href="#" data-goto="label"><b>Label data</b></a>: the surrogate learns from simulations, so every member of the prior ensemble is first run in NVRS-CUDA (GPU) or OPM Flow (CPU). Hours; done once.</li>
+        <li><a href="#" data-goto="train"><b>Train surrogate</b></a>: the PINO surrogate learns pressure and saturations from the labelled data, with the black-oil equations in the loss. Follow the losses live in its MLflow panel.</li>
+        <li><a href="#" data-goto="ccr"><b>Well models</b></a>: learned models that turn the surrogate's pressure and saturations into well rates (oil, water, gas). They come after training and before the comparison.</li>
+        <li><a href="#" data-goto="compare"><b>Compare</b></a>: the surrogate and well models against NVRS-CUDA, map by map and well by well, so you know how far to trust them.</li>
+        <li><a href="#" data-goto="hm"><b>History matching</b></a>: change the rock (permeability, porosity, fault multipliers) until the simulated rates match the observed ones. Many methods compete; NVRS-CUDA checks the best and picks the champion.</li>
+        <li><a href="#" data-goto="place"><b>Well placement</b></a>: on the champion model, choose new well locations and rates that maximise NPV; a live movie shows the wells moving as the search improves.</li>
+      </ol>
+      <div class="ext" id="extrun"><b>Running now, started outside this page</b> (a script such as norne110.sh). New steps wait until it ends.<pre id="extlines"></pre></div>
+
+      <h3 class="dh">Any other reservoir model</h3>
+      <ol class="steps">
+        <li>Open <a href="#" data-goto="studio">Deck Studio</a>, write or paste your deck (completion and checks as you type) and save it.</li>
+        <li>Run it once in <a href="#" data-goto="solver">1 · Simulate</a> to see that it works.</li>
+        <li>In <a href="#" data-goto="workflow">Workflow</a>, set <span class="mono">workflow → case</span> to its name, switch on the tasks you want under <span class="mono">run</span> (priors, ensemble runs, surrogate, history matching, optimisation, report), save and press <i>Run deck</i>. History matching and well placement for your deck can also be run from the <i>Any other deck</i> sections of tabs 6 and 7.</li>
+      </ol>
+
+      <h3 class="dh">The other tabs</h3>
+      <p class="muted" style="margin:0"><a href="#" data-goto="jobs">Jobs</a>: every run started here, with its live log and a Stop button; runs keep going if you close the browser. <a href="#" data-goto="results">Results</a>: every figure, table and report written so far. <a href="#" data-goto="guide">Guide</a>: the full manual for the app and the YAML files.</p>
+    </div>
   </section>
 
+  <!-- ============================================================ deck studio -->
   <section id="studio">
     <div class="row" style="margin-bottom:10px">
       <select id="deckpick"></select>
@@ -92,12 +199,13 @@ table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;back
       <input class="text" id="deckname" placeholder="MYFIELD.DATA" style="width:180px">
       <button class="btn" id="savedeck">Save</button>
       <button class="btn ghost" id="rundeck">Run in NVRS</button>
+      <label class="muted" title="Ghost-text completion from the LLM while you type; Tab accepts"><input type="checkbox" id="aicomp" checked> AI completion</label>
       <span class="muted" id="lintsum"></span>
     </div>
     <div class="studio">
       <div id="editor"></div>
       <div class="side">
-        <div class="card" style="flex:1 1 40%"><h3>Keyword</h3><div id="kwinfo" class="muted">Hover or place the cursor on a keyword. Ctrl+Space lists keywords and values.</div></div>
+        <div class="card" style="flex:1 1 40%"><h3>Keyword</h3><div id="kwinfo" class="muted">Hover or place the cursor on a keyword. <span class="kbd">Ctrl+Space</span> lists keywords and admissible values; with AI completion on, grey ghost text suggests the rest of the line or block and <span class="kbd">Tab</span> accepts it.</div></div>
         <div class="card" style="flex:1 1 60%"><h3>Ask about this deck</h3>
           <textarea id="aiq" rows="3" placeholder="What does CPRDECOUPLE DRS do? / Check the selected lines"></textarea>
           <div class="row" style="margin:8px 0"><button class="btn" id="aibtn">Ask</button><label class="muted"><input type="checkbox" id="aisel" checked> include selection</label><span class="muted" id="aisrc"></span></div>
@@ -106,34 +214,180 @@ table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;back
     </div>
   </section>
 
+  <!-- ============================================================ 1 simulate -->
   <section id="solver">
+    <p class="intro"><b>Run the black-oil model in NVRS-CUDA.</b> One deck on one GPU, to see that a model runs and how fast. Nothing else depends on this tab; the labelling step (tab 2) runs the whole ensemble itself.</p>
     <div class="two">
-      <div class="card">
-        <h3>Run NVRS-CUDA</h3>
-        <p>One deck, one GPU, any backends. Precision and Jacobian options are appended to the deck.</p>
-        <div class="field"><div class="k">Deck</div><select id="sv_deck"></select></div>
-        <div class="field"><div class="k">Backends</div><div class="seg" id="sv_be"></div></div>
-        <div class="field"><div class="k">MIXED<small>FP32 AMG inside FP64 Krylov</small></div><button class="toggle on" id="sv_mixed"></button></div>
-        <div class="field"><div class="k">EMULATE<small>df64 operator</small></div><button class="toggle on" id="sv_emul"></button></div>
-        <div class="field"><div class="k">JACOBIAN</div><div class="seg" id="sv_jac"></div></div>
-        <div class="field"><div class="k">TCPRECISION</div><div class="seg" id="sv_tcp"></div></div>
-        <div class="field"><div class="k">ML timestep<small>DTSEQFILE from train-dt</small></div><button class="toggle" id="sv_mldt"></button></div>
-        <div class="field"><div class="k">ML pressure prior<small>PRESSUREPRIOR from train-prior</small></div><button class="toggle" id="sv_prior"></button></div>
-        <div class="field"><div class="k">GPU</div><div class="seg" id="sv_gpu"></div></div>
-        <div class="row" style="margin-top:12px"><button class="btn" id="sv_run">Run</button></div>
+      <div>
+        <div class="card stage">
+          <h3>Run NVRS-CUDA</h3>
+          <p>Defaults: AmgX, MIXED 1, EMULATE 1, analytic Jacobian; the deck's own solver settings, with the time step and Newton start learned during the run.</p>
+          <div class="field"><div class="k">Deck<small>grouped by folder</small></div><div><select id="sv_deck" style="width:100%"></select>
+            <select id="sv_browse" style="width:100%;display:none;margin-top:4px"></select>
+            <input class="text mono" id="sv_other" style="width:100%;display:none;margin-top:4px" placeholder="or type the full path of a .DATA deck">
+            <div class="muted mono" id="sv_path" style="font-size:11.5px;margin-top:4px;word-break:break-all"></div></div></div>
+          <div class="field"><div class="k">Backends<small>one run per backend ticked</small></div><div class="seg" id="sv_be"></div></div>
+          <div class="field"><div class="k">MIXED<small>FP32 AMG inside FP64 Krylov</small></div><button class="toggle on" id="sv_mixed"></button></div>
+          <div class="field"><div class="k">EMULATE<small>df64 operator</small></div><button class="toggle on" id="sv_emul"></button></div>
+          <div class="field"><div class="k">JACOBIAN</div><div class="seg" id="sv_jac"></div></div>
+          <div class="field"><div class="k">TCPRECISION<small>Tensor Core Jacobian only</small></div><div class="seg" id="sv_tcp"></div></div>
+          <div class="field"><div class="k">ML timestep file<small>DTSEQFILE from train-dt</small></div><button class="toggle" id="sv_mldt"></button></div>
+          <div class="field"><div class="k">ML pressure prior file<small>PRESSUREPRIOR from train-prior</small></div><button class="toggle" id="sv_prior"></button></div>
+          <div class="field"><div class="k">GPU<small>detected on this machine</small></div><select id="sv_gpu"></select></div>
+          <div class="row" style="margin-top:12px"><button class="btn" id="sv_run">Run</button></div>
+        </div>
+        <div class="card"><h3>Solver studies on Norne</h3>
+          <p>Precision with AmgX (mixed, FP64, Tensor Core), the three multigrids, and the learned time step and Newton start.</p>
+          <div class="row"><button class="btn ghost" data-stage="regression">Precision regression</button>
+          <button class="btn ghost" data-stage="solvers">AmgX vs HYPRE vs Ginkgo</button>
+          <button class="btn ghost" data-stage="ml-check">ML dt + prior check</button></div>
+        </div>
       </div>
-      <div class="card"><h3>Studies</h3>
-        <p>The comparisons asked for, on Norne: precision with AmgX (mixed, FP64, Tensor Core) and the three multigrids (AmgX, HYPRE, Ginkgo).</p>
-        <div class="row"><button class="btn" data-stage="regression">Precision regression</button>
-        <button class="btn" data-stage="solvers">AmgX vs HYPRE vs Ginkgo</button>
-        <button class="btn ghost" data-stage="ml-check">ML dt + prior check</button>
-        <button class="btn ghost" data-stage="build">Build / install</button></div>
+      <div>
+        <div class="card"><h3>Log</h3><div class="log sm" data-log></div></div>
+        <div class="card"><h3>Simulator settings the workflow uses</h3><p>The <span class="mono">simulation</span> section of <span class="mono">config/resopt.yaml</span>: every ensemble and check the Workflow tab runs uses these.</p>
+          <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="resopt">Save changes</button></div><div id="cfg_sim"></div></div>
       </div>
     </div>
   </section>
 
-  <section id="workflow"><div class="row" style="margin-bottom:10px"><button class="btn" data-save="resopt">Save changes</button><button class="btn" data-stage="deck" title="Run every task switched on under run: (save first)">Run deck</button><span class="muted mono" id="cfgpath_resopt"></span></div><div id="cfg_resopt"></div></section>
-  <section id="norne"><div class="row" style="margin-bottom:10px"><button class="btn" data-save="norne">Save changes</button><button class="btn ghost" data-stage="surrogate">Train surrogate</button><span class="muted mono" id="cfgpath_norne"></span></div><div id="cfg_norne"></div></section>
+  <!-- ============================================================ 2 label -->
+  <section id="label">
+    <p class="intro"><b>Labelled training data.</b> The surrogate learns from simulations, so before it can be trained every member of the prior ensemble (permeability, porosity and fault multipliers) is run in a simulator: NVRS-CUDA on the GPU, or OPM Flow on the CPU (<span class="mono">numerical_solver</span> below). The states, rates and controls are packed into <span class="mono">surrogate/data</span>. This takes hours and is done once.</p>
+    <div class="nset" data-nset></div>
+    <div class="two">
+      <div>
+        <div class="card stage" data-step="preview"></div>
+        <div class="card stage" data-step="label"></div>
+        <div class="card"><h3>Labelling settings</h3><div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_label"></div></div>
+      </div>
+      <div><div class="card" id="mpsprev" style="display:none"></div>
+        <div class="card"><h3>Log</h3><div class="log" data-log></div></div></div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 3 train -->
+  <section id="train">
+    <p class="intro"><b>Train the surrogate</b> (PINO: Fourier neural operators for pressure and saturations, with the black-oil residual in the loss) on the labelled data. Every training run is logged to MLflow; the table below lists the runs and plots their losses while they train.</p>
+    <div class="nset" data-nset data-train></div>
+    <div class="two">
+      <div>
+        <div class="card stage" data-step="train"></div>
+        <div class="card stage" data-step="metrics"></div>
+      </div>
+      <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
+    </div>
+    <div class="card"><h3>MLflow runs</h3>
+      <p>From <span class="mono">surrogate/src/mlruns</span>, refreshed every 30 s. Click a run to plot it. For the full MLflow UI run <span class="mono">mlflow ui --backend-store-uri surrogate/src/mlruns</span> in WSL and open the address it prints.</p>
+      <div style="max-height:260px;overflow:auto"><table class="list" id="mlruns"></table></div>
+      <div class="legend" id="mllegend"></div>
+      <div class="chart" id="mlchart"></div>
+      <div id="metricspng"></div>
+    </div>
+    <div class="card"><h3>Surrogate settings</h3><p>Losses, optimiser, scheduler and the fluid properties used by the physics loss. The workflow fixes PINO, the batch size (4) and at most 300 epochs, so those are not listed.</p>
+      <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_train"></div></div>
+  </section>
+
+  <!-- ============================================================ 4 well models -->
+  <section id="ccr">
+    <p class="intro"><b>Learned well models.</b> The surrogate gives pressure and saturations; the well rates (oil, water, gas) come from models trained on the simulator's states and rates: a CCR mixture of experts (XGBoost and sparse-GP variants) and an LSTM. They need the trained surrogate, and they come before the comparison, which uses them.</p>
+    <div class="nset" data-nset></div>
+    <div class="two">
+      <div>
+        <div class="card stage" data-step="ccr"></div>
+        <div class="card"><h3>Well-model settings</h3><div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_ccr"></div></div>
+      </div>
+      <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 5 compare -->
+  <section id="compare">
+    <p class="intro"><b>Surrogate against NVRS-CUDA.</b> The trained surrogate and well models are run on members and compared with the simulator, field by field and well by well: first on the report steps it was trained on, then on every report step of the deck, rolled out from the start.</p>
+    <div class="nset" data-nset></div>
+    <div class="two">
+      <div>
+        <div class="card stage" data-step="compare"></div>
+        <div class="card stage" data-step="allsteps"></div>
+      </div>
+      <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
+    </div>
+    <div class="card"><h3>Comparison results</h3><div id="allsteps_links"></div><div class="gallery" id="gal_compare"></div></div>
+  </section>
+
+  <!-- ============================================================ 6 history matching -->
+  <section id="hm">
+    <p class="intro"><b>History matching.</b> The observed production is matched by changing the rock: ensemble methods (aREKI, ES-MDA, EKI, EnKF, EnRML, IES, IES2, RML) and gradient methods (L-BFGS on the surrogate, NVRS adjoints). On Norne the surrogate runs inside the loops and NVRS-CUDA only checks the best results (at most 11 runs).</p>
+    <div class="nset" data-nset></div>
+    <div class="two">
+      <div>
+        <div class="card stage" data-step="truedata"></div>
+        <div class="card stage" data-step="hm"></div>
+      </div>
+      <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
+    </div>
+    <div class="card"><h3>Competition result</h3><div id="comp"></div><div class="gallery" id="gal_hm" style="margin-top:10px"></div></div>
+    <div class="card"><h3>Norne history-matching settings</h3><p><span class="mono">competition: Yes</span> runs every method and picks the champion; <span class="mono">No</span> runs the one method in <span class="mono">assimilation</span>.</p>
+      <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_hm_norne"></div></div>
+    <div class="card stage"><h3>Any other deck</h3>
+      <p>History matching on the case in the Workflow tab. <span class="mono">assimilation</span> picks the method: ensemble (aREKI, ESMDA, EnKF, EnRML, IES), gradient (DGN, RML: L-BFGS-B per member, ADJOINT: the surrogate's adjoint with L-BFGS-B) or DDPM-DSI. <i>NVRS adjoint</i> uses the simulator's own adjoint gradients with L-BFGS-B (experimental).</p>
+      <div class="row" style="margin-bottom:8px"><button class="btn" data-stage="hm">Run history matching</button><button class="btn ghost" data-stage="nvrs-hm">Run NVRS adjoint HM</button><button class="btn sm ghost" data-save="resopt">Save changes</button></div>
+      <div id="cfg_hm_any"></div></div>
+  </section>
+
+  <!-- ============================================================ 7 placement -->
+  <section id="place">
+    <p class="intro"><b>Well placement and control.</b> New well locations and the rates of every well are chosen to maximise NPV on the history-matched model: GA or PSO place the wells, EnOpt then tunes the rates over the matched realisations, with a fast proxy inside the search and one NVRS-CUDA run of the best plan at the end. The movie shows the best plan of every generation as the search runs.</p>
+    <div class="nset" data-nset></div>
+    <div class="two">
+      <div>
+        <div class="card stage" data-step="place"></div>
+        <div class="card" id="placecheck" style="display:none"></div>
+      </div>
+      <div class="card"><h3>Log</h3><div class="log sm" data-log></div></div>
+    </div>
+    <div class="card"><h3>Live: the best plan of every generation</h3>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn sm" id="lv_play">Play</button>
+        <input type="range" id="lv_slider" min="0" max="0" value="0" style="flex:1;min-width:200px">
+        <label class="muted"><input type="checkbox" id="lv_follow" checked> follow the search</label>
+        <span class="muted mono" id="lv_label"></span>
+      </div>
+      <div class="live">
+        <div class="cvwrap"><canvas id="livecv" width="300" height="300"></canvas><div class="cbar"><span id="cb_hi"></span><canvas id="cbcv" width="14" height="200"></canvas><span id="cb_lo"></span><span>log10 k, mD</span></div><div class="tip" id="lv_tip"></div></div>
+        <div>
+          <div class="legend"><span>● producer</span><span>▲ injector</span><span>faint line: where the well was in earlier generations</span></div>
+          <div class="chart" id="npvchart"></div>
+          <div id="lv_wells"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card"><h3>Norne placement settings</h3><p><span class="mono">runs/norne_wf/placement.yaml</span>; the matched model is the champion of tab 6.</p>
+      <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="placement">Save changes</button></div><div id="cfg_place"></div></div>
+    <div class="card stage"><h3>Any other deck</h3><p>Well placement on the case in the Workflow tab, on its history-matched realisations when there are any (the <span class="mono">optimisation</span> section of <span class="mono">config/resopt.yaml</span>). The movie above follows this run too.</p>
+      <div class="row" style="margin-bottom:8px"><button class="btn" data-stage="optimise">Run well placement</button><button class="btn sm ghost" data-save="resopt">Save changes</button></div>
+      <div id="cfg_opt_any"></div></div>
+  </section>
+
+  <!-- ============================================================ workflow -->
+  <section id="workflow">
+    <p class="intro"><b>Workflow on any deck</b> (<span class="mono">config/resopt.yaml</span>). Switch tasks on under <span class="mono">run</span>, set the case and GPUs under <span class="mono">workflow</span>, save, then <i>Run deck</i>. The simulator, history-matching and placement settings are in tabs 1, 6 and 7.</p>
+    <div class="row" style="margin-bottom:10px"><button class="btn" data-save="resopt">Save changes</button><button class="btn" data-stage="deck" title="Every task switched on under run:">Run deck</button><span class="muted mono" id="cfgpath_resopt"></span></div>
+    <div class="card"><h3>Run one task on its own</h3>
+      <div class="row">
+        <button class="btn sm ghost" data-stage="priors" title="Prior realisations by two-point or multiple-point statistics">Priors</button>
+        <button class="btn sm ghost" data-stage="forward" title="NVRS-CUDA on every prior member, spread over the GPUs">Forward ensemble</button>
+        <button class="btn sm ghost" data-stage="dataset" title="Pack the runs into training pairs">Dataset</button>
+        <button class="btn sm ghost" data-stage="ar" title="Autoregressive flow-map surrogate on the forward runs">AR surrogate</button>
+        <button class="btn sm ghost" data-stage="train-dt" title="Learn the time step that avoids chops (DTSEQFILE)">Train dt model</button>
+        <button class="btn sm ghost" data-stage="train-prior" title="Learn the Newton start (PRESSUREPRIOR)">Train pressure prior</button>
+        <button class="btn sm ghost" data-stage="report" title="Tables and figures from every stage in one page">Report</button>
+        <button class="btn sm ghost" data-stage="all" title="Every stage in order, stopping at the first failure">Everything</button>
+      </div>
+      <div class="log sm" data-log style="margin-top:10px"></div>
+    </div>
+    <div id="cfg_resopt"></div>
+  </section>
 
   <section id="jobs">
     <div class="two">
@@ -143,29 +397,49 @@ table.t td{border:1px solid var(--line);padding:0} table.t input{width:72px;back
   </section>
 
   <section id="results"><div class="row" style="margin-bottom:10px"><button class="btn ghost" data-stage="report">Rebuild report</button><button class="btn ghost" id="refreshres">Refresh</button></div><div class="gallery" id="gallery"></div></section>
+
+  <section id="guide"><div class="guide" id="guidebody">Loading the guide...</div></section>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
 const api = async (url, body) => {
   const r = await fetch(url, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail || m; } catch(e) {} throw new Error(m); }
   return r.json();
 };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmtT = t => t ? new Date(t * 1000).toLocaleString([], {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : "";
+const fmtNum = v => v == null ? "" : (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(3) : (+v.toPrecision(5)).toString());
 
 // ---------------------------------------------------------------- tabs
-const TABS = [["dash","Dashboard"],["studio","Deck Studio"],["solver","Solver"],["workflow","Workflow"],["norne","Norne surrogate"],["jobs","Jobs"],["results","Results"]];
+const TABS = [["dash","Dashboard"],["studio","Deck Studio"],"|",
+  ["solver","Simulate",1],["label","Label data",2],["train","Train surrogate",3],["ccr","Well models",4],
+  ["compare","Compare",5],["hm","History matching",6],["place","Well placement",7],"|",
+  ["workflow","Workflow (any deck)"],["jobs","Jobs"],["results","Results"],["guide","Guide"]];
+let TAB = "dash";
 function show(id){
-  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === id));
+  if (!document.getElementById(id)) id = "dash";
+  TAB = id;
+  $$("main > section").forEach(s => s.classList.toggle("on", s.id === id));
+  $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === id));
   try { localStorage.setItem("resopt.tab", id); } catch(e) {}
-  if (id === "studio" && window.editor) editor.layout();
+  if (id === "studio" && window.editor?.layout) editor.layout();
   if (id === "results") loadResults();
+  if (id === "guide") loadGuide();
+  if (id === "train") loadMlflow();
+  if (id === "compare") loadGallery("gal_compare", "FORWARD_RESULTS,COMPARE_RESULTS");
+  if (id === "hm") loadGallery("gal_hm", "HM_RESULTS");
+  if (id === "place") loadLive();
+  if (id === "dash") { loadExternal(); loadDashTrain(); }
+  if (["label","train","ccr","compare","hm","place"].includes(id)) { loadSummary(); attachTabLog(id); }
+  loadNorneStatus();
 }
-$("#tabs").innerHTML = TABS.map(([id,l]) => `<button data-t="${id}">${l}</button>`).join("");
-$("#tabs").onclick = e => e.target.dataset.t && show(e.target.dataset.t);
+$("#tabs").innerHTML = TABS.map(t => t === "|" ? `<span class="sep"></span>` :
+  `<button data-t="${t[0]}">${t[2] ? `<span class="n">${t[2]}</span>` : ""}${t[1]}</button>`).join("");
+$("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) show(b.dataset.t); };
 
 // -------------------------------------------------------------- status
 let SYS = {gpus:[]};
@@ -176,37 +450,172 @@ async function loadStatus(){
     + (SYS.wsl.needed ? p(SYS.wsl.installed && SYS.wsl.gpu, SYS.wsl.installed ? (SYS.wsl.gpu ? "WSL GPU" : "WSL no GPU") : "WSL missing") : "")
     + p(!!SYS.nvrs_bin, SYS.nvrs_bin ? "nvrs_cuda built" : "nvrs_cuda not built")
     + p(SYS.llm, SYS.llm ? "LLM help" : "LLM offline");
-  seg("#sv_gpu", SYS.gpus.length ? SYS.gpus.map(g => String(g.index)) : ["0"], "0");
+  const sel = $("#sv_gpu"), keep = sel.value;
+  sel.innerHTML = (SYS.gpus.length ? SYS.gpus : [{index:0, name:"GPU 0", mem_total:0}]).map(g =>
+    `<option value="${g.index}">GPU ${g.index}: ${esc(g.name.replace("NVIDIA ",""))}${g.mem_total ? ` (${Math.round(g.mem_total/1024)} GB)` : ""}</option>`).join("");
+  sel.value = keep || String(defaultGpu());
+  $$(".gpusel[data-pending]").forEach(el => fillGpus(el));
+  $$("select.gpuone").forEach(el => fillGpu(el));
+  renderNset();
+}
+function defaultGpu(){ const ada = SYS.gpus.find(g => /ada/i.test(g.name)); return ada ? ada.index : (SYS.gpus[0]?.index ?? 0); }
+
+// ------------------------------------------------- the Norne workflow steps
+const STEPS = {
+  preview: {tab:"label",   title:"Preview the prior (multiple-point statistics)", needs:[],
+            desc:"The training image and three realisations of layer 1 that type_geo 3 would give, in a few seconds on the CPU. It redraws by itself when you change a prior setting below (training image, facies values, MPSlib settings). Set type_geo to 3 to label with it."},
+  label:   {tab:"label",   title:"Label the training ensemble", needs:[], force:"Label again (the current data are moved aside, not deleted)",
+            desc:"Runs every member of the prior ensemble in the simulator chosen below and packs the results for training. Hours; done once."},
+  train:   {tab:"train",   title:"Train the surrogate", needs:["label"],
+            desc:"PINO training on the GPUs ticked above (DDP when more than one), at most 300 epochs, keeping the best checkpoint. Follow it in the MLflow panel."},
+  metrics: {tab:"train",   title:"Training curves", needs:["train"],
+            desc:"Plots the losses of the last training run. It can run while training continues."},
+  ccr:     {tab:"ccr",     title:"Train the well models", needs:["train"],
+            desc:"CCR mixture of experts (states and rock inputs, XGBoost-XGBoost and XGBoost-sparse GP, hard and soft) and the LSTM, from the simulator's states and rates."},
+  compare: {tab:"compare", title:"Compare on the trained report steps", needs:["train","ccr"],
+            desc:"Surrogate and well models against one NVRS-CUDA run of a member: pressure, saturation maps and well rates at the report steps used in training."},
+  allsteps:{tab:"compare", title:"Every report step (247)", needs:["train","ccr"],
+            desc:"The same comparison rolled out over every report step of the deck, on a random training member: how far the surrogate holds beyond its training steps."},
+  truedata:{tab:"hm",      title:"Observed data", needs:[], force:"Run the true model again",
+            desc:"One NVRS-CUDA run of the true Norne model; its oil, water and gas rates at the trained report steps are the data to match (Flow.xlsx). Skipped when it exists."},
+  hm:      {tab:"hm",      title:"History match", needs:["train","ccr","truedata"],
+            desc:"With competition on: every ensemble method from the same prior and data, the best member of each checked in NVRS-CUDA, the best of these refined by pCN, SMC and L-BFGS; the champion goes to well placement. Every ensemble is saved."},
+  place:   {tab:"place",   title:"Place the wells", needs:["hm"],
+            desc:"Turns the champion into a deck, runs the optimiser in the settings below on the proxy, then one NVRS-CUDA run of the best plan."},
+};
+const TITLE_OF_TAB = {label:"2 · Label data", train:"3 · Train surrogate", ccr:"4 · Well models", compare:"5 · Compare", hm:"6 · History matching", place:"7 · Well placement"};
+let NST = {done:{}, jobs:{}, settings:{}};
+function stepState(s){
+  const j = NST.jobs[s], d = NST.done[s];
+  if (j && j.status === "running") return ["running", `running ${Math.round(j.elapsed/60)} min`];
+  if ((NST.external || []).includes(s)) return ["running", "running (started outside this page)"];
+  if (j && j.status === "failed" && (j.rc === 2 || j.rc === 3) && !d) return ["", j.rc === 3 ? "not started: another step was running" : "not started: an earlier step is missing"];
+  if (j && j.status !== "done" && (!d || d < j.t0)) return ["failed", j.status === "stopped" ? "stopped" : "failed: see the log"];
+  if (d) return ["done", `done · ${fmtT(d)}`];
+  return ["", "not run yet"];
+}
+function renderSteps(){
+  $$(".stage[data-step]").forEach(el => {
+    const s = el.dataset.step, S = STEPS[s];
+    if (!el.dataset.built) {
+      el.innerHTML = `<h3>${S.title} <span class="badge" data-badge></span></h3><p>${S.desc}</p><div class="needs" data-needs></div>
+        <div class="row"><button class="btn" data-nrun="${s}">Run</button>${S.force ? `<label class="muted"><input type="checkbox" data-force> ${S.force}</label>` : ""}</div>`;
+      el.dataset.built = 1;
+    }
+    const [cls, txt] = stepState(s);
+    const b = el.querySelector("[data-badge]"); b.className = "badge " + cls; b.textContent = txt;
+    const miss = S.needs.filter(n => !NST.done[n]);
+    el.querySelector("[data-needs]").innerHTML = miss.length ? "First: " + miss.map(n =>
+      `<a href="#" data-goto="${STEPS[n].tab}">${STEPS[n].title} (${TITLE_OF_TAB[STEPS[n].tab]})</a>`).join(", ") : "";
+    el.querySelector("[data-nrun]").disabled = cls === "running";
+  });
+  renderFlow();
+}
+const FLOW = [["solver","1","Simulate","one NVRS-CUDA run of a deck",null],["label","2","Label data","the ensemble in NVRS-CUDA or OPM Flow","label"],
+  ["train","3","Train surrogate","PINO, with MLflow","train"],["ccr","4","Well models","CCR and LSTM rates","ccr"],
+  ["compare","5","Compare","surrogate vs NVRS-CUDA","compare"],["hm","6","History matching","ensemble, L-BFGS, adjoint","hm"],
+  ["place","7","Well placement","GA/PSO + EnOpt, live","place"]];
+function renderFlow(){
+  $("#flow").innerHTML = FLOW.map(([t,n,ti,d,s], i) => {
+    const [cls, txt] = s ? stepState(s) : ["", "any time"];
+    return (i ? `<div class="arr">→</div>` : "") + `<div class="box" data-goto="${t}"><div class="t" data-goto="${t}"><span class="num">${n}</span>${ti}</div><div class="d" data-goto="${t}">${d}</div><span class="badge ${cls}" data-goto="${t}">${txt}</span></div>`;
+  }).join("");
+}
+async function loadNorneStatus(){
+  try { NST = await api("/api/norne/status"); } catch(e){ return; }
+  renderSteps();
+}
+async function runNorne(step, force){
+  await saveAll();
+  const tab = STEPS[step].tab;
+  try { const j = await api("/api/norne/run", {step, force:!!force}); streamTo(tab, j.id, j.name); }
+  catch(e) { logMsg(tab, e.message); }
+  loadNorneStatus();
+}
+document.addEventListener("click", e => {
+  const s = e.target.dataset?.nrun;
+  if (s) { const f = e.target.closest(".stage").querySelector("[data-force]"); runNorne(s, f && f.checked); }
+});
+
+// shared run settings: the same members, held-out fraction and GPUs in every step
+function gpuName(i){ const g = SYS.gpus.find(g => g.index === i); return g ? `GPU ${i}: ${g.name.replace("NVIDIA ","")}` : `GPU ${i}`; }
+function renderNset(){
+  const s = NST.settings || {}; if (s.ntrain == null) return;
+  if (document.activeElement?.closest?.("[data-nset]")) return;  // never redraw under the cursor
+  const gs = SYS.gpus.length ? SYS.gpus.map(g => g.index) : [0, 1];
+  $$("[data-nset]").forEach(el => {
+    const train = el.hasAttribute("data-train");
+    el.innerHTML = `<span class="muted"><b style="color:var(--text)">Run settings</b>, the same for every step:</span>
+      <label title="Training members plus held-out members (custom.ntrain)">Members <input class="text mono" data-ns="ntrain" value="${esc(s.ntrain)}"></label>
+      <label title="The last fraction of the members is held out for testing (NORNE_VAL_FRAC)">Held out <input class="text mono" data-ns="val_frac" value="${esc(s.val_frac)}"></label>
+      <label>GPU <select data-ns="gpu">${gs.map(i => `<option value="${i}" ${i === s.gpu ? "selected" : ""}>${esc(gpuName(i))}</option>`).join("")}</select></label>
+      ${s.deck ? `<span class="muted" title="${esc(s.deck.full)}">Deck <a href="#" data-godeck class="mono" style="color:${s.deck.exists ? "var(--green2)" : "var(--red)"}">${esc(s.deck.value)}</a>${s.deck.exists ? "" : " (not found)"}</span>` : ""}
+      ${train ? `<span class="muted">Training GPUs</span><span class="gpusel">${gs.map(i => `<label class="${s.train_gpus.includes(i) ? "on" : ""}"><input type="checkbox" data-tg value="${i}" ${s.train_gpus.includes(i) ? "checked" : ""}> ${esc(gpuName(i))}</label>`).join("")}</span>` : ""}`;
+  });
+}
+document.addEventListener("change", async e => {
+  const k = e.target.dataset?.ns, tg = e.target.hasAttribute?.("data-tg");
+  if (!k && !tg) return;
+  const upd = {};
+  if (k) { const v = Number(e.target.value); if (isNaN(v) || v <= 0) return; upd[k] = k === "val_frac" ? v : Math.round(v); }
+  if (tg) { const v = [...e.target.closest(".gpusel").querySelectorAll("input:checked")].map(i => Number(i.value)); if (!v.length) { e.target.checked = true; return; } upd.train_gpus = v; }
+  NST.settings = await api("/api/norne/settings", upd);
+  e.target.blur();
+  renderNset();
+});
+
+// the deck link in the run settings bar: open the Train tab at the DECK setting
+document.addEventListener("click", e => {
+  if (!e.target.closest?.("[data-godeck]")) return;
+  e.preventDefault(); show("train");
+  const el = document.querySelector('[data-path="norne::custom.DECK"]'); if (!el) return;
+  let d = el.closest("details"); while (d) { d.open = true; d = d.parentElement.closest("details"); }
+  setTimeout(() => { el.scrollIntoView({block: "center"}); el.closest(".field").animate([{background:"#2a3a10"},{background:"transparent"}], {duration: 1600}); }, 50);
+});
+
+// steps running outside the page (norne110.sh, post_train.sh)
+async function loadExternal(){
+  try {
+    const r = await api("/api/norne/running");
+    const mine = Object.values(NST.jobs || {}).some(j => j.status === "running");
+    $("#extrun").style.display = r.lines.length && !mine ? "block" : "none";  // the GUI's own steps show in their tabs
+    $("#extlines").textContent = r.lines.join("\n");
+  } catch(e) {}
 }
 
-// ---------------------------------------------------------- dashboard
-const STAGES = [
-  ["check","Check","GPUs, WSL, binaries and Python packages."],
-  ["build","Build","NVRS-CUDA from simulator/ with HYPRE, AmgX, Ginkgo, OPM Flow (source), Tensor Core and FP64 arms; Norne data."],
-  ["regression","Precision regression","Norne with AmgX: mixed vs fully FP64 vs Tensor Core Jacobian."],
-  ["solvers","Multigrid comparison","Norne on one GPU: AmgX vs HYPRE vs Ginkgo."],
-  ["priors","Priors","Prior realisations of the Norne rock: Gaussian fields, as in the Norne example."],
-  ["forward","Forward ensemble","NVRS-CUDA on every prior member, spread over the GPUs."],
-  ["dataset","Dataset","Pack runs into training pairs: states, rates, timesteps."],
-  ["train-dt","Train dt model","Learn the timestep that avoids chopping; writes DTSEQFILE."],
-  ["train-prior","Train pressure prior","Learn p(n+1) for the Newton initial iterate; writes PRESSUREPRIOR."],
-  ["ml-check","ML check","Same case: adaptive dt, predicted dt, predicted dt + prior."],
-  ["surrogate","Norne surrogate","All six steps: NVRS-labelled data, PINO/FNO training, CCR, inference, alpha-REKI."],
-  ["sur-data","Surrogate data","Label the Norne ensemble with NVRS-CUDA (or Flow)."],
-  ["sur-train","Surrogate training","FNO/PINO, DDP over the ranks."],
-  ["sur-infer","Surrogate inference","CCR well model, then surrogate vs simulator."],
-  ["sur-hm","Surrogate HM","alpha-REKI history matching through the surrogate."],
-  ["ar","AR surrogate","Autoregressive flow map on any deck's forward runs."],
-  ["hm","History matching","alpha-REKI, ES-MDA or DDPM-DSI (Workflow tab)."],
-  ["nvrs-hm","Adjoint HM","History matching with NVRS adjoint gradients (experimental)."],
-  ["optimise","Well optimisation","Producer/injector ijk and injection rates by GA or PSO, maximising NPV."],
-  ["report","Report","Tables and figures from every stage in one page."],
-];
-$("#stages").innerHTML = STAGES.map(([s,t,d]) => `<div class="card"><h3>${t}</h3><p>${d}</p><button class="btn" data-stage="${s}">Run</button></div>`).join("")
-  + `<div class="card" style="border-color:var(--green)"><h3>Run the deck</h3><p>Every task switched on under <span class="mono">run:</span> in the Workflow tab.</p><button class="btn" data-stage="deck">Run deck</button></div><div class="card" style="border-color:var(--green)"><h3>Everything</h3><p>All stages in order, stopping at the first failure.</p><button class="btn" data-stage="all">Run all</button></div>`;
+// ---------------------------------------------------------- tab logs
+const TABLOG = {};   // tab -> job id shown
+function tabLog(tab){ return document.querySelector(`#${tab} [data-log]`); }
+function logMsg(tab, msg){ const el = tabLog(tab); if (!el) { alert(msg); return; } el.style.display = ""; el.textContent = msg + "\n"; }
+function streamTo(tab, id, name){
+  const el = tabLog(tab);
+  if (!el) { openJob(id); show("jobs"); return; }
+  el.style.display = "";
+  if (TABLOG[tab]?.es) TABLOG[tab].es.close();
+  el.textContent = `${name}\n`;
+  const es = new EventSource(`/api/jobs/${id}/stream`);
+  TABLOG[tab] = {id, es};
+  es.onmessage = e => { const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent += JSON.parse(e.data).replace(/\x1b\[[0-9;]*m/g, "") + "\n"; if (atEnd) el.scrollTop = el.scrollHeight; };
+  es.addEventListener("end", e => { const j = JSON.parse(e.data); el.textContent += `\n[${j.status}, ${Math.round(j.elapsed)} s]\n`; el.scrollTop = el.scrollHeight; es.close(); loadNorneStatus(); loadJobs(); loadSummary(); });
+}
+function attachTabLog(tab){  // show the newest job of this tab's steps
+  const js = Object.entries(NST.jobs || {}).filter(([s]) => STEPS[s]?.tab === tab).map(([, j]) => j);
+  if (!js.length) return;
+  js.sort((a, b) => a.t0 - b.t0);
+  const j = js.find(j => j.status === "running") || js[js.length - 1];
+  if (TABLOG[tab]?.id !== j.id) streamTo(tab, j.id, j.name);
+}
+
+// -------------------------------------------------- pipeline stages (any deck)
 document.addEventListener("click", async e => {
   const s = e.target.dataset?.stage;
-  if (s) { const j = await api("/api/run", {stage:s, args:{}}); openJob(j.id); show("jobs"); }
+  if (s) {
+    await saveAll();
+    const tab = e.target.closest("main > section")?.id;
+    try { const j = await api("/api/run", {stage:s, args:{}}); streamTo(tab, j.id, j.name); } catch(err) { logMsg(tab, err.message); }
+  }
+  const g = e.target.dataset?.goto;
+  if (g) { e.preventDefault(); show(g); }
   const w = e.target.dataset?.save;
   if (w) saveConfig(w);
 });
@@ -221,15 +630,43 @@ function seg(sel, options, value, onchange){
 document.addEventListener("click", e => { if (e.target.classList.contains("toggle") && !e.target.dataset.path) e.target.classList.toggle("on"); });
 
 // --------------------------------------------------------- config forms
-const DIRTY = {resopt:{}, norne:{}};
+// Each setting is shown in exactly one tab: the tab of the step that uses it.
+const DIRTY = {resopt:{}, norne:{}, placement:{}};
+// set by the workflow itself (norne_stage.sh), so not editable here
+const FIXED = new Set(["custom.ntrain","custom.interest","custom.enter","custom.file_response","custom.reset_models",
+  "custom.model_Distributed","custom.fno_type","batch_size.grid_fno","training.max_steps"]);
+const LABEL_KEYS = new Set(["numerical_solver","nval","ntest","seed"]);
+// the grid the prior is generated on, and the bounds its rock is clipped to
+const GRID_KEYS = new Set(["nx","ny","nz","minn","maxx","minnp","maxxp"]);
+const CCR_KEYS = new Set(["Number_of_experts","Type_of_experts","iteration_experts"]);
+function slotOf(which, f){
+  if (which === "placement") return "place";
+  if (which === "resopt") {
+    if (f.section === "simulation") return "sim";
+    if (f.section.startsWith("history_matching")) return "hm_any";
+    if (f.section === "optimisation") return "opt_any";
+    return "resopt";
+  }
+  if (FIXED.has(f.path)) return null;
+  if ((f.section === "custom" && LABEL_KEYS.has(f.key)) || f.section.startsWith("custom.geostats")
+      || (f.section === "custom.PROPS" && GRID_KEYS.has(f.key))) return "label";
+  if (f.path === "custom.INVERSE_PROBLEM.Train_Moe" || (f.section === "custom" && CCR_KEYS.has(f.key))) return "ccr";
+  if (f.section.startsWith("custom.INVERSE_PROBLEM")) return "hm_norne";
+  return "train";
+}
+const OPEN_SECTIONS = new Set(["run","workflow","simulation","optimisation","history_matching","custom.INVERSE_PROBLEM","custom.INVERSE_PROBLEM.competition_settings","custom.geostats"]);
 async function loadConfig(which){
   const c = await api(`/api/config/${which}`);
-  $(`#cfgpath_${which}`).textContent = c.path;
-  const bySec = {};
-  c.fields.forEach(f => (bySec[f.section] ??= []).push(f));
-  $(`#cfg_${which}`).innerHTML = Object.entries(bySec).map(([sec, fs], i) =>
-    `<details class="sec" ${i < 3 ? "open" : ""}><summary>${esc(sec)} <span class="muted">(${fs.length})</span></summary><div class="body">${fs.map(f => fieldHTML(which, f)).join("")}</div></details>`).join("");
-  $(`#cfg_${which}`).querySelectorAll("[data-path]").forEach(el => bindField(which, el));
+  if (which === "resopt") $("#cfgpath_resopt").textContent = c.path;
+  const slots = {};
+  c.fields.forEach(f => { const s = slotOf(which, f); if (s) ((slots[s] ??= {})[f.section] ??= []).push(f); });
+  Object.entries(slots).forEach(([slot, bySec]) => {
+    const el = $(`#cfg_${slot}`); if (!el) return;
+    const secs = Object.entries(bySec), single = secs.length === 1;
+    el.innerHTML = secs.map(([sec, fs]) => single ? `<div>${fs.map(f => fieldHTML(which, f)).join("")}</div>` :
+      `<details class="sec" ${(slot === "place" ? sec === "optimisation" : OPEN_SECTIONS.has(sec) || slot === "label" || slot === "ccr") ? "open" : ""}><summary>${esc(sec)} <span class="muted">(${fs.length})</span></summary><div class="body">${fs.map(f => fieldHTML(which, f)).join("")}</div></details>`).join("");
+    el.querySelectorAll("[data-path]").forEach(x => bindField(which, x));
+  });
 }
 function fieldHTML(which, f){
   const id = `${which}::${f.path}`, c = f.control, v = f.value;
@@ -238,11 +675,45 @@ function fieldHTML(which, f){
   else if (c.kind === "choice") w = `<div class="seg" data-path="${esc(id)}">${c.options.map(o => `<button data-v="${esc(o)}" class="${String(o)===String(v)?"on":""}">${esc(o)}</button>`).join("")}</div>`;
   else if (c.kind === "number") w = `<div class="stepper" data-path="${esc(id)}" data-step="${c.step}" data-int="${c.integer?1:0}"><button data-d="-1">−</button><input value="${esc(v)}"><button data-d="1">+</button></div>`;
   else if (c.kind === "table") w = `<table class="t" data-path="${esc(id)}">${v.map(r => `<tr>${r.map(x => `<td><input value="${esc(x)}"></td>`).join("")}</tr>`).join("")}</table>`;
+  else if (c.kind === "gpus") w = `<div class="gpusel" data-path="${esc(id)}" data-pending="1" data-v="${esc(JSON.stringify(v))}"></div>`;
+  else if (c.kind === "gpu") w = `<select class="gpuone" data-path="${esc(id)}" data-v="${esc(v)}"></select>`;
+  else if (c.kind === "file") {
+    // the files (or folders) next to the current one; "Other path..." for anything else
+    const opts = c.options.includes(v) ? c.options : [v, ...c.options];
+    w = `<div class="filepick"><select data-path="${esc(id)}" data-file="1" data-base="${esc(c.base || "")}" data-dir="${esc(c.dir || "")}" data-folder="${c.folder ? 1 : 0}" data-linux="${c.linux ? 1 : 0}">${opts.map(o => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc((c.labels || {})[o] || o)}</option>`).join("")}<option value="__other__">Other path...</option></select>
+      <input class="text mono" data-other style="width:100%;display:none;margin-top:4px" placeholder="${c.folder ? "a folder" : "a file"}, as the code reads it" value="${esc(v)}"><div class="muted mono" data-where style="font-size:11px;margin-top:3px"></div></div>${c.note ? `<div class="muted" style="font-size:11.5px;margin-top:4px">${esc(c.note)}</div>` : ""}`;
+  }
+  else if (c.kind === "multi") w = `<div class="multi" data-path="${esc(id)}" data-v="${esc(JSON.stringify(v))}" data-opts="${esc(JSON.stringify(c.options))}" data-help="${esc(JSON.stringify(c.help || {}))}"></div><div class="muted mhelp" style="font-size:11.5px;margin-top:4px"></div>${c.note ? `<div class="muted" style="font-size:11.5px;margin-top:4px">${esc(c.note)}</div>` : ""}`;
   else if (c.kind === "list") w = `<input class="text mono" style="width:100%" data-path="${esc(id)}" data-list="1" value="${esc(JSON.stringify(v))}">`;
   else w = `<input class="text" style="width:100%" data-path="${esc(id)}" value="${esc(v)}">`;
   return `<div class="field"><div class="k">${esc(f.key)}<small>${esc(f.help).slice(0,240)}</small></div><div>${w}</div></div>`;
 }
-function mark(which, el, path, value){ DIRTY[which][path] = value; el.closest(".field").classList.add("dirty"); }
+function fillGpus(el){
+  if (!SYS.gpus.length) return;  // filled again when /api/system answers
+  const cur = JSON.parse(el.dataset.v || "[]").map(Number);
+  delete el.dataset.pending;
+  el.innerHTML = SYS.gpus.map(g => `<label class="${cur.includes(g.index)?"on":""}"><input type="checkbox" value="${g.index}" ${cur.includes(g.index)?"checked":""}> GPU ${g.index}: ${esc(g.name.replace("NVIDIA ",""))}</label>`).join("");
+}
+function fillGpu(el){
+  if (el.options.length && !SYS.gpus.length) return;
+  const gs = SYS.gpus.length ? SYS.gpus : [{index:Number(el.dataset.v)||0, name:"GPU"}];
+  const keep = el.value || el.dataset.v;
+  el.innerHTML = gs.map(g => `<option value="${g.index}">GPU ${g.index}: ${esc(g.name.replace("NVIDIA ",""))}</option>`).join("");
+  el.value = keep;
+}
+let PREVT = null;
+function mark(which, el, path, value){
+  DIRTY[which][path] = value; el.closest(".field").classList.add("dirty");
+  // a prior setting redraws the preview at once: save, then preview (a few seconds)
+  if (which === "norne" && path.startsWith("custom.geostats")) {
+    clearTimeout(PREVT);
+    PREVT = setTimeout(async () => {
+      $("#mpsprev").style.display = "";
+      $("#mpsprev").innerHTML = `<h3>Prior preview</h3><p class="muted">Drawing the preview for the new settings...</p>`;
+      await saveConfig("norne"); runNorne("preview");
+    }, 900);
+  }
+}
 function bindField(which, el){
   const path = el.dataset.path.split("::")[1];
   if (el.classList.contains("toggle")) el.onclick = () => { el.classList.toggle("on"); const on = el.classList.contains("on"); let v = on ? el.dataset.on : el.dataset.off; if (v === "true" || v === "false") v = v === "true"; mark(which, el, path, v); };
@@ -252,16 +723,158 @@ function bindField(which, el){
     const set = x => { inp.value = isInt ? Math.round(x) : +x.toPrecision(6); mark(which, el, path, Number(inp.value)); };
     el.onclick = e => { const d = e.target.dataset.d; if (d) set(Number(inp.value) + Number(d) * step); };
     inp.onchange = () => set(Number(inp.value));
+  } else if (el.classList.contains("gpusel")) { fillGpus(el); el.onchange = () => {
+      const v = [...el.querySelectorAll("input:checked")].map(i => Number(i.value));
+      el.querySelectorAll("label").forEach(l => l.classList.toggle("on", l.querySelector("input").checked));
+      el.dataset.v = JSON.stringify(v);
+      if (v.length) mark(which, el, path, v); };  // at least one GPU
+  } else if (el.dataset.file) {
+    const other = el.parentElement.querySelector("[data-other]"), where = el.parentElement.querySelector("[data-where]");
+    const base = el.dataset.base, folder = el.dataset.folder === "1";
+    let cur = el.value, at = el.dataset.dir;
+    // a folder browser inside the menu: up one folder, into a subfolder, pick a file (or this folder)
+    const browseTo = async dir => {
+      let r; try { r = await api(`/api/browse?dir=${encodeURIComponent(dir)}&base=${encodeURIComponent(base)}&linux=${el.dataset.linux}`); } catch(e) { where.textContent = e.message; return; }
+      el.innerHTML = `<option value="${esc(cur)}">${esc(cur)}</option>` +
+        `<optgroup label="In ${esc(r.shown)}/">` +
+        (r.parent ? `<option value="__dir__${esc(r.parent)}">📁 ..   (${esc(r.parent)})</option>` : "") +
+        (folder ? `<option value="${esc(r.here)}">✔ use this folder (${esc(r.here)})</option>` : "") +
+        r.dirs.map(d => `<option value="__dir__${esc(d.path)}">📁 ${esc(d.name)}/</option>`).join("") +
+        (folder ? "" : r.files.map(f => `<option value="${esc(f.value)}">${esc(f.name)}</option>`).join("")) +
+        `</optgroup><option value="__other__">Other path...</option>`;
+      at = dir; el.value = cur; where.textContent = `Saved as ${cur}  ·  browsing ${r.shown}/`;
+    };
+    if (el.dataset.dir) browseTo(el.dataset.dir);
+    // set from code (Fill from the deck): the value, then the folder it is in
+    el._set = (v, dir) => { cur = v; mark(which, el, path, v); if (dir) browseTo(dir); else { if (![...el.options].some(o => o.value === v)) el.insertAdjacentHTML("afterbegin", `<option value="${esc(v)}">${esc(v)}</option>`); el.value = v; } };
+    if (which === "norne" && path === "custom.SUMMARY_DATA") {
+      const box = document.createElement("div"); box.className = "sumed";
+      box.innerHTML = `<button type="button" class="btn sm ghost">Hide the summary editor</button><div class="sumpanel" style="display:none"></div>`;
+      el.parentElement.appendChild(box);
+      const btn = box.querySelector("button"), panel = box.querySelector(".sumpanel");
+      const toggle = async () => { await openSummaryEditor(panel, cur);
+        btn.textContent = panel.style.display === "none" ? "Write the summary here" : "Hide the summary editor"; };
+      btn.onclick = toggle;
+      setTimeout(toggle, 0);  // open from the start, once the other settings are on the page
+    }
+    if (which === "norne" && path === "custom.DECK") {
+      const box = document.createElement("div"); box.className = "deckfill";
+      box.innerHTML = `<button type="button" class="btn sm ghost">Fill the other file settings from this deck</button><div class="muted" style="font-size:11.5px;margin-top:4px"></div>`;
+      el.parentElement.appendChild(box);
+      box.querySelector("button").onclick = () => fillFromDeck(cur);
+    }
+    el.onchange = () => {
+      const v = el.value;
+      if (v.startsWith("__dir__")) { browseTo(v.slice(7)); return; }
+      const o = v === "__other__"; other.style.display = o ? "" : "none";
+      if (o) { other.value = cur; other.focus(); return; }
+      cur = v; mark(which, el, path, v);
+      browseTo(at);
+      if (which === "norne" && path === "custom.DECK") fillFromDeck(v);  // the rest follows the deck  // redraw so the box shows the full path written to the config, not the bare file name
+    };
+    other.onchange = () => { if (other.value.trim()) mark(which, el, path, other.value.trim()); };
+  } else if (el.classList.contains("multi")) {
+    // the picked names as chips in their order; "Choose ▾" opens the full list with a tick per name.
+    // Ticking adds the name (at the end), unticking drops it; the list stays open until a click outside.
+    let open = false;
+    const draw = () => {
+      const v = JSON.parse(el.dataset.v), opts = JSON.parse(el.dataset.opts), H = JSON.parse(el.dataset.help || "{}");
+      const leg = el.nextElementSibling;  // what the chosen names mean, in their order
+      if (leg?.classList.contains("mhelp")) leg.innerHTML = v.map(x => `<span class="mono">${esc(x)}</span> ${esc(H[x] || "")}`).join("; ");
+      el.innerHTML = v.map((x, i) => `<span class="chip" title="${esc(H[x] || x)}">${esc(x)}<button data-rm="${i}" title="Remove ${esc(x)}">×</button></span>`).join("") +
+        `<button type="button" class="pick" data-open>Choose ▾</button>` +
+        (open ? `<div class="menu">${opts.map(o => `<label class="${v.includes(o) ? "on" : ""}"><input type="checkbox" data-opt="${esc(o)}" ${v.includes(o) ? "checked" : ""}><span><b>${esc(o)}</b>${H[o] ? `<span class="muted" style="font-family:var(--sans,inherit)"> ${esc(H[o])}</span>` : ""}</span></label>`).join("")}</div>` : "");
+    };
+    draw();
+    const set = v => { el.dataset.v = JSON.stringify(v); draw(); mark(which, el, path, v); };
+    el.onclick = e => {
+      e.stopPropagation();
+      if (e.target.closest("[data-open]")) { open = !open; draw(); return; }
+      const i = e.target.dataset.rm; if (i == null) return; const v = JSON.parse(el.dataset.v);
+      if (v.length === 1) return;  // a list keeps at least one name
+      v.splice(Number(i), 1); set(v); };
+    el.onchange = e => { const o = e.target.dataset.opt; if (o == null) return; let v = JSON.parse(el.dataset.v);
+      if (e.target.checked) { if (!v.includes(o)) v.push(o); }
+      else { if (v.length === 1) { e.target.checked = true; return; } v = v.filter(x => x !== o); }
+      set(v); };
+    document.addEventListener("click", e => { if (open && !el.contains(e.target)) { open = false; draw(); } });
+  } else if (el.classList.contains("gpuone")) { fillGpu(el); el.onchange = () => mark(which, el, path, Number(el.value));
   } else if (el.tagName === "TABLE") el.oninput = () => mark(which, el, path, [...el.rows].map(r => [...r.querySelectorAll("input")].map(i => Number(i.value))));
   else el.onchange = () => { let v = el.value; if (el.dataset.list) { try { v = JSON.parse(v); } catch(e){ return; } } mark(which, el, path, v); };
 }
-async function saveConfig(which){
-  const n = Object.keys(DIRTY[which]).length;
-  if (!n) return;
-  await api(`/api/config/${which}`, DIRTY[which]);
-  DIRTY[which] = {};
-  document.querySelectorAll(`#cfg_${which} .dirty`).forEach(e => e.classList.remove("dirty"));
+// DECK_CONFIG's file settings read off the deck's INCLUDE files, so nobody has to know the names
+async function fillFromDeck(deck){
+  const note = $(".deckfill .muted");
+  note.textContent = "Reading the deck...";
+  let r; try { r = await api(`/api/deck_files?deck=${encodeURIComponent(deck)}`); } catch(e) { note.textContent = e.message; return; }
+  if (r.error) { note.textContent = r.error; return; }
+  const set = [];
+  for (const [k, v] of Object.entries(r.values)) {
+    if (k === "custom.DECK") continue;
+    const el = document.querySelector(`[data-path="norne::${k}"]`); if (!el) continue;
+    const old = el._set ? null : el.value;
+    if (el._set) el._set(v, r.dirs[k]); else { el.value = v; mark("norne", el, k, v); }
+    set.push(`${k.split(".")[1]} = ${v}`);
+  }
+  note.innerHTML = `Filled from the deck (press <b>Save changes</b> to keep): ${esc(set.join("; "))}.` +
+    (r.missing.length ? ` <span style="color:var(--amber,#e0a030)">Not found as a separate INCLUDE file, set by hand: ${esc(r.missing.join(", "))}.</span>` : "");
 }
+// SUMMARY_DATA written in the page: tick the quantities and wells (from the completion schedule), or type it
+const SUMQ = [["WOPR","oil rate","prod"],["WWPR","water rate","prod"],["WGPR","gas rate","prod"],["WBHP","bottom-hole pressure","all"],
+              ["WWIR","water injection rate","winj"],["WGIR","gas injection rate","ginj"]];
+async function openSummaryEditor(panel, cur){
+  if (panel.style.display !== "none") { panel.style.display = "none"; return; }
+  const comp = document.querySelector('[data-path="norne::custom.COMPLETIONS_DATA"]').value;
+  let r; try { r = await api(`/api/summary_info?summary=${encodeURIComponent(cur)}&completions=${encodeURIComponent(comp)}`); }
+  catch(e) { panel.style.display = ""; panel.textContent = e.message; return; }
+  const inText = k => { const m = r.text.match(new RegExp(`^\\s*${k}\\s*$([\\s\\S]*?)^\\s*/`, "m")); return m ? [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]) : null; };
+  const groups = {prod: r.producers, winj: r.water_injectors, ginj: r.gas_injectors, all: [...r.producers, ...r.water_injectors, ...r.gas_injectors]};
+  const picked = inText("WOPR") || r.producers;
+  const prodOrder = [...picked.filter(w => r.producers.includes(w)), ...r.producers.filter(w => !picked.includes(w))];  // current order first
+  const tick = (n, on, attr) => `<label class="tk"><input type="checkbox" ${attr}="${esc(n)}" ${on ? "checked" : ""}>${esc(n)}</label>`;
+  panel.style.display = "";
+  panel.innerHTML = `<div class="muted" style="font-size:11.5px;margin:8px 0 4px">Quantities to write (each for the wells of its kind):</div>
+    <div class="ticks">${SUMQ.map(([k, d]) => `<label class="tk"><input type="checkbox" data-q="${k}" ${inText(k) ? "checked" : ""}><b>${k}</b>&nbsp;<span class="muted">${d}</span></label>`).join("")}</div>
+    <div class="muted" style="font-size:11.5px;margin:8px 0 4px">Producers from ${esc(comp)} (the ones ticked go under WOPR and become the producers the surrogate learns):</div>
+    <div class="ticks">${prodOrder.map(w => tick(w, picked.includes(w), "data-w")).join("")}</div>
+    <div class="muted" style="font-size:11.5px;margin:6px 0 4px">Injectors (water: ${esc(r.water_injectors.join(", ") || "none")}; gas: ${esc(r.gas_injectors.join(", ") || "none")}) are all written for the injection rates.</div>
+    <button type="button" class="btn sm" data-build>Build the text from the ticks</button>
+    <textarea class="mono" spellcheck="false" style="width:100%;height:220px;margin-top:6px;font-size:12px;background:#000;color:var(--fg);border:1px solid var(--line)">${esc(r.text)}</textarea>
+    <div style="display:flex;gap:6px;align-items:center;margin-top:6px"><input class="text mono" data-name value="summary_gui.inc" style="width:220px">
+      <button type="button" class="btn sm" data-save>Save as a new file and use it</button></div>
+    <div class="muted" data-msg style="font-size:11.5px;margin-top:4px">The text above is ${esc(cur)} as it is now; edit it freely or rebuild it from the ticks.
+      It is saved as a new file next to the deck, together with a copy of the deck whose SUMMARY section INCLUDEs that file, so the runs write exactly these rates.
+      SUMMARY_DATA and DECK are set to the two new files; the existing deck and summary are never overwritten. Changing the rates or wells means labelling and training again.</div>`;
+  panel.querySelector("[data-build]").onclick = () => {
+    const prods = [...panel.querySelectorAll("[data-w]:checked")].map(x => x.dataset.w);  // in the order shown: the current WOPR order, new wells last
+    const qs = [...panel.querySelectorAll("[data-q]:checked")].map(x => x.dataset.q);
+    panel.querySelector("textarea").value = qs.map(k => {
+      const kind = SUMQ.find(q => q[0] === k)[2], ws = kind === "prod" ? prods : kind === "all" ? [...prods, ...groups.winj, ...groups.ginj] : groups[kind];
+      return `${k}\n${ws.map(w => ` '${w}'`).join("\n")}\n/\n`; }).join("\n");
+  };
+  panel.querySelector("[data-save]").onclick = async () => {
+    const msg = panel.querySelector("[data-msg]");
+    try {
+      const deckEl = document.querySelector('[data-path="norne::custom.DECK"]');
+      const o = await api("/api/summary_file", {name: panel.querySelector("[data-name]").value.trim(), text: panel.querySelector("textarea").value,
+                                                deck: deckEl.value, old: cur});
+      document.querySelector('[data-path="norne::custom.SUMMARY_DATA"]')._set(o.path, o.folder);
+      deckEl._set(o.deck, o.folder);
+      msg.innerHTML = `Saved <span class="mono">${esc(o.path)}</span> and a deck that INCLUDEs it, <span class="mono">${esc(o.deck)}</span> (${esc(o.how)}). ` +
+        `SUMMARY_DATA and DECK now point to them; the original deck and summary are unchanged. Press <b>Save changes</b> to keep the settings.`;
+    } catch(e) { msg.textContent = e.message; }
+  };
+}
+async function saveConfig(which){
+  if (!Object.keys(DIRTY[which]).length) return;
+  await api(`/api/config/${which}`, DIRTY[which]);
+  const deckChanged = which === "norne" && "custom.DECK" in DIRTY[which];
+  DIRTY[which] = {};
+  $$(`[data-path^="${which}::"]`).forEach(e => e.closest(".field")?.classList.remove("dirty"));
+  if (which === "norne") { NST.settings = await api("/api/norne/settings"); renderNset(); }  // the deck shown in every step tab
+  if (deckChanged) await loadConfig("norne");  // the include menus are read from the saved deck
+}
+async function saveAll(){ for (const w of Object.keys(DIRTY)) await saveConfig(w); }  // a run uses what is on screen
 
 // ---------------------------------------------------------------- jobs
 let CUR = null, ES = null;
@@ -281,21 +894,256 @@ function openJob(id){
 }
 $("#stopjob").onclick = () => CUR && api(`/api/jobs/${CUR}/stop`, {});
 
-// ------------------------------------------------------------- solver
+// ------------------------------------------------------------- simulate
 seg("#sv_be", ["amgx","hypre","ginkgo","ginkgo32"], "amgx");
 $("#sv_be").onclick = e => { const b = e.target.closest("button"); if (b) b.classList.toggle("on"); };
 seg("#sv_jac", ["ANALYTIC","NUMERICAL","TENSORCORE"], "ANALYTIC");
 seg("#sv_tcp", ["TF32","FP32"], "TF32");
+// Browse the computer: up one folder, into subfolders, pick a .DATA deck. The pick joins the menu.
+let SV_AT = "";
+async function svBrowse(dir){
+  let r; try { r = await api(`/api/browse?dir=${encodeURIComponent(dir)}`); } catch(e) { $("#sv_path").textContent = e.message; return; }
+  SV_AT = r.dir;
+  const decks = r.files.filter(f => /\.data$/i.test(f.name));
+  $("#sv_browse").innerHTML = `<option value="">In ${esc(r.shown)}/ : choose a folder or a deck</option>` +
+    (r.parent ? `<option value="__dir__${esc(r.parent)}">📁 ..   (${esc(r.parent)})</option>` : "") +
+    r.dirs.map(d => `<option value="__dir__${esc(d.path)}">📁 ${esc(d.name)}/</option>`).join("") +
+    (decks.length ? decks.map(f => `<option value="${esc(r.dir + (r.dir.includes("\\") ? "\\" : "/") + f.name)}">📄 ${esc(f.name)}</option>`).join("") : `<option disabled>(no .DATA deck in this folder)</option>`);
+  $("#sv_path").textContent = `Browsing ${r.shown}/`;
+}
+$("#sv_browse").onchange = () => {
+  const v = $("#sv_browse").value; if (!v) return;
+  if (v.startsWith("__dir__")) { svBrowse(v.slice(7)); return; }
+  const name = v.split(/[\\/]/).pop();
+  if (![...$("#sv_deck").options].some(o => o.value === v))
+    $("#sv_deck").insertAdjacentHTML("afterbegin", `<optgroup label="picked by browsing"><option value="${esc(v)}">${esc(name)}</option></optgroup>`);
+  $("#sv_deck").value = v; showDeckPath();
+};
+$("#sv_other").onchange = () => { const v = $("#sv_other").value.trim(); if (v) $("#sv_path").textContent = v; };
+function showDeckPath(){
+  const o = $("#sv_deck").value === "__other__";
+  $("#sv_other").style.display = $("#sv_browse").style.display = o ? "" : "none";
+  if (o) { svBrowse(SV_AT || (DECK_LAST || "").replace(/[\\/][^\\/]*$/, "") || "."); }
+  else { DECK_LAST = $("#sv_deck").value; $("#sv_path").textContent = DECK_LAST; }
+}
+let DECK_LAST = "";
+$("#sv_deck").onchange = showDeckPath;
 $("#sv_run").onclick = async () => {
-  const be = [...document.querySelectorAll("#sv_be button.on")].map(b => b.dataset.v).join(",") || "amgx";
+  const be = $$("#sv_be button.on").map(b => b.dataset.v).join(",") || "amgx";
   const on = s => $(s).classList.contains("on");
   let extra = [`MIXED ${on("#sv_mixed")?1:0}`, `EMULATE ${on("#sv_emul")?1:0}`, `JACOBIAN ${$("#sv_jac").value()}`];
   if ($("#sv_jac").value() === "TENSORCORE") extra.push(`TCPRECISION ${$("#sv_tcp").value()}`);
   if (on("#sv_mldt")) extra.push("DTSEQFILE ../../ml/dt_predicted.txt", "DTKEEP 1");
   if (on("#sv_prior")) extra.push("PRESSUREPRIOR ../../ml/pressure_prior.bin");
-  const j = await api("/api/nvrs", {deck: $("#sv_deck").value, backends: be, extra: extra.join("\\n"), gpu: Number($("#sv_gpu").value() || 0)});
-  openJob(j.id); show("jobs");
+  const deck = $("#sv_deck").value === "__other__" ? $("#sv_other").value.trim() : $("#sv_deck").value;
+  if (!deck) { logMsg("solver", "Choose a deck, or type its path under Other path..."); return; }
+  const j = await api("/api/nvrs", {deck, backends: be, extra: extra.join("\\n"), gpu: Number($("#sv_gpu").value || defaultGpu())});
+  streamTo("solver", j.id, j.name);
 };
+
+// ------------------------------------------------------------- charts
+// One y axis, thin lines, a crosshair tooltip; log scale for losses.
+function lineChart(el, series, {logy=false, xlabel="", ylabel="", height=260, marker=null, onpick=null, vlines=[]} = {}){
+  const W = 900, H = height, L = 64, R = 14, T = 12, B = 34;
+  const pts = series.flatMap(s => s.pts);
+  if (!pts.length) { el.innerHTML = `<p class="muted">Nothing to plot yet.</p>`; return; }
+  const fy = v => logy ? Math.log10(Math.max(v, 1e-12)) : v;
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0]));
+  let y0 = Math.min(...pts.map(p => fy(p[1]))), y1 = Math.max(...pts.map(p => fy(p[1])));
+  if (x1 === x0) x1 = x0 + 1; if (y1 === y0) { y1 += 0.5; y0 -= 0.5; }
+  const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+  const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (fy(v) - y0) / (y1 - y0)) * (H - T - B);
+  const ticks = [];
+  for (let i = 0; i <= 4; i++) { const yv = y0 + (y1 - y0) * i / 4; ticks.push(`<line x1="${L}" x2="${W-R}" y1="${T + (1 - i/4) * (H-T-B)}" y2="${T + (1 - i/4) * (H-T-B)}" stroke="#222"/><text x="${L-6}" y="${T + (1 - i/4) * (H-T-B) + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">${fmtNum(logy ? 10 ** yv : yv)}</text>`); }
+  for (let i = 0; i <= 5; i++) { const xv = x0 + (x1 - x0) * i / 5; ticks.push(`<text x="${X(xv)}" y="${H-B+16}" fill="#9a9a9a" font-size="11" text-anchor="middle">${Math.round(xv)}</text>`); }
+  const vl = vlines.map(([x, t]) => `<line x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${H-B}" stroke="#555" stroke-dasharray="4 4"/><text x="${X(x)+4}" y="${T+11}" fill="#9a9a9a" font-size="11">${esc(t)}</text>`).join("");
+  const paths = series.map(s => `<path d="${s.pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("")}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`).join("");
+  const mk = marker ? `<circle cx="${X(marker[0])}" cy="${Y(marker[1])}" r="5" fill="#fff" stroke="#000" stroke-width="2"/>` : "";
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><line x1="${L}" x2="${L}" y1="${T}" y2="${H-B}" stroke="#444"/><line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="#444"/>${ticks.join("")}${vl}${paths}${mk}
+    <text x="${(L + W - R) / 2}" y="${H-3}" fill="#9a9a9a" font-size="11" text-anchor="middle">${esc(xlabel)}</text>
+    <text x="12" y="${T + (H-T-B)/2}" fill="#9a9a9a" font-size="11" text-anchor="middle" transform="rotate(-90 12 ${T + (H-T-B)/2})">${esc(ylabel)}</text>
+    <line class="xh" y1="${T}" y2="${H-B}" stroke="#888" visibility="hidden"/><rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent" class="hit"/></svg><div class="tip"></div>`;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh"), hit = el.querySelector(".hit");
+  const near = ev => { const r = svg.getBoundingClientRect(); const sx = (ev.clientX - r.left) / r.width * W; const xv = x0 + (sx - L) / (W - L - R) * (x1 - x0); return {xv, sx, r}; };
+  hit.onmousemove = ev => {
+    const {xv, r} = near(ev);
+    const rows = series.map(s => { if (!s.pts.length) return null; const p = s.pts.reduce((a, b) => Math.abs(b[0] - xv) < Math.abs(a[0] - xv) ? b : a); return [s, p]; }).filter(Boolean);
+    if (!rows.length) return;
+    const px = rows[0][1][0];
+    xh.setAttribute("x1", X(px)); xh.setAttribute("x2", X(px)); xh.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${esc(xlabel)} ${px}</b><br>` + rows.map(([s, p]) => `<span style="color:${s.color}">■</span> ${esc(s.name)}: ${fmtNum(p[1])}`).join("<br>");
+    tip.style.display = "block";
+    const lx = (X(px) / W) * r.width; tip.style.left = Math.min(lx + 12, r.width - 190) + "px"; tip.style.top = "8px";
+  };
+  hit.onmouseleave = () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); };
+  if (onpick) hit.onclick = ev => onpick(near(ev).xv);
+}
+
+// ------------------------------------------------------------- MLflow
+let ML = {runs:[]}, MLSEL = null;
+const MLSERIES = [["training_loss","training loss","#76b900"],["Validation_loss","validation loss","#4aa3ff"],["selection_score","selection score","#f2b632"]];
+async function loadMlflow(){
+  try { ML = await api("/api/mlflow"); } catch(e){ return; }
+  if (!MLSEL || !ML.runs.find(r => r.run === MLSEL.run)) MLSEL = ML.runs.find(r => r.status === "running" && r.last.step != null) || ML.runs.find(r => r.last.step != null) || null;
+  $("#mlruns").innerHTML = `<thead><tr><th>Run</th><th>Experiment</th><th>Status</th><th>Started</th><th>Epochs</th><th>Training loss</th><th>Validation loss</th><th>Selection score</th></tr></thead><tbody>` +
+    ML.runs.map(r => `<tr data-run="${r.run}" class="${MLSEL && r.run === MLSEL.run ? "sel" : ""}"><td>${esc(r.name)}</td><td class="muted">${esc(r.exp_name)}</td><td><span class="badge ${r.status === "running" ? "running" : r.status === "finished" ? "done" : r.status === "failed" ? "failed" : ""}">${esc(r.status)}</span></td><td>${fmtT(r.start)}</td><td class="num">${r.last.step != null ? r.last.step + 1 : ""}</td><td class="num">${fmtNum(r.last.training_loss)}</td><td class="num">${fmtNum(r.last.Validation_loss)}</td><td class="num">${fmtNum(r.last.selection_score)}</td></tr>`).join("") + "</tbody>";
+  if (!ML.runs.length) $("#mlruns").innerHTML = `<tr><td class="muted">No MLflow runs yet: train the surrogate.</td></tr>`;
+  plotMl();
+}
+$("#mlruns").onclick = e => { const tr = e.target.closest("tr[data-run]"); if (!tr) return; MLSEL = ML.runs.find(r => r.run === tr.dataset.run); $$("#mlruns tr").forEach(x => x.classList.toggle("sel", x === tr)); plotMl(); };
+async function plotMl(){
+  if (!MLSEL) { $("#mlchart").innerHTML = ""; $("#mllegend").innerHTML = ""; return; }
+  const d = await api(`/api/mlflow/${MLSEL.exp}/${MLSEL.run}?metrics=${MLSERIES.map(s => s[0]).join(",")}`);
+  const series = MLSERIES.filter(([k]) => d[k]?.length).map(([k, n, c]) => ({name:n, color:c, pts:d[k].map(([s, v]) => [s + 1, v])}));
+  $("#mllegend").innerHTML = `<span class="muted">${esc(MLSEL.name)}, ${fmtT(MLSEL.start)}:</span>` + series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("");
+  lineChart($("#mlchart"), series, {logy:true, xlabel:"epoch", ylabel:"loss (log scale)"});
+}
+
+// the latest training run on the Dashboard: current losses and their curves
+async function loadDashTrain(){
+  let m; try { m = await api("/api/mlflow?limit=20"); } catch(e){ return; }
+  const r = m.runs.find(r => r.status === "running" && r.last.step != null) || m.runs.find(r => r.last.step != null);
+  $("#dashtrain").style.display = r ? "" : "none";
+  if (!r) return;
+  const b = $("#dt_badge"); b.className = "badge " + (r.status === "running" ? "running" : r.status === "finished" ? "done" : r.status === "failed" ? "failed" : "");
+  b.textContent = r.status === "running" ? "training now" : r.status;
+  const d = await api(`/api/mlflow/${r.exp}/${r.run}?metrics=${MLSERIES.map(s => s[0]).join(",")}`);
+  const best = k => d[k]?.length ? Math.min(...d[k].map(p => p[1])) : null;
+  $("#dt_kv").innerHTML = `<span>Run</span><b>${esc(r.name)}, started ${fmtT(r.start)}</b><span>Epoch</span><b>${r.last.step + 1}</b>` +
+    MLSERIES.map(([k, n]) => r.last[k] != null ? `<span>${n}</span><b>${fmtNum(r.last[k])} <span class="muted">(best ${fmtNum(best(k))})</span></b>` : "").join("");
+  const series = MLSERIES.filter(([k]) => d[k]?.length).map(([k, n, c]) => ({name:n, color:c, pts:d[k].map(([st, v]) => [st + 1, v])}));
+  $("#dt_legend").innerHTML = series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("");
+  lineChart($("#dt_chart"), series, {logy:true, xlabel:"epoch", ylabel:"loss (log scale)", height:200});
+}
+
+// ------------------------------------------------- summaries and galleries
+async function loadSummary(){
+  let s; try { s = await api("/api/norne/summary"); } catch(e){ return; }
+  $("#metricspng").innerHTML = s.metrics_png ? `<p class="muted" style="margin-top:12px">Training curves (plot_metrics_run.py):</p><a href="/api/file?path=${encodeURIComponent(s.metrics_png)}" target="_blank"><img src="/api/file?path=${encodeURIComponent(s.metrics_png)}&t=${Date.now()}" style="max-width:100%;background:#fff;border-radius:4px"></a>` : "";
+  $("#mpsprev").style.display = s.mps_preview ? "" : "none";
+  $("#mpsprev").innerHTML = s.mps_preview ? `<h3>Prior preview</h3><a href="/api/file?path=${encodeURIComponent(s.mps_preview)}" target="_blank"><img src="/api/file?path=${encodeURIComponent(s.mps_preview)}&t=${Date.now()}" style="max-width:100%;background:#fff;border-radius:4px"></a>` : "";
+  $("#allsteps_links").innerHTML = s.allsteps.length ? `<p>Every-step reports: ${s.allsteps.map(p => `<a href="/api/file?path=${encodeURIComponent(p)}" target="_blank">${esc(p.split(/[\\/]/).slice(-3).join("/"))}</a>`).join(", ")}</p>` : "";
+  const c = s.competition;
+  $("#comp").innerHTML = c ? `<div class="kv" style="margin-bottom:10px"><span>Champion</span><b>${esc(c.champion.method)} (NVRS misfit ${fmtNum(c.champion.nvrs)}, surrogate ${fmtNum(c.champion.misfit)})</b>
+      <span>Best of the best</span><b>${esc(c.best_of_best.method)}</b><span>NVRS-CUDA runs</span><b>${c.nvrs_runs}</b><span>Prior</span><b>best ${fmtNum(c.prior.best)}, mean ${fmtNum(c.prior.mean)}</b></div>
+    <table class="list"><thead><tr><th>Method</th><th>Best member, surrogate misfit</th><th>Ensemble mean</th><th>Best member in NVRS-CUDA</th><th>Time, s</th></tr></thead><tbody>${
+      Object.entries(c.methods).sort((a, b) => (a[1].nvrs ?? 1e99) - (b[1].nvrs ?? 1e99)).map(([m, v]) => `<tr><td>${esc(m)}</td><td class="num">${fmtNum(v.best)}</td><td class="num">${fmtNum(v.mean)}</td><td class="num">${fmtNum(v.nvrs)}</td><td class="num">${fmtNum(v.s)}</td></tr>`).join("")}
+      ${Object.entries(c.refiners || {}).map(([m, v]) => `<tr><td>${esc(m)} <span class="muted">(refiner)</span></td><td class="num">${fmtNum(v.misfit)}</td><td></td><td class="num">${fmtNum(v.nvrs)}</td><td class="num">${fmtNum(v.s)}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted">No history match yet. Its ranking appears here when it finishes.</p>`;
+  const p = s.placement;
+  $("#placecheck").style.display = p ? "" : "none";
+  if (p) $("#placecheck").innerHTML = `<h3>Best plan, checked in NVRS-CUDA</h3><div class="kv"><span>NPV in NVRS-CUDA</span><b>${(p.nvrs_npv / 1e6).toFixed(1)} M$ (${p.nvrs_seconds} s)</b>
+      <span>NPV on the proxy</span><b>${p.proxy_npv != null ? (p.proxy_npv / 1e6).toFixed(1) + " M$" : "n/a"}</b><span>Optimiser (${esc(p.optimiser)})</span><b>${p.optimiser_npv != null ? (p.optimiser_npv / 1e6).toFixed(1) + " M$" : ""}</b></div>
+      <table class="list" style="margin-top:8px"><thead><tr><th>Well</th><th>Type</th><th>i</th><th>j</th><th>Layers</th><th>Rate</th></tr></thead><tbody>${p.wells.map(w => `<tr><td>${esc(w.name)}</td><td>${w.kind === "INJ" ? "injector" : "producer"}</td><td class="num">${w.i}</td><td class="num">${w.j}</td><td class="num">${w.k1}-${w.k2}</td><td class="num">${w.kind === "INJ" ? Math.round(w.rate) : ""}</td></tr>`).join("")}</tbody></table>`;
+}
+async function loadGallery(id, under){
+  const rs = await api(`/api/results?under=${encodeURIComponent(under)}`);
+  $("#" + id).innerHTML = rs.filter(r => /\.(png|gif|jpg|html)$/i.test(r.name)).slice(0, 60).map(r => {
+    const u = `/api/file?path=${encodeURIComponent(r.path)}`;
+    const img = /\.(png|gif|jpg)$/i.test(r.name) ? `<img loading="lazy" src="${u}" alt="${esc(r.name)}">` : `<div style="height:150px;display:grid;place-items:center;background:#000" class="mono">HTML</div>`;
+    return `<a href="${u}" target="_blank" rel="noopener">${img}<div>${esc(r.group)}/${esc(r.name)}</div></a>`;
+  }).join("") || `<span class="muted">Nothing yet: the figures appear here when the step has run.</span>`;
+}
+
+// ------------------------------------------------------- live placement
+function jet(t){ t = Math.min(1, Math.max(0, t)); const c = x => Math.round(255 * Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - x)))); return [c(3), c(2), c(1)]; }
+let LV = {frames:[]}, LVI = 0, LVPLAY = null, LVKEY = "";
+async function loadLive(){
+  let d; try { d = await api("/api/opt/live"); } catch(e){ return; }
+  const n0 = LV.frames.length;
+  LV = d;
+  const n = LV.frames.length;
+  $("#lv_slider").max = Math.max(0, n - 1);
+  if ($("#lv_follow").checked || LVI >= n) LVI = Math.max(0, n - 1);
+  $("#lv_slider").value = LVI;
+  if (n !== n0 || LVKEY !== d.optimiser + n) drawLive();
+  LVKEY = d.optimiser + n;
+}
+function cellPx(){ return Math.max(2, Math.floor(Math.min(560 / LV.nx, 600 / LV.ny))); }
+function drawLive(){
+  const cv = $("#livecv"), g = cv.getContext("2d");
+  if (!LV.frames.length || !LV.map) {
+    cv.width = 420; cv.height = 120; g.fillStyle = "#000"; g.fillRect(0, 0, 420, 120); g.fillStyle = "#9a9a9a"; g.font = "13px system-ui";
+    g.fillText("No placement run yet: the movie starts with the first generation.", 12, 60);
+    $("#lv_label").textContent = ""; $("#npvchart").innerHTML = ""; $("#lv_wells").innerHTML = ""; return;
+  }
+  const s = cellPx(), nx = LV.nx, ny = LV.ny;
+  cv.width = nx * s; cv.height = ny * s;
+  const vals = LV.map.flat().filter(v => v != null), lo = Math.min(...vals), hi = Math.max(...vals);
+  const img = g.createImageData(nx * s, ny * s);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const v = LV.map[j][i], c = v == null ? [17, 17, 17] : jet((v - lo) / (hi - lo || 1));
+    for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) { const o = 4 * ((j * s + dy) * nx * s + i * s + dx); img.data[o] = c[0]; img.data[o+1] = c[1]; img.data[o+2] = c[2]; img.data[o+3] = 255; }
+  }
+  g.putImageData(img, 0, 0);
+  const cb = $("#cbcv"), cg = cb.getContext("2d");
+  for (let y = 0; y < 200; y++) { const c = jet(1 - y / 199); cg.fillStyle = `rgb(${c})`; cg.fillRect(0, y, 14, 1); }
+  $("#cb_hi").textContent = hi.toFixed(1); $("#cb_lo").textContent = lo.toFixed(1);
+  const F = LV.frames, f = F[LVI], P = (w) => [(w.i - 0.5) * s, (w.j - 0.5) * s];
+  // trails: each well's path over the generations up to this one
+  const names = f.wells.map(w => w.name);
+  g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,0.55)";
+  names.forEach(nm => { g.beginPath(); F.slice(0, LVI + 1).forEach((fr, k) => { const w = fr.wells.find(x => x.name === nm); if (!w) return; const [x, y] = P(w); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); });
+  const r = Math.max(5, s * 0.9);
+  f.wells.forEach(w => {
+    const [x, y] = P(w);
+    g.beginPath();
+    if (w.kind === "INJ") { g.moveTo(x, y - r * 1.2); g.lineTo(x + r, y + r * 0.8); g.lineTo(x - r, y + r * 0.8); g.closePath(); }
+    else g.arc(x, y, r, 0, 2 * Math.PI);
+    g.fillStyle = "#fff"; g.fill(); g.lineWidth = 2; g.strokeStyle = "#000"; g.stroke();
+    g.font = "bold 12px system-ui"; const tw = g.measureText(w.name).width;
+    const lx = x + r + 3 + tw > cv.width ? x - r - 3 - tw : x + r + 3, ly = Math.min(cv.height - 3, Math.max(12, y + 4));
+    g.lineWidth = 3; g.strokeStyle = "#000"; g.strokeText(w.name, lx, ly); g.fillStyle = "#fff"; g.fillText(w.name, lx, ly);
+  });
+  $("#lv_label").textContent = `${f.phase} ${f.phase === "EnOpt" ? "iteration" : "generation"} ${f.step} · best NPV ${(f.npv / 1e6).toFixed(1)} M$ · frame ${LVI + 1}/${F.length} · ${LV.status}`;
+  const vlines = []; F.forEach((fr, k) => { if (k && fr.phase !== F[k-1].phase) vlines.push([k + 1, fr.phase]); });
+  lineChart($("#npvchart"), [{name:"best NPV, M$", color:"#76b900", pts:F.map((fr, k) => [k + 1, fr.npv / 1e6])}],
+    {xlabel:"frame (generation or iteration)", ylabel:"NPV, M$", height:220, marker:[LVI + 1, f.npv / 1e6], vlines,
+     onpick: xv => { LVI = Math.min(F.length - 1, Math.max(0, Math.round(xv) - 1)); $("#lv_follow").checked = false; $("#lv_slider").value = LVI; drawLive(); }});
+  $("#lv_wells").innerHTML = `<table class="list" style="margin-top:8px"><thead><tr><th>Well</th><th>Type</th><th>i</th><th>j</th><th>Layers</th><th>Injection rate</th></tr></thead><tbody>${f.wells.map(w => `<tr><td>${esc(w.name)}</td><td>${w.kind === "INJ" ? "injector" : "producer"}</td><td class="num">${w.i}</td><td class="num">${w.j}</td><td class="num">${w.k1}-${w.k2}</td><td class="num">${w.kind === "INJ" ? Math.round(w.rate) : ""}</td></tr>`).join("")}</tbody></table>`;
+}
+$("#lv_slider").oninput = e => { LVI = Number(e.target.value); $("#lv_follow").checked = false; drawLive(); };
+$("#lv_play").onclick = () => {
+  if (LVPLAY) { clearInterval(LVPLAY); LVPLAY = null; $("#lv_play").textContent = "Play"; return; }
+  if (LVI >= LV.frames.length - 1) LVI = 0;
+  $("#lv_follow").checked = false; $("#lv_play").textContent = "Pause";
+  LVPLAY = setInterval(() => { if (LVI >= LV.frames.length - 1) { clearInterval(LVPLAY); LVPLAY = null; $("#lv_play").textContent = "Play"; return; } LVI++; $("#lv_slider").value = LVI; drawLive(); }, 600);
+};
+$("#livecv").onmousemove = ev => {
+  if (!LV.map || !LV.frames.length) return;
+  const s = cellPx(), r = ev.target.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left) / r.width * LV.nx), j = Math.floor((ev.clientY - r.top) / r.height * LV.ny);
+  const v = LV.map[j]?.[i], w = LV.frames[LVI].wells.find(w => Math.abs(w.i - 1 - i) <= 1 && Math.abs(w.j - 1 - j) <= 1);
+  const tip = $("#lv_tip");
+  tip.innerHTML = w ? `<b>${esc(w.name)}</b> ${w.kind === "INJ" ? "injector" : "producer"}<br>i ${w.i}, j ${w.j}, layers ${w.k1}-${w.k2}${w.kind === "INJ" ? `<br>rate ${Math.round(w.rate)}` : ""}` : `i ${i + 1}, j ${j + 1}<br>${v == null ? "inactive" : "log10 k " + v.toFixed(2)}`;
+  tip.style.display = "block"; tip.style.left = (ev.clientX - r.left + 14) + "px"; tip.style.top = (ev.clientY - r.top + 10) + "px";
+};
+$("#livecv").onmouseleave = () => $("#lv_tip").style.display = "none";
+
+// -------------------------------------------------------------- guide
+let GUIDE_DONE = false;
+function md(src){
+  const out = []; let inCode = false, list = null, table = false;
+  const inline = t => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  const flush = () => { if (list) { out.push(`</${list}>`); list = null; } if (table) { out.push("</table>"); table = false; } };
+  for (const ln of src.split("\n")) {
+    if (ln.startsWith("```")) { flush(); out.push(inCode ? "</code></pre>" : "<pre><code>"); inCode = !inCode; continue; }
+    if (inCode) { out.push(esc(ln)); continue; }
+    let m;
+    if ((m = ln.match(/^(#{1,3})\s+(.*)/))) { flush(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); }
+    else if (/^\|/.test(ln)) {
+      if (/^\|[\s:|-]+\|\s*$/.test(ln)) continue;
+      const cells = ln.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+      if (!table) { flush(); table = true; out.push("<table><tr>" + cells.map(c => `<th>${c}</th>`).join("") + "</tr>"); }
+      else out.push("<tr>" + cells.map(c => `<td>${c}</td>`).join("") + "</tr>");
+    }
+    else if ((m = ln.match(/^\s*[-*]\s+(.*)/))) { if (list !== "ul") { flush(); list = "ul"; out.push("<ul>"); } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = ln.match(/^\s*\d+\.\s+(.*)/))) { if (list !== "ol") { flush(); list = "ol"; out.push("<ol>"); } out.push(`<li>${inline(m[1])}</li>`); }
+    else if (!ln.trim()) flush();
+    else { flush(); out.push(`<p>${inline(ln)}</p>`); }
+  }
+  flush(); return out.join("\n");
+}
+async function loadGuide(){ if (GUIDE_DONE) return; const g = await api("/api/guide"); $("#guidebody").innerHTML = md(g.text); GUIDE_DONE = true; }
 
 // ------------------------------------------------------------ results
 async function loadResults(){
@@ -311,11 +1159,16 @@ $("#refreshres").onclick = loadResults;
 // --------------------------------------------------------- deck studio
 let KW = {};
 async function loadDecks(){
-  const ds = await api("/api/decks");
-  const opts = ds.map(d => `<option value="${esc(d.path)}">${esc(d.name)}</option>`).join("");
+  const ds = await api("/api/decks"), keep = $("#sv_deck").value;
+  // grouped by folder, each deck by its path in the repository
+  const groups = [...new Set(ds.map(d => d.group))];
+  const opts = groups.map(g => `<optgroup label="${esc(g)}">${ds.filter(d => d.group === g).map(d =>
+    `<option value="${esc(d.path)}">${esc(d.rel)}</option>`).join("")}</optgroup>`).join("");
   $("#deckpick").innerHTML = `<option value="">(open a deck)</option>` + opts;
-  $("#sv_deck").innerHTML = opts;
-  const norne = ds.find(d => d.name === "NORNE.DATA"); if (norne) $("#sv_deck").value = norne.path;
+  $("#sv_deck").innerHTML = opts + `<option value="__other__">Browse the computer for a deck...</option>`;
+  const norne = ds.find(d => d.rel === "decks/NORNE.DATA");
+  $("#sv_deck").value = keep && keep !== "__other__" && ds.some(d => d.path === keep) ? keep : (norne ? norne.path : ds[0]?.path);
+  showDeckPath();
 }
 function kwHTML(k){
   const e = KW[k]; if (!e) return `<span class="muted">${esc(k)}: not a keyword NVRS reads.</span>`;
@@ -359,7 +1212,21 @@ require(["vs/editor/editor.main"], async () => {
     return {contents:[{value:`**${e.keyword}** · ${e.kind}`}, {value:e.description}, {value:"```\n" + e.syntax + "\n```"},
       {value:(e.default != null ? `Default: \`${e.default}\`  ` : "") + (e.values?.length ? `Values: ${[...new Set(e.values.map(v=>v.toUpperCase()))].map(v=>"`"+v+"`").join(" ")}` : "")}]};
   }});
-  window.editor = monaco.editor.create($("#editor"), {language:"nvrsdeck", theme:"nv", automaticLayout:true, fontSize:13, minimap:{enabled:false},
+  monaco.languages.registerInlineCompletionsProvider("nvrsdeck", {
+    async provideInlineCompletions(model, pos, ctx, token){
+      if (!$("#aicomp").checked || !SYS.llm) return {items:[]};
+      await new Promise(r => setTimeout(r, 700));  // wait for a pause in typing
+      if (token.isCancellationRequested) return {items:[]};
+      const full = model.getValue(), off = model.getOffsetAt(pos);
+      try {
+        const r = await api("/api/complete", {before: full.slice(0, off), after: full.slice(off), kind: "deck"});
+        if (token.isCancellationRequested || !r.text) return {items:[]};
+        return {items:[{insertText: r.text, range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column)}]};
+      } catch(e) { return {items:[]}; }
+    },
+    freeInlineCompletions(){}, disposeInlineCompletions(){}
+  });
+  window.editor = monaco.editor.create($("#editor"), {language:"nvrsdeck", theme:"nv", automaticLayout:true, fontSize:13, minimap:{enabled:false}, inlineSuggest:{enabled:true},
     value:"-- New NVRS-CUDA deck. Ctrl+Space for keywords; hover any keyword for help.\nRUNSPEC\n"});
   let t;
   const lintNow = async () => {
@@ -375,7 +1242,7 @@ require(["vs/editor/editor.main"], async () => {
 $("#deckpick").onchange = async e => { if (!e.target.value) return; const d = await api(`/api/deck?path=${encodeURIComponent(e.target.value)}`); editor.setValue(d.text); $("#deckname").value = d.path.split(/[\\/]/).pop(); };
 $("#newdeck").onclick = () => { editor.setValue("RUNSPEC\nDIMENS\n  20 20 5 /\nOIL\nWATER\nMETRIC\n\nGRID\n\nPROPS\n\nSOLUTION\n\nSCHEDULE\n\nEND\n"); $("#deckname").value = "MYFIELD.DATA"; };
 $("#savedeck").onclick = async () => { const r = await api("/api/deck", {name:$("#deckname").value || "MYFIELD.DATA", text:editor.getValue()}); $("#lintsum").textContent = `saved ${r.path}`; loadDecks(); };
-$("#rundeck").onclick = async () => { const r = await api("/api/deck", {name:$("#deckname").value || "MYFIELD.DATA", text:editor.getValue()}); await loadDecks(); $("#sv_deck").value = r.path; show("solver"); };
+$("#rundeck").onclick = async () => { const r = await api("/api/deck", {name:$("#deckname").value || "MYFIELD.DATA", text:editor.getValue()}); await loadDecks(); $("#sv_deck").value = r.path; showDeckPath(); show("solver"); };
 $("#aibtn").onclick = async () => {
   const sel = editor.getModel().getValueInRange(editor.getSelection());
   $("#aiout").textContent = "…"; $("#aisrc").textContent = "";
@@ -385,9 +1252,12 @@ $("#aibtn").onclick = async () => {
 
 // ---------------------------------------------------------------- boot
 let start = "dash"; try { start = localStorage.getItem("resopt.tab") || "dash"; } catch(e) {}
-show(start);
-loadStatus(); loadDecks(); loadConfig("resopt"); loadConfig("norne"); loadJobs();
+renderFlow();
+loadStatus(); loadDecks(); loadConfig("resopt"); loadConfig("norne"); loadConfig("placement"); loadJobs();
+loadNorneStatus().then(() => { renderNset(); show(start); });
 setInterval(loadJobs, 3000); setInterval(loadStatus, 15000);
+setInterval(() => { loadNorneStatus(); if (TAB === "place") loadLive(); }, 4000);
+setInterval(() => { if (TAB === "train") loadMlflow(); if (TAB === "dash") { loadExternal(); loadDashTrain(); } if (["hm","place","train","compare"].includes(TAB)) loadSummary(); }, 30000);
 </script>
 </body>
 </html>

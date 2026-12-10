@@ -18,7 +18,7 @@
 
 """A field case: its run deck, its ECLIPSE field deck, and how to make member runs of it.
 
-    case = Case("NORNE")                # decks/NORNE.DATA -> its FIELDDECK
+    case = Case("SMALL3P")              # decks/SMALL3P.DATA -> FIELDDECK SMALL3P/SMALL3P_FIELD.DATA
     case.dims, case.actnum              # (nx, ny, nz), bool (nx*ny*nz,) natural order
     deck = case.member(out, k, perm, poro, schedule=..., tend=...)
     Ensemble(gpus=[0, 1], per_gpu=4).run([deck, ...])
@@ -68,27 +68,42 @@ def _linux(p: Path | str) -> str:
 
 def _dims(text: str):
     m = re.search(r"^\s*DIMENS\s*\n\s*(\d+)\s+(\d+)\s+(\d+)", text, re.M | re.I)
-    if not m:
-        raise ValueError("field deck has no DIMENS")
-    return tuple(int(x) for x in m.groups())
+    if m:
+        return tuple(int(x) for x in m.groups())
+    # a self-contained NVRS deck: NX, NY, NZ on their own lines
+    v = {k: re.search(rf"^\s*{k}\s+(\d+)", text, re.M) for k in ("NX", "NY", "NZ")}
+    if all(v.values()):
+        return tuple(int(v[k].group(1)) for k in ("NX", "NY", "NZ"))
+    raise ValueError("deck has no DIMENS (or NX, NY, NZ)")
 
 
-def _arr(kw, v, per=8):
-    body = "\n".join(" ".join(f"{x:.5g}" for x in v[i:i + per]) for i in range(0, len(v), per))
-    return f"{kw}\n{body}\n/\n"
+# the per-cell files of a self-contained NVRS deck; each member gets its own
+_ROCK_FILES = ("PERMFILE", "POROFILE", "PERMZFILE")
+_FILE_KW = re.compile(r"^(\s*([A-Z][A-Z0-9_]*FILE|PRESSUREPRIOR)\s+)(\S+)(.*)$", re.M)
 
 
-def rock_include(perm, poro, kv_kh=0.1) -> str:
-    """PERMX/Y/Z (mD) and PORO, natural order."""
-    return _arr("PERMX", perm) + _arr("PERMY", perm) + _arr("PERMZ", kv_kh * np.asarray(perm)) + _arr("PORO", poro)
+def _scalar(text: str, key: str, default: float) -> float:
+    m = re.search(rf"^\s*{key}\s+([-+0-9.eE]+)", text, re.M)
+    return float(m.group(1)) if m else default
 
 
 class Case:
     def __init__(self, name: str, decks: Path | None = None):
         self.name = name
-        self.run_deck = Path(decks or paths.DECKS) / f"{name}.DATA"
+        self.run_deck = Path(decks) / f"{name}.DATA" if decks else paths.case_deck(name)
         if not self.run_deck.exists():
             raise FileNotFoundError(self.run_deck)
+        # A deck without FIELDDECK (one written in Deck Studio, say) is self-contained: NVRS's own
+        # keywords, the grid from NX/NY/NZ, the rock from PERMFILE/POROFILE or PERMMIN/PERMMAX.
+        self.native = paths.field_deck(self.run_deck) is None
+        if self.native:
+            self.field = self.run_deck
+            self.field_text = paths.deck_text(self.run_deck)
+            self.dims = _dims(self.field_text)
+            self.synthetic = True
+            self.actnum = np.ones(int(np.prod(self.dims)), bool)
+            self.metric = False
+            return
         self.field = paths.field_deck(self.run_deck)
         if self.field is None or not self.field.exists():
             raise FileNotFoundError(f"{self.run_deck}: FIELDDECK {self.field} not found (./install.sh data)")
@@ -116,14 +131,75 @@ class Case:
             return f"{m.group(1)}'{posixpath.relpath(target, here)}'"
         return _INC.sub(fix, text)
 
+    def base_rock(self):
+        """(perm mD, poro) of the deck itself, natural order: its PERMFILE/POROFILE, or the
+        stand-in field NVRS makes from PERMMIN/PERMMAX/POROMIN/POROMAX (physics_host.cu)."""
+        nx, ny, nz = self.dims
+        n = nx * ny * nz
+        t = self.field_text
+
+        def read(key):
+            m = re.search(rf"^\s*{key}\s+(\S+)", t, re.M)
+            if not m:
+                return None
+            f = Path(m.group(1).strip("'\""))
+            f = paths.local(str(f)) if str(f).startswith("/") else self.run_deck.parent / f
+            return np.loadtxt(f).ravel()[:n] if f.exists() else None
+        kmin, kmax = _scalar(t, "PERMMIN", 5.0), _scalar(t, "PERMMAX", 500.0)
+        pmin, pmax = _scalar(t, "POROMIN", 0.05), _scalar(t, "POROMAX", 0.30)
+        perm, poro = read("PERMFILE"), read("POROFILE")
+        if perm is None:
+            k, j, i = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
+            s = np.sin(0.173 * (i + 1)) + np.cos(0.119 * (j + 2)) + np.sin(0.071 * (k + 3))
+            tt = (0.5 * (s + 3.0) / 3.0).ravel()
+            perm = kmin + (kmax - kmin) * tt
+            if poro is None:
+                poro = pmin + (pmax - pmin) * tt
+        if poro is None:
+            tt = (perm - perm.min()) / max(perm.max() - perm.min(), 1e-30)
+            poro = pmin + (pmax - pmin) * tt
+        return perm.astype(float), np.maximum(poro.astype(float), pmin)
+
+    def _native_member(self, d: Path, perm, poro, tend, extra, kv_kh) -> Path:
+        """A self-contained deck: the member's rock as PERMFILE/POROFILE beside it (Kz from the
+        deck's own KZMULT, so any PERMZFILE is dropped), every other file the deck names made
+        absolute (NVRS runs in the member folder)."""
+        txt = self.field_text
+        if perm is not None:
+            p = np.asarray(perm, float)
+            phi = np.asarray(poro if poro is not None else self.base_rock()[1], float)
+            for name, v in (("PERM.txt", p), ("PORO.txt", phi)):
+                np.savetxt(d / name, v, fmt="%.6g")
+            txt = re.sub(rf"^\s*({'|'.join(_ROCK_FILES)})\s+.*$\n?", "", txt, flags=re.M)
+            txt = f"PERMFILE  {_linux(d / 'PERM.txt')}\nPOROFILE  {_linux(d / 'PORO.txt')}\n" + txt
+
+        def absolute(m):
+            v = m.group(3).strip("'\"")
+            if v.startswith("/") or m.group(2) in _ROCK_FILES and perm is not None:
+                return m.group(0)
+            f = (self.run_deck.parent / v).resolve()
+            return f"{m.group(1)}{_linux(f)}{m.group(4)}" if f.exists() else m.group(0)
+        txt = _FILE_KW.sub(absolute, txt)
+        if tend is not None:
+            txt = re.sub(r"^(\s*TEND\s+)\S+", lambda m: m.group(1) + f"{tend:g}", txt, flags=re.M)
+        txt = re.sub(r"^\s*OUTDIR\s+\S+.*$", "", txt, flags=re.M)
+        (d / "CASE.DATA").write_text(txt + f"\n{extra}\nOUTDIR {_linux(d / 'OUTPUT')}\n")
+        return d / "CASE.DATA"
+
     def member(self, out: Path, k: int | str, perm=None, poro=None, schedule: str | None = None,
                tend: float | None = None, extra: str = "", kv_kh: float = 0.1) -> Path:
         """Write member ``k`` under ``out`` and return its run deck.  ``perm``/``poro``: full
         grid, natural order (inactive cells are ignored by NVRS)."""
         d = Path(out) / (f"M{k:04d}" if isinstance(k, (int, np.integer)) else str(k))
         d.mkdir(parents=True, exist_ok=True)
+        if self.native:
+            if schedule is not None:
+                raise NotImplementedError(f"{self.name}: well schedules for optimisation need an ECLIPSE "
+                                          "field deck (FIELDDECK); a self-contained NVRS deck keeps its own wells")
+            return self._native_member(d, perm, poro, tend, extra, kv_kh)
         txt = self._relocate_includes(self.field_text, d)
         if perm is not None:
+            from resopt.cases.synthetic import rock_include
             p = np.asarray(perm, float)
             phi = np.asarray(poro if poro is not None else np.full(p.size, 0.2), float)
             (d / "MEMBER.INC").write_text(rock_include(p, phi, kv_kh))
@@ -231,7 +307,7 @@ class Ensemble:
     def warm_up(self):
         """Boot WSL and bring up each GPU once before any member is timed.  On Windows an idle
         WSL VM shuts down; its cold boot plus the first CUDA context inside it cost ~23 s, which
-        was being charged to the first member (40.8 s wall for a 17.9 s solve in one test)."""
+        was being charged to the first member (SMALL3P truth: 40.8 s wall for a 17.9 s solve)."""
         if Ensemble._warm:
             return
         t = time.time()

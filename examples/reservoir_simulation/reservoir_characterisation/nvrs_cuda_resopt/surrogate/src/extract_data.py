@@ -391,7 +391,7 @@ def main(cfg: DictConfig) -> None:
                         maxx,
                         minnp,
                         maxxp,
-                        cfg.custom.geostats.var,
+                        cfg.custom.geostats.get("var", cfg.custom.geostats.get("varr")),  # the config names it varr
                         cfg.custom.geostats.len_scale,
                     )
                     for k in range(N_ens)
@@ -436,6 +436,25 @@ def main(cfg: DictConfig) -> None:
                 )
 
                 # logger.info('here')
+        elif cfg.custom.geostats.type_geo == 3:
+            # multiple-point statistics: MPSlib from a training image (custom.geostats.mps)
+            if dist.rank == 0:
+                from data_extract.mps_prior import mps_prior
+                logger.info("|    Generating the ensemble by multiple-point statistics (MPSlib)  |")
+                perm_ensemble, poro_ensemble, _ti = mps_prior(nx, ny, nz, N_ens, cfg.custom.geostats,
+                                                              minn, maxx, minnp, maxxp)
+                fault_ensemble = np.zeros((perm_ensemble.shape[0], N_ens))
+                for i in range(N_ens):  # fault multipliers drawn as for the Gaussian prior
+                    fault_ensemble[:, i] = np.clip(0.5 + 0.15 * np.random.randn(perm_ensemble.shape[0]), 0, 1)
+                X_ensemble = {
+                    "ensemble": clip_and_convert_to_float32(perm_ensemble),
+                    "ensemblep": clip_and_convert_to_float32(poro_ensemble),
+                    "ensemblefault": clip_and_convert_to_float32(fault_ensemble),
+                }
+                with gzip.open(to_absolute_path("../data/static.pkl.gz"), "wb") as f1:
+                    pickle.dump(X_ensemble, f1)
+                np.save(to_absolute_path("../data/mps_training_image.npy"), _ti)
+                logger.info("|             Converged Generating Ensemble    :                  |")
         else:
             if dist.rank == 0:
                 perm_ensemble = np.genfromtxt(
