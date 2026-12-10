@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: Apache-2.0
+# Author: Clement Etienam
+"""The history-matching data from the true Norne model, at the report steps the surrogate trains on.
+
+One NVRS-CUDA run of surrogate/simulator_data as it is (the Norne permx.dat, porosity.dat and
+multflt.dat), by scripts/run_nvrs.sh exactly as labelling runs a member, in surrogate/TRUE_MODEL_NVRS.
+WOPR, WWPR and WGPR of the 22 producers are read from its summary at rows steppi_indices - 1 (as
+the training labels are read) and written into simulator_data/Flow.xlsx in the layout historydata()
+reads; the previous Flow.xlsx is kept as Flow_before_<date>.xlsx.
+
+    python runs/norne_wf/make_true_data.py          # WSL, physicsnemo venv, RESOPT_NVRS_HOME set
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import scipy.io as sio
+
+SUR = Path(__file__).resolve().parents[2] / "surrogate"
+sys.path.insert(0, str(SUR / "src"))
+from utils.array_utils import find_first_numeric_row  # noqa: E402
+from utils.ecl_binary import EclBinaryParser  # noqa: E402
+
+
+def main():
+    sd = SUR / "simulator_data"
+    run = SUR / "TRUE_MODEL_NVRS"
+    if run.exists():
+        shutil.rmtree(run)
+    shutil.copytree(sd, run)
+    si = np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["steppi_indices"]).astype(int)
+    gpu = os.environ.get("NVRS_GPU", "1")
+    t0 = time.time()
+    r = subprocess.run(["bash", str(SUR / "scripts" / "run_nvrs.sh"), "FULLNORNE.DATA", gpu], cwd=run)
+    print(f"NVRS-CUDA, true Norne model: exit {r.returncode}, {time.time() - t0:.0f} s")
+    if r.returncode != 0:
+        sys.exit(r.returncode)
+    raw = pd.read_excel(sd / "Flow.xlsx", header=None)          # the layout historydata() reads
+    names = [str(x) for x in raw.iloc[1, 1:23]]
+    os.chdir(run)
+    vec = EclBinaryParser("FULLNORNE").read_vectors()
+    blocks = []
+    for q in ("WOPR", "WWPR", "WGPR"):
+        v = vec[q][names]
+        a = v.iloc[find_first_numeric_row(v):].to_numpy(copy=True).astype(float)
+        print(f"{q}: {a.shape[0]} summary rows; taking rows {(si - 1).tolist()}")
+        a = a[si - 1, :]
+        a[a <= 0] = 0
+        blocks.append(a)
+    new = np.hstack(blocks)                                       # (10, 66): WOPR | WWPR | WGPR
+    t = vec["TIME"]
+    days = t.iloc[find_first_numeric_row(t):].to_numpy(copy=True).astype(float).ravel()[si - 1]
+    out = raw.copy()
+    out.iloc[2:, 1:67] = np.nan
+    out.iloc[2:2 + len(si), 1:67] = new
+    for c in range(1, 67):  # the units NVRS writes (Norne is METRIC)
+        if isinstance(out.iloc[0, c], str):
+            out.iloc[0, c] = out.iloc[0, c].replace("(bbl/day)", "(sm3/day)").replace("bbl/day", "sm3/day")
+    keep = sd / f"Flow_before_{time.strftime('%Y%m%d_%H%M')}.xlsx"
+    shutil.copy2(sd / "Flow.xlsx", keep)
+    out.to_excel(sd / "Flow.xlsx", header=False, index=False)
+    print(f"report steps {si.tolist()} = days {np.round(days, 1).tolist()}")
+    print(f"non-zero: WOPR {(blocks[0] > 1e-4).sum()}, WWPR {(blocks[1] > 1e-4).sum()}, "
+          f"WGPR {(blocks[2] > 1e-4).sum()} of 220 each; wrote {sd / 'Flow.xlsx'} (old kept as {keep.name})")
+
+
+if __name__ == "__main__":
+    main()

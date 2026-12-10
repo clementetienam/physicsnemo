@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: Apache-2.0
+# Author: Clement Etienam
+"""Write the history-matched Norne model as an NVRS-CUDA deck for resopt's `optimise` stage.
+
+It builds the deck exactly as labelling builds a member (extract_data.py): copy_files of
+surrogate/simulator_data, then save_files with the member's PERMX, PORO and the 53 fault
+multipliers, then the NVRS wrapper deck from decks/NORNE.DATA with FIELDDECK pointing at it
+(as surrogate/scripts/run_nvrs.sh does).  Nothing is simulated here.
+
+    python hm_to_deck.py                       # champion of the HM competition (RESULTS/HM_RESULTS)
+    python hm_to_deck.py --which BEST          # best member of the aREKI run
+    python hm_to_deck.py --which MEAN          # the ensemble-mean model instead
+    python hm_to_deck.py --member 100 --out X  # a labelled member from static.pkl.gz (self-test)
+
+Output (default runs/norne_wf/placement/matched): FULLNORNE.DATA and its includes,
+NVRS_FULLNORNE.DATA (pass this as optimisation.base_deck) and matched_perm.npy (nx, ny, nz) mD
+for the CRM proxy.
+"""
+import argparse
+import gzip
+import os
+import pickle
+import sys
+from pathlib import Path
+
+import numpy as np
+import scipy.io as sio
+
+R = Path(__file__).resolve().parents[2]          # nvrs_cuda_resopt
+SUR = R / "surrogate"
+sys.path.insert(0, str(SUR / "src"))
+from compare.sequential.misc_gather_utils import copy_files, save_files  # noqa: E402
+
+NX, NY, NZ = 46, 112, 22
+N = NX * NY * NZ
+
+
+def load_model(which, member):
+    if member is not None:  # a labelled member, in the units labelling wrote (mD)
+        d = pickle.load(gzip.open(SUR / "data" / "static.pkl.gz"))
+        return d["ensemble"][:, member], d["ensemblep"][:, member], d["ensemblefault"][:, member], f"member {member}"
+    f = SUR / "RESULTS" / "HM_RESULTS" / f"{which}_RESERVOIR_MODEL" / f"{which}_RESERVOIR_MODEL.pkl.gz"
+    d = pickle.load(gzip.open(f))
+    return d["PERM"], d["PORO"], d["FAULT"], str(f)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--which", default="CHAMPION", choices=["CHAMPION", "BEST", "MEAN"])
+    ap.add_argument("--member", type=int, default=None)
+    ap.add_argument("--out", default=str(R / "runs" / "norne_wf" / "placement" / "matched"))
+    a = ap.parse_args()
+    k, p, f, src = load_model(a.which, a.member)
+    member = a.member
+    k, p, f = (np.asarray(x, float).reshape(-1, order="F") for x in (k, p, f))
+    assert k.size == N and p.size == N, (k.size, p.size)
+    if k.max() <= 1.0 + 1e-6:  # the HM works on k / maxK (as the surrogate's input): back to mD
+        maxK = float(np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["maxK"])[0])
+        print(f"perm given as k/maxK: x maxK = {maxK:g} mD")
+        k = k * maxK
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    copy_files(str(SUR / "simulator_data"), str(out))
+    here = os.getcwd()
+    # float32, as labelling writes them (clip_and_convert_to_float32)
+    save_files(k.astype(np.float32), p.astype(np.float32), f.astype(np.float32), str(out), here,
+               "multflt.dat", "permx.dat", "porosity.dat")
+    os.chdir(here)
+    wsl = lambda q: "/mnt/" + str(q)[0].lower() + str(q)[2:].replace("\\", "/") if os.name == "nt" else str(q)  # noqa: E731
+    txt = (R / "decks" / "NORNE.DATA").read_text().replace("\r", "")
+    lines = []
+    for ln in txt.split("\n"):
+        if ln.startswith("FIELDDECK "):
+            ln = f"FIELDDECK  {wsl(out / 'FULLNORNE.DATA')}"
+        elif ln.startswith("OUTDIR "):
+            ln = f"OUTDIR   {wsl(out / 'OUTPUT')}"
+        elif ln.startswith("CASENAME "):
+            ln = "CASENAME FULLNORNE"
+        lines.append(ln)
+    (out / "NVRS_FULLNORNE.DATA").write_text("\n".join(lines) + "\n\n", newline="\n")  # trailer as run_nvrs.sh
+    np.save(out / "matched_perm.npy", k.reshape(NZ, NY, NX).transpose(2, 1, 0))
+    # The aREKI posterior ensemble as EnOpt's realisations (resopt/pipeline.py reads
+    # runs/hm/posterior_*.npz, key "perm", one row per member, mD): robust rates over the
+    # history-matched models instead of random perturbations of one model.
+    post = SUR / "RESULTS" / "HM_RESULTS" / "POSTERIOR_ENSEMBLE" / "posterior_ensemble.npz"
+    if member is None and post.exists():
+        P = np.asarray(np.load(post)["PERM"], float)            # (N, members), as the HM keeps it
+        P = P.T if P.shape[0] == N else P                       # one row per member
+        if P.max() <= 1.0 + 1e-6:
+            P = P * float(np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["maxK"])[0])
+        hm = R / "runs" / "hm"
+        hm.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(hm / "posterior_norne110.npz", perm=P.astype(np.float32))
+        print(f"  posterior ensemble: {P.shape[0]} members -> {hm / 'posterior_norne110.npz'} (EnOpt realisations)")
+    print(f"{src}\n  -> {out / 'NVRS_FULLNORNE.DATA'}\n  perm {k.min():.4g}..{k.max():.4g} mD, "
+          f"poro {p[p > 0].min():.3g}..{p.max():.3g}, faults {f.min():.3g}..{f.max():.3g} ({f.size})")
+
+
+if __name__ == "__main__":
+    main()
