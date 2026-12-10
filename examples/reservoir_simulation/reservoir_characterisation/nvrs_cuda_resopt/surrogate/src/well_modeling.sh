@@ -30,8 +30,17 @@
 #   [2] Forward model training              — train.py
 #   [3] Training metrics                    — plot_metrics_run.py
 #   [4] Mixture-of-Experts CCR surrogate    — moe_ccr.py
-#   [5] Numerical solver comparison         — inference.py
-#   [6] Inverse history matching (α-REKI)   — run_inverse.py
+#   [5] Numerical solver comparison         — inference.py (the trained report steps)
+#   [6] All-steps stress test               — inference.py, NORNE_ALL_STEPS=1 (every report step,
+#                                             autoregressive, a random training member; ALL_STEPS_<n>/index.html)
+#   [7] True data                           — runs/norne_wf/make_true_data.py: ONE NVRS-CUDA run of the
+#                                             true Norne model, WOPR/WWPR/WGPR at the trained steps ->
+#                                             simulator_data/Flow.xlsx (skipped when TRUE_MODEL_NVRS exists)
+#   [8] History-matching competition        — run_inverse.py: aREKI, ES-MDA, EKI, EnKF, EnRML, IES, IES2,
+#                                             RML on the surrogate; best of the best and the champion
+#                                             (pCN / SMC / L-BFGS) chosen on NVRS-CUDA checks only
+#   [9] Well placement                      — GA+EnOpt on the champion, proxy inside the search, then ONE
+#                                             NVRS-CUDA run of the best plan (runs/norne_wf/placement.*)
 #
 # Usage:
 #   bash well_modeling.sh [--ranks N] [--config CONFIG_YAML]
@@ -211,7 +220,12 @@ LOG_TRAIN="${LOG_DIR}/02_train_${FNO_TYPE}.log"
 LOG_METRICS="${LOG_DIR}/03_plot_metrics.log"
 LOG_MOE="${LOG_DIR}/04_moe_ccr.log"
 LOG_INFER="${LOG_DIR}/05_inference.log"
+LOG_ALLSTEPS="${LOG_DIR}/05b_inference_all_steps.log"
+LOG_TRUEDATA="${LOG_DIR}/05c_true_data.log"
 LOG_INVERSE="${LOG_DIR}/06_inverse_${FNO_TYPE}.log"
+LOG_PLACE="${LOG_DIR}/07_well_placement.log"
+RESOPT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+NORNE_WF="${RESOPT_DIR}/runs/norne_wf"
 
 log_ok "Logs directory    = ${LOG_DIR}"
 
@@ -302,8 +316,45 @@ run_stage "Mixture-of-Experts CCR" "${LOG_MOE}" 1 "${SCRIPT_MOE}"
 run_stage "Numerical Solver Comparison" "${LOG_INFER}" 1 "${SCRIPT_INFER}"
 
 
-#Inverse history matching (multi-GPU)
-run_stage "Inverse History Matching (α-REKI)" "${LOG_INVERSE}" "${NUM_MPI_RANKS}" "${SCRIPT_INVERSE}"
+# all report steps of the deck, autoregressive, on a random training member (NORNE_INFER_MEMBER to fix one)
+NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N="${NORNE_ALL_STEPS_N:-247}" \
+    run_stage "All-steps Stress Test" "${LOG_ALLSTEPS}" 1 "${SCRIPT_INFER}"
+
+run_plain() {  # label, logfile, command... (not torchrun)
+    local label="$1" logfile="$2"; shift 2
+    local step_start; step_start=$(date +%s)
+    log_section "Stage: ${label}"
+    if [[ "$DRY_RUN" == true ]]; then log_warn "[DRY-RUN] Would execute: $*"; return 0; fi
+    if "$@" 2>&1 | tee -a "${logfile}"; then log_ok "$(step_timer "${label}" "${step_start}")"
+    else log_error "Stage '${label}' failed. See: ${logfile}"; exit 1; fi
+}
+
+# true data: the true Norne model, one NVRS-CUDA run, at the trained report steps
+if [[ ! -f "${NORNE_WF}/make_true_data.py" ]]; then
+    log_warn "True data: ${NORNE_WF}/make_true_data.py not here (runs/ is local); Flow.xlsx used as it is"
+elif [[ -f "${SCRIPT_DIR}/../TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" ]]; then
+    log_info "True data: TRUE_MODEL_NVRS already holds the true-model NVRS-CUDA run behind Flow.xlsx"
+else
+    run_plain "True Data (true Norne model, one NVRS-CUDA run)" "${LOG_TRUEDATA}" python3 "${NORNE_WF}/make_true_data.py"
+fi
+
+#Inverse history matching (multi-GPU): the competition (inverse/competition.py)
+run_stage "History-matching Competition" "${LOG_INVERSE}" "${NUM_MPI_RANKS}" "${SCRIPT_INVERSE}"
+
+# well placement on the champion: proxy inside the search, one NVRS-CUDA run of the best plan
+if [[ ! -f "${NORNE_WF}/placement.yaml" ]]; then
+    log_warn "Well placement skipped: ${NORNE_WF}/placement.* not here (runs/ is local)"
+elif [[ -x /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ]]; then  # WSL: resopt's Windows venv
+    run_plain "Well Placement (GA+EnOpt, then one NVRS-CUDA run)" "${LOG_PLACE}" \
+        /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass \
+        -File "$(wslpath -w "${NORNE_WF}/placement.ps1")"
+else
+    run_plain "Well Placement: champion deck" "${LOG_PLACE}" python3 "${NORNE_WF}/hm_to_deck.py"
+    run_plain "Well Placement (GA+EnOpt on the proxy)" "${LOG_PLACE}" \
+        bash -c "cd '${RESOPT_DIR}' && python3 -m resopt.pipeline deck --config '${NORNE_WF}/placement.yaml'"
+    run_plain "Well Placement: one NVRS-CUDA run of the best plan" "${LOG_PLACE}" \
+        python3 "${NORNE_WF}/placement_nvrs_check.py"
+fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 log_section "Pipeline Complete"

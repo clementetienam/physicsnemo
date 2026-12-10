@@ -220,6 +220,15 @@ custom:
     Do_param_method:           "VCAE"          # parametrisation: "DCT" | "VCAE"
     DCT:                       15              # % of DCT coefficients retained (10–50)
     assimilation:              "aREKI"  # Inversion algorithm: "aREKI" or "ESMDA"
+    # History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs
+    # them, plus EKI, EnKF, EnRML, IES, IES2 and RML, all from the same prior and data (WOPR, WWPR, WGPR, zeros
+    # removed, Norne's row scaling and Cd); the best of the best refined by pCN-MCMC, SMC and L-BFGS;
+    # the champion is written as CHAMPION_RESERVOIR_MODEL for well placement. Every ensemble is saved.
+    # NVRS-CUDA never runs inside the loops: one run per method's best member (8), one per refiner
+    # result (3), so at most 11; the best of the best and the champion are chosen on those runs.
+    competition:               "Yes"
+    competition_settings:      {max_iter: 10, enkf_windows: 4, rml_samples: 10, rml_iters: 25, k: 30,
+                                pcn_chains: 20, pcn_steps: 40, smc_particles: 60, lbfgs_iters: 40}
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model:          "Yes"           # load a pretrained generative model

@@ -191,8 +191,10 @@ def historydata(timestep, steppi, steppi_indices, N_pr):
     WWATER1 = data_array[:, N_pr : 2 * N_pr]
     WGAS1 = data_array[:, 2 * N_pr : 3 * N_pr]
     DATA = {"OIL": WOIL1, "WATER": WWATER1, "GAS": WGAS1}
-    DATA2 = WGAS1.reshape(-1, 1, order="F")
-    new = np.hstack([WOIL1, WWATER1, WGAS1])
+    new = np.hstack([WOIL1, WWATER1, WGAS1]).astype(float)
+    # the assimilated data: WOPR, WWPR and WGPR of every producer (was WGPR alone), (steppi, 3 N_pr)
+    # in F order, as utils/ccr_utils.py builds the surrogate's "sim"
+    DATA2 = new.reshape(-1, 1, order="F")
     return DATA, DATA2, new
 
 
@@ -724,8 +726,8 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
 
     if dist.rank == 0:
         os.chdir(to_absolute_path("../RESULTS/HM_RESULTS"))
-        # plot_rsm_singleT(True_mat[:, :N_pr],          Time_unie1, N_pr, well_names, "WOPR")
-        # plot_rsm_singleT(True_mat[:, N_pr:2*N_pr],    Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_singleT(True_mat[:, :N_pr],          Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_singleT(True_mat[:, N_pr:2*N_pr],    Time_unie1, N_pr, well_names, "WWPR")
         plot_rsm_singleT(True_mat[:, 2*N_pr:3*N_pr],  Time_unie1, N_pr, well_names, "WGPR")
         os.chdir(oldfolder)
     _barrier()

@@ -452,14 +452,14 @@ def run_history_matching_loop(
         # ── prior plots (iteration 0, rank 0 only) ───────────────────────────
         if iteration_count == 0 and dist.rank == 0:
             os.chdir(to_absolute_path("../RESULTS/HM_RESULTS"))
-            # plot_rsm(predMatrix[:, :, :N_pr],
-                     # True_mat[:, :N_pr],
-                     # "PRIOR_ENSEMBLE_WOPR",
-                     # Ne, Time_unie1, N_pr, well_names, "WOPR")
-            # plot_rsm(predMatrix[:, :, N_pr:2 * N_pr],
-                     # True_mat[:, N_pr:2 * N_pr],
-                     # "PRIOR_ENSEMBLE_WWPR",
-                     # Ne, Time_unie1, N_pr, well_names, "WWPR")
+            plot_rsm(predMatrix[:, :, :N_pr],
+                     True_mat[:, :N_pr],
+                     "PRIOR_ENSEMBLE_WOPR",
+                     Ne, Time_unie1, N_pr, well_names, "WOPR")
+            plot_rsm(predMatrix[:, :, N_pr:2 * N_pr],
+                     True_mat[:, N_pr:2 * N_pr],
+                     "PRIOR_ENSEMBLE_WWPR",
+                     Ne, Time_unie1, N_pr, well_names, "WWPR")
             plot_rsm(predMatrix[:, :, 2 * N_pr:3 * N_pr],
                      True_mat[:, 2 * N_pr:3 * N_pr],
                      "PRIOR_ENSEMBLE_WGPR",
@@ -685,6 +685,15 @@ def run_history_matching_loop(
             cc_ini=cc_ini, chok=chok, muv=muv,
         )
 
+    # ── the prior, kept for the history-matching competition (inverse/competition.py) ──
+    _comp_layout = [(k_, int(_to_np(v_).shape[0])) for k_, v_ in
+                    (("PERM", ensemble), ("PORO", ensemblep), ("FAULT", ensemblef)) if k_ in input_variables]
+    _comp_prior = np.hstack([_to_np(v_).T for k_, v_ in
+                             (("PERM", ensemble), ("PORO", ensemblep), ("FAULT", ensemblef))
+                             if k_ in input_variables]).astype(np.float64)
+    _comp_prior_parts = {k_: _to_np(v_).copy() for k_, v_ in
+                         (("PERM", ensemble), ("PORO", ensemblep), ("FAULT", ensemblef)) if k_ in input_variables}
+
     # ── run the loop (unchanged) ──────────────────────────────────────────────
     tinumeanprior = tinubestprior = best_cost_mean = best_cost_best = None
     cc_ini = None
@@ -745,6 +754,138 @@ def run_history_matching_loop(
 
         if dist.rank == 0:
             logger.info("  [OK] ES-MDA: all iterations complete")
+
+    # ── history-matching competition: aREKI against EKI, EnKF, EnRML, IES, IES2 and RML from the
+    # same prior; the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion goes to
+    # well placement (custom.INVERSE_PROBLEM.competition: Yes by default)
+    if str(cfg.custom.INVERSE_PROBLEM.get("competition", "Yes")) == "Yes":
+        from inverse.competition import run_competition
+        _, _td, _ = historydata(timestep, steppi, steppi_indices, N_pr)
+        _td = np.asarray(_td)
+        _flat = np.reshape(_td, (-1, 1), "F")
+        _mask = get_keep_mask(_flat, threshold=1e-4)
+        _d = _flat[_mask]
+        _scale = compute_rowwise_scaling(_d)
+        _d = (_d * _scale).ravel()
+        _t_idx = (np.arange(_flat.shape[0]) % steppi)[_mask]  # (steppi, 3 N_pr) in F order: step = index % steppi
+
+        def _comp_forward(Z):
+            """(P, n_m) rock vectors -> (P, n_d) scaled predictions, in batches of Ne as aREKI runs."""
+            Z = np.atleast_2d(Z)
+            outs = []
+            for s0 in range(0, len(Z), Ne):
+                Zc = Z[s0:s0 + Ne]
+                P = len(Zc)
+                if P < Ne:  # pad to the ensemble size the forward is used with
+                    Zc = np.vstack([Zc, np.repeat(Zc[-1:], Ne - P, 0)])
+                dct, o = {}, 0
+                for k_, n_ in _comp_layout:
+                    dct[k_] = Zc[:, o:o + n_].T.astype(np.float32)
+                    o += n_
+                epy = ensemble_pytorch(
+                    dct, nx, ny, nz, Ne, effective, oldfolder,
+                    target_min, target_max, minK, maxK, minT, maxT, minP, maxP,
+                    minQ, maxQ, minQw, maxQw, minQg, maxQg,
+                    steppi, device, steppi_indices, input_variables, cfg,
+                )
+                so = _forward(epy)
+                outs.append((np.asarray(_to_np(so["sim"]))[_mask] * _scale).T[:P])
+            return np.vstack(outs)
+
+        _lo = np.concatenate([np.full(n_, {"PERM": float(np.min(Low_K1)), "PORO": float(np.min(Low_P)),
+                                           "FAULT": 0.0}[k_]) for k_, n_ in _comp_layout])
+        _hi = np.concatenate([np.full(n_, {"PERM": float(np.max(High_K1)), "PORO": float(np.max(High_P)),
+                                           "FAULT": 1.0}[k_]) for k_, n_ in _comp_layout])
+        _post = np.hstack([_to_np(v_).T for k_, v_ in
+                           (("PERM", ensemble), ("PORO", ensemblep), ("FAULT", ensemblef))
+                           if k_ in input_variables]).astype(np.float64)
+        def _comp_nvrs(z, tag):
+            """ONE NVRS-CUDA run of rock vector z -> the assimilated data (WOPR | WWPR | WGPR as the
+            surrogate's sim), masked and scaled as aREKI scales it.  Used at most 10 times (inverse/competition.py)."""
+            import shutil
+            from compare.sequential.misc_gather_utils import copy_files, save_files, Run_simulator
+            from utils.ecl_binary import EclBinaryParser
+            from utils.array_utils import find_first_numeric_row
+            folder = to_absolute_path("../RESULTS/HM_RESULTS/COMPETITION/NVRS/" + tag.replace(" ", "_"))
+            if os.path.isdir(folder):
+                shutil.rmtree(folder)
+            os.makedirs(folder)
+            parts, o = {}, 0
+            for k_, n_ in _comp_layout:
+                parts[k_] = np.asarray(z[o:o + n_], float).reshape(-1, 1)
+                o += n_
+            kk = parts["PERM"] * (float(maxK) if parts["PERM"].max() <= 1.0 + 1e-6 else 1.0)  # deck in mD
+            here = os.getcwd()
+            copy_files(cfg.custom.file_location, folder)
+            save_files(kk.astype(np.float32), parts["PORO"].astype(np.float32), parts["FAULT"].astype(np.float32),
+                       folder, here, cfg.custom.FAULT_INCLUDE, cfg.custom.PERMX_INCLUDE, cfg.custom.PORO_INCLUDE)
+            os.chdir(here)
+            deck = os.path.basename(cfg.custom.DECK)
+            Run_simulator(folder, here,
+                          f"bash {to_absolute_path('../scripts/run_nvrs.sh')} {deck} {os.environ.get('NVRS_GPU', '1')}")
+            os.chdir(folder)
+            try:
+                vec = EclBinaryParser(os.path.splitext(deck)[0]).read_vectors()
+                arr = []
+                for q_ in ("WOPR", "WWPR", "WGPR"):
+                    v = vec[q_][list(well_names)]
+                    r0 = find_first_numeric_row(v)
+                    arr.append(v.iloc[r0:].to_numpy(copy=True).astype(float)[np.asarray(steppi_indices) - 1, :])
+                arr = np.hstack(arr)  # (steppi, 3 N_pr)
+            finally:
+                os.chdir(here)
+            arr[arr <= 0] = 0
+            return (np.reshape(arr, (-1, 1), "F")[_mask] * _scale).ravel()
+
+        def _norne_method(areki_mode):
+            """aREKI or ES-MDA from the prior, exactly as the loop above runs it (same update, data,
+            scaling, Cd, perturbations, localisation); the loop's own state is put back after."""
+            nonlocal use_k, use_p, use_f
+            keep = (use_k, use_p, use_f, len(alpha_big))
+            _lists = (mean_cost, best_cost, ensemble_bestK, ensemble_meanK, ensemble_bestP, ensemble_meanP,
+                      ensemble_bestf, ensemble_meanf)
+            _lens = [len(l_) for l_ in _lists]
+            ek = _comp_prior_parts.get("PERM", ensemble)
+            ep = _comp_prior_parts.get("PORO", ensemblep)
+            ef = _comp_prior_parts.get("FAULT", ensemblef)
+            ek, ep, ef = (np.array(x_, copy=True) if isinstance(x_, np.ndarray) else x_ for x_ in (ek, ep, ef))
+            st = dict(tinumeanprior=None, tinubestprior=None, best_cost_mean=None, best_cost_best=None, cc_ini=None)
+            conv, it = 0.0, 0
+            while True:
+                if areki_mode and (conv >= 1.0 or it >= Termm):
+                    break
+                if not areki_mode and it >= n_iterations:
+                    break
+                r_ = _run_one_iteration(it, conv, ek, ep, ef, st["tinumeanprior"], st["tinubestprior"],
+                                        st["best_cost_mean"], st["best_cost_best"], st["cc_ini"],
+                                        alpha_fixed=None if areki_mode else n_iterations)
+                ek, ep, ef = r_["ensemble"], r_["ensemblep"], r_["ensemblef"]
+                for k_ in st:
+                    st[k_] = r_[k_]
+                conv += (r_["chok"].item() if torch.is_tensor(r_["chok"]) else float(r_["chok"])) if areki_mode \
+                    else 1.0 / n_iterations
+                it += 1
+            use_k, use_p, use_f = keep[:3]
+            del alpha_big[keep[3]:]
+            for l_, n_ in zip(_lists, _lens):  # the main run's cost history and best/mean models stay its own
+                del l_[n_:]
+            return np.hstack([_to_np(v_).T for k_, v_ in (("PERM", ek), ("PORO", ep), ("FAULT", ef))
+                              if k_ in input_variables]).astype(np.float64)
+
+        _norne_post = {("aREKI" if use_areki else "ESMDA"): _post}
+        if dist.rank == 0:
+            logger.info("  competition: ES-MDA from the same prior, as the Norne loop runs it"
+                        if use_areki else "  competition: aREKI from the same prior, as the Norne loop runs it")
+        _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
+        _cd = np.asarray(_to_np(CDd), float)
+        _cd = np.diag(_cd) if _cd.ndim == 2 else _cd.ravel()
+        run_competition(
+            _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
+            to_absolute_path("../RESULTS/HM_RESULTS"),
+            cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
+            log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
+            nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
+        )
 
     # ── α evolution plot (rank 0 only) ───────────────────────────────────────
     if dist.rank == 0:

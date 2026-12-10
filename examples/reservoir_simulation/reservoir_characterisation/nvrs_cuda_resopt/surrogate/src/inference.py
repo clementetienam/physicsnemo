@@ -433,7 +433,9 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     #index = 20
     # a training member (0-based; randint is inclusive at both ends); its stored initial
     # state feeds pini / sini (utils/initial_state.py), as in training
-    index = int(os.environ.get("NORNE_INFER_MEMBER", random.randint(0, cfg.custom.ntrain - 1)))
+    # a random member of the TRAINING part: the last NORNE_VAL_FRAC of the members are held out
+    _n_val = int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * cfg.custom.ntrain))
+    index = int(os.environ.get("NORNE_INFER_MEMBER", random.randint(0, cfg.custom.ntrain - _n_val - 1)))
     os.environ["NORNE_INIT_MEMBER"] = str(index)
     logger.info(f"Inference on training member {index}")
     perm_use = perm_ensemble[:, index].reshape(-1, 1)

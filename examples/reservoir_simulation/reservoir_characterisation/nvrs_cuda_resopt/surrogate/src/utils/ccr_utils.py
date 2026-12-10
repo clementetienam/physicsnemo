@@ -1279,7 +1279,7 @@ def Forward_model_ensemble(
     # ── Build sim ────────────────────────────────────────────────────────────
     sim = []
     for zz in range(ouut_p.shape[0]):
-        lista = ouut_p[zz, :, 2 * N_pr : 3 * N_pr]
+        lista = ouut_p[zz, :, : 3 * N_pr]  # WOPR | WWPR | WGPR (the history data, historydata())
         spit  = np.reshape(lista, (-1, 1), "F")
         sim.append(spit)
     sim = np.hstack(sim)    
