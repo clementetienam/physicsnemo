@@ -182,24 +182,9 @@ def initialize_environment() -> tuple[bool, logging.Logger]:
     # Clear GPU cache
     torch.cuda.empty_cache()
 
-    # Log PyTorch and CUDA information
-    logger.info(f"PyTorch Version: {torch.__version__}")
-    logger.info(f"CUDA Version: {torch.version.cuda}")
-    logger.info(f"cuDNN Version: {torch.backends.cudnn.version()}")
-    logger.info(f"CUDA Available: {torch.cuda.is_available()}")
-
-    # Check GPU availability
     gpu_available = is_available()
-    if gpu_available:
-        logger.info("GPU Available with CUDA")
-    else:
-        logger.info("No GPU Available")
-
-    # Log CPU information
-    cpu_info = get_cpu_info()
-    logger.info("CPU Info:")
-    for key, value in cpu_info.items():
-        logger.info(f"\t{key}: {value}")
+    from utils.array_utils import log_system_info
+    log_system_info(logger)
 
     warnings.filterwarnings("ignore")
     return gpu_available, logger
@@ -1006,11 +991,11 @@ def training_step(
             inn1 = np.hstack((permxx, a1, a5, a2, a3, a4))
             innn[i, :, :] = inn1
 
-        inn_t = to_torch(innn).transpose(1, 2).contiguous()
-
         if not isinstance(max_inn_fcn, torch.Tensor):
             max_inn_fcn = torch.as_tensor(max_inn_fcn, dtype=torch.float32, device=device)
-        inn = inn_t / max_inn_fcn
+        # innn is (N, steppi, features); max_inn_fcn is (1, features), one scale per quantity:
+        # scale on the features axis first, then to the model layout (N, features, steppi)
+        inn = (to_torch(innn) / max_inn_fcn.to(device=device, dtype=torch.float32)).transpose(1, 2).contiguous()
 
         peacemann_pred_prev = model(inn, mode="peacemann")["peacemann"]
         peacemann_loss_prev = loss_func(
@@ -1595,6 +1580,7 @@ def main(cfg: DictConfig) -> None:
     file_exists = os.path.isfile(file_path)
     if file_exists:
         mat = sio.loadmat(file_path)
+        from utils.array_utils import log_conversions; log_conversions(mat, logger)
         steppi = int(np.asarray(mat["steppi"]).item())
         # steppi_indices = mat["steppi_indices"].flatten()
         N_ens = int(np.asarray(mat["N_ens"]).item())
@@ -1674,21 +1660,7 @@ def main(cfg: DictConfig) -> None:
         to_absolute_path(cfg.custom.SUMMARY_DATA),
     )  # filename
     if dist.rank == 0:
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info(
-            "|                         PRINT WELLS                           : |"
-        )
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info("gas injectors wells")
-        logger.info(f"Gas injectors: {gas_injectors}")
-        logger.info("producer well")
-        logger.info(f"Producers: {producers}")
-        logger.info("water injector well")
-        logger.info(f"Injectors: {injectors}")
+        from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
     well_measurements = cfg.custom.well_measurements
     lenwels = len(well_measurements)
     input_variables = cfg.custom.input_properties
@@ -1698,22 +1670,6 @@ def main(cfg: DictConfig) -> None:
     well_namesg = [entry[-1] for entry in gas_injectors]  # gas injectors well names
     well_namesw = [entry[-1] for entry in injectors]  # water injectors well names
     compdat_data = read_compdats(cfg.custom.COMPLETIONS_DATA, well_names)
-    if dist.rank == 0:
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info(
-            "|                         PRINT WELL NAMES                      : |"
-        )
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info("producer well names")
-        logger.info(f"Producer well names: {well_names}")
-        logger.info("gas injectors well names")
-        logger.info(f"Gas injector well names: {well_namesg}")
-        logger.info("water injector well names")
-        logger.info(f"Water injector well names: {well_namesw}")
     try:
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
@@ -1725,15 +1681,7 @@ def main(cfg: DictConfig) -> None:
         logger.error(f"Error loading pickle file: {e}")
         raise
     X_data1 = mat
-    for key, value in X_data1.items():
-        if dist.rank == 0:
-            logger.info(f"For key '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
     perm_ensemble = X_data1["ensemble"]
     poro_ensemble = X_data1["ensemblep"]
     perm_ensemble = clip_and_convert_to_float32(perm_ensemble)
@@ -1820,6 +1768,84 @@ def main(cfg: DictConfig) -> None:
     surrogate_peacemann = MODELS["PEACEMANN"]
     optimizer_peacemann = MODELS_C["peacemann"]
     scheduler_peacemann = SCHEDULER["PEACEMANN"]
+    if os.environ.get("NORNE_EVAL_ONLY", "0") == "1":
+        # Score the trained (best-epoch) networks on the labelled training data exactly as training
+        # fed them: same loader, same scaled inputs, same unroll_cost=AUTO closed-loop rollout (true
+        # initial state at step 0, then each step's own predictions).  No training step is taken.
+        _mt = "FNO" if cfg.custom.fno_type == "FNO" else "PINO"
+        _best = {"PRESSURE": "pressure", "SATURATION": "saturation", "SOIL": "oil", "SGAS": "gas"}
+        for _k, _n in _best.items():
+            if _k in MODELS:
+                _sd = torch.load(to_absolute_path(f"../MODELS/{_mt}/checkpoints_{_n}/{_mt.lower()}_{_n}_forward_model.pth"),
+                                 map_location=device)
+                _sd = {(k[7:] if k.startswith("module.") else k): v for k, v in _sd.items()}
+                MODELS[_k].load_state_dict(_sd)
+                MODELS[_k].eval()
+        _ds = training_setup["labelled_loader_train"].dataset  # Subset of the full GPU Labelledset
+        while hasattr(_ds, "dataset"):
+            _ds = _ds.dataset
+        _data = _ds.data
+        logger.info(f"eval: {len(_ds)} members, keys {list(_data)}")
+        _maxP = float(np.asarray(maxP).ravel()[0])
+        _N = _data["perm"].shape[0]
+        _nval = int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * _N))
+        _heads = [("pressure", "pressure", "pressure"), ("water", "saturation", "water_sat"),
+                  ("oil", "oil", "oil_sat"), ("gas", "gas", "gas_sat")]
+        _rows = []
+        _fields = {}  # held-out members: predicted and NVRS fields (bar / fraction) for the maps
+        _t_member = []
+        with torch.no_grad():
+            for _m in range(_N):
+                torch.cuda.synchronize(); _t0 = time.time()
+                _inp = {k: (v[_m:_m+1] if not torch.is_tensor(v) else v[_m:_m+1].to(device)) for k, v in _data.items()}
+                _prev, _pred_all = None, {h[0]: [] for h in _heads}
+                for _x in range(steppi):
+                    _t = {k: _inp[k][:, _x:_x+1] for k in input_keys}
+                    if _x > 0:
+                        _t["pini"], _t["sini"] = _prev["pressure"], _prev["water"]
+                        _t["sgini"], _t["soini"] = _prev["gas"], _prev["oil"]
+                    _it = torch.cat([_t[k] for k in input_keys], dim=1)
+                    _prev = {"pressure": composite_model(_it, mode="pressure")["pressure"],
+                             "gas": composite_model(_it, mode="gas")["gas"],
+                             "water": composite_model(_it, mode="saturation")["saturation"],
+                             "oil": composite_model(_it, mode="oil")["oil"]}
+                    for _h in _pred_all:
+                        _pred_all[_h].append(_prev[_h])
+                torch.cuda.synchronize(); _t_member.append(time.time() - _t0)
+                _act = _inp["pressure"][0] > 0  # inactive cells carry 0 pressure
+                _row = {"member": _m, "set": "held_out" if _m >= _N - _nval else "train"}
+                for _h, _, _key in _heads:
+                    _yp = torch.cat(_pred_all[_h], dim=1)[0]
+                    _yt = _inp[_key][0]
+                    if _h == "pressure":
+                        _yp, _yt = _yp * _maxP, _yt * _maxP
+                    _a, _b = _yp[_act].double(), _yt[_act].double()
+                    _r2 = 1 - ((_a - _b) ** 2).sum() / ((_b - _b.mean()) ** 2).sum().clamp_min(1e-30)
+                    if _m >= _N - _nval:
+                        _fields.setdefault(f"{_h}_pred", []).append(_yp.float().cpu().numpy().astype(np.float16))
+                        _fields.setdefault(f"{_h}_true", []).append(_yt.float().cpu().numpy().astype(np.float16))
+                    _row[f"{_h}_R2"] = float(_r2)
+                    _row[f"{_h}_MAE"] = float((_a - _b).abs().mean())
+                    _row[f"{_h}_relL2"] = float(((_a - _b).norm() / _b.norm().clamp_min(1e-30)))
+                    _row[f"{_h}_R2_last_step"] = float(1 - ((_yp[-1][_act[-1]] - _yt[-1][_act[-1]]).double() ** 2).sum()
+                        / ((_yt[-1][_act[-1]].double() - _yt[-1][_act[-1]].double().mean()) ** 2).sum().clamp_min(1e-30))
+                _rows.append(_row)
+                logger.info(f"eval member {_m} ({_row['set']}): " + ", ".join(
+                    f"{h} R2 {_row[h + '_R2']:.3f}" for h, _, _ in _heads))
+        import pandas as _pd
+        _df = _pd.DataFrame(_rows)
+        _out = to_absolute_path(os.environ.get("NORNE_EVAL_OUT", "../../runs/norne_wf/eval_rollout_training_data.csv"))
+        _df.to_csv(_out, index=False)
+        logger.info("eval summary (mean over members):" + chr(10) + _df.drop(columns="member").groupby("set").mean().T.to_string())
+        logger.info(f"eval written to {_out}")
+        if _fields:
+            _npz = _out.replace(".csv", "_heldout_fields.npz")
+            np.savez_compressed(_npz, members=np.arange(_N - _nval, _N), active=_act.cpu().numpy(),
+                                seconds_per_member=np.asarray(_t_member),
+                                **{k: np.stack(v) for k, v in _fields.items()})
+            logger.info(f"held-out fields written to {_npz}; surrogate rollout "
+                        f"{np.mean(_t_member):.3f} s per member ({steppi} steps, 4 heads)")
+        return
 
 
     validation_step = StaticCaptureEvaluateNoGrad(

@@ -22,6 +22,7 @@ CCR (Composite Reservoir Characterisation) ML prediction utilities shared across
 """
 
 # ---- Standard Library ----
+from utils.array_utils import rate_scale_on_axis  # one scale per rate type
 import os
 import pickle
 
@@ -287,6 +288,61 @@ def predict_machine3(a0, deg, model, poly):
     return model.predict(poly.fit_transform(a0))
 
 
+class SVGPExpert(gpytorch.models.ApproximateGP):
+    """CCR expert for experts = 4 (XGBoost gate): a sparse variational GP (SVGP), constant mean, ARD RBF kernel,
+    learned inducing locations; trained by mini-batch ELBO on the GPU."""
+
+    def __init__(self, inducing_points):
+        q = CholeskyVariationalDistribution(inducing_points.size(0))
+        s = VariationalStrategy(self, inducing_points, q, learn_inducing_locations=True)
+        super().__init__(s)
+        self.mean_module = gpytorch.means.ConstantMean()
+        self.covar_module = gpytorch.kernels.ScaleKernel(
+            gpytorch.kernels.RBFKernel(ard_num_dims=inducing_points.size(1)))
+
+    def forward(self, x):
+        return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))
+
+
+def fit_svgp(X, y, device, iters=1000, frac=0.2, max_ind=512, batch=1024, lr=1e-2, seed=42):
+    """Fit an SVGPExpert; returns {"state_dict", "n_ind", "dim"} for torch.save.
+
+    Inducing points start on a random subset of the inputs (frac of them, at most max_ind), so
+    nothing runs on the CPU; iters counts optimiser steps on mini-batches."""
+    yv = np.asarray(y, np.float32).ravel()
+    if np.ptp(yv) < 1e-8:  # constant cluster (e.g. a shut well): no GP, exact constant
+        return {"const": float(yv[0]) if yv.size else 0.0}
+    g = torch.Generator(device="cpu").manual_seed(seed)
+    x = torch.tensor(np.asarray(X, np.float32), device=device)
+    t = torch.tensor(np.asarray(y, np.float32).ravel(), device=device)
+    n = x.shape[0]
+    m = int(min(max(int(n * frac), 8), max_ind, n))
+    z = x[torch.randperm(n, generator=g)[:m].to(device)].clone()
+    model = SVGPExpert(z).to(device)
+    lik = GaussianLikelihood().to(device)
+    opt = torch.optim.Adam(list(model.parameters()) + list(lik.parameters()), lr=lr)
+    mll = VariationalELBO(lik, model, num_data=n)
+    model.train(); lik.train()
+    for _ in range(iters):
+        j = torch.randint(0, n, (min(batch, n),), generator=g).to(device)
+        opt.zero_grad(set_to_none=True)
+        loss = -mll(model(x[j]), t[j])
+        loss.backward()
+        opt.step()
+    sd = {"model": model.state_dict(), "lik": lik.state_dict()}
+    return {"state_dict": sd, "n_ind": m, "dim": x.shape[1]}
+
+
+def load_svgp(path, device):
+    ck = torch.load(path, map_location=device, weights_only=False)
+    if "const" in ck:
+        return ck
+    model = SVGPExpert(torch.zeros(ck["n_ind"], ck["dim"], device=device)).to(device)
+    model.load_state_dict(ck["state_dict"]["model"])
+    model.eval()
+    return model
+
+
 def _ccr_gate(loaded_model, inputtest, nclusters, experts):
     """Cluster membership probabilities (n, nclusters) from the CCR classifier.
 
@@ -319,6 +375,18 @@ def _ccr_expert(ii, i, a00, numcols, training_master, oldfolder, deg, experts, d
             poly0 = pickle.load(filex)
         os.chdir(oldfolder)
         return np.reshape(predict_machine3(a00, deg, model0, poly0), (-1, 1))
+    if experts == 4:  # SVGP expert (ApproximateGP)
+        model = load_svgp(os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.pth"), device)
+        if isinstance(model, dict):  # constant cluster
+            return np.full((a00.shape[0], 1), model["const"], dtype=np.float64)
+        x = torch.tensor(a00, dtype=torch.float32, device=device)
+        out = []
+        with torch.no_grad(), gpytorch.settings.fast_pred_var():
+            for b in range(0, x.shape[0], 4096):
+                out.append(model(x[b : b + 4096]).mean.cpu().numpy())
+        # targets were MinMax-scaled to [0, 1] per machine: keep the GP inside that range, as tree
+        # experts are by construction (a near-dry well's tiny range otherwise amplifies GP noise)
+        return np.clip(np.reshape(np.concatenate(out), (-1, 1)), 0.0, 1.0)
     if experts == 2:  # sparse variational GP expert
         os.chdir(training_master)
         checkpoint = torch.load(f"Regressor_Machine_{ii}_Cluster_{i}.pth", map_location=device)
@@ -381,7 +449,8 @@ def PREDICTION_CCR__MACHINE(
     oldfolder : str
         Original working directory to restore after loading.
     pred_type : int
-        Kept for the callers; the soft/hard choice is NORNE_CCR_PRED.
+        "soft" or "hard" picks the mode; anything else (the callers pass 1) falls back to
+        NORNE_CCR_PRED.
     deg : int
         Polynomial degree for polynomial expert models.
     experts : int
@@ -394,6 +463,8 @@ def PREDICTION_CCR__MACHINE(
     numpy.ndarray
         Predicted output values for machine ii, shape (n_test_samples, 1).
     """
+    experts = int(np.asarray(experts).ravel()[0])  # callers pass an int or the array from exper.mat
+    nclusters = int(np.asarray(nclusters).ravel()[0])
     os.chdir(training_master)
     if experts == 2:
         with open(f"Classifier_{ii}.pkl", "rb") as file:
@@ -408,7 +479,8 @@ def PREDICTION_CCR__MACHINE(
     os.chdir(oldfolder)
     inputtest = clfx.transform(inputtest)
     P = _ccr_gate(loaded_model, inputtest, nclusters, experts)
-    soft = os.environ.get("NORNE_CCR_PRED", "soft").lower() != "hard"
+    mode = pred_type if pred_type in ("soft", "hard") else os.environ.get("NORNE_CCR_PRED", "soft")
+    soft = str(mode).lower() != "hard"
     if soft:
         P = P / np.maximum(P.sum(axis=1, keepdims=True), 1e-12)
     else:
@@ -418,7 +490,7 @@ def PREDICTION_CCR__MACHINE(
         rows = np.where(P[:, i] > 1e-6)[0]
         expert_file = os.path.join(
             training_master,
-            f"Regressor_Machine_{ii}_Cluster_{i}." + {1: "pkl", 2: "pth"}.get(experts, "bin"),
+            f"Regressor_Machine_{ii}_Cluster_{i}." + {1: "pkl", 2: "pth", 4: "pth"}.get(experts, "bin"),
         )
         if rows.size == 0 or not os.path.exists(expert_file):  # empty cluster: no expert
             continue
@@ -1131,9 +1203,9 @@ def Forward_model_ensemble(
             temp = innn_fno_t[indices_local[c0:c0 + 256]]   # (b, n_chan, steppi)
             with torch.no_grad():
                 if modelPl is not None:  # (b, steppi, n_chan) -> (b, steppi, 66) -> (b, 66, steppi)
-                    out1 = (modelPl(temp.transpose(1, 2)).transpose(1, 2)).detach().cpu().numpy() * max_out_fcn
+                    out1 = (modelPl(temp.transpose(1, 2)).transpose(1, 2)).detach().cpu().numpy() * rate_scale_on_axis(max_out_fcn, 1, 3)
                 else:
-                    out1 = modelPe(temp).detach().cpu().numpy() * max_out_fcn
+                    out1 = modelPe(temp).detach().cpu().numpy() * rate_scale_on_axis(max_out_fcn, 1, 3)
             ouut_local.append(out1)
         if len(ouut_local) > 0:
             ouut_local_arr = np.vstack(ouut_local)
@@ -1160,7 +1232,7 @@ def Forward_model_ensemble(
         cluster_all = np.reshape(cluster_all, (-1, 1), "F")
         ies = Parallel(n_jobs=num_cores, backend="loky")(
             delayed(PREDICTION_CCR__MACHINE)(
-                ib, int(cluster_all[ib, :]),
+                ib, int(cluster_all[ib, 0]),
                 innn_flat, innn_flat.shape[1],
                 to_absolute_path("../ML_MACHINE"),
                 oldfolder, pred_type, degg, experts, device,
@@ -1168,7 +1240,7 @@ def Forward_model_ensemble(
             for ib in range(useq)
         )
         ouut_ccr = np.array(Split_Matrix(np.hstack(ies), N))
-        ouut_ccr = ouut_ccr * max_out_fcn
+        ouut_ccr = ouut_ccr * rate_scale_on_axis(max_out_fcn, 2, 3)
         ouut_ccr[ouut_ccr <= 0] = 0
     # ── Decide the final ouut_p ───────────────────────────────────────────────
     if Trainmoe in ("FNO", "LSTM"):

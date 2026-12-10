@@ -159,21 +159,8 @@ def main(cfg: DictConfig) -> None:
     """
     # Environment introspection (moved from import time)
     logger = setup_logging()
-    logger.info("PyTorch Version: %s", torch.__version__)
-    logger.info("CUDA Version: %s", torch.version.cuda)
-    logger.info("cuDNN Version: %s", torch.backends.cudnn.version())
-    logger.info("CUDA Available: %s", torch.cuda.is_available())
-    # GPU detection and selection of array backend
-    if is_available():
-        logger.info("GPU Available with CUDA")
-    else:
-        logger.info("No GPU Available")
-
-    # CPU info
-    cpu_info = get_cpu_info()
-    logger.info("CPU Info:")
-    for k, v in cpu_info.items():
-        logger.info(f"\t{k}: {v}")
+    from utils.array_utils import log_system_info
+    log_system_info(logger)
 
     directories_to_check = [
         "__pycache__/",
@@ -350,21 +337,7 @@ def main(cfg: DictConfig) -> None:
     )  # filename
 
     if dist.rank == 0:
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info(
-            "|                         PRINT WELLS                           : |"
-        )
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info("gas injectors wells")
-        logger.info(str(gas_injectors))
-        logger.info("producer well")
-        logger.info(str(producers))
-        logger.info("water injector well")
-        logger.info(str(injectors))
+        from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
 
     well_measurements = cfg.custom.well_measurements
     lenwels = len(well_measurements)
@@ -378,22 +351,6 @@ def main(cfg: DictConfig) -> None:
     well_namesg = [entry[-1] for entry in gas_injectors]  # gas injectors well names
     well_namesw = [entry[-1] for entry in injectors]  # water injectors well names
 
-    if dist.rank == 0:
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info(
-            "|                         PRINT WELL NAMES                      : |"
-        )
-        logger.info(
-            "|-----------------------------------------------------------------|"
-        )
-        logger.info("producer well names")
-        logger.info(str(well_names))
-        logger.info("gas injectors well names")
-        logger.info(str(well_namesg))
-        logger.info("water injector well names")
-        logger.info(str(well_namesw))
 
     compdat_data = read_compdats(filename, well_names)  # OIl
     compdat_datag = read_compdats(filename, well_namesg)  # gas
@@ -546,15 +503,7 @@ def main(cfg: DictConfig) -> None:
 
     X_data1 = mat
     del mat
-    for key, value in X_data1.items():
-        if dist.rank == 0:
-            logger.info(f"For key '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
 
     perm_ensemble = X_data1["ensemble"]
     poro_ensemble = X_data1["ensemblep"]
@@ -850,8 +799,10 @@ def main(cfg: DictConfig) -> None:
         minT, maxT, Timex = scale_command(Timea, target_min, target_max)  # Time
 
         if "PRESSURE" in output_variables:
-            maxP = np.max(pressure)
-            maxP = max(maxP1, maxP)
+            # fixed reservoir bound, not the data maximum (utils/array_utils.py: Norne scaling rules)
+            from utils.array_utils import norne_maxp_bar
+            maxP = norne_maxp_bar()
+            pressure = np.minimum(pressure, maxP)
 
             presstemp = cfg.custom.PROPS.P1 * np.ones(
                 (N, steppi, nx, ny, nz), dtype=np.float32
@@ -976,12 +927,16 @@ def main(cfg: DictConfig) -> None:
         meanX, stdX = safe_mean_std(inn_fcn)
         meanY, stdY = safe_mean_std(out_fcn)
 
-        min_inn_fcn, max_inn_fcn, inn_fcnx = scale_command(
-            inn_fcn, target_min, target_max
-        )
-        min_out_fcn, max_out_fcn, out_fcnx = scale_command(
-            out_fcn, target_min, target_max
-        )
+        # one scale per quantity (perm | pressure | So | Sg | Sw | time), utils/array_utils.py
+        from utils.array_utils import well_input_scale
+        max_inn_fcn = well_input_scale(inn_fcn, N_pr)
+        min_inn_fcn = np.zeros_like(max_inn_fcn)
+        inn_fcnx = inn_fcn / max_inn_fcn
+        # one scale per rate type: all WOPR | all WWPR | all WGPR (utils/array_utils.py)
+        from utils.array_utils import well_output_scale
+        max_out_fcn = well_output_scale(out_fcn, N_pr, lenwels)
+        min_out_fcn = np.zeros_like(max_out_fcn)
+        out_fcnx = out_fcn / max_out_fcn
 
         inn_fcnx2, max_inn_fcn2, min_inn_fcn2 = scale_commandSin(inn_fcn, N_pr)
         out_fcnx2, max_out_fcn2, min_out_fcn2 = scale_commandS(out_fcn, lenwels, N_pr)
@@ -1032,6 +987,7 @@ def main(cfg: DictConfig) -> None:
                 "maxQ": maxQ,
                 "min_inn_fcn": min_inn_fcn,
                 "max_inn_fcn": max_inn_fcn,
+                "scaling_version": np.array(["2026-12-10 maxP fixed, well inputs per quantity, rates per type"]),
                 "min_out_fcn": min_out_fcn,
                 "max_out_fcn": max_out_fcn,
                 "min_inn_fcn2": min_inn_fcn2,
@@ -1060,6 +1016,7 @@ def main(cfg: DictConfig) -> None:
             },
             do_compression=True,
         )
+        from utils.array_utils import log_conversions; log_conversions(to_absolute_path("../data/conversions.mat"), logger)
 
         logger.info(
             "|-----------------------------------------------------------------|"

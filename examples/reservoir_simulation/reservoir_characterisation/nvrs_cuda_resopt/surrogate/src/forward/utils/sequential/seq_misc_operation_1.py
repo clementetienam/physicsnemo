@@ -69,6 +69,7 @@ except ImportError:
     wandb = None
 
 # Local Modules
+from utils.model_utils import create_pressure_model, create_state_model  # FNO or U-FNO per head (arch.json)
 from forward.machine_extract import (
     create_fno_model,
     create_transolver_model,
@@ -128,10 +129,8 @@ use_gpu = 0 if gpu_available else 1
 
 # Display CPU Info
 logger = setup_logging()
-cpu_info = get_cpu_info()
-logger.info("CPU Info:")
-for k, v in cpu_info.items():
-    logger.info(f"\t{k}: {v}")
+from utils.array_utils import log_system_info
+log_system_info(logger)
 
 # Suppress Warnings
 warnings.filterwarnings("ignore")
@@ -274,35 +273,23 @@ def load_and_setup_training_data(
         _t0 = _time.time()
         while not os.path.exists(_flag(dist.rank - 1)):
             _time.sleep(2.0)
-        logger.info(
+        logger.debug(
             f"Rank {dist.rank}: rank {dist.rank - 1} finished loading after "
             f"{_time.time() - _t0:.0f} s; loading now"
         )
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled training data")
+        logger.info("")
+        logger.info("Loading labelled training data")
     with gzip.open(to_absolute_path("../data/data_train.pkl.gz"), "rb") as f2:
         mat = pickle.load(f2)
     X_data1 = mat
-    for key, value in X_data1.items():
-        if dist.rank == 0:
-            logger.info(
-                "---------------------------------------------------------------------"
-            )
-            logger.info(f"For key '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "data_train.pkl.gz")
     for key in X_data1:
         X_data1[key][np.isnan(X_data1[key])] = 0.0
         X_data1[key][np.isinf(X_data1[key])] = 0.0
         X_data1[key] = clip_and_convert_to_float32(X_data1[key])
     unique_times = np.unique(X_data1["Time"])
-    logger.info(f"Min time: {np.min(X_data1['Time'])}")
-    logger.info(f"Max time: {np.max(X_data1['Time'])}")
-    logger.info(f"Sorted unique time values: {unique_times}")
+    logger.info(f"  report times ({len(unique_times)} steps, days): " + ", ".join(f"{t:g}" for t in unique_times))
     time_values = np.array(
         [8.0, 252.0, 475.0, 637.0, 846.0, 1039.0, 1334.0, 1576.0, 1851.0, 2105.0]
     )
@@ -644,10 +631,8 @@ def load_and_setup_training_data(
     X_data1 = dict.fromkeys(_keys_train)
     gc.collect()
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled training data for peacemann")
+        logger.info("")
+        logger.info("Loading labelled training data for peacemann")
     with gzip.open(
         to_absolute_path("../data/data_train_peaceman.pkl.gz"), "rb"
     ) as f:
@@ -691,33 +676,22 @@ def load_and_setup_training_data(
         to_absolute_path("../data/data_train.pkl.gz"), to_absolute_path("../data/data_test.pkl.gz")
     )
     if _test_is_train:
-        logger.info(f"Rank {dist.rank}: data_test.pkl.gz holds the same members as data_train.pkl.gz; "
-                    "reusing the training arrays for the test set")
+        if dist.rank == 0:
+            logger.info("  data_test.pkl.gz holds the training members: test arrays reuse the training arrays")
         data_test = data
         neededMxt = neededMx
         _keys_test = list(_keys_train)
         X_data1t = dict.fromkeys(_keys_test)
     else:
         if dist.rank == 0:
-            logger.info(
-                "---------------------------------------------------------------------"
-            )
-            logger.info("Load simulated labelled test data from .gz file")
+            logger.info("")
+            logger.info("Loading labelled test data from .gz file")
         with gzip.open(to_absolute_path("../data/data_test.pkl.gz"), "rb") as f:
             mat = pickle.load(f)
         X_data1t = mat
-        for key, value in X_data1t.items():
-            logger.info(
-                "---------------------------------------------------------------------"
-            )
-            logger.info(f"For key '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+        from utils.array_utils import log_data_check; log_data_check(X_data1t, logger, "data_test.pkl.gz")
         unique_times = np.unique(X_data1t["Time"])
-        logger.info(f"Min time: {np.min(X_data1t['Time'])}")
-        logger.info(f"Max time: {np.max(X_data1t['Time'])}")
-        logger.info(f"Sorted unique time values: {unique_times}")
+        logger.info(f"  report times ({len(unique_times)} steps, days): " + ", ".join(f"{t:g}" for t in unique_times))
         for key in X_data1t:
             X_data1t[key][np.isnan(X_data1t[key])] = 0
             X_data1t[key][np.isinf(X_data1t[key])] = 0
@@ -977,10 +951,8 @@ def load_and_setup_training_data(
         X_data1t = dict.fromkeys(_keys_test)
         gc.collect()
     if dist.rank == 0:
-        logger.info(
-            "---------------------------------------------------------------------"
-        )
-        logger.info("Load simulated labelled test data for peacemann modelling")
+        logger.info("")
+        logger.info("Loading labelled test data for peacemann modelling")
     with gzip.open(to_absolute_path("../data/data_test_peaceman.pkl.gz"), "rb") as f:
         mat = pickle.load(f)
     X_data2t = mat
@@ -1035,18 +1007,7 @@ def load_and_setup_training_data(
         data[key][np.isinf(data[key])] = np.min(data[key])  # Convert infinity to 0
         data[key] = clip_and_convert_to_float32(data[key])
         data[key] = np.clip(data[key], 0, None)  # Clip negative values to 0
-    for key, value in data.items():
-        if dist.rank == 0:
-            logger.info(f"For key in Training Data '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(f"\tSize = : {value.shape}")
-            logger.info(f"\tMin value: {np.min(value)}")
-            logger.info(f"\tMax value: {np.max(value)}")
-            logger.info(
-                "--------------------------------------------------------------"
-            )
+    from utils.array_utils import log_data_check; log_data_check(data, logger, "Training data (after cleaning)")
     for key in data_test:
         data_test[key][np.isnan(data_test[key])] = np.min(
             data_test[key]
@@ -1056,18 +1017,7 @@ def load_and_setup_training_data(
         )  # Convert infinity to 0
         data_test[key] = clip_and_convert_to_float32(data_test[key])
         data_test[key] = np.clip(data_test[key], 0, None)
-    for key, value in data_test.items():
-        if dist.rank == 0:
-            logger.info(f"For key in Test Data '{key}':")
-            logger.info(f"\tContains inf: {np.isinf(value).any()}")
-            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
-            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
-            logger.info(f"\tSize = : {value.shape}")
-            logger.info(f"\tMin value: {np.min(value)}")
-            logger.info(f"\tMax value: {np.max(value)}")
-            logger.info(
-                "--------------------------------------------------------------"
-            )
+    from utils.array_utils import log_data_check; log_data_check(data_test, logger, "Test data (after cleaning)")
     if dist.rank == 0:
         logger.info(
             "|-----------------------------------------------------------------|"
@@ -1172,12 +1122,7 @@ def load_and_setup_training_data(
 
     if cfg.custom.model_type == "FNO":
         if "PRESSURE" in output_variables:
-            surrogate_pressure = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_pressure),
-                dist.device,
-            )
+            surrogate_pressure = create_pressure_model(len(input_keys), len(output_keys_pressure), dist.device, for_training=True)
         surrogate_peacemann = create_fno_model(
             2 + (4 * N_pr),
             lenwels * N_pr,
@@ -1190,27 +1135,12 @@ def load_and_setup_training_data(
             dimension=1,
         )
         if "SGAS" in output_variables:
-            surrogate_gas = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_gas),
-                dist.device,
-            )
+            surrogate_gas = create_state_model("gas", len(input_keys), len(output_keys_gas), dist.device, for_training=True)
         if "SWAT" in output_variables:
-            surrogate_saturation = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_saturation),
-                dist.device,
-            )
+            surrogate_saturation = create_state_model("saturation", len(input_keys), len(output_keys_saturation), dist.device, for_training=True)
 
         if "SOIL" in output_variables:
-            surrogate_oil = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_oil),
-                dist.device,
-            )
+            surrogate_oil = create_state_model("oil", len(input_keys), len(output_keys_oil), dist.device, for_training=True)
     else:
         if "PRESSURE" in output_variables:
             surrogate_pressure = create_transolver_model(
@@ -1386,16 +1316,10 @@ def load_and_setup_training_data(
     # optimizer.lr is the LR for a global batch of lr_ref_batch, so changing the GPU count or the
     # batch size rescales the start automatically (linear scaling diverges for FNO; sqrt is stable).
     num_ranks = dist.world_size if cfg.custom.model_Distributed != 2 else 1
-    if dist.rank == 0 and num_ranks > 1:
-        logger.info(f"Number of GPU ranks in use: {num_ranks}")
     _global_batch = max(1, int(batch_sizee)) * num_ranks
     _ref_batch = max(1, int(cfg.optimizer.get("lr_ref_batch", 4)))
     lr = float(cfg.optimizer.lr) * math.sqrt(_global_batch / _ref_batch)
     weight_decay = cfg.optimizer.weight_decay
-    if dist.rank == 0:
-        logger.info(f"LR scaling: {num_ranks} GPU(s) x {int(batch_sizee)} members = global batch "
-                    f"{_global_batch}; lr = {float(cfg.optimizer.lr):.2e} x sqrt({_global_batch}/{_ref_batch}) "
-                    f"= {lr:.2e}")
 
     # NVRS-CUDA resopt LR schedule (the one fixed for the MPS flow maps): from lr to
     # optimizer.lr_final by the last optimiser step, exponentially per batch (the schedulers step
@@ -1408,10 +1332,19 @@ def load_and_setup_training_data(
         _nb = max(1, math.ceil(len(ds_tr) / _global_batch))  # optimiser steps per epoch (training members)
         _gamma = (float(_lr_final) / lr) ** (1.0 / max(1, _epochs * _nb))
     if dist.rank == 0:
-        logger.info(f"Effective learning rate: {lr:.3e} (base={cfg.optimizer.lr:.3e})")
+        _rows = [("GPUs", f"{num_ranks}" + (" (DDP)" if num_ranks > 1 else "")),
+                 ("members per GPU step", f"{int(batch_sizee)}"),
+                 ("global batch", f"{_global_batch}"),
+                 ("learning rate", f"{lr:.3e} = {float(cfg.optimizer.lr):.2e} x sqrt({_global_batch}/{_ref_batch})")]
         if _lr_final:
-            logger.info(f"LR schedule: {lr:.1e} -> {float(_lr_final):.1e} over {_epochs} epochs x {_nb} batches "
-                        f"(gamma {_gamma:.8f} per batch)")
+            _rows += [("LR schedule", f"{lr:.1e} -> {float(_lr_final):.1e}, exponential per batch"),
+                      ("epochs x batches", f"{_epochs} x {_nb} (gamma {_gamma:.8f} per batch)")]
+        logger.info("=" * 78)
+        logger.info("  Training setup")
+        logger.info("=" * 78)
+        for _k, _v in _rows:
+            logger.info(f"    {_k:<22s}{_v}")
+        logger.info("=" * 78)
         # is_distributed = True
     optimizer_config = {
         "lr": lr,
@@ -1538,12 +1471,12 @@ def load_and_setup_training_data(
         ))
         # Resume from the highest epoch seen across all models
         use_epoch = max(epochs_loaded) if epochs_loaded else 0
-        logger.info(f"Resuming training from epoch {use_epoch}")
-        logger.info("|-----------------------------------------------------------------|")
+        logger.info(f"    start                 epoch {use_epoch} (resumed from the saved checkpoints)")
 
     else:
         use_epoch = 0
-        logger.info("Starting training from epoch 0 (no checkpoint loading)")
+        if dist.rank == 0:
+            logger.info("    start                 epoch 0 (no checkpoint loaded)")
 
     MODELS = {}
     SCHEDULER = {}

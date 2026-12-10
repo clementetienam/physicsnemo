@@ -466,7 +466,7 @@ def run_training_loop(
                     mlflow.log_metric(
                         "training_physics_peacemann_loss", f_peacemann2, step=epoch
                     )
-                logger.info(f"[MLflow] Logged training metrics for epoch {epoch}")
+                logger.debug(f"[MLflow] Logged training metrics for epoch {epoch}")
                 log_data = {}
                 if "PRESSURE" in output_variables:
                     log_data["training_data_pressure_loss"] = pressure_loss
@@ -632,7 +632,7 @@ def run_training_loop(
                     mlflow.log_metric(
                         "Validation_data_peacemann_loss", peacemann_loss, step=epoch
                     )
-                    logger.info(f"[MLflow] Logged validation metrics for epoch {epoch}")
+                    logger.debug(f"[MLflow] Logged validation metrics for epoch {epoch}")
                     validation_log_data = {}
                     if "PRESSURE" in output_variables:
                         validation_log_data["Validation_data_pressure_loss"] = (
@@ -686,9 +686,9 @@ def run_training_loop(
                     forward_model_log["current_best_cost"] = best_cost
                     forward_model_log["current_epoch_cost"] = _epoch_cost
                     best_cost = _epoch_cost
-                    if _combined:
-                        logger.info(f"epoch {epoch}: best model (selection score {_epoch_cost:.4e} = 0.5 x "
-                                    f"(training runs {_train_score:.4e} + held-out {current_validation_loss:.4e}))")
+                    if _combined:  # shown in the validation block (forward/epoch_log_format.py)
+                        forward_model_log["selection: training runs"] = _train_score
+                        forward_model_log["selection: held-out runs"] = current_validation_loss
                     del (
                         best_pressure,
                         best_saturation,

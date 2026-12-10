@@ -141,19 +141,52 @@ class NVRSForward:
         tstep = f"TSTEP\n  {self.n}*{step:g} /\n"
         return f"{head}\n{self.extra}\nSCHEDULE\n{plan.schedule(self.prod_bhp, self.inj_bhp)}\n{tstep}END\n"
 
+    @staticmethod
+    def _link_dir(src: Path, dst: Path, skip=()):
+        dst.mkdir(parents=True, exist_ok=True)
+        for f in src.iterdir():  # INCLUDE files resolve relative to the deck
+            if f.is_file() and f not in skip and not (dst / f.name).exists():
+                try:
+                    os.link(f, dst / f.name)
+                except OSError:
+                    shutil.copy2(f, dst / f.name)
+
+    def _field_deck(self, run: Path, plan: Plan):
+        """A wrapper deck with FIELDDECK (Norne) takes its wells and schedule from the field deck,
+        so the plan goes there: the field deck's SCHEDULE section is replaced by the plan's wells
+        and a TSTEP block, in a copy beside its include files.  Returns the wrapper text, or None
+        when the base deck has no FIELDDECK."""
+        base = _deck_text(self.base)
+        m = re.search(r"^FIELDDECK\s+(\S+)", base, re.M)
+        if not m:
+            return None
+        fd = m[1]
+        if os.name == "nt" and fd.startswith("/mnt/"):  # the wrapper holds a WSL path
+            fd = f"{fd[5].upper()}:{fd[6:]}"
+        fd = Path(fd) if Path(fd).is_absolute() else self.base.parent / fd
+        fdir = run / "field"
+        self._link_dir(fd.parent, fdir, skip=(fd,))
+        txt = fd.read_text(errors="replace").replace("\r", "")
+        s = _SCHED.search(txt)
+        head = txt[: s.start()] if s else txt
+        step = self.t_end / self.n
+        (fdir / fd.name).write_text(f"{head}SCHEDULE\n{plan.schedule(self.prod_bhp, self.inj_bhp)}\n"
+                                    f"TSTEP\n  {self.n}*{step:g} /\nEND\n", newline="\n")
+        new = _wsl_path(fdir / fd.name) if self.use_wsl else str(fdir / fd.name)
+        base = re.sub(r"^FIELDDECK\s+\S+", f"FIELDDECK  {new}", base, count=1, flags=re.M)
+        base = re.sub(r"^OUTDIR\s+.*$", "", base, flags=re.M)  # OUTDIR is set per run below
+        return f"{base}\n{self.extra}\n"
+
     def __call__(self, plan: Plan) -> Profile:
         run = self.workdir / uuid.uuid4().hex[:10]
         run.mkdir(parents=True, exist_ok=True)
-        for f in self.base.parent.iterdir():  # INCLUDE files resolve relative to the deck
-            if f.is_file() and f != self.base:
-                dst = run / f.name
-                if not dst.exists():
-                    try:
-                        os.link(f, dst)
-                    except OSError:
-                        shutil.copy2(f, dst)
+        self._link_dir(self.base.parent, run, skip=(self.base,))
         deck = run / "CASE.DATA"
-        deck.write_text(self.deck_text(plan) + f"\nOUTDIR {run.name}_out\n")
+        wrapped = self._field_deck(run, plan)
+        if wrapped is not None:
+            deck.write_text(wrapped + f"\nOUTDIR {run.name}_out\n")
+        else:
+            deck.write_text(self.deck_text(plan) + f"\nOUTDIR {run.name}_out\n")
         gpu = self.gpus[self._next % len(self.gpus)]
         self._next += 1
         if self.use_wsl:

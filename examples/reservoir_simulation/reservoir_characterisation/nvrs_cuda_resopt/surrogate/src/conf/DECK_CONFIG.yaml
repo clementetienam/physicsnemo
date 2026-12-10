@@ -128,10 +128,12 @@ custom:
     CT:  2e-05                 # total system compressibility [1/psi]
 
     # ── Pressure conditions ──────────────────────────────────────────────────
-    P1:    3000.0              # initial reservoir pressure [psi]
+    P1:    268.56              # initial reservoir pressure [bar]: EQUIL datum, region 1 (C+D Garn), owc.dat;
+                               # regions 1-5 span 236.92-269.46 bar. The surrogate's pini channel is NVRS's own
+                               # initial field / maxP (utils/initial_state.py), not this value
     PB:    3000.0              # bubble-point pressure [psi]
     PATM:    14.7              # atmospheric pressure [psi]
-    initial_pressure:          3000.0                # alias for P1 [psi]
+    initial_pressure:          268.56                # alias for P1 [bar]
     initial_water_saturation:  0.20000000298023224   # alias for SWI [fraction]
 
     # ── Fluid densities (specific gravity ⇒ relative to water) ──────────────
@@ -397,7 +399,7 @@ custom:
 
   # ── Mixture of Experts (when Train_Moe = "MoE") ───────────────────────────
   Number_of_experts:  1        # expert-count strategy: 1 = elbow method, 2 = constant
-  Type_of_experts:    3        # expert family        : 1 = polynomial, 2 = sparseGP, 3 = XGBoost
+  Type_of_experts:    3        # expert family        : 1 = polynomial, 2 = sparseGP, 3 = XGBoost, 4 = sparseGP experts + XGBoost gate
   iteration_experts:  1000     # max optimisation iterations per expert
 
   # ── Output & I/O cadence ───────────────────────────────────────────────────

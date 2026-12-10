@@ -71,6 +71,8 @@ from inverse.inversion_operation_misc import (
 from utils.ensemble_utils import fast_gaussian
 from utils.model_utils import (
     create_fno_model,
+    create_pressure_model,
+    create_state_model,
     create_transolver_model,
     load_modell,
 )
@@ -333,19 +335,9 @@ def setup_models_and_data(
 
     if cfg.custom.model_type == "FNO":
         if "PRESSURE" in output_variables:
-            fno_supervised_pressure = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_pressure),
-                device,
-            )
+            fno_supervised_pressure = create_pressure_model(len(input_keys), len(output_keys_pressure), device)
         if "SGAS" in output_variables:
-            fno_supervised_gas = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_gas),
-                device,
-            )
+            fno_supervised_gas = create_state_model("gas", len(input_keys), len(output_keys_gas), device)
         fno_supervised_peacemann = create_fno_model(
             2 + (4 * N_pr),
             lenwels * N_pr,
@@ -358,19 +350,9 @@ def setup_models_and_data(
             dimension=1,
         )
         if "SWAT" in output_variables:
-            fno_supervised_saturation = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_saturation),
-                device,
-            )
+            fno_supervised_saturation = create_state_model("saturation", len(input_keys), len(output_keys_saturation), device)
         if "SOIL" in output_variables:
-            fno_supervised_oil = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_oil),
-                device,
-            )
+            fno_supervised_oil = create_state_model("oil", len(input_keys), len(output_keys_oil), device)
     else:
         if "PRESSURE" in output_variables:
             fno_supervised_pressure = create_transolver_model(
@@ -1066,14 +1048,7 @@ def generate_ensemble(
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
-        for key, value in X_data1.items():
-            if dist.rank == 0:
-                logger.info("****************************************************************")
-                logger.info(f"For key '{key}':")
-                logger.info("\tContains inf: %s", np.isinf(value).any())
-                logger.info("\tContains -inf: %s", np.isinf(-value).any())
-                logger.info("\tContains NaN: %s", np.isnan(value).any())
-                logger.info("****************************************************************")
+        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
         perm_ensemble = X_data1["ensemble"]
         poro_ensemble = X_data1["ensemblep"]
         fault_ensemblep = X_data1["ensemblefault"]
@@ -1123,14 +1098,7 @@ def generate_ensemble(
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
-        for key, value in X_data1.items():
-            if dist.rank == 0:
-                logger.info("****************************************************************")
-                logger.info(f"For key '{key}':")
-                logger.info("\tContains inf: %s", np.isinf(value).any())
-                logger.info("\tContains -inf: %s", np.isinf(-value).any())
-                logger.info("\tContains NaN: %s", np.isnan(value).any())
-                logger.info("****************************************************************")
+        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
         perm_ensemble = X_data1["ensemble"]
         poro_ensemble = X_data1["ensemblep"]
         fault_ensemblep = X_data1["ensemblefault"]
@@ -1164,14 +1132,7 @@ def generate_ensemble(
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
-        for key, value in X_data1.items():
-            if dist.rank == 0:
-                logger.info("****************************************************************")
-                logger.info(f"For key '{key}':")
-                logger.info("\tContains inf: %s", np.isinf(value).any())
-                logger.info("\tContains -inf: %s", np.isinf(-value).any())
-                logger.info("\tContains NaN: %s", np.isnan(value).any())
-                logger.info("****************************************************************")
+        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
         ini_ensemble = X_data1["ensemble"]
         ini_ensemblep = X_data1["ensemblep"]
         ini_ensemblefault = X_data1["ensemblefault"]
@@ -1244,7 +1205,7 @@ def generate_ensemble(
     True_data_temp    = np.reshape(True_data, (-1, 1), "F") * scale_mat
     for iq in range(Nop):
         if (True_data_temp[iq, :] > 0) and (True_data_temp[iq, :] <= 1e10):
-            ax[iq, :] = sqrt(noise_level * True_data_temp[iq, :])
+            ax[iq, :] = np.sqrt(noise_level * True_data_temp[iq, :])
         else:
             ax[iq, :] = 1
     R = ax**2

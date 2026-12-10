@@ -488,14 +488,13 @@ def ensemble_pytorch(
         ini_ensembles["perm"] = np.zeros((Ne, 1, nz, nx, ny), dtype=np.float32)
     if "PORO" in input_variables:
         ini_ensembles["poro"] = np.zeros((Ne, 1, nz, nx, ny), dtype=np.float32)
+    # pini / sini as the surrogate was trained on them: NVRS-CUDA's initial pressure / maxP
+    # and initial water saturation (utils/initial_state.py), not the PROPS placeholders
+    from utils.initial_state import training_initial_state
     if "PINI" in input_variables:
-        ini_ensembles["pini"] = cfg.custom.PROPS.initial_pressure * np.ones(
-            (Ne, 1, nz, nx, ny), dtype=np.float32
-        )  # * effea[None,None,:,:,:]
+        ini_ensembles["pini"] = training_initial_state("pini", Ne, nz, nx, ny)
     if "SINI" in input_variables:
-        ini_ensembles["sini"] = cfg.custom.PROPS.initial_water_saturation * np.ones(
-            (Ne, 1, nz, nx, ny), dtype=np.float32
-        )  # * effea[None,None,:,:,:]
+        ini_ensembles["sini"] = training_initial_state("sini", Ne, nz, nx, ny)
     if "FAULT" in input_variables:
         ini_ensembles["fault"] = np.zeros((Ne, 1, nz, nx, ny), dtype=np.float32)
     if "SGINI" in input_variables:
@@ -516,11 +515,7 @@ def ensemble_pytorch(
                 ini_ensembles["fault"][kk, 0, my, :, :] = faultz[
                     kk, 0, :, :, my
                 ]  # fault
-    # Initial_pressure
-    if "PINI" in input_variables:
-        ini_ensembles["pini"] = fit_operation(
-            ini_ensembles["pini"], target_min, target_max, minP, maxP
-        )
+    # pini is already scaled by maxP (training_initial_state), as in training
     # Permeability
     if "PERM" in input_variables:
         ini_ensembles["perm"] = fit_operation(

@@ -231,6 +231,75 @@ class FNOModel(Module):
         return self.fno(x)
 
 
+class UFNOModel(Module):
+    """Pressure head as a U-FNO (Wen et al. 2022; the saturation net of resopt/generic_ar/model.py):
+    the same input channels, Fourier time encoding and activation checkpointing as FNOModel, so it
+    drops into train.py, inference and the history match unchanged.  Output (B, 1, nz, nx, ny)."""
+
+    def __init__(self, input_dim, device, width=32, modes=(8, 16, 24), layers=4, padding=8, n_unet=2,
+                 decoder=128, time_encoding=None):
+        super().__init__()
+        import sys as _sys
+        _root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        if _root not in _sys.path:
+            _sys.path.insert(0, _root)
+        from resopt.generic_ar.model import UFNO3d
+        self.time_encoding = time_encoding or time_encoding_mode()
+        cin = input_dim - 2 + N_DT_ENC + N_T_ENC if self.time_encoding == "fourier" else input_dim
+        self.net = UFNO3d(cin, 1, width=width, modes=tuple(modes), layers=layers, padding=padding,
+                          n_unet=n_unet, decoder=decoder).to(torch.device(device))
+        self.meta = type("", (), {})()
+        self.meta.name = "ufno_model"
+
+    def forward(self, x):
+        if self.time_encoding == "fourier":
+            x = encode_time_channels(x)
+        if self.training and torch.is_grad_enabled() and os.environ.get("NORNE_GRAD_CKPT", "1") != "0":
+            return torch.utils.checkpoint.checkpoint(self.net, x, use_reentrant=False)
+        return self.net(x)
+
+
+_MODELS_PINO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "MODELS", "PINO")
+PRESSURE_ARCH = os.path.join(_MODELS_PINO, "checkpoints_pressure", "arch.json")
+# U-FNO settings per head: the saturations are hyperbolic, their fronts get more Fourier modes
+# (the MPS saturation net); Norne's grid is (nz, nx, ny) = (22, 46, 112).
+UFNO_ARCH = {
+    "pressure": dict(width=32, modes=[8, 16, 24], layers=4, padding=8, n_unet=2, decoder=128),
+    "saturation": dict(width=32, modes=[8, 20, 32], layers=4, padding=8, n_unet=2, decoder=128),
+    "oil": dict(width=32, modes=[8, 20, 32], layers=4, padding=8, n_unet=2, decoder=128),
+    "gas": dict(width=32, modes=[8, 20, 32], layers=4, padding=8, n_unet=2, decoder=128),
+}
+
+
+def create_state_model(head, input_dim, n_out, device, for_training=False):
+    """A state head ("pressure", "saturation" (water), "oil", "gas").  Training writes its choice to
+    MODELS/PINO/checkpoints_<head>/arch.json (NORNE_UFNO_HEADS, comma list of heads built as U-FNO,
+    default none); every loader builds what that file says, so inference is the trained
+    architecture.  No file: the FNO (the earlier checkpoints)."""
+    import json as _json
+    path = os.path.join(_MODELS_PINO, f"checkpoints_{head}", "arch.json")
+    if for_training:
+        heads = {h.strip().lower() for h in os.environ.get("NORNE_UFNO_HEADS", "").split(",") if h.strip()}
+        if os.environ.get("NORNE_PRESSURE_MODEL", "").upper() == "UFNO":
+            heads.add("pressure")
+        arch = {"model": "UFNO", **UFNO_ARCH[head]} if head in heads else {"model": "FNO"}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            _json.dump(arch, fh)
+    elif os.path.exists(path):
+        with open(path) as fh:
+            arch = _json.load(fh)
+    else:
+        arch = {"model": "FNO"}
+    if arch["model"] == "UFNO":
+        return UFNOModel(input_dim, device, **{k: v for k, v in arch.items() if k != "model"})
+    return create_fno_model(input_dim, 1, n_out, device)
+
+
+def create_pressure_model(input_dim, n_out, device, for_training=False):
+    return create_state_model("pressure", input_dim, n_out, device, for_training)
+
+
 def create_fno_model(
     input_dim,
     steppi,
@@ -576,8 +645,64 @@ class LSTMWellModel(nn.Module):
         return {"n_in": self.n_in, "n_out": self.n_out, "hidden": self.hidden, "layers": self.layers}
 
 
+def lstm_hidden(net, x):
+    """The LSTM well model's last hidden layer (B, T, hidden) and its output (B, T, n_out)."""
+    box = {}
+    hk = net.out[-1].register_forward_hook(lambda m, i, o: box.__setitem__("h", i[0]))
+    try:
+        y = net(x)
+    finally:
+        hk.remove()
+    return box["h"], y
+
+
+class LSTMGPWellModel(nn.Module):
+    """The LSTM well model with a GP layer at the end (deep-kernel GP, as resopt's gp_heads.py):
+    one exact GP per output on the PCA of the LSTM's last hidden layer, fitted to the LSTM's error
+    on members it never trained on.  forward -> mean (LSTM + GP mean, >= 0); mean_var -> (mean,
+    variance), in the labels' scaling."""
+
+    def __init__(self, net, gps, h_mu, h_sd, pca):
+        super().__init__()
+        self.net, self.gps = net, nn.ModuleList(gps)
+        self.register_buffer("h_mu", h_mu)
+        self.register_buffer("h_sd", h_sd)
+        self.register_buffer("pca", pca)
+        self.n_out = net.n_out
+
+    def z(self, h):
+        return ((h - self.h_mu) / self.h_sd) @ self.pca
+
+    @torch.no_grad()
+    def mean_var(self, x):
+        h, y = lstm_hidden(self.net, x)
+        sh = y.shape
+        z = self.z(h.reshape(-1, h.shape[-1]))
+        mu, var = y.reshape(-1, self.n_out).clone(), torch.zeros(z.shape[0], self.n_out, device=z.device)
+        for o, gp in enumerate(self.gps):
+            m_, v_ = gp.predict(z)
+            mu[:, o] += m_
+            var[:, o] = v_
+        return mu.clamp(min=0).reshape(sh), var.reshape(sh)
+
+    def forward(self, x):
+        return self.mean_var(x)[0]
+
+
 def load_lstm_well_model(path, device):
+    """The LSTM well model; with its GP layer when the checkpoint carries one (train_well_lstm.py
+    --gp, the default) and NORNE_LSTM_GP is not 0."""
     ck = torch.load(path, map_location=device, weights_only=False)
     m = LSTMWellModel(**ck["arch"]).to(device)
     m.load_state_dict(ck["state_dict"])
-    return m.eval()
+    m.eval()
+    if ck.get("gp") and os.environ.get("NORNE_LSTM_GP", "1") != "0":
+        import sys as _sys
+        _root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+        if _root not in _sys.path:
+            _sys.path.insert(0, _root)
+        from resopt.generic_ar.gp_heads import ExactGP
+        g = ck["gp"]
+        gps = [ExactGP.from_state(s, device) for s in g["gps"]]
+        m = LSTMGPWellModel(m, gps, g["h_mu"].to(device), g["h_sd"].to(device), g["pca"].to(device)).eval()
+    return m

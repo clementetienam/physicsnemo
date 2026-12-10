@@ -51,6 +51,7 @@ Outputs:
 # -------------------- FUTURE IMPORTS -------------------------
 # from __future__ import print_function
 
+from utils.array_utils import rate_scale_block  # one scale per rate type
 import os
 import pickle
 import gzip
@@ -245,6 +246,8 @@ def getoptimumk(X, i, training_master, oldfolder):
         Kss, myarray, curve="convex", direction="decreasing", interp_method="interp1d"
     )
     kuse = knn.knee
+    if kuse is None:  # no elbow (e.g. rows that differ only in time): the smallest mixture
+        kuse = 2
 
     # Plot the elbow
     plt.figure(figsize=(10, 10))
@@ -299,6 +302,8 @@ def getoptimumkcost(X, i, training_master, oldfolder):
         Kss, myarray, curve="convex", direction="decreasing", interp_method="interp1d"
     )
     kuse = knn.knee
+    if kuse is None:  # no elbow (e.g. rows that differ only in time): the smallest mixture
+        kuse = 2
 
     # Plot the elbow
     plt.figure(figsize=(10, 10))
@@ -1049,6 +1054,10 @@ def CCR_Machine(
                 pickle.dump(poly, f)
             os.chdir(oldfolder)
 
+        elif experts == 4:  # SVGP expert on the GPU
+            from utils.ccr_utils import fit_svgp
+            torch.save(fit_svgp(a0, b0, device, itery),
+                       os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.pth"))
         elif experts == 2:
             model_out = fit_Gp(a0, b0, device, itery)
             os.chdir(training_master)
@@ -1611,6 +1620,53 @@ def restore_3d(arr, dim2, dim3):
     return arr.reshape(N, dim2, dim3)
 
 
+def _ccr_side_by_side(results_by_mode, phase_specs, save_dir, logger=None):
+    """Put the hard and soft CCR figures next to each other, one image per phase, plus a
+    table of the scores (CCR_hard_vs_soft_summary.png)."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    modes = list(results_by_mode)
+    for tag, _blk, _ylabel, fname in phase_specs:
+        for kind, name in (("wells", fname), ("scatter", f"Machine_{tag}_perform.jpg")):
+            paths = [save_dir / (name.replace(".png", f"_{m}.png") if kind == "wells"
+                                 else name.replace(".jpg", f"_{m}.jpg")) for m in modes]
+            if not all(q.exists() for q in paths):
+                continue
+            ims = [Image.open(q).convert("RGB") for q in paths]
+            h = max(im.height for im in ims)
+            band = max(60, h // 14)
+            try:
+                font = ImageFont.load_default(size=int(band * 0.55))
+            except TypeError:  # Pillow < 10.1
+                font = ImageFont.load_default()
+            out = Image.new("RGB", (sum(im.width for im in ims), h + band), "white")
+            x = 0
+            for m, im in zip(modes, ims):
+                out.paste(im, (x, band))
+                r2 = results_by_mode[m].get(tag, (np.nan,) * 4)
+                ImageDraw.Draw(out).text(
+                    (x + 20, band // 5),
+                    f"{m.upper()} prediction   R2 = {r2[0]:.4f}   L2 = {r2[1]:.4f}",
+                    fill="black", font=font,
+                )
+                x += im.width
+            dst = save_dir / f"CCR_hard_vs_soft_{tag}_{kind}.png"
+            out.save(dst)
+            if logger:
+                logger.info(f"  saved {dst}")
+
+    tags = [s[0] for s in phase_specs if s[0] in results_by_mode[modes[0]]]
+    fig, ax = plt.subplots(figsize=(1.8 + 2.2 * len(modes) * 2, 0.6 + 0.5 * len(tags)))
+    ax.axis("off")
+    cols = [f"{m} R2" for m in modes] + [f"{m} L2" for m in modes]
+    cells = [[f"{results_by_mode[m][tg][0]:.4f}" for m in modes]
+             + [f"{results_by_mode[m][tg][1]:.4g}" for m in modes] for tg in tags]
+    ax.table(cellText=cells, rowLabels=tags, colLabels=cols, loc="center").scale(1, 1.6)
+    ax.set_title("CCR on held-out members: hard (argmax gate) vs soft (probability mixture)")
+    fig.savefig(save_dir / "CCR_hard_vs_soft_summary.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")
 def main(cfg: DictConfig) -> None:
     """Main function for MOE CCR reservoir simulation forward modelling."""
@@ -1645,6 +1701,7 @@ def main(cfg: DictConfig) -> None:
     logger.info("  LOAD INPUT DATA")
     logger.info("=" * 68)
     mat = sio.loadmat(to_absolute_path("../data/conversions.mat"))
+    from utils.array_utils import log_conversions; log_conversions(mat, logger)
 
     minK        = mat["minK"]
     maxK        = mat["maxK"]
@@ -1678,7 +1735,11 @@ def main(cfg: DictConfig) -> None:
         logger.info(f"  {k} = {v}")
 
     # ── load Peacemann training data ─────────────────────────────────────────
-    with gzip.open(to_absolute_path("../data/data_train_peaceman.pkl.gz"), "rb") as f:
+    # NORNE_CCR_DATA: other CCR rows with the same labels, e.g. the rock-to-production rows
+    # written by train_rate_proxy.py --dump-ccr (no pressure or saturation in the inputs)
+    _ccr_data = os.environ.get("NORNE_CCR_DATA", "../data/data_train_peaceman.pkl.gz")
+    logger.info(f"CCR rows from {_ccr_data}")
+    with gzip.open(to_absolute_path(_ccr_data), "rb") as f:
         mat = pickle.load(f)
     X_data2 = mat
     data2   = X_data2
@@ -1693,9 +1754,11 @@ def main(cfg: DictConfig) -> None:
     degg = 3
     gezz = X.shape[1]
 
-    Machinetrue = "../ML_MACHINE"
-    if not os.path.exists(to_absolute_path("../ML_MACHINE")):
-        os.makedirs(to_absolute_path("../ML_MACHINE"))
+    # NORNE_CCR_DIR: train into another folder (e.g. a comparison run while inference reads
+    # ../ML_MACHINE)
+    Machinetrue = os.environ.get("NORNE_CCR_DIR", "../ML_MACHINE")
+    if not os.path.exists(to_absolute_path(Machinetrue)):
+        os.makedirs(to_absolute_path(Machinetrue))
 
     np.random.seed(5)
     trainingmaster = Path(oldfolder) / Machinetrue
@@ -1723,9 +1786,17 @@ def main(cfg: DictConfig) -> None:
     # ── train/test split ─────────────────────────────────────────────────────
     outpuutx2 = outpuutx
     inpuutx2  = inpuutx
-    inpuut2, X_test2, outpuut2, y_test2 = train_test_split(
-        inpuutx2, outpuutx2, test_size=0.01,
-    )
+    # Hold out whole members, the last NORNE_VAL_FRAC of them (default 10 %: members 100-109 of
+    # the 110 set), the same members train.py validates the PINO on.  The CCR never sees them, the
+    # test rows are whole time series (the per-well plots reshape them to (members, T, N_pr)).
+    n_mem = len(data2["X"])
+    t_rows = inpuutx2.shape[0] // n_mem
+    n_te = max(1, int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * n_mem)))
+    cut = (n_mem - n_te) * t_rows
+    inpuut2, X_test2 = inpuutx2[:cut], inpuutx2[cut:]
+    outpuut2, y_test2 = outpuutx2[:cut], outpuutx2[cut:]
+    logger.info(f"CCR split by member: {n_mem - n_te} train members, held-out members "
+                f"{n_mem - n_te}..{n_mem - 1} ({t_rows} rows each)")
     inputsz = range(Y.shape[1])
 
     # ── CCR config ───────────────────────────────────────────────────────────
@@ -1733,10 +1804,12 @@ def main(cfg: DictConfig) -> None:
     experts   = int(cfg.custom.Type_of_experts)
     iteryy    = int(cfg.custom.iteration_experts)
 
-    expert_labels = {1: "Polynomial regressor", 2: "SparseGP", 3: "XGBoost"}
+    expert_labels = {1: "Polynomial regressor", 2: "SparseGP (random-forest gate)", 3: "XGBoost",
+                     4: "SparseGP (XGBoost gate)"}
     logger.info(f"Expert type: {expert_labels.get(experts, 'XGBoost')}")
 
-    sio.savemat(to_absolute_path("../data/exper.mat"), {"expert": experts})
+    if Machinetrue == "../ML_MACHINE":
+        sio.savemat(to_absolute_path("../data/exper.mat"), {"expert": experts})
 
     num_cores = multiprocessing.cpu_count()
     njobs     = max(1, min(multiprocessing.cpu_count(), int(os.environ.get("NORNE_CPU_JOBS", 16))))  # NORNE_CPU_JOBS (default 16)
@@ -1746,18 +1819,22 @@ def main(cfg: DictConfig) -> None:
     logger.info("  LEARN FORWARD MODEL WITH CCR")
     logger.info("=" * 68)
     os.chdir(trainingmaster)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        bigs = Parallel(n_jobs=njobs, backend="loky")(
-            delayed(startit)(
-                ib, outpuut2, inpuut2, trainingmaster, oldfolder,
-                degg, use_elbow, gezz, device, iteryy, experts,
+    # NORNE_CCR_SKIP_TRAIN=1: reuse the experts already in trainingmaster (same seeded split)
+    if os.environ.get("NORNE_CCR_SKIP_TRAIN", "0") == "1" and os.path.isfile("clustersizescost.mat"):
+        logger.info("  NORNE_CCR_SKIP_TRAIN=1: reusing the trained CCR in " + str(trainingmaster))
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            bigs = Parallel(n_jobs=njobs, backend="loky")(
+                delayed(startit)(
+                    ib, outpuut2, inpuut2, trainingmaster, oldfolder,
+                    degg, use_elbow, gezz, device, iteryy, experts,
+                )
+                for ib in inputsz
             )
-            for ib in inputsz
-        )
-    big = np.vstack(bigs)
-    sio.savemat("clustersizescost.mat", {"cluster": big})
-    logger.info(f"  Y columns: {Y.shape[1]}   cluster matrix shape: {big.shape}")
+        big = np.vstack(bigs)
+        sio.savemat("clustersizescost.mat", {"cluster": big})
+        logger.info(f"  Y columns: {Y.shape[1]}   cluster matrix shape: {big.shape}")
     os.chdir(oldfolder)
 
     # ── predict (single inference run) ───────────────────────────────────────
@@ -1769,32 +1846,10 @@ def main(cfg: DictConfig) -> None:
     cluster_all = np.reshape(cluster_all, (-1, 1), "F")
     os.chdir(oldfolder)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        clemes = Parallel(n_jobs=njobs, backend="loky")(
-            delayed(PREDICTION_CCR__MACHINE)(
-                ib, int(cluster_all[ib, :]),
-                X_test2, X.shape[1], trainingmaster, oldfolder,
-                pred_type, degg, experts, device,
-            )
-            for ib in inputsz
-        )
-    outputpredenergy = np.hstack(clemes)
-
-    # ── per-block rescale (matches A exactly) ────────────────────────────────
-    C = []
-    for k in range(lenwels):
-        Anow            = outputpredenergy[:, k * N_pr:(k + 1) * N_pr]
-        max_vall        = max_out_fcn#[:, k]
-        rescaled_tensor = Anow * max_vall
-        C.append(rescaled_tensor)
-    outputpredenergy = np.concatenate(C, 1)
-    outputpredenergy[outputpredenergy <= 0] = 0
-
     C = []
     for k in range(lenwels):
         Anow            = y_test2[:, k * N_pr:(k + 1) * N_pr]
-        max_vall        = max_out_fcn#[:, k]
+        max_vall        = rate_scale_block(max_out_fcn, k, N_pr)
         rescaled_tensor = Anow * max_vall
         C.append(rescaled_tensor)
     y_test2 = np.concatenate(C, 1)
@@ -1815,45 +1870,86 @@ def main(cfg: DictConfig) -> None:
         ("WGPR", 2, "Gas rate  (bbl/day)",   "WGPR_PhysicsNeMo_vs_Numerical.png"),
     ]
 
-    phase_results = {}
-    for tag, blk, ylabel, fname in phase_specs:
-        if blk >= lenwels:
-            continue
-        cols     = slice(blk * N_pr, (blk + 1) * N_pr)
-        pred_blk = outputpredenergy[:, cols]
-        true_blk = y_test2[:, cols]
-        # 1. Performance_plot_cost — scatter + R²/L² per machine
-        CoD, L2, _, _ = Performance_plot_cost(
-            pred_blk, true_blk,
-            f"Machine_{tag}_perform", trainingmaster, oldfolder,
-        )
-        CoD = float(np.asarray(CoD).flat[0])
-        L2  = float(np.asarray(L2).flat[0])
-        logger.info(f"  R² of fit ({tag}) = {CoD:.4f}")
-        logger.info(f"  L² of fit ({tag}) = {L2:.4f}")
+    # NORNE_CCR_COMPARE=1: predict the held-out members with hard (argmax) and soft (mixture)
+    # gating and draw them side by side; otherwise one mode, NORNE_CCR_PRED (soft by default)
+    if os.environ.get("NORNE_CCR_COMPARE", "0") == "1":
+        ccr_modes = ["hard", "soft"]
+    else:
+        ccr_modes = [os.environ.get("NORNE_CCR_PRED", "soft").lower()]
+    results_by_mode = {}
+    for ccr_mode in ccr_modes:
+        phase_results = {}
+        logger.info(f"  CCR prediction mode: {ccr_mode}")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            clemes = Parallel(n_jobs=njobs, backend="loky")(
+                delayed(PREDICTION_CCR__MACHINE)(
+                    ib, int(cluster_all[ib, 0]),
+                    X_test2, X.shape[1], trainingmaster, oldfolder,
+                    ccr_mode, degg, experts, device,
+                )
+                for ib in inputsz
+            )
+        outputpredenergy = np.hstack(clemes)
 
-        # 2. plot_well_predictions — time-series per well
-        r2_p, l2_p = plot_well_predictions(
-            pred           = restore_3d(pred_blk, T, N_pr)[0:1],
-            true           = restore_3d(true_blk, T, N_pr)[0:1],
-            Time_vals      = Time_vals,
-            well_names     = well_names_plot,
-            metric_name    = tag,
-            ylabel         = ylabel,
-            save_filename  = fname,
-            trainingmaster = trainingmaster,
-            oldfolder      = oldfolder,
-            logger         = logger,
-        )
-        phase_results[tag] = (CoD, L2, r2_p, l2_p)
+        # ── per-block rescale (matches A exactly) ────────────────────────────────
+        C = []
+        for k in range(lenwels):
+            Anow            = outputpredenergy[:, k * N_pr:(k + 1) * N_pr]
+            max_vall        = rate_scale_block(max_out_fcn, k, N_pr)
+            rescaled_tensor = Anow * max_vall
+            C.append(rescaled_tensor)
+        outputpredenergy = np.concatenate(C, 1)
+        if os.environ.get("NORNE_CCR_DUMP", "0") == "1":  # raw (unclipped) held-out predictions
+            np.savez(os.path.join(oldfolder, trainingmaster, f"ccr_dump_{ccr_mode}.npz"),
+                     X_test=X_test2, y_test=y_test2, pred=outputpredenergy, X_train=inpuut2,
+                     y_train=outpuut2, max_out_fcn=np.asarray(max_out_fcn), N_pr=N_pr)
+        outputpredenergy[outputpredenergy <= 0] = 0
+
+
+        for tag, blk, ylabel, fname in phase_specs:
+            if blk >= lenwels:
+                continue
+            cols     = slice(blk * N_pr, (blk + 1) * N_pr)
+            pred_blk = outputpredenergy[:, cols]
+            true_blk = y_test2[:, cols]
+            # 1. Performance_plot_cost — scatter + R²/L² per machine
+            CoD, L2, _, _ = Performance_plot_cost(
+                pred_blk, true_blk,
+                f"Machine_{tag}_perform" + ("" if len(ccr_modes) == 1 else f"_{ccr_mode}"),
+                trainingmaster, oldfolder,
+            )
+            CoD = float(np.asarray(CoD).flat[0])
+            L2  = float(np.asarray(L2).flat[0])
+            logger.info(f"  R² of fit ({tag}) = {CoD:.4f}")
+            logger.info(f"  L² of fit ({tag}) = {L2:.4f}")
+
+            # 2. plot_well_predictions — time-series per well
+            r2_p, l2_p = plot_well_predictions(
+                pred           = restore_3d(pred_blk, T, N_pr)[0:1],
+                true           = restore_3d(true_blk, T, N_pr)[0:1],
+                Time_vals      = Time_vals,
+                well_names     = well_names_plot,
+                metric_name    = tag,
+                ylabel         = ylabel,
+                save_filename  = fname if len(ccr_modes) == 1 else fname.replace(".png", f"_{ccr_mode}.png"),
+                trainingmaster = trainingmaster,
+                oldfolder      = oldfolder,
+                logger         = logger,
+            )
+            phase_results[tag] = (CoD, L2, r2_p, l2_p)
+        results_by_mode[ccr_mode] = phase_results
+    if len(ccr_modes) > 1:
+        _ccr_side_by_side(results_by_mode, phase_specs, Path(oldfolder) / trainingmaster, logger)
 
     # ── final summary ────────────────────────────────────────────────────────
     logger.info("=" * 68)
     logger.info("  FINAL SUMMARY")
     logger.info("=" * 68)
-    for tag, (CoD, L2, r2_p, l2_p) in phase_results.items():
-        logger.info(f"  {tag}   Performance R²={CoD:.4f}  L²={L2:.4f}   "
-                    f"|   Plot R²={r2_p:.4f}  L²={l2_p:.4f}")
+    for ccr_mode, phase_results in results_by_mode.items():
+        for tag, (CoD, L2, r2_p, l2_p) in phase_results.items():
+            logger.info(f"  [{ccr_mode}] {tag}   Performance R²={CoD:.4f}  L²={L2:.4f}   "
+                        f"|   Plot R²={r2_p:.4f}  L²={l2_p:.4f}")
     logger.info("=" * 68)
     logger.info("  PROGRAM EXECUTED")
     logger.info("=" * 68)
@@ -1863,5 +1959,54 @@ def main(cfg: DictConfig) -> None:
 from utils.ccr_utils import PREDICTION_CCR__MACHINE  # noqa: E402,F811
 
 
+# The CCR variants one `python moe_ccr.py` trains, each with hard (argmax gate) and soft (mixture)
+# prediction.  inputs "states": the NVRS-state well rows (data_train_peaceman.pkl.gz);
+# "rock": rock-to-production rows with no pressure or saturation (train_rate_proxy.py --dump-ccr).
+# The states XGBoost-XGBoost run goes last into ../ML_MACHINE and writes ../data/exper.mat for
+# inference.py / run_inverse.py.  NORNE_CCR_VARIANTS picks a subset, e.g. "states_xgb_sgp".
+CCR_VARIANTS = [
+    # name,            inputs,   Type_of_experts, folder
+    ("states_xgb_sgp", "states", 4, "../ML_MACHINE_gp"),
+    ("rock_xgb_xgb",   "rock",   3, "../ML_MACHINE_rock_xgb"),
+    ("rock_xgb_sgp",   "rock",   4, "../ML_MACHINE_rock_gp"),
+    ("states_xgb_xgb", "states", 3, "../ML_MACHINE"),
+]
+ROCK_ROWS = "../data/data_rock_ccr.pkl.gz"
+
+
+def run_all_variants() -> int:
+    """Train every CCR variant, one subprocess each (Hydra runs main once per process)."""
+    import subprocess
+    import sys
+    here = Path(__file__).resolve().parent
+    pick = [v.strip() for v in os.environ.get("NORNE_CCR_VARIANTS", "").split(",") if v.strip()]
+    todo = [v for v in CCR_VARIANTS if not pick or v[0] in pick]
+    args = [a for a in sys.argv[1:] if not a.startswith("custom.Type_of_experts=")]
+    rows = here / ROCK_ROWS
+    if any(v[1] == "rock" for v in todo) and not rows.exists():
+        print(f"== rock CCR rows -> {rows}", flush=True)
+        rc = subprocess.call([sys.executable, str(here / "train_rate_proxy.py"), "--dump-ccr", str(rows)], cwd=here)
+        if rc:
+            return rc
+    bad = 0
+    for name, inputs, experts, folder in todo:
+        env = dict(os.environ, NORNE_CCR_VARIANT=name, NORNE_CCR_DIR=folder, NORNE_CCR_COMPARE="1")
+        if inputs == "rock":
+            env["NORNE_CCR_DATA"] = ROCK_ROWS
+        else:
+            env.pop("NORNE_CCR_DATA", None)
+        print(f"== CCR {name}: {inputs} rows, Type_of_experts {experts} -> {folder} "
+              f"({datetime.datetime.now():%H:%M:%S})", flush=True)
+        rc = subprocess.call([sys.executable, str(here / "moe_ccr.py"), *args,
+                              f"custom.Type_of_experts={experts}"], cwd=here, env=env)
+        print(f"== CCR {name} exit {rc} ({datetime.datetime.now():%H:%M:%S})", flush=True)
+        bad += rc != 0
+    return 1 if bad else 0
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    if os.environ.get("NORNE_CCR_VARIANT") or os.environ.get("NORNE_CCR_SINGLE") == "1":
+        main()  # one variant (a child of run_all_variants, or a single run on request)
+    else:
+        sys.exit(run_all_variants())

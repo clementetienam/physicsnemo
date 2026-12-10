@@ -1307,12 +1307,6 @@ def InitializeLoggers(cfg: DictConfig) -> tuple[DistributedManager, PythonLogger
     if "LOCAL_RANK" not in os.environ:
         os.environ["LOCAL_RANK"] = str(dist_manager.rank % torch.cuda.device_count())
     logger = setup_logging()
-    logger.info(
-        f"Process {os.getenv('RANK')}: torch.cuda.device_count() = {torch.cuda.device_count()}"
-    )
-    logger.info(
-        f"Process {os.getenv('RANK')}: Visible GPUs = {[torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]}"
-    )
     if torch.cuda.is_available():
         gpu_count = torch.cuda.device_count()
         device_id = dist_manager.rank % gpu_count  # Map rank to available GPUs

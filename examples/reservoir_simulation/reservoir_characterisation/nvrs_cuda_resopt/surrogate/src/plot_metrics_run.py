@@ -22,6 +22,7 @@
 
 from pathlib import Path
 import math
+import os
 import pandas as pd
 from omegaconf import DictConfig
 import numpy as np
@@ -109,7 +110,14 @@ def plot_all_metrics(cfg, mlruns_root: Path | str | None = None):
     metrics_dirs = list(mlruns_root.rglob("metrics"))
     if not metrics_dirs:
         raise RuntimeError(f"No 'metrics' folder found under: {mlruns_root}")
-    metrics_dir = metrics_dirs[0]
+    # the latest run with data: a restarted or smoke run leaves older, shorter runs behind, and
+    # rglob order is arbitrary
+    def _newest(d):
+        fs = [p for p in d.iterdir() if p.is_file() and p.stat().st_size > 0]
+        return max((p.stat().st_mtime for p in fs), default=-1.0)
+    metrics_dir = max(metrics_dirs, key=_newest)
+    if _newest(metrics_dir) < 0:
+        raise RuntimeError(f"Every 'metrics' folder under {mlruns_root} is empty")
 
     # ── read all metric files ────────────────────────────────────────────────
     files = sorted([p for p in metrics_dir.iterdir() if p.is_file()])
@@ -160,6 +168,12 @@ def plot_all_metrics(cfg, mlruns_root: Path | str | None = None):
         positive_min = float(np.min(y[y > 0])) if np.any(y > 0) else None
         ratio = (y_max / positive_min) if (positive_min and y_max > 0) else None
         log_scale = bool(ratio and ratio > 1e3)
+        # NORNE_METRICS_SEMILOG=1 (default): every curve on a log y axis against linear epochs;
+        # curves that touch zero use symlog (linear below their smallest positive value)
+        yscale = "log" if log_scale else "linear"
+        if os.environ.get("NORNE_METRICS_SEMILOG", "1") == "1" and positive_min:
+            yscale = "log" if np.all(y > 0) else "symlog"
+        log_scale = yscale != "linear"
 
         # subtle area fill under the curve (linear scale only — log fills look noisy)
         if not log_scale:
@@ -207,7 +221,10 @@ def plot_all_metrics(cfg, mlruns_root: Path | str | None = None):
         )
 
         if log_scale:
-            ax.set_yscale("log")
+            if yscale == "symlog":
+                ax.set_yscale("symlog", linthresh=positive_min)
+            else:
+                ax.set_yscale("log")
             ax.grid(True, which="both", linestyle="--",
                     linewidth=0.55, alpha=0.45, color=CLR_GRID)
         else:

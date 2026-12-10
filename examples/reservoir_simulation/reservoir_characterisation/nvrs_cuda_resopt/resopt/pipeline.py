@@ -719,6 +719,13 @@ def st_optimise(a):
     kind = str(c.get("forward", "proxy" if yes(c.get("use_proxy", "Yes")) else "nvrs")).lower()
     target = str(c.get("target", "both")).lower()
     post = _posterior_perm(act)  # after history matching, optimise on the matched model
+    bd = c.get("base_deck")  # a ready matched-model deck (Norne surrogate HM: runs/norne_wf/hm_to_deck.py)
+    if bd:
+        post = None
+        print(f"  model: matched deck {bd}")
+        pf = Path(bd).parent / "matched_perm.npy"  # (nx, ny, nz) mD, for the CRM proxy
+        if pf.exists():
+            perm = np.load(pf)
     if post is not None:
         perm = post
         print("  model: posterior mean of the history match")
@@ -732,7 +739,7 @@ def st_optimise(a):
         perm_nat = perm.transpose(2, 1, 0).reshape(-1)
         fwd = lambda plan: sur(plan, t_end=c["horizon_days"], perm=perm_nat)  # noqa: E731
     else:
-        base = paths.DECKS / f"{cfg()['workflow']['case']}.DATA"
+        base = Path(bd) if bd else paths.DECKS / f"{cfg()['workflow']['case']}.DATA"
         if post is not None:  # a deck carrying the posterior-mean permeability
             pr = np.load(paths.RUNS / "priors" / "prior.npz")
             a_flat = pr["actnum"]

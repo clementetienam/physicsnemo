@@ -81,7 +81,7 @@ from physicsnemo.distributed import DistributedManager
 
 from utils.opm_utils import simulation_data_types
 from compare.sequential.misc_plotting_utils import read_compdats2
-from utils.model_utils import load_modell, create_fno_model, create_transolver_model
+from utils.model_utils import load_modell, create_fno_model, create_pressure_model, create_state_model, create_transolver_model
 from compare.sequential.misc_gather import read_compdats, extract_qs, get_dyna2
 from compare.sequential.misc_forward_utils import Get_data_FFNN1
 from compare.sequential.misc_gather_utils import (
@@ -279,6 +279,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     exper = sio.loadmat(to_absolute_path("../data/exper.mat"))
     experts = exper["expert"]
     mat = sio.loadmat(to_absolute_path("../data/conversions.mat"))
+    from utils.array_utils import log_conversions; log_conversions(mat, logger)
     for key in mat:
         logger.info(f"For key '{key}':")
     minK = mat["minK"]
@@ -321,17 +322,17 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     Ne = 1
     with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
         X_data1 = pickle.load(f2)
-    for key, value in X_data1.items():
-        logger.info(f"For key '{key}':")
-        logger.info("\tContains inf: %s", np.isinf(value).any())
-        logger.info("\tContains -inf: %s", np.isinf(-value).any())
-        logger.info("\tContains NaN: %s", np.isnan(value).any())
+    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
     perm_ensemble = X_data1["ensemble"]
     logger.info("Permeability ensemble shape: %s", perm_ensemble.shape)
     poro_ensemble = X_data1["ensemblep"]
     fault_ensemble = X_data1["ensemblefault"]
     #index = 20
-    index = random.randint(1, cfg.custom.ntrain)  # inclusive on both ends
+    # a training member (0-based; randint is inclusive at both ends); its stored initial
+    # state feeds pini / sini (utils/initial_state.py), as in training
+    index = int(os.environ.get("NORNE_INFER_MEMBER", random.randint(0, cfg.custom.ntrain - 1)))
+    os.environ["NORNE_INIT_MEMBER"] = str(index)
+    logger.info(f"Inference on training member {index}")
     perm_use = perm_ensemble[:, index].reshape(-1, 1)
     poro_use = poro_ensemble[:, index].reshape(-1, 1)
     fault_use = fault_ensemble[:, index].reshape(-1, 1)
@@ -345,12 +346,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     gas_injectors, producers, injectors = read_compdats2(
         cfg.custom.COMPLETIONS_DATA, cfg.custom.SUMMARY_DATA
     )  # filename
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                         PRINT WELLS                           : |")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("gas injectors wells: %s", gas_injectors)
-    logger.info("producer well: %s", producers)
-    logger.info("water injector well: %s", injectors)
+    from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
     N_injw = len(injectors)
     N_pr = len(producers)  # Number of producers
     logger.info("Number of producers: %s", N_pr)
@@ -358,12 +354,6 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     well_names = [entry[-1] for entry in producers]
     well_namesg = [entry[-1] for entry in gas_injectors]  # Adjust index as needed
     well_namesw = [entry[-1] for entry in injectors]  # Adjust index as needed
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                         PRINT WELL NAMES                      : |")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("producer well names: %s", well_names)
-    logger.info("gas injectors well names: %s", well_namesg)
-    logger.info("water injector well names: %s", well_namesw)
     columns = well_names
     compdat_data = read_compdats(filename, well_names)
     compdat_datag = read_compdats(filename, well_namesg)
@@ -567,24 +557,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         input_variables,
         cfg,
     )
-    for key, value in inn.items():
-        logger.info(f"For key in Training Data '{key}':")
-
-        # value is a torch.Tensor
-        has_inf = torch.isinf(value).any().item()
-        has_ninf = torch.isinf(value).any().item()
-        has_nan = torch.isnan(value).any().item()
-
-        vmin = torch.min(value).item()
-        vmax = torch.max(value).item()
-
-        logger.info(f"\tContains inf: {has_inf}")
-        logger.info(f"\tContains -inf: {has_ninf}")
-        logger.info(f"\tContains NaN: {has_nan}")
-        logger.info(f"\tSize = : {tuple(value.shape)}")
-        logger.info(f"\tMin value: {vmin}")
-        logger.info(f"\tMax value: {vmax}")
-        logger.info("--------------------------------------------------------------")
+    from utils.array_utils import log_data_check; log_data_check(inn, logger, "Inference inputs")
 
 
     logger.info("Finished constructing Pytorch inputs")
@@ -632,19 +605,9 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
 
     if cfg.custom.model_type == "FNO":
         if "PRESSURE" in output_variables:
-            fno_supervised_pressure = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_pressure),
-                device,
-            )
+            fno_supervised_pressure = create_pressure_model(len(input_keys), len(output_keys_pressure), device)
         if "SGAS" in output_variables:
-            fno_supervised_gas = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_gas),
-                device,
-            )
+            fno_supervised_gas = create_state_model("gas", len(input_keys), len(output_keys_gas), device)
         fno_supervised_peacemann = create_fno_model(
             2 + (4 * N_pr),
             lenwels * N_pr,
@@ -657,19 +620,9 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             dimension=1,
         )
         if "SWAT" in output_variables:
-            fno_supervised_saturation = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_saturation),
-                device,
-            )
+            fno_supervised_saturation = create_state_model("saturation", len(input_keys), len(output_keys_saturation), device)
         if "SOIL" in output_variables:
-            fno_supervised_oil = create_fno_model(
-                len(input_keys),
-                1,
-                len(output_keys_oil),
-                device,
-            )
+            fno_supervised_oil = create_state_model("oil", len(input_keys), len(output_keys_oil), device)
     else:
         if "PRESSURE" in output_variables:
             fno_supervised_pressure = create_transolver_model(

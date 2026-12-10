@@ -24,10 +24,14 @@ NVRS-CUDA run, and Y (N, steppi, 3 N_pr), the scaled WOPR, WWPR, WGPR.  The same
 labels as Norne's 1-D FNO Peaceman model (train.py) and CCR (moe_ccr.py), so the three are
 interchangeable in Forward_model_ensemble (custom.INVERSE_PROBLEM.Train_Moe = "LSTM").
 
-Held-out members (10 %) pick the best epoch; the log reports the relative error per quantity
-(oil, water, gas) on them, the measure the well models are compared by.
+Members are split 80 / 10 / 10: the LSTM trains on the first part; the second (never trained on)
+picks its best epoch and then fits the GP layer at the end (--gp, default on): one exact GP per
+output on the PCA of the LSTM's last hidden layer, of the LSTM's error there (deep-kernel GP,
+resopt/generic_ar/gp_heads.py); the third only checks the result.  The log reports the relative
+error per quantity (oil, water, gas), the measure the well models are compared by, and how often
+the GP's 95 % band covers the NVRS labels.
 
-    python train_well_lstm.py [--epochs 3000] [--hidden 256]
+    python train_well_lstm.py [--epochs 3000] [--hidden 256] [--gp 1] [--pca 8]
 """
 
 from __future__ import annotations
@@ -76,6 +80,8 @@ def main():
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--gp", type=int, default=1, help="fit the GP layer at the end (1) or not (0)")
+    ap.add_argument("--pca", type=int, default=8, help="PCA components of the hidden layer the GPs see")
     a = ap.parse_args()
     log = setup_logging()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -91,10 +97,13 @@ def main():
     n_out = Y.shape[-1]
     n_pr = n_out // 3
     rng = np.random.default_rng(a.seed)
-    perm = rng.permutation(N)
-    n_va = max(1, N // 10)
+    # check set te: the last NORNE_VAL_FRAC of the members (members 100-109 of the 110 set), the
+    # members the PINO and the CCR are validated on; va (best epoch + GP fit) is drawn from the rest
+    n_va = max(1, int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * N)))
+    te = np.arange(N - n_va, N)
+    perm = rng.permutation(N - n_va)
     va, tr = perm[:n_va], perm[n_va:]
-    log.info(f"{N} members ({len(tr)} train / {len(va)} held out), {T} steps, {n_in} inputs, "
+    log.info(f"{N} members ({len(tr)} train / {len(va)} best epoch + GP fit / {len(te)} check), {T} steps, {n_in} inputs, "
              f"{n_out} outputs ({n_pr} producers x oil, water, gas)")
     torch.manual_seed(a.seed)
     net = LSTMWellModel(n_in, n_out, hidden=a.hidden, layers=a.layers).to(dev)
@@ -129,6 +138,57 @@ def main():
             log.info(f"epoch {ep:5d}  train {float(loss):.3e}  held-out {lv:.3e}  rel err oil {ro:.3f} "
                      f"water {rw:.3f} gas {rg:.3f}  best {best:.3e} @ {best_ep}  ({time.time() - t0:.0f} s)")
     log.info(f"saved {os.path.join(OUT_DIR, 'lstm_peacemann.pt')} (epoch {best_ep}, held-out MSE {best:.3e})")
+    if a.gp:
+        fit_gp_layer(os.path.join(OUT_DIR, "lstm_peacemann.pt"), X, Y, va, te, n_pr, a.pca, dev, log)
+
+
+def fit_gp_layer(path, X, Y, va, te, n_pr, n_pca, dev, log):
+    """The GP layer at the end of the LSTM: exact GPs of its error on members it never trained on."""
+    import sys
+    root = os.path.abspath(os.path.join(HERE, "..", ".."))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from resopt.generic_ar.gp_heads import ExactGP
+    from utils.model_utils import LSTMGPWellModel, lstm_hidden
+    ck = torch.load(path, map_location=dev, weights_only=False)
+    net = LSTMWellModel(**ck["arch"]).to(dev)
+    net.load_state_dict(ck["state_dict"])
+    net.eval()
+    t0 = time.time()
+    with torch.no_grad():
+        h, y = lstm_hidden(net, X[va])
+    H = h.reshape(-1, h.shape[-1]).double()
+    R = (Y[va] - y).reshape(-1, Y.shape[-1]).double()
+    mu, sd = H.mean(0), H.std(0) + 1e-6
+    Hs = (H - mu) / sd
+    _, _, V = torch.linalg.svd(Hs - Hs.mean(0), full_matrices=False)
+    k = min(n_pca, V.shape[0])
+    pca = V[:k].T.contiguous()
+    z = Hs @ pca
+    gps = []
+    for o in range(R.shape[1]):
+        gp = ExactGP(k, dev)
+        gp.fit(z, R[:, o])
+        gps.append(gp)
+    m = LSTMGPWellModel(net, gps, mu.float(), sd.float(), pca.float()).eval()
+    with torch.no_grad():
+        p0 = net(X[te])
+        p1, v1 = m.mean_var(X[te])
+    mse0, mse1 = float(torch.mean((p0 - Y[te]) ** 2)), float(torch.mean((p1 - Y[te]) ** 2))
+    cover = float(((Y[te] - p1).abs() <= 1.96 * v1.clamp(min=0).sqrt()).float().mean())
+    r0, r1 = rel_err(p0, Y[te], n_pr), rel_err(p1, Y[te], n_pr)
+    log.info(f"GP layer: {len(gps)} GPs on {k} PCA components of the last hidden layer, fitted on "
+             f"{len(va)} members in {time.time() - t0:.0f} s")
+    log.info(f"check members: MSE LSTM {mse0:.3e} -> LSTM+GP {mse1:.3e}; rel err oil/water/gas "
+             f"{r0[0]:.3f}/{r0[1]:.3f}/{r0[2]:.3f} -> {r1[0]:.3f}/{r1[1]:.3f}/{r1[2]:.3f}; "
+             f"95 % band covers {100 * cover:.1f} % of the NVRS labels")
+    ck["gp"] = {"gps": [g.state() for g in gps], "h_mu": mu.float().cpu(), "h_sd": sd.float().cpu(),
+                "pca": pca.float().cpu(), "check": {"mse_lstm": mse0, "mse_lstm_gp": mse1, "cover95": cover,
+                                                    "rel_err_lstm": r0, "rel_err_lstm_gp": r1}}
+    tmp = path + ".tmp"
+    torch.save(ck, tmp)
+    os.replace(tmp, path)
+    log.info(f"saved the GP layer into {path}")
 
 
 if __name__ == "__main__":
