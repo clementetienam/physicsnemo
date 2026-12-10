@@ -1,6 +1,21 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: Clement Etienam
+
 // adjoint.hpp -- discrete adjoint of the fully implicit black-oil run (ADJOINT 1).
 //
 // The forward run records every accepted substep n: its start state u^{n-1},
@@ -48,6 +63,10 @@ struct AdjRecord {
   std::vector<double> u, uo, gp, gpo;
   std::vector<int> wcell;        // completion cells at this substep
   std::vector<WellCell> wval;    // their settings
+  // The eliminated-well coupling of J at this substep (WELLSCHUR): the host
+  // rebuilds it at every well update, so the backward pass restores it per substep.
+  std::vector<WellSchurEntry> schur;
+  int schur_groups = 0;
   // History arrays AFTER this substep's update (Rs cap, So max, hysteresis
   // maxima).  Substep n was assembled with substep n-1's, so the backward pass
   // restores the previous record's (or the initial snapshot for the first).
