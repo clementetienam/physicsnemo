@@ -1396,9 +1396,11 @@ def _well_blocks(cfg, n_cols):
     if sum(widths) != n_cols:
         raise ValueError(f"loss.well_loss.outputs widths add to {sum(widths)}, the well model has {n_cols} columns")
     start = wl.get("start", {}) or {}
+    learned = bool(wl.get("learned", False))
     blocks, c0 = [], 0
     for n, w in zip(names, widths):
-        LW.seed(f"well_{n}", start.get(n, 1.0))
+        if learned:
+            LW.seed(f"well_{n}", start.get(n, 1.0))
         blocks.append((f"well_{n}", c0, w)); c0 += w
     return blocks
 
@@ -1409,25 +1411,34 @@ def _well_loss(cfg, srcs):
     and the unweighted loss (sources averaged) shown as the well data loss."""
     y = float(cfg.loss.weights.Y)
     blocks = _well_blocks(cfg, srcs[0][1].shape[1])
-    starts = (cfg.loss.get("well_loss", {}) or {}).get("sources", {}) or {}
-    wb = [LW.w(k) for k, _, _ in blocks]
+    wl = cfg.loss.get("well_loss", {}) or {}
+    learned = bool(wl.get("learned", False))
+    starts = wl.get("sources", {}) or {}
+    bstart = wl.get("start", {}) or {}
+    # fixed (learned: false): each block at its start weight (1), sources at theirs (0.5 / 0.5)
+    wb = [LW.w(k) if learned else float(bstart.get(k[len("well_"):], 1.0)) for k, _, _ in blocks]
     errs, ws, parts = [], [], []
     for src, pred, target in srcs:
         e2 = (pred - target).pow(2)
         e = [e2.narrow(1, c0, n).sum() for _, c0, n in blocks]
         if len(srcs) > 1:
-            LW.seed(_SRC_KEYS[src], starts.get(src, 1.0 / len(srcs)))
-            w = LW.w(_SRC_KEYS[src])
+            w0 = float(starts.get(src, 1.0 / len(srcs)))
+            if learned:
+                LW.seed(_SRC_KEYS[src], w0)
+                w = LW.w(_SRC_KEYS[src])
+            else:
+                w = w0
         else:
             w = 1.0
         errs.append(e); ws.append(w)
         parts.append(w * sum(wk * ek for wk, ek in zip(wb, e)))
     loss = y * sum(parts)
-    for k, (key, _, _) in enumerate(blocks):
-        LW.observe(key, wb[k] * sum(w * float(e[k].detach()) for w, e in zip(ws, errs)))
-    if len(srcs) > 1:
-        for (src, _, _), w, e in zip(srcs, ws, errs):
-            LW.observe(_SRC_KEYS[src], w * sum(wk * float(ek.detach()) for wk, ek in zip(wb, e)))
+    if learned:
+        for k, (key, _, _) in enumerate(blocks):
+            LW.observe(key, wb[k] * sum(w * float(e[k].detach()) for w, e in zip(ws, errs)))
+        if len(srcs) > 1:
+            for (src, _, _), w, e in zip(srcs, ws, errs):
+                LW.observe(_SRC_KEYS[src], w * sum(wk * float(ek.detach()) for wk, ek in zip(wb, e)))
     for k, (key, _, _) in enumerate(blocks):  # unweighted, sources averaged: the table's data loss
         WELL_BLOCKS.add("train", key[len("well_"):], y * sum(float(e[k].detach()) for e in errs) / len(errs))
     shown = y * sum(float(sum(e).detach()) for e in errs) / len(errs)

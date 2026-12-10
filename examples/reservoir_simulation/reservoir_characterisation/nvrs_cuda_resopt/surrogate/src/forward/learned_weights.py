@@ -100,6 +100,8 @@ class LearnedWeights:
         self.trust = float(lcfg.get("phys_trust", 0.1))
         self.lr = float(lcfg.get("lr_weights", 1e-2))
         self.lam_max = float(lcfg.get("lambda_max", 2.0))
+        # per-term caps (loss.lambda_max_terms, e.g. {pressure: 4.0}); others use lambda_max
+        self.lam_max_terms = {str(k): float(v) for k, v in (lcfg.get("lambda_max_terms", {}) or {}).items()}
         self.path = state_path
         if state_path and os.path.exists(state_path):
             st = torch.load(state_path, map_location="cpu")
@@ -128,14 +130,18 @@ class LearnedWeights:
         # a data loss shrinks its weight grows without bound; on 7 Dec water and oil reached 7.7 and
         # multiplied their gradients ~8x just before the epoch-110 blow-up.
         if key not in PHYSICS:
-            self.s[key] = max(self.s[key], -math.log(self.lam_max))
+            self.s[key] = max(self.s[key], -math.log(self.cap(key)))
 
     # ------------------------------------------------------------ data terms
+    def cap(self, key):
+        """Largest weight a learned data term may reach."""
+        return getattr(self, "lam_max_terms", {}).get(key, self.lam_max)
+
     def seed(self, key, w0):
         """Starting weight of a data term not in cfg.loss.weights (kept if already learned or
         resumed), capped at lambda_max like every learned data weight."""
         if key not in self.s:
-            self.s[key] = -math.log(min(max(float(w0), 1e-12), self.lam_max))
+            self.s[key] = -math.log(min(max(float(w0), 1e-12), self.cap(key)))
 
     def w(self, key):
         """Current weight of data term `key` (pass as combined_loss(weight=...))."""

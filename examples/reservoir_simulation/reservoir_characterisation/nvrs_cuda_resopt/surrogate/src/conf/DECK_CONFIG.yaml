@@ -444,14 +444,18 @@ loss:
   #            or name: number of columns, for unequal blocks       e.g. {WOPR: 22, WWPR: 22, WGPR: 22, WBHP: 22}
   #            [WELL] puts every column under one weight
   #            The names are the columns of the epoch table, so keep them short (<= 10 characters).
-  #   start:   starting weight of each output (any not listed starts at 1.0)
-  #   sources: starting weights of the two inputs the well model is trained on: the NVRS states
-  #            (nvrs) and the states the state heads predict (predicted), as seen at inference.
-  #            Both are learned from here on.  Only nvrs is used when custom.unroll is FALSE.
+  #   learned: false keeps every weight fixed at its start value (the default: the well
+  #            model has its own parameters, so its weights only shift effort between the
+  #            outputs); true learns them (uncertainty weighting, capped at loss.lambda_max)
+  #   start:   weight of each output (any not listed is 1.0); fixed, or the starting value
+  #   sources: weights of the two inputs the well model is trained on: the NVRS states (nvrs)
+  #            and the states the state heads predict (predicted), as seen at inference.
+  #            Only nvrs is used when custom.unroll is FALSE.
   well_loss:
+    learned:  false
     outputs:  [WOPR, WWPR, WGPR]
     start:    {WOPR: 1.0, WWPR: 1.0, WGPR: 1.0}
-    sources:  {nvrs: 0.5, predicted: 0.5}
+    sources:  {nvrs: 0.9, predicted: 0.1}
 
   weights:
 
