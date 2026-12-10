@@ -256,7 +256,6 @@ def main(cfg: DictConfig) -> None:
     exper = sio.loadmat(to_absolute_path("../data/exper.mat"))
     experts = exper["expert"]
     mat = sio.loadmat(to_absolute_path("../data/conversions.mat"))
-    from utils.array_utils import log_conversions; log_conversions(mat, logger)
     minK = mat["minK"]
     maxK = mat["maxK"]
     minT = mat["minT"]
@@ -297,7 +296,13 @@ def main(cfg: DictConfig) -> None:
         raise
     X_data1 = mat
     if dist.rank == 0:
-        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
+        for key, value in X_data1.items():
+            logger.info("****************************************************************")
+            logger.info(f"For key '{key}':")
+            logger.info(f"\tContains inf: {np.isinf(value).any()}")
+            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
+            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+            logger.info("****************************************************************")
 
     # Seed RNGs identically across ranks
     seed = int(cfg.custom.seed)
@@ -325,7 +330,16 @@ def main(cfg: DictConfig) -> None:
         cfg.custom.COMPLETIONS_DATA, cfg.custom.SUMMARY_DATA
     )
     if dist.rank == 0:
-        from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
+        logger.info("|-----------------------------------------------------------------|")
+        logger.info("|                         PRINT WELLS                           : |")
+        logger.info("|-----------------------------------------------------------------|")
+        logger.info("gas injectors wells")
+        logger.info(str(gas_injectors))
+        logger.info("producer well")
+        logger.info(str(producers))
+        logger.info("water injector well")
+        logger.info(str(injectors))
+        logger.info("****************************************************************")
 
     N_injw = len(injectors)
     N_pr = len(producers)
@@ -336,6 +350,17 @@ def main(cfg: DictConfig) -> None:
     well_namesg = [entry[-1] for entry in gas_injectors]
     well_namesw = [entry[-1] for entry in injectors]
 
+    if dist.rank == 0:
+        logger.info("|-----------------------------------------------------------------|")
+        logger.info("|                         PRINT WELL NAMES                      : |")
+        logger.info("|-----------------------------------------------------------------|")
+        logger.info("producer well names")
+        logger.info(str(well_names))
+        logger.info("gas injectors well names")
+        logger.info(str(well_namesg))
+        logger.info("water injector well names")
+        logger.info(str(well_namesw))
+        logger.info("****************************************************************")
 
     compdat_data = read_compdats(filename, well_names)
     compdat_datag = read_compdats(filename, well_namesg)

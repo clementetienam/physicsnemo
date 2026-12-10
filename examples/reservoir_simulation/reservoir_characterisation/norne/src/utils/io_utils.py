@@ -67,9 +67,24 @@ def initialize_environment() -> tuple[bool, logging.Logger]:
     # Clear GPU cache
     torch.cuda.empty_cache()
 
+    # Log PyTorch and CUDA information
+    logger.info(f"PyTorch Version: {torch.__version__}")
+    logger.info(f"CUDA Version: {torch.version.cuda}")
+    logger.info(f"cuDNN Version: {torch.backends.cudnn.version()}")
+    logger.info(f"CUDA Available: {torch.cuda.is_available()}")
+
+    # Check GPU availability
     gpu_available = is_available()
-    from utils.array_utils import log_system_info
-    log_system_info(logger)
+    if gpu_available:
+        logger.info("GPU Available with CUDA")
+    else:
+        logger.info("No GPU Available")
+
+    # Log CPU information
+    cpu_info = get_cpu_info()
+    logger.info("CPU Info:")
+    for key, value in cpu_info.items():
+        logger.info(f"\t{key}: {value}")
 
     warnings.filterwarnings("ignore")
     return gpu_available, logger

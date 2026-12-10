@@ -1643,7 +1643,6 @@ def main(cfg: DictConfig) -> None:
     logger.info("  LOAD INPUT DATA")
     logger.info("=" * 68)
     mat = sio.loadmat(to_absolute_path("../data/conversions.mat"))
-    from utils.array_utils import log_conversions; log_conversions(mat, logger)
 
     minK        = mat["minK"]
     maxK        = mat["maxK"]
@@ -1772,7 +1771,7 @@ def main(cfg: DictConfig) -> None:
         warnings.simplefilter("ignore")
         clemes = Parallel(n_jobs=njobs, backend="loky")(
             delayed(PREDICTION_CCR__MACHINE)(
-                ib, int(cluster_all[ib, 0]),
+                ib, int(cluster_all[ib, :]),
                 X_test2, X.shape[1], trainingmaster, oldfolder,
                 pred_type, degg, experts, device,
             )

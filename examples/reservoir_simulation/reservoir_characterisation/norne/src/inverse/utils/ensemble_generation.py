@@ -1053,7 +1053,14 @@ def generate_ensemble(
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
-        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
+        for key, value in X_data1.items():
+            if dist.rank == 0:
+                logger.info("****************************************************************")
+                logger.info(f"For key '{key}':")
+                logger.info("\tContains inf: %s", np.isinf(value).any())
+                logger.info("\tContains -inf: %s", np.isinf(-value).any())
+                logger.info("\tContains NaN: %s", np.isnan(value).any())
+                logger.info("****************************************************************")
         perm_ensemble = X_data1["ensemble"]
         poro_ensemble = X_data1["ensemblep"]
         fault_ensemblep = X_data1["ensemblefault"]
@@ -1103,7 +1110,14 @@ def generate_ensemble(
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
-        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
+        for key, value in X_data1.items():
+            if dist.rank == 0:
+                logger.info("****************************************************************")
+                logger.info(f"For key '{key}':")
+                logger.info("\tContains inf: %s", np.isinf(value).any())
+                logger.info("\tContains -inf: %s", np.isinf(-value).any())
+                logger.info("\tContains NaN: %s", np.isnan(value).any())
+                logger.info("****************************************************************")
         perm_ensemble = X_data1["ensemble"]
         poro_ensemble = X_data1["ensemblep"]
         fault_ensemblep = X_data1["ensemblefault"]
@@ -1137,7 +1151,14 @@ def generate_ensemble(
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
-        from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "static.pkl.gz")
+        for key, value in X_data1.items():
+            if dist.rank == 0:
+                logger.info("****************************************************************")
+                logger.info(f"For key '{key}':")
+                logger.info("\tContains inf: %s", np.isinf(value).any())
+                logger.info("\tContains -inf: %s", np.isinf(-value).any())
+                logger.info("\tContains NaN: %s", np.isnan(value).any())
+                logger.info("****************************************************************")
         ini_ensemble = X_data1["ensemble"]
         ini_ensemblep = X_data1["ensemblep"]
         ini_ensemblefault = X_data1["ensemblefault"]
@@ -1210,7 +1231,7 @@ def generate_ensemble(
     True_data_temp    = np.reshape(True_data, (-1, 1), "F") * scale_mat
     for iq in range(Nop):
         if (True_data_temp[iq, :] > 0) and (True_data_temp[iq, :] <= 1e10):
-            ax[iq, :] = np.sqrt(noise_level * True_data_temp[iq, :])
+            ax[iq, :] = sqrt(noise_level * True_data_temp[iq, :])
         else:
             ax[iq, :] = 1
     R = ax**2

@@ -178,9 +178,24 @@ def initialize_environment() -> tuple[bool, logging.Logger]:
     # Clear GPU cache
     torch.cuda.empty_cache()
 
+    # Log PyTorch and CUDA information
+    logger.info(f"PyTorch Version: {torch.__version__}")
+    logger.info(f"CUDA Version: {torch.version.cuda}")
+    logger.info(f"cuDNN Version: {torch.backends.cudnn.version()}")
+    logger.info(f"CUDA Available: {torch.cuda.is_available()}")
+
+    # Check GPU availability
     gpu_available = is_available()
-    from utils.array_utils import log_system_info
-    log_system_info(logger)
+    if gpu_available:
+        logger.info("GPU Available with CUDA")
+    else:
+        logger.info("No GPU Available")
+
+    # Log CPU information
+    cpu_info = get_cpu_info()
+    logger.info("CPU Info:")
+    for key, value in cpu_info.items():
+        logger.info(f"\t{key}: {value}")
 
     warnings.filterwarnings("ignore")
     return gpu_available, logger
@@ -1550,7 +1565,6 @@ def main(cfg: DictConfig) -> None:
     file_exists = os.path.isfile(file_path)
     if file_exists:
         mat = sio.loadmat(file_path)
-        from utils.array_utils import log_conversions; log_conversions(mat, logger)
         steppi = int(mat["steppi"])
         # steppi_indices = mat["steppi_indices"].flatten()
         N_ens = int(mat["N_ens"])
@@ -1629,7 +1643,21 @@ def main(cfg: DictConfig) -> None:
         to_absolute_path(cfg.custom.SUMMARY_DATA),
     )  # filename
     if dist.rank == 0:
-        from utils.array_utils import log_wells; log_wells(producers, injectors, gas_injectors, logger)
+        logger.info(
+            "|-----------------------------------------------------------------|"
+        )
+        logger.info(
+            "|                         PRINT WELLS                           : |"
+        )
+        logger.info(
+            "|-----------------------------------------------------------------|"
+        )
+        logger.info("gas injectors wells")
+        logger.info(f"Gas injectors: {gas_injectors}")
+        logger.info("producer well")
+        logger.info(f"Producers: {producers}")
+        logger.info("water injector well")
+        logger.info(f"Injectors: {injectors}")
     well_measurements = cfg.custom.well_measurements
     lenwels = len(well_measurements)
     input_variables = cfg.custom.input_properties
@@ -1639,6 +1667,22 @@ def main(cfg: DictConfig) -> None:
     well_namesg = [entry[-1] for entry in gas_injectors]  # gas injectors well names
     well_namesw = [entry[-1] for entry in injectors]  # water injectors well names
     compdat_data = read_compdats(cfg.custom.COMPLETIONS_DATA, well_names)
+    if dist.rank == 0:
+        logger.info(
+            "|-----------------------------------------------------------------|"
+        )
+        logger.info(
+            "|                         PRINT WELL NAMES                      : |"
+        )
+        logger.info(
+            "|-----------------------------------------------------------------|"
+        )
+        logger.info("producer well names")
+        logger.info(f"Producer well names: {well_names}")
+        logger.info("gas injectors well names")
+        logger.info(f"Gas injector well names: {well_namesg}")
+        logger.info("water injector well names")
+        logger.info(f"Water injector well names: {well_namesw}")
     try:
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
@@ -1650,7 +1694,15 @@ def main(cfg: DictConfig) -> None:
         logger.error(f"Error loading pickle file: {e}")
         raise
     X_data1 = mat
-    from utils.array_utils import log_data_check; log_data_check(X_data1, logger, "time_train.pkl.gz")
+    for key, value in X_data1.items():
+        if dist.rank == 0:
+            logger.info(f"For key '{key}':")
+            logger.info(f"\tContains inf: {np.isinf(value).any()}")
+            logger.info(f"\tContains -inf: {np.isinf(-value).any()}")
+            logger.info(f"\tContains NaN: {np.isnan(value).any()}")
+            logger.info(
+                "|-----------------------------------------------------------------|"
+            )
     perm_ensemble = X_data1["ensemble"]
     poro_ensemble = X_data1["ensemblep"]
     perm_ensemble = clip_and_convert_to_float32(perm_ensemble)
