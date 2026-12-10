@@ -156,6 +156,89 @@ def is_gpu_available() -> bool:
         return False
 
 
+
+# ── All-steps stress test (NORNE_ALL_STEPS=1) ────────────────────────────────
+# The surrogate is trained on 10 report steps.  With NORNE_ALL_STEPS=1 this script runs the
+# same comparison over every report step of the deck (NORNE_ALL_STEPS_N, 247 for Norne):
+# NVRS-CUDA on one training member, the surrogate rolled out autoregressively over all
+# steps, the well models on its states.  237 of the 247 steps were never seen in training.
+# The normal 10-step results in RESULTS/FORWARD_RESULTS are kept: they are moved aside for
+# the run and put back afterwards, with this run filed under
+# COMPARE_RESULTS/<model>/ALL_STEPS_<n> and summarised in index.html there.
+def _all_steps_file_away(fr, hold, sub, n, logger):
+    """Put the all-steps results under hold/RESULTS/COMPARE_RESULTS/<sub>/ALL_STEPS_<n>
+    and move the held 10-step results back to fr.  Runs at exit, also after a failure."""
+    if not os.path.isdir(hold):
+        return
+    parent = os.path.join(hold, "RESULTS", "COMPARE_RESULTS", sub)
+    os.makedirs(parent, exist_ok=True)
+    dest = os.path.join(parent, f"ALL_STEPS_{n}")
+    if os.path.exists(dest):
+        dest = dest + "_" + time.strftime("%Y%m%d_%H%M%S")
+    if os.path.isdir(fr):
+        shutil.move(fr, dest)
+    shutil.move(hold, fr)
+    logger.info(f"All-steps results filed under {os.path.join(fr, 'RESULTS', 'COMPARE_RESULTS', sub, os.path.basename(dest))}")
+
+
+def _all_steps_html(root, perm, poro, nx, ny, nz, N_injw, N_pr, N_injg,
+                    injectors, producers, gas_injectors, steppi, train_indices, days, logger):
+    """index.html in root: the member's permeability and porosity (3-D, jet), the field
+    GIFs over all steps, accuracy per step and the well-model plots."""
+    import glob
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from compare.sequential.misc_model import Plot_PhysicsNeMo
+
+    os.makedirs(root, exist_ok=True)
+    for arr, varii, fname in ((perm, "perm", "permeability.png"), (poro, "porosity", "porosity.png")):
+        fig = plt.figure(figsize=(9, 7))
+        ax = fig.add_subplot(1, 1, 1, projection="3d")
+        Plot_PhysicsNeMo(ax, nx, ny, nz, np.asarray(arr).ravel(), N_injw, N_pr, N_injg,
+                         varii, injectors, producers, gas_injectors)
+        fig.savefig(os.path.join(root, fname), dpi=110, bbox_inches="tight")
+        plt.close(fig)
+
+    def rel(f):
+        return os.path.relpath(f, root).replace(os.sep, "/")
+
+    def imgs(pattern, skip=("Dynamic",)):
+        out = sorted(glob.glob(os.path.join(root, "**", pattern), recursive=True))
+        return [f for f in out if not any(k in os.path.basename(f) for k in skip)]
+
+    gifs = imgs("*.gif")
+    acc = imgs("R2L2.png")
+    wells = [f for f in imgs("*.png") if os.path.basename(f) not in ("R2L2.png", "permeability.png", "porosity.png")]
+    seen = ", ".join(str(int(i)) for i in train_indices)
+    last_train_day = float(days[int(max(train_indices)) - 1]) if len(days) >= int(max(train_indices)) else float("nan")
+    fig_html = lambda f, w=900: f'<figure><img src="{rel(f)}" style="max-width:{w}px;width:100%"><figcaption>{rel(f)}</figcaption></figure>'
+    html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Norne surrogate over all {steppi} report steps</title>
+<style>body{{font-family:Arial,Helvetica,sans-serif;margin:24px;max-width:1300px}}
+h1{{font-size:22px}} h2{{font-size:18px;margin-top:32px;border-bottom:1px solid #ccc}}
+figure{{margin:12px 0}} figcaption{{font-size:12px;color:#555}} .grid{{display:flex;flex-wrap:wrap;gap:16px}}
+.note{{background:#f4f6f8;padding:10px 14px;border-radius:6px}}</style></head><body>
+<h1>Norne surrogate rolled out over all {steppi} report steps</h1>
+<p class="note">One training member, NVRS-CUDA against the surrogate rolled out autoregressively from the
+initial state over every report step (days {float(days[0]):.0f} to {float(days[-1]):.0f}). Training used only
+steps {seen}, so {steppi - len(train_indices)} of the {steppi} steps were never seen, and every step after
+day {last_train_day:.0f} is past the end of the training period. The well models are run on the surrogate's states.</p>
+<h2>Rock: permeability and porosity</h2>
+<div class="grid">{fig_html(os.path.join(root, "permeability.png"), 600)}{fig_html(os.path.join(root, "porosity.png"), 600)}</div>
+<h2>Pressure and saturations over all steps (NVRS, surrogate, difference)</h2>
+{"".join(fig_html(f, 1200) for f in gifs) or "<p>No GIF was written.</p>"}
+<h2>Accuracy at each step (R2 and L2)</h2>
+{"".join(fig_html(f, 1200) for f in acc) or "<p>No accuracy plot was written.</p>"}
+<h2>Well models against NVRS</h2>
+<div class="grid">{"".join(fig_html(f, 620) for f in wells) or "<p>No well plot was written.</p>"}</div>
+</body></html>
+"""
+    with open(os.path.join(root, "index.html"), "w", encoding="utf-8") as fh:
+        fh.write(html)
+    logger.info(f"All-steps report: {os.path.join(root, 'index.html')}")
+
+
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")
 def main(cfg: DictConfig) -> None:
     """Main function for FVM surrogate comparison sequential processing."""
@@ -187,6 +270,21 @@ def main(cfg: DictConfig) -> None:
     else:
         logger.info(f"Process {dist.rank} is using CPU")
     device = dist.device
+    all_steps = os.environ.get("NORNE_ALL_STEPS", "0") == "1"
+    if all_steps:
+        # keep the normal 10-step results: move them aside, run in a fresh FORWARD_RESULTS,
+        # then file this run under COMPARE_RESULTS/<model>/ALL_STEPS_<n> and move them back
+        import atexit
+        _fr = to_absolute_path("../RESULTS/FORWARD_RESULTS")
+        _fr_hold = _fr + "_held_during_all_steps"
+        if os.path.exists(_fr_hold):
+            raise RuntimeError(f"{_fr_hold} exists from an earlier all-steps run: put it back as {_fr} first")
+        if os.path.exists(_fr):
+            shutil.move(_fr, _fr_hold)
+        _sub = ("PINO" if cfg.custom.fno_type == "PINO" else "FNO") if cfg.custom.model_type == "FNO" else (
+            "PI-TRANSOLVER" if cfg.custom.fno_type == "PINO" else "TRANSOLVER")
+        atexit.register(_all_steps_file_away, _fr, _fr_hold, _sub,
+                        int(os.environ.get("NORNE_ALL_STEPS_N", "247")), logger)
     if not os.path.exists(to_absolute_path("../RESULTS/FORWARD_RESULTS")):
         os.makedirs(
             to_absolute_path("../RESULTS/FORWARD_RESULTS"), exist_ok=True
@@ -305,6 +403,11 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     steppi = int(np.asarray(mat["steppi"]).item())
     N_ens = int(np.asarray(mat["N_ens"]).item())
     steppi_indices = mat["steppi_indices"].flatten()
+    train_steppi_indices = steppi_indices.copy()
+    if all_steps:
+        steppi = int(os.environ.get("NORNE_ALL_STEPS_N", "247"))
+        steppi_indices = np.arange(1, steppi + 1)
+        logger.info(f"All-steps stress test: {steppi} report steps (training used steps {list(map(int, train_steppi_indices))})")
     effective = mat["effective"]
     target_min = 0.01
     target_max = 1
@@ -464,7 +567,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     return_values.get("FAULT", None) if "FAULT" in input_variables else None
     Time = np.stack(Time, axis=0)
     Time = Time[None, :, :, :, :]
-    if dist.rank == 0:
+    if dist.rank == 0 and not all_steps:  # the all-steps axis must not replace the training one
         with gzip.open(to_absolute_path("../data/time_train.pkl.gz"), "wb") as f1:
             pickle.dump(Time, f1)
 
@@ -1280,6 +1383,14 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             Time=Time,
         ),
     )
+    os.chdir(oldfolder)
+    if all_steps:
+        _all_steps_html(
+            to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS"),
+            perm_use, poro_use, nx, ny, nz, N_injw, N_pr, N_injg,
+            injectors, producers, gas_injectors, steppi, train_steppi_indices,
+            np.asarray(Time)[0, :, 0, 0, 0], logger,
+        )
     os.chdir(oldfolder)
     logger.info(
         "-------------------PROGRAM EXECUTED-----------------------------------"

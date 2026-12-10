@@ -330,6 +330,7 @@ def training_step(
 
     if cfg.custom.unroll == "TRUE":
         if cfg.custom.unroll_cost == "AUTO":
+            num_chunks = steppi  # physics is added once per step here: average it per step like the data
             predictions_prev = None
             loss_window = 0.0
 

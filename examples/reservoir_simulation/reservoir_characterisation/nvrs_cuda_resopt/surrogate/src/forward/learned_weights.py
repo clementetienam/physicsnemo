@@ -25,7 +25,8 @@ gradient after each term is evaluated; no optimiser wiring in train.py.  At bala
 lambda_k = 1 / L_k: a term that stays hard to fit is weighted down, and the units of a
 term (Norne's PINO residual is a pore-volume fraction per step) need no hand-set weight.
 
-  data fields (pressure, water_sat, oil_sat, gas_sat): start at Norne's [2, 2, 1, 2]
+  data fields (pressure, water_sat, oil_sat, gas_sat): start at Norne's [2, 2, 1, 2];
+      any listed in loss.fixed_weights keep that weight and are not learned
   physics residuals (pressured, saturationd, gasd): start at their balance 1 / L_R on the
       first batch, times loss.phys_trust (0.1: the NVRS data are trusted more than the
       residual, Stone II on one implicit step)
@@ -48,6 +49,10 @@ if not logger.handlers:
     _h.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
     logger.addHandler(_h)
     logger.setLevel(logging.INFO)
+
+# the data term each physics residual is capped against (loss.phys_max_frac)
+PHYS_DATA = {"pressured": "pressure", "saturationd": "water_sat", "gasd": "gas_sat",
+             "oild": "oil_sat", "waterd": "water_sat", "saturationdg": "gas_sat"}
 
 PHYSICS = ("pressured", "saturationd", "gasd", "pressuredd", "saturationdd",
            "oild", "waterd", "saturationdg", "saturationdgd", "peacemanned")
@@ -86,6 +91,8 @@ class LearnedWeights:
         self.trust = 0.1
         self.lr = 1e-2
         self.lam_max = 2.0
+        self.phys_frac = 0.0  # 0 = no cap on the physics terms
+        self.last_data = {}   # weighted data loss of each field on the current batch
         self.s, self.m, self.v, self.t = {}, {}, {}, {}
         self.last_w = {}
         self.ep_sum, self.ep_n = {}, {}  # unweighted loss of each term summed over the epoch
@@ -102,6 +109,12 @@ class LearnedWeights:
         self.lam_max = float(lcfg.get("lambda_max", 2.0))
         # per-term caps (loss.lambda_max_terms, e.g. {pressure: 4.0}); others use lambda_max
         self.lam_max_terms = {str(k): float(v) for k, v in (lcfg.get("lambda_max_terms", {}) or {}).items()}
+        # data terms held at a set weight and never learned (loss.fixed_weights, e.g. {pressure: 10})
+        self.fixed = {str(k): float(v) for k, v in (lcfg.get("fixed_weights", {}) or {}).items()}
+        # each physics term is held at or below this fraction of its field's data term
+        self.phys_frac = float(lcfg.get("phys_max_frac", 0.0) or 0.0)
+        for k in self.fixed:
+            self.s.pop(k, None)
         self.path = state_path
         if state_path and os.path.exists(state_path):
             st = torch.load(state_path, map_location="cpu")
@@ -140,13 +153,15 @@ class LearnedWeights:
     def seed(self, key, w0):
         """Starting weight of a data term not in cfg.loss.weights (kept if already learned or
         resumed), capped at lambda_max like every learned data weight."""
-        if key not in self.s:
+        if key not in self.s and key not in getattr(self, "fixed", {}):
             self.s[key] = -math.log(min(max(float(w0), 1e-12), self.cap(key)))
 
     def w(self, key):
         """Current weight of data term `key` (pass as combined_loss(weight=...))."""
         if not self.on:
             w = self._base(key)
+        elif key in getattr(self, "fixed", {}):
+            w = self.fixed[key]
         else:
             if key not in self.s:
                 self.s[key] = -math.log(max(self._base(key), 1e-12))
@@ -156,11 +171,16 @@ class LearnedWeights:
 
     def observe(self, key, weighted_value):
         """Update s_k from the weighted loss value combined_loss returned with weight w(key)."""
+        # the weighted data term of this batch, for the physics cap (also with fixed weights)
+        if math.isfinite(float(weighted_value)):
+            self.last_data[key] = float(weighted_value)
         if not self.on or key not in self.last_w:
             return
         L = float(weighted_value) / max(self.last_w[key], 1e-30)
         if math.isfinite(L):
             self._seen(key, L)
+            if key in getattr(self, "fixed", {}):
+                return
             self._step(key, L, 1.0)
             self._tick()
 
@@ -169,7 +189,7 @@ class LearnedWeights:
         """trust * lambda_R * sum |R| (lambda_R learned), or Norne's fixed weight x sum |R|."""
         L = torch.abs(torch.nan_to_num(residual, nan=0.0)).sum()
         if not self.on:
-            return self._base(key) * L
+            return self._capped(key, self._base(key), L)
         Lv = float(L.detach())
         if not math.isfinite(Lv) or Lv <= 0.0:
             return L * 0.0
@@ -179,6 +199,21 @@ class LearnedWeights:
         self._seen(key, Lv)
         self._step(key, Lv, self.trust)
         self._tick()
+        return self._capped(key, w, L)
+
+    def _capped(self, key, w, L):
+        """w * L, scaled down if needed so it never exceeds phys_frac x the SMALLEST data term
+        (pressure, water, oil, gas) on this batch: every physics term, and their sum, stays below
+        every data term at every step.  Physics stays on (its gradient keeps its direction); only
+        its pull is limited, so a residual that a flat field also satisfies cannot outweigh the data."""
+        frac = getattr(self, "phys_frac", 0.0)
+        ld = getattr(self, "last_data", {})
+        fields = [ld[k] for k in ("pressure", "water_sat", "oil_sat", "gas_sat") if k in ld and ld[k] > 0.0]
+        d = min(fields) if fields else None
+        if frac > 0.0 and d is not None and d > 0.0:
+            v = float(w) * float(L.detach())
+            if math.isfinite(v) and v > frac * d:
+                w = w * (frac * d / v)
         return w * L
 
     # ---------------------------------------------------------------- report
@@ -186,6 +221,8 @@ class LearnedWeights:
         out = {}
         for k, s in self.s.items():
             out[k] = (self.trust if k in PHYSICS else 1.0) * math.exp(-s)
+        for k, w in getattr(self, "fixed", {}).items():
+            out[k] = w
         return out
 
     def _seen(self, key, L):

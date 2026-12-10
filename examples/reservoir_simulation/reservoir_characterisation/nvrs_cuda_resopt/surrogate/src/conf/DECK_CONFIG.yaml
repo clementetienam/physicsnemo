@@ -461,15 +461,25 @@ loss:
   # A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it
   # running away (water and oil at 7.7 preceded the epoch-110 blow-up on 7 Dec).  lambda_max
   # caps every learned data term; lambda_max_terms lifts or lowers it for the terms named.
+  # fixed_weights holds the terms named at that weight: not learned, no cap.
+  # learned_weights: false holds every weight at its value under loss.weights below (pressure 10,
+  # water/oil/gas 2, physics residuals 1e-3, Peaceman Y 1): the data always outweigh the physics.
+  # true learns them (uncertainty weighting) within the caps that follow.
+  learned_weights:   false
   lambda_max:        2.0
-  lambda_max_terms:  {pressure: 10.0}   # pressure matters most: let its weight reach 10
+  lambda_max_terms:  {}
+  fixed_weights:     {}                 # used only with learned_weights: true
+  # Each physics residual term is held at or below phys_max_frac x the smallest data term (pressure,
+  # water, oil, gas) on the same batch, so physics is below every data term at every step.  Physics
+  # stays on; only its pull is limited.  0 turns the cap off.
+  phys_max_frac:     0.1
 
   weights:
 
     # ── Primary data-fitting terms (raise for stronger data match) ──────────
-    pressure:               2.0     # pressure         field reconstruction
+    pressure:               10.0    # pressure         field reconstruction
     water_sat:              2.0     # water saturation matching
-    oil_sat:                1.0     # oil   saturation matching
+    oil_sat:                2.0     # oil   saturation matching
     gas_sat:                2.0     # gas   saturation matching
     Y:                      1.0     # Peaceman well-model matching
     autoregressive_weight:  0.1     # autoregressive prediction penalty
@@ -485,15 +495,15 @@ loss:
     dsoo:      1e-1                 # oil   saturation change prediction
 
     # ── Physics-informed regularisers (recommended range: 1e-7 – 1e-3) ─────
-    pressured:    1e-6              # pressure PDE residual
-    pressuredd:   1e-6              # alternative pressure constraint
-    oild:         1e-6              # oil-mass conservation
-    saturationd:  1e-6              # water saturation transport
-    saturationdd: 1e-6              # alternative water constraint
-    waterd:       1e-6              # water-phase closure
-    saturationdg: 1e-6              # gas saturation transport
-    saturationdgd: 1e-6             # alternative gas constraint
-    gasd:         1e-6              # gas-phase closure
+    pressured:    1e-3              # pressure PDE residual
+    pressuredd:   1e-3              # alternative pressure constraint
+    oild:         1e-3              # oil-mass conservation
+    saturationd:  1e-3              # water saturation transport
+    saturationdd: 1e-3              # alternative water constraint
+    waterd:       1e-3              # water-phase closure
+    saturationdg: 1e-3              # gas saturation transport
+    saturationdgd: 1e-3             # alternative gas constraint
+    gasd:         1e-3              # gas-phase closure
     peacemanned:  0.0               # Peaceman well-model constraint (off: well models learn from NVRS data only)
 
   # ── Robust training via state-space noise injection ──────────────────────
