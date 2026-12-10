@@ -1255,13 +1255,17 @@ def load_and_setup_training_data(
         # Rationale: linear scaling diverges for FNO past ~4 GPUs;
         # sqrt scaling is the empirically stable choice for spectral models.
         num_ranks = dist.world_size
-        if dist.rank == 0:
-            logger.info(f"Number of GPU ranks in use: {num_ranks}")
         lr = cfg.optimizer.lr * math.sqrt(num_ranks)
         weight_decay = cfg.optimizer.weight_decay
 
     if dist.rank == 0:
-        logger.info(f"Effective learning rate: {lr:.3e} (base={cfg.optimizer.lr:.3e})")
+        _n = max(1, int(dist.world_size)) if cfg.custom.model_Distributed != 2 else 1
+        logger.info("=" * 78)
+        logger.info("  Training setup")
+        logger.info("=" * 78)
+        logger.info(f"    {'GPUs':<22s}{_n}" + (" (DDP)" if _n > 1 else ""))
+        logger.info(f"    {'learning rate':<22s}{lr:.3e}" + (f" = {cfg.optimizer.lr:.2e} x sqrt({_n})" if _n > 1 else ""))
+        logger.info("=" * 78)
         # is_distributed = True
     optimizer_config = {
         "lr": lr,
@@ -1388,12 +1392,12 @@ def load_and_setup_training_data(
         ))
         # Resume from the highest epoch seen across all models
         use_epoch = max(epochs_loaded) if epochs_loaded else 0
-        logger.info(f"Resuming training from epoch {use_epoch}")
-        logger.info("|-----------------------------------------------------------------|")
+        logger.info(f"    start                 epoch {use_epoch} (resumed from the saved checkpoints)")
 
     else:
         use_epoch = 0
-        logger.info("Starting training from epoch 0 (no checkpoint loading)")
+        if dist.rank == 0:
+            logger.info("    start                 epoch 0 (no checkpoint loaded)")
 
     MODELS = {}
     SCHEDULER = {}
