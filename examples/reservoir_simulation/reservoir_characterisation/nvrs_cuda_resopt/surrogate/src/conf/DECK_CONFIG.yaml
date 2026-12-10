@@ -457,6 +457,13 @@ loss:
     start:    {WOPR: 1.0, WWPR: 1.0, WGPR: 1.0}
     sources:  {nvrs: 0.9, predicted: 0.1}
 
+  # ── Caps on the learned data weights ─────────────────────────────────────
+  # A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it
+  # running away (water and oil at 7.7 preceded the epoch-110 blow-up on 7 Dec).  lambda_max
+  # caps every learned data term; lambda_max_terms lifts or lowers it for the terms named.
+  lambda_max:        2.0
+  lambda_max_terms:  {pressure: 10.0}   # pressure matters most: let its weight reach 10
+
   weights:
 
     # ── Primary data-fitting terms (raise for stronger data match) ──────────
