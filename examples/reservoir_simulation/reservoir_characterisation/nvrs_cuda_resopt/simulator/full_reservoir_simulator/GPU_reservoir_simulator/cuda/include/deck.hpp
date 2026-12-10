@@ -15,7 +15,6 @@
 // limitations under the License.
 //
 // Author: Clement Etienam
-
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -141,6 +140,18 @@ struct Deck {
   // what OPM does, which carries the well equation in the coupled system;
   // 0 restores the frozen-at-step-start behaviour for comparison.
   int  well_iter = 1;
+  // Stop re-solving the well controls after this many Newton iterations of a
+  // substep (WELLFREEZE; 0 = never).  A well sitting exactly on a limit -- a
+  // producer at its BHP floor with zero drawdown, an injector in tight rock at
+  // its pressure cap -- flips between its controls from one iteration to the
+  // next, so Newton never meets the signed mass-balance tolerance and the
+  // step is chopped to nothing (SMALL3P: 8,956 chops, then abort).  Healthy
+  // substeps converge in 3-5 iterations and never reach the freeze; the next
+  // substep re-solves the controls at its own start.
+  int  well_freeze = 8;
+  // ... and only once the relative residual is below WELLFREEZEREL x NEWTONTOL,
+  // i.e. Newton is close: early in a hard step the controls must keep moving.
+  Real well_freeze_rel = 10;
   // Pressure part of eliminated rate-controlled well equations, applied as a
   // matrix-free rank-one correction.  Opt-in while benchmarked against the
   // established Norne trajectory.
@@ -457,6 +468,13 @@ struct Deck {
   int  online_cooldown = 3;
   Real online_max_dp = 300.0;
   int  online_start = 0;   // ONLINEPRIORSTART 1: also predict report-step starts
+  // ONLINEDT: learn the substep length during the run from its own accepted and
+  // failed substeps (online_dt.hpp); no file, no earlier run.  ON BY DEFAULT with
+  // the iteration-count controller; ONLINEDT 0 turns it off.  ONLINEDTFORGET is
+  // the RLS forgetting factor, ONLINEDTSTART the samples it waits for.
+  int  online_dt = 1;
+  Real online_dt_forget = 0.95;
+  int  online_dt_start = 6;
   // ADJOINT 1: record the trajectory and run the discrete adjoint after the
   // forward run (adjoint.hpp); gradient in OUTDIR/adjoint_gradient.txt.
   int  adjoint = 0;

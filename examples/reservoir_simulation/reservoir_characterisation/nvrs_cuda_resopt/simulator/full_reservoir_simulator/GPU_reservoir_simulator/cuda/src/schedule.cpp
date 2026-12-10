@@ -15,7 +15,7 @@
 // limitations under the License.
 //
 // Author: Clement Etienam
-
+#include <cstdlib>
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -987,6 +987,18 @@ void Schedule::resolve(const CornerPointGrid& grid) {
           c.wi = peaceman_wi(c.dir, grid.permx[a], grid.permy[a], grid.permz[a],
                              grid.dx[a], grid.dy[a], grid.dz[a], rw, c.skin,
                              grid.units());
+        }
+        // NVRS_PRINT_WI=1: one line per distinct connection, for checking the
+        // well index against another simulator's connection factors.
+        if (const char* pw = std::getenv("NVRS_PRINT_WI"); pw && pw[0] == '1') {
+          static std::set<std::string> printed_wi;
+          char kb[160];
+          std::snprintf(kb, sizeof kb, "%s %d %d %d", w.name.c_str(), c.i + 1, c.j + 1, c.k + 1);
+          if (printed_wi.insert(kb).second)
+            std::printf("  [wi] %s wi %.6g kx %.6g ky %.6g kz %.6g dx %.6g dy %.6g dz %.6g d %.4g skin %.3g dir %d cf %.6g\n",
+                        kb, (double)c.wi, (double)grid.permx[a], (double)grid.permy[a],
+                        (double)grid.permz[a], (double)grid.dx[a], (double)grid.dy[a],
+                        (double)grid.dz[a], (double)c.diameter, (double)c.skin, (int)c.dir, (double)c.cf);
         }
       }
   resolved_ = true;

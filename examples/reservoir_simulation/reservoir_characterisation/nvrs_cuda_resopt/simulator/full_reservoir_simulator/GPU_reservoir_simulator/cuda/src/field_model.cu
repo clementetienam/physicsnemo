@@ -15,7 +15,6 @@
 // limitations under the License.
 //
 // Author: Clement Etienam
-
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -26,7 +25,6 @@
 // six-face stencil.  Everything the solver needs downstream -- the coupled CSR,
 // the pressure sub-block, the CPR column maps -- is derived from that list, so
 // the linear algebra never learns that the grid was unstructured.
-#include <cstdlib>
 #include <set>
 #include "field_model.hpp"
 
@@ -41,6 +39,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -381,7 +380,6 @@ Reservoir make_reservoir_field(const Deck& d, FieldModel& fm) {
   }
 
   r.use_hysteresis = d.use_hysteresis;
-
 
   // ---- capillary transition zone at equilibration -------------------------
   // Without SWATINIT, Equilibration::initialise() builds sharp contacts:
