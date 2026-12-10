@@ -58,12 +58,10 @@ def _parse(body):
 
 _COLS = ("pressure", "water", "oil", "gas", "well")
 _W = 78
-# Epoch n/N              (column 2; train opens the epoch, validation follows under it)
-#   train | validation   (column 4)
-#     values             (column 6), in columns split by solid lines
-_EP, _SEC, _IN = " " * 2, " " * 4, " " * 6
-_LBL, _CW = 16, 10  # label width, column width
-_KL = 26  # label width of the rows under the table (total, counters, time): one value column
+# Epoch n/N            (column 2; train opens the epoch, validation follows under it)
+#     train | validation (column 6)
+#         values         (column 10)
+_EP, _SEC, _IN = " " * 2, " " * 6, " " * 10
 
 
 def _f(v):
@@ -74,16 +72,7 @@ def _trow(label, vals):
     """One table row: label then a value per column of _COLS (None prints '-')."""
     if all(v is None for v in vals):
         return []
-    return [f"{_IN}{label:<{_LBL}s}" + "".join(f"\u2502{_f(v):>{_CW}s}" for v in vals)]
-
-
-def _head():
-    return [f"{_IN}{'':<{_LBL}s}" + "".join(f"\u2502{c:>{_CW}s}" for c in _COLS),
-            _rule("\u253c")]
-
-
-def _rule(cross="\u253c"):
-    return _IN + "\u2500" * _LBL + "".join(cross + "\u2500" * _CW for _ in _COLS)
+    return [f"{_IN}{label:<16s}" + "".join(f"{_f(v):>10s}" for v in vals)]
 
 
 def _pretty(k):
@@ -96,8 +85,9 @@ def _pretty(k):
 
 def format_epoch(name, epoch, m):
     ep = f"{epoch}/{_TOTAL[0]}" if _TOTAL[0] else f"{epoch}"
-    rows = ["", "=" * _W, f"{_EP}Epoch {ep}"] if name != "validation" else []
-    rows += [f"{_SEC}{name}"] + _head()
+    rows = (["=" * _W, f"{_EP}Epoch {ep}"] if name != "validation" else [])
+    rows += [f"{_SEC}{name}", f"{_IN}{'':<16s}" + "".join(f"{c:>10s}" for c in _COLS),
+             _IN + "-" * (16 + 10 * len(_COLS))]
     used = set()
 
     def take(key):
@@ -126,22 +116,19 @@ def format_epoch(name, epoch, m):
             used.add(k)
             word = "up" if "increased" in kl else ("down" if "decreased" in kl else "unchanged")
             change = f"{word} {m[k]:.3e}" if word != "unchanged" else word
-    rows.append(_rule("\u2534"))
+    rows.append(_IN + "-" * (16 + 10 * len(_COLS)))
     if total is not None:
-        rows.append(f"{_IN}{'total':<{_KL}s}{total:>{_CW}.3e}" + (f"   ({change} on the previous epoch)" if change else ""))
+        rows.append(f"{_IN}{'total':<16s}{total:>10.3e}" + (f"   ({change} on the previous epoch)" if change else ""))
     rest = [(k, v) for k, v in m.items() if k not in used]
     for k, v in rest:
         val = f"{int(v)}" if float(v).is_integer() and abs(v) < 1e9 else f"{v:.3e}"
-        rows.append(f"{_IN}{_pretty(k):<{_KL}s}{val:>{_CW}s}")
+        rows.append(f"{_IN}{_pretty(k):<25s}{val:>10s}")
     if not any(r.startswith(_IN) and not r.strip().startswith("-") for r in rows[-1:]) and len(rows) <= 5:
         rows.append(f"{_IN}(metrics are logged every NORNE_LOG_EVERY epochs)")
     return "\n".join(rows)
 
 
 _TOTAL = [None]
-
-
-_TIME = re.compile(r"^Epoch Execution Time:\s*([0-9.eE+-]+)s")
 
 
 class _EpochFilter(logging.Filter):
@@ -155,26 +142,7 @@ class _EpochFilter(logging.Filter):
         if mt:
             record.msg = format_epoch(self.ns, mt.group(1), _parse(mt.group(2)))
             record.args = ()
-        else:
-            tm = _TIME.match(msg)
-            if tm:
-                record.msg = f"{_IN}{'time (s)':<{_KL}s}{float(tm.group(1)):>{_CW}.1f}"
-                record.args = ()
         return True
-
-
-class _BareFormatter(logging.Formatter):
-    """Prints the epoch loggers' records without the "[time][name][LEVEL] - " stamp (their blocks
-    carry their own layout); every other record keeps the handler's own format."""
-
-    def __init__(self, inner, names):
-        super().__init__()
-        self.inner, self.names = inner, set(names)
-
-    def format(self, record):
-        if record.name in self.names:
-            return record.getMessage()
-        return self.inner.format(record) if self.inner is not None else super().format(record)
 
 
 def install(names=("train", "validation"), total=None):
@@ -184,6 +152,3 @@ def install(names=("train", "validation"), total=None):
         lg = logging.getLogger(n)
         if not any(isinstance(f, _EpochFilter) for f in lg.filters):
             lg.addFilter(_EpochFilter(n))
-        for h in lg.handlers + logging.getLogger().handlers:
-            if not isinstance(h.formatter, _BareFormatter):
-                h.setFormatter(_BareFormatter(h.formatter, names))
