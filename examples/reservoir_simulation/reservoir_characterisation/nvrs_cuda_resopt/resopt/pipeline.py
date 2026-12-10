@@ -175,9 +175,45 @@ def _nvrs_cmd(deck: Path, gpu, binary="nvrs_cuda", ranks: int = 1, autoplot: boo
             f"{paths.to_wsl(deck)}")
 
 
+def _opm_compare(a, outs: dict) -> int:
+    """OPM Flow on the same deck (CPU), then benchmark/compare.py: the side-by-side report
+    compare_<CASE>.html (3-D fields, well curves, errors, timing) for the NVRS runs just made."""
+    stem = Path(a.deck).stem.upper()
+    field = paths.field_deck(a.deck)
+    if field is None:
+        txt = paths.deck_text(a.deck)
+        if not re.search(r"^\s*DIMENS\b", txt, re.M):
+            print(f"  compare: {Path(a.deck).name} is in NVRS's own keywords; OPM Flow needs an ECLIPSE deck, so no comparison")
+            return 0
+        field = Path(a.deck)
+    root = paths.RUNS / "nvrs" / "compare"
+    case = root / stem
+    opm = case / "opm"
+    opm.mkdir(parents=True, exist_ok=True)
+    egrid = list(opm.glob("*.EGRID"))
+    if egrid and egrid[0].stat().st_mtime > Path(field).stat().st_mtime:
+        print(f"  compare: OPM Flow run of {Path(field).name} already there, reused ({opm})")
+    else:
+        banner(f"OPM Flow on {Path(field).name} (CPU), for the comparison")
+        rc = sh(f"cd {paths.to_wsl(Path(field).parent)} && flow {paths.to_wsl(field)} "
+                f"--output-dir={paths.to_wsl(opm)} > {paths.to_wsl(opm / 'flow.log')} 2>&1")
+        if rc:
+            print(f"  compare: OPM Flow failed (see {opm / 'flow.log'})")
+            return rc
+    for be, out in outs.items():  # each NVRS run as nvrs_<backend>, the names compare.py looks for
+        sh(f"ln -sfn {paths.to_wsl(out / 'OUTPUT')} {paths.to_wsl(case / ('nvrs_' + be))}")
+    html = root / f"compare_{stem}.html"
+    bench = f"{paths.NVRS_BUILD_CUDA}/benchmark"
+    py = "PY=/root/physicsnemo_venv/bin/python; [ -x $PY ] || PY=python3; "
+    rc = sh(f"{py}cd {bench} && $PY compare.py --runs {paths.to_wsl(root)} --case {stem} --out {paths.to_wsl(html)}")
+    print(f"  compare: {'written ' + str(html) if html.exists() and not rc else 'failed'}")
+    return rc
+
+
 def st_nvrs(a):
     banner(f"nvrs: {Path(a.deck).name}, backends {a.backends}, GPU {a.gpu}")
     rc = 0
+    outs = {}
     for be in a.backends.split(","):
         out = run_dir(f"nvrs/{Path(a.deck).stem}_{be}")
         deck = out / "CASE.DATA"
@@ -190,6 +226,11 @@ def st_nvrs(a):
         cmd = _nvrs_cmd(deck, a.gpu, getattr(a, "binary", "nvrs_cuda"), getattr(a, "ranks_sim", 1),
                         getattr(a, "autoplot", True))
         rc |= sh(cmd + f" 2>&1 | tee {paths.to_wsl(out / 'nvrs.log')}", cwd=out)
+        outs[be] = out
+        if (out / "OUTPUT" / "index.html").exists():
+            print(f"  report: {out / 'OUTPUT' / 'index.html'}")
+    if getattr(a, "compare", False) and not rc:
+        rc |= _opm_compare(a, outs)
     return rc
 
 
@@ -1227,6 +1268,7 @@ def main(argv=None):
     ap.add_argument("--gpu", type=int, default=0)
     ap.add_argument("--extra", default="")
     ap.add_argument("--no-opm", action="store_true")
+    ap.add_argument("--compare", action="store_true", help="nvrs: also run OPM Flow and write compare_<CASE>.html")
     ap.add_argument("--ranks", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0, help="forward: first N members only")
     ap.add_argument("--force", action="store_true")

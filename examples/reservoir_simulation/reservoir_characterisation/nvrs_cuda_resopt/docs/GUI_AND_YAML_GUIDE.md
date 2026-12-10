@@ -95,6 +95,8 @@ One NVRS-CUDA run of one deck on one GPU, with its log beside it.
 - **Backends:** AmgX, HYPRE, Ginkgo, Ginkgo FP32. Select several to run the same deck with each, one after the other.
 - **GPU:** a list of the GPUs found on this machine; nothing to type. The default is the RTX 6000 Ada.
 - **Defaults** are the recommended settings: AmgX, MIXED 1 (FP32 multigrid inside an FP64 Krylov solver), EMULATE 1 (df64 operator), analytic Jacobian, and the time step and Newton start learned during the run. The two ML switches read files from earlier runs and stay off. Change them only to compare.
+- **Compare with OPM Flow** (on by default): after the NVRS run, OPM Flow runs the same deck on the CPU and `compare_<CASE>.html` is written under `runs/nvrs/compare/`: the 3-D fields of both simulators and their difference for every report step, with a movie, the well curves of both, the errors per step and the timing. The OPM run is reused while the deck is unchanged. Decks written in NVRS's own keywords have no OPM counterpart and are run without it.
+- **Reports:** every HTML report under `runs/` is listed, newest first, and opens inside the tab or in a new browser tab: each NVRS run's own page, the OPM Flow comparisons, and the reports other steps and models wrote (ablations, held-out well checks and so on). When a run ends, the newest report it wrote opens by itself, the comparison first.
 - **Solver studies:** the precision regression, the multigrid comparison and the learned time step and Newton start check, on Norne.
 - **Simulator settings the workflow uses:** the `simulation` section of `config/resopt.yaml`.
 

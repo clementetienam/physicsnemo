@@ -326,6 +326,7 @@ class NvrsReq(BaseModel):
     extra: str = ""
     gpu: int = 0
     no_opm: bool = True
+    compare: bool = False
 
 
 @app.post("/api/nvrs")
@@ -336,7 +337,45 @@ def nvrs(req: NvrsReq):
         argv += ["--extra", req.extra]
     if req.no_opm:
         argv += ["--no-opm"]
+    if req.compare:
+        argv += ["--compare"]
     return start_job(f"nvrs:{Path(req.deck).stem}:{req.backends}", py(*argv))
+
+
+_REPORT_SKIP = ("/data/", "/MODELS/", "/mlruns/", "/outputs/", "/panels/", "/frames/")
+
+
+@app.get("/api/reports")
+def reports():
+    """Every HTML report under runs/, newest first: the NVRS run reports (OUTPUT/index.html),
+    the OPM Flow comparisons (compare_<CASE>.html) and the other study reports."""
+    out = []
+    for f in paths.RUNS.rglob("*.html"):
+        p = f.as_posix()
+        if any(s in p for s in _REPORT_SKIP):
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if st.st_size < 2000:
+            continue
+        rel = f.relative_to(paths.RUNS).as_posix()
+        kind = ("OPM Flow vs NVRS-CUDA" if f.name.startswith("compare_") else
+                "NVRS run" if f.name == "index.html" and f.parent.name == "OUTPUT" else
+                "ablations" if "ablation" in f.name.lower() else "report")
+        out.append({"path": str(f), "rel": rel, "kind": kind, "mtime": st.st_mtime, "mb": round(st.st_size / 1e6, 1)})
+    out.sort(key=lambda r: -r["mtime"])
+    return out[:200]
+
+
+@app.get("/api/report")
+def report(path: str):
+    """One report, opened in the browser (only HTML under runs/)."""
+    f = Path(path).resolve()
+    if f.suffix.lower() != ".html" or not f.is_file() or not f.is_relative_to(paths.RUNS.resolve()):
+        raise HTTPException(404)
+    return FileResponse(f, media_type="text/html")
 
 
 @app.get("/api/jobs")

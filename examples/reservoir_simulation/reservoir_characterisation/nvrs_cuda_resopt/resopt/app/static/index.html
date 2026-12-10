@@ -234,6 +234,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
           <div class="field"><div class="k">ML timestep file<small>DTSEQFILE from train-dt</small></div><button class="toggle" id="sv_mldt"></button></div>
           <div class="field"><div class="k">ML pressure prior file<small>PRESSUREPRIOR from train-prior</small></div><button class="toggle" id="sv_prior"></button></div>
           <div class="field"><div class="k">GPU<small>detected on this machine</small></div><select id="sv_gpu"></select></div>
+          <div class="field"><div class="k">Compare with OPM Flow<small>then the side-by-side report</small></div><div><button class="toggle on" id="sv_cmp"></button>
+            <div class="muted" style="font-size:11.5px;margin-top:4px">Runs OPM Flow on the same deck (CPU; reused while the deck is unchanged) and writes <span class="mono">compare_&lt;CASE&gt;.html</span>: 3-D fields of both simulators and their difference, well curves, errors and timing. ECLIPSE decks only.</div></div></div>
           <div class="row" style="margin-top:12px"><button class="btn" id="sv_run">Run</button></div>
         </div>
         <div class="card"><h3>Solver studies on Norne</h3>
@@ -245,6 +247,12 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div>
         <div class="card"><h3>Log</h3><div class="log sm" data-log></div></div>
+        <div class="card"><h3>Reports</h3>
+          <p>Every run writes a report: each NVRS run its own page (fields, wells, timing), and with <b>Compare with OPM Flow</b> the side-by-side comparison. The newest opens below when a run ends; any other model's reports under <span class="mono">runs/</span> are listed too.</p>
+          <div class="row" style="gap:6px;margin-bottom:6px"><select id="rep_pick" style="flex:1;min-width:0"></select>
+            <button class="btn sm" id="rep_show">Show</button><a class="btn sm ghost" id="rep_open" target="_blank" rel="noopener">Open in a new tab</a></div>
+          <iframe id="rep_frame" style="width:100%;height:720px;border:1px solid var(--line);border-radius:4px;background:#fff;display:none"></iframe>
+        </div>
         <div class="card"><h3>Simulator settings the workflow uses</h3><p>The <span class="mono">simulation</span> section of <span class="mono">config/resopt.yaml</span>: every ensemble and check the Workflow tab runs uses these.</p>
           <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="resopt">Save changes</button></div><div id="cfg_sim"></div></div>
       </div>
@@ -596,7 +604,7 @@ function streamTo(tab, id, name){
   const es = new EventSource(`/api/jobs/${id}/stream`);
   TABLOG[tab] = {id, es};
   es.onmessage = e => { const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent += JSON.parse(e.data).replace(/\x1b\[[0-9;]*m/g, "") + "\n"; if (atEnd) el.scrollTop = el.scrollHeight; };
-  es.addEventListener("end", e => { const j = JSON.parse(e.data); el.textContent += `\n[${j.status}, ${Math.round(j.elapsed)} s]\n`; el.scrollTop = el.scrollHeight; es.close(); loadNorneStatus(); loadJobs(); loadSummary(); });
+  es.addEventListener("end", e => { const j = JSON.parse(e.data); el.textContent += `\n[${j.status}, ${Math.round(j.elapsed)} s]\n`; el.scrollTop = el.scrollHeight; es.close(); loadNorneStatus(); loadJobs(); loadSummary(); if (tab === "solver") loadReports(true); });
 }
 function attachTabLog(tab){  // show the newest job of this tab's steps
   const js = Object.entries(NST.jobs || {}).filter(([s]) => STEPS[s]?.tab === tab).map(([, j]) => j);
@@ -928,6 +936,24 @@ function showDeckPath(){
 }
 let DECK_LAST = "";
 $("#sv_deck").onchange = showDeckPath;
+// reports: the newest first; after a run, the newest one it wrote is shown
+let REP_AFTER = 0;
+const repURL = p => `/api/report?path=${encodeURIComponent(p)}`;
+async function loadReports(showNewest){
+  let rs; try { rs = await api("/api/reports"); } catch(e) { return; }
+  const keep = $("#rep_pick").value;
+  $("#rep_pick").innerHTML = rs.length ? rs.map(r => `<option value="${esc(r.path)}">${esc(fmtT(r.mtime))} · ${esc(r.kind)} · ${esc(r.rel)} (${r.mb} MB)</option>`).join("")
+                                       : `<option value="">(no reports yet: run a deck)</option>`;
+  const fresh = rs.filter(r => r.mtime >= REP_AFTER - 5);
+  const pick = showNewest && fresh.length ? (fresh.find(r => r.kind === "OPM Flow vs NVRS-CUDA") || fresh[0]).path : keep;
+  if (pick && rs.some(r => r.path === pick)) $("#rep_pick").value = pick;
+  $("#rep_open").href = $("#rep_pick").value ? repURL($("#rep_pick").value) : "#";
+  if (showNewest && fresh.length) showReport();
+}
+function showReport(){ const p = $("#rep_pick").value; if (!p) return; $("#rep_frame").style.display = ""; $("#rep_frame").src = repURL(p); $("#rep_open").href = repURL(p); }
+$("#rep_show").onclick = showReport;
+$("#rep_pick").onchange = () => { $("#rep_open").href = repURL($("#rep_pick").value); };
+loadReports(false);
 $("#sv_run").onclick = async () => {
   const be = $$("#sv_be button.on").map(b => b.dataset.v).join(",") || "amgx";
   const on = s => $(s).classList.contains("on");
@@ -937,7 +963,9 @@ $("#sv_run").onclick = async () => {
   if (on("#sv_prior")) extra.push("PRESSUREPRIOR ../../ml/pressure_prior.bin");
   const deck = $("#sv_deck").value === "__other__" ? $("#sv_other").value.trim() : $("#sv_deck").value;
   if (!deck) { logMsg("solver", "Choose a deck, or type its path under Other path..."); return; }
-  const j = await api("/api/nvrs", {deck, backends: be, extra: extra.join("\\n"), gpu: Number($("#sv_gpu").value || defaultGpu())});
+  const j = await api("/api/nvrs", {deck, backends: be, extra: extra.join("\\n"), gpu: Number($("#sv_gpu").value || defaultGpu()),
+                                    compare: $("#sv_cmp").classList.contains("on")});
+  REP_AFTER = Date.now() / 1000;
   streamTo("solver", j.id, j.name);
 };
 
