@@ -24,15 +24,15 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{CFW} & \texttt{1e-05} &  Fluid / rock compressibilities  water compressibility [1/psi]\\
 \texttt{CFO} & \texttt{1e-05} & oil   compressibility [1/psi]\\
 \texttt{CT} & \texttt{2e-05} & total system compressibility [1/psi]\\
-\texttt{P1} & \texttt{3000.0} &  Pressure conditions  initial reservoir pressure [psi]\\
-\texttt{PB} & \texttt{3000.0} & bubble-point pressure [psi]\\
+\texttt{P1} & \texttt{268.56} &  Pressure conditions  initial reservoir pressure [bar]: EQUIL datum, region 1 (C+D Garn), owc.dat;\\
+\texttt{PB} & \texttt{3000.0} & regions 1-5 span 236.92-269.46 bar. The surrogate's pini channel is NVRS's own initial field / maxP (utils/initial\_state.py), not this value bubble-point pressure [psi]\\
 \texttt{PATM} & \texttt{14.7} & atmospheric pressure [psi]\\
-\texttt{initial\_pressure} & \texttt{3000.0} & alias for P1 [psi]\\
-\texttt{initial\_water\_saturation} & \texttt{0.20000000298023224} & alias for SWI [fraction]\\
+\texttt{initial\_\allowbreak{}pressure} & \texttt{268.56} & alias for P1 [bar]\\
+\texttt{initial\_\allowbreak{}water\_\allowbreak{}saturation} & \texttt{0.20000000298023224} & alias for SWI [fraction]\\
 \texttt{RHOW} & \texttt{1.0} &  Fluid densities (specific gravity  relative to water)  water [g/cc]\\
 \texttt{RHOO} & \texttt{1.0} & oil   [g/cc]\\
 \texttt{RHOG} & \texttt{1.0} & gas   [g/cc]\\
-\texttt{PVT\_INCLUDE} & \texttt{simulator\_data/PVT-WET-GAS.INC} &  Physics residual (forward/tpfa\_residual.py)  The PINO residual reads PVTO/PVTG/PVTW/DENSITY/ROCK from this include (METRIC: bar, sm3, day) and uses these cell sizes [m] (medians of FULLNORNE2.EGRID). The BO/BW/UO/UW/CFO/PB/PATM values above are no longer used by the residual.\\
+\texttt{PVT\_\allowbreak{}INCLUDE} & \texttt{simulator\_\allowbreak{}data/\allowbreak{}PVT-WET-GAS.INC} &  Physics residual (forward/tpfa\_residual.py)  The PINO residual reads PVTO/PVTG/PVTW/DENSITY/ROCK from this include (METRIC: bar, sm3, day) and uses these cell sizes [m] (medians of FULLNORNE2.EGRID). The BO/BW/UO/UW/CFO/PB/PATM values above are no longer used by the residual.\\
 \texttt{DX} & \texttt{91.76} & \\
 \texttt{DY} & \texttt{95.54} & \\
 \texttt{DZ} & \texttt{8.647} & \\
@@ -48,80 +48,94 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{geostats} & \texttt{(section)} & 1.3  GEOSTATISTICAL PARAMETERS FOR ENSEMBLE GENERATION geostats controls the spatial variability of the permeability and porosity fields used to generate the prior ensemble. Two generation modes are supported: type\_geo = 1 : Gaussian random field with exponential variogram, parameterised by len\_scale (correlation length in grid blocks) and varr (log-normal variance of the permeability field). type\_geo = 2 : Norne field geostatistical prior, conditioned to the published Norne field geological model (Equinor open dataset). Ignores varr and len\_scale.\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom.geostats}}}\\[1pt]
 \texttt{varr} & \texttt{4} & log-normal variance of permeability field\\
-\texttt{len\_scale} & \texttt{5} & spatial correlation length [grid blocks]\\
-\texttt{type\_geo} & \texttt{2} & 1 = Gaussian random field, 2 = Norne field prior\\
+\texttt{len\_\allowbreak{}scale} & \texttt{5} & spatial correlation length [grid blocks]\\
+\texttt{type\_\allowbreak{}geo} & \texttt{2} & 1 = Gaussian random field, 2 = Norne field prior\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom}}}\\[1pt]
-\texttt{INVERSE\_PROBLEM} & \texttt{(section)} & 1.4  INVERSE PROBLEM ,  HISTORY MATCHING AND PARAMETER ESTIMATION INVERSE\_PROBLEM configures ensemble-based history matching (HM). Two inversion algorithms are supported: aREKI  : Adaptive Regularised Ensemble Kalman Inversion (Etienam et al., 2024) ,  adaptive inflation, no fixed  schedule. ESMDA  : Ensemble Smoother with Multiple Data Assimilation (Emerick \& Reynolds, 2013) ,  N\_a assimilation steps with \_i = N\_a for all i. Two reparameterisation options are available to reduce the effective dimensionality of the parameter space: DCT    : Discrete Cosine Transform ,  retains the top DCT\% of spectral coefficients as the inversion parameter vector, exploiting the spatial smoothness of reservoir property fields. VCAE   : Variational Convolutional Autoencoder ,  encodes the 3D permeability/porosity fields into a low-dimensional latent vector (latent\_dim=600) learned from the geological prior. Requires a pre-trained VCAE model in ../MODELS/.\\
+\texttt{INVERSE\_\allowbreak{}PROBLEM} & \texttt{(section)} & 1.4  INVERSE PROBLEM ,  HISTORY MATCHING AND PARAMETER ESTIMATION INVERSE\_PROBLEM configures ensemble-based history matching (HM). Two inversion algorithms are supported: aREKI  : Adaptive Regularised Ensemble Kalman Inversion (Etienam et al., 2024) ,  adaptive inflation, no fixed  schedule. ESMDA  : Ensemble Smoother with Multiple Data Assimilation (Emerick \& Reynolds, 2013) ,  N\_a assimilation steps with \_i = N\_a for all i. Two reparameterisation options are available to reduce the effective dimensionality of the parameter space: DCT    : Discrete Cosine Transform ,  retains the top DCT\% of spectral coefficients as the inversion parameter vector, exploiting the spatial smoothness of reservoir property fields. VCAE   : Variational Convolutional Autoencoder ,  encodes the 3D permeability/porosity fields into a low-dimensional latent vector (latent\_dim=600) learned from the geological prior. Requires a pre-trained VCAE model in ../MODELS/.\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom.INVERSE\_PROBLEM}}}\\[1pt]
 \texttt{DEFAULT} & \texttt{Yes} &  Workflow toggles  enable default inversion framework\\
-\texttt{parametrization\_options} & \texttt{No} & apply domain parametrisation [Yes/No]\\
-\texttt{DO\_DCT} & \texttt{Yes} & use Discrete Cosine Transform [Yes/No]\\
-\texttt{Do\_param\_method} & \texttt{VCAE} & parametrisation: "DCT" | "VCAE"\\
+\texttt{parametrization\_\allowbreak{}options} & \texttt{No} & apply domain parametrisation [Yes/No]\\
+\texttt{DO\_\allowbreak{}DCT} & \texttt{Yes} & use Discrete Cosine Transform [Yes/No]\\
+\texttt{Do\_\allowbreak{}param\_\allowbreak{}method} & \texttt{VCAE} & parametrisation: "DCT" | "VCAE"\\
 \texttt{DCT} & \texttt{15} & \% of DCT coefficients retained (10-50)\\
 \texttt{assimilation} & \texttt{aREKI} & Inversion algorithm: "aREKI" or "ESMDA"\\
-\texttt{Pretrained\_Model} & \texttt{Yes} &  Generative-model \& training options  load a pretrained generative model\\
-\texttt{Train\_Moe} & \texttt{BOTH} & training mode: "FNO" | "MoE" | "BOTH"\\
-\texttt{Generate\_ensemble} & \texttt{pre-trained} & ensemble source: "afresh" | "pre-trained"\\
+\texttt{competition} & \texttt{Yes} & History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs them, plus EKI, EnKF, EnRML, IES, IES2 and RML, all from the same prior and data (WOPR, WWPR, WGPR, zeros removed, Norne's row scaling and Cd); the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion is written as CHAMPION\_RESERVOIR\_MODEL for well placement. Every ensemble is saved. NVRS-CUDA never runs inside the loops: one run per method's best member (8), one per refiner result (3), so at most 11; the best of the best and the champion are chosen on those runs.\\
+\texttt{competition\_\allowbreak{}settings} & \texttt{\{max\_\allowbreak{}iter: 10, enkf\_\allowbreak{}windows: 4, rm...} & \\
+\texttt{Pretrained\_\allowbreak{}Model} & \texttt{Yes} &  Generative-model \& training options  load a pretrained generative model\\
+\texttt{Train\_\allowbreak{}Moe} & \texttt{BOTH} & training mode: "FNO" | "MoE" | "BOTH"\\
+\texttt{Generate\_\allowbreak{}ensemble} & \texttt{pre-trained} & ensemble source: "afresh" | "pre-trained"\\
 \texttt{Decorrelationn} & \texttt{No} &  Statistical post-processing  apply ensemble decorrelation\\
-\texttt{Covariance\_localisation} & \texttt{Yes} & apply covariance localisation\\
-\texttt{CD\_matrix} & \texttt{Percentage of data value} & CD construction method\\
-\texttt{Ensemble\_size} & \texttt{1000} &  Ensemble \& iteration controls  number of ensemble realisations\\
-\texttt{Recommend\_alpha} & \texttt{Yes} & use recommended inflation factor\\
-\texttt{iteration\_count} & \texttt{20} & max outer iterations\\
-\texttt{Noise\_level} & \texttt{25.0} & measurement-noise level [\%]\\
+\texttt{Covariance\_\allowbreak{}localisation} & \texttt{Yes} & apply covariance localisation\\
+\texttt{CD\_\allowbreak{}matrix} & \texttt{Percentage of data value} & CD construction method\\
+\texttt{Ensemble\_\allowbreak{}size} & \texttt{1000} &  Ensemble \& iteration controls  number of ensemble realisations\\
+\texttt{Recommend\_\allowbreak{}alpha} & \texttt{Yes} & use recommended inflation factor\\
+\texttt{iteration\_\allowbreak{}count} & \texttt{20} & max outer iterations\\
+\texttt{Noise\_\allowbreak{}level} & \texttt{25.0} & measurement-noise level [\%]\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom}}}\\[1pt]
-\texttt{PERMX\_INCLUDE} & \texttt{permx.dat} &  Simulation deck files \& numerical-solver back-end  Paths to ECLIPSE-style include files plus the choice of numerical engine used when the surrogate is bypassed or benchmarked against a full solver.  permeability field\\
-\texttt{PORO\_INCLUDE} & \texttt{porosity.dat} & porosity field\\
-\texttt{FAULT\_INCLUDE} & \texttt{multflt.dat} & fault-multiplier file (active)\\
-\texttt{FAULT\_INCLUDEE} & \texttt{../simulator\_data/multflt.dat} & fault-multiplier file (permanent)\\
+\texttt{PERMX\_\allowbreak{}INCLUDE} & \texttt{permx.dat} &  Simulation deck files \& numerical-solver back-end  Paths to ECLIPSE-style include files plus the choice of numerical engine used when the surrogate is bypassed or benchmarked against a full solver.  permeability field\\
+\texttt{PORO\_\allowbreak{}INCLUDE} & \texttt{porosity.dat} & porosity field\\
+\texttt{FAULT\_\allowbreak{}INCLUDE} & \texttt{multflt.dat} & fault-multiplier file (active)\\
+\texttt{FAULT\_\allowbreak{}INCLUDEE} & \texttt{../\allowbreak{}simulator\_\allowbreak{}data/\allowbreak{}multflt.dat} & fault-multiplier file (permanent)\\
 \texttt{interest} & \texttt{No} & invoke numerical solver [Yes/No]\\
-\texttt{file\_location} & \texttt{../simulator\_data} & root directory for deck files\\
-\texttt{numerical\_solver} & \texttt{nvrs} & "nvrs" (NVRS-CUDA, GPU) | "flow" | "IX" | "echelon"\\
-\texttt{COMPLETIONS\_DATA} & \texttt{../simulator\_data/NORPT\_NOKH.SCH} & well completions schedule\\
-\texttt{FAULT\_DATA} & \texttt{../simulator\_data/FAULT\_JUN\_05.INC} & fault definitions\\
-\texttt{DECK} & \texttt{../simulator\_data/FULLNORNE.DATA} & main simulation deck\\
-\texttt{SUMMARY\_DATA} & \texttt{../simulator\_data/summaryShort.inc} & summary-output template\\
-\texttt{well\_measurements} & \texttt{(section)} &  well\_measurements ,  observables to history-match  Production data streams that drive the data-mismatch term during inversion. Add or remove entries to change which channels are matched. Available keywords: TIME, WBHP, WBHPH, WBP, WGIR, WGLIR, WGOR, WGORH, WGPR, WGPRH, WLPR, WLPRH, WLPT, WMCON, WOPR, WOPRH, WPI, WWCT, WWCTH, WWIR, WWIRH, WWPR, WWPRH, YEARS \\
-\texttt{input\_properties} & \texttt{(section)} & 1.7  BATCH FORWARD MODEL ,  STATIC-TO-DYNAMIC OPERATOR The batch forward model learns the mapping: G : (k, , fault, p\_ini, Sw\_ini, So\_ini) -\textgreater{} (p(t), Sw(t), So(t)) where the inputs are static geological and initialisation fields and the outputs are the full 3D dynamic state trajectories over all steppi time steps. This is the non-sequential (teacher-forced) training mode. static reservoir inputs\\
-\texttt{output\_properties} & \texttt{(section)} & dynamic reservoir outputs\\
-\texttt{input\_properties2} & \texttt{(section)} &  input\_properties2 / output\_properties2 ,  sequential forward model  The "sequential" surrogate is autoregressive: it advances state by one timestep given the current state, well controls, and t. Trained with truncated BPTT and used for rollout-style inference. Inputs  at time t   : static fields + state(t) + controls + t + t Outputs at time t+1 : state(t+1) and per-step deltas |state|  1.8  SEQUENTIAL FORWARD MODEL ,  AUTOREGRESSIVE TIME-STEPPING OPERATOR The sequential forward model learns the one-step advance map: G\_ : (k, , fault, p\_t, Sw\_t, So\_t, q\_w, q\_t, t, t) -\textgreater{} (p\_\{t+1\}, Sw\_\{t+1\}, So\_\{t+1\}) At inference, predicted states (p\_t, w\_t, o\_t) are recursively fed back as inputs to produce long-horizon rollouts. This is the autoregressive (TBPTT) training mode, controlled by the unroll / K\_unroll parameters in Section 1.9. sequential model inputs (time t)\\
-\texttt{output\_properties2} & \texttt{(section)} & sequential model outputs (time t+1)\\
-\texttt{model\_Distributed} & \texttt{1} &  Distributed compute  1 = multi-GPU (DDP), 2 = single-GPU\\
+\texttt{file\_\allowbreak{}location} & \texttt{../\allowbreak{}simulator\_\allowbreak{}data} & root directory for deck files\\
+\texttt{numerical\_\allowbreak{}solver} & \texttt{nvrs} & "nvrs" (NVRS-CUDA, GPU) | "flow" | "IX" | "echelon"\\
+\texttt{COMPLETIONS\_\allowbreak{}DATA} & \texttt{../\allowbreak{}simulator\_\allowbreak{}data/\allowbreak{}NORPT\_\allowbreak{}NOKH.SCH} & well completions schedule\\
+\texttt{FAULT\_\allowbreak{}DATA} & \texttt{../\allowbreak{}simulator\_\allowbreak{}data/\allowbreak{}FAULT\_\allowbreak{}JUN\_\allowbreak{}05.INC} & fault definitions\\
+\texttt{DECK} & \texttt{../\allowbreak{}simulator\_\allowbreak{}data/\allowbreak{}FULLNORNE.DATA} & main simulation deck\\
+\texttt{SUMMARY\_\allowbreak{}DATA} & \texttt{../\allowbreak{}simulator\_\allowbreak{}data/\allowbreak{}summaryShort.inc} & summary-output template\\
+\texttt{well\_\allowbreak{}measurements} & \texttt{(section)} &  well\_measurements ,  observables to history-match  Production data streams that drive the data-mismatch term during inversion. Add or remove entries to change which channels are matched. Available keywords: TIME, WBHP, WBHPH, WBP, WGIR, WGLIR, WGOR, WGORH, WGPR, WGPRH, WLPR, WLPRH, WLPT, WMCON, WOPR, WOPRH, WPI, WWCT, WWCTH, WWIR, WWIRH, WWPR, WWPRH, YEARS \\
+\texttt{input\_\allowbreak{}properties} & \texttt{(section)} & 1.7  BATCH FORWARD MODEL ,  STATIC-TO-DYNAMIC OPERATOR The batch forward model learns the mapping: G : (k, , fault, p\_ini, Sw\_ini, So\_ini) -\textgreater{} (p(t), Sw(t), So(t)) where the inputs are static geological and initialisation fields and the outputs are the full 3D dynamic state trajectories over all steppi time steps. This is the non-sequential (teacher-forced) training mode. static reservoir inputs\\
+\texttt{output\_\allowbreak{}properties} & \texttt{(section)} & dynamic reservoir outputs\\
+\texttt{input\_\allowbreak{}properties2} & \texttt{(section)} &  input\_properties2 / output\_properties2 ,  sequential forward model  The "sequential" surrogate is autoregressive: it advances state by one timestep given the current state, well controls, and t. Trained with truncated BPTT and used for rollout-style inference. Inputs  at time t   : static fields + state(t) + controls + t + t Outputs at time t+1 : state(t+1) and per-step deltas |state|  1.8  SEQUENTIAL FORWARD MODEL ,  AUTOREGRESSIVE TIME-STEPPING OPERATOR The sequential forward model learns the one-step advance map: G\_ : (k, , fault, p\_t, Sw\_t, So\_t, q\_w, q\_t, t, t) -\textgreater{} (p\_\{t+1\}, Sw\_\{t+1\}, So\_\{t+1\}) At inference, predicted states (p\_t, w\_t, o\_t) are recursively fed back as inputs to produce long-horizon rollouts. This is the autoregressive (TBPTT) training mode, controlled by the unroll / K\_unroll parameters in Section 1.9. sequential model inputs (time t)\\
+\texttt{output\_\allowbreak{}properties2} & \texttt{(section)} & sequential model outputs (time t+1)\\
+\texttt{model\_\allowbreak{}Distributed} & \texttt{1} &  Distributed compute  1 = multi-GPU (DDP), 2 = single-GPU\\
 \texttt{enter} & \texttt{Yes} & interactive prompt before launch [Yes/No]\\
-\texttt{file\_response} & \texttt{yes} & confirm folder management on launch [yes/no]\\
-\texttt{reset\_models} & \texttt{No} & Wipe model = Yes, Dont wipe = No\\
-\texttt{reset\_mlruns} & \texttt{No} & "Yes" wipes MLflow run history, "No" is opposite\\
-\texttt{model\_type} & \texttt{FNO} &  Architecture selection  backbone: "FNO" | "TRANSOLVER"\\
-\texttt{fno\_type} & \texttt{FNO} & variant : "FNO" (data-driven) | "PINO" (physics-informed)\\
+\texttt{file\_\allowbreak{}response} & \texttt{yes} & confirm folder management on launch [yes/no]\\
+\texttt{reset\_\allowbreak{}models} & \texttt{No} & Wipe model = Yes, Dont wipe = No\\
+\texttt{reset\_\allowbreak{}mlruns} & \texttt{No} & "Yes" wipes MLflow run history, "No" is opposite\\
+\texttt{model\_\allowbreak{}type} & \texttt{FNO} &  Architecture selection  backbone: "FNO" | "TRANSOLVER"\\
+\texttt{fno\_\allowbreak{}type} & \texttt{FNO} & variant : "FNO" (data-driven) | "PINO" (physics-informed)\\
 \texttt{unroll} & \texttt{TRUE} &  Autoregressive training  enable truncated-BPTT rollout [TRUE/FALSE]\\
-\texttt{K\_unroll} & \texttt{4} & TBPTT window length (1 ... steppi)\\
-\texttt{unroll\_cost} & \texttt{AUTO} & rollout strategy: "AUTO" (predicted)  | "BOTH" (mixed)\\
-\texttt{allowable\_size} & \texttt{30} & max nz dimension supported by the FNO architecture\\
-\texttt{train\_interest} & \texttt{1} &  Physics \& numerical-method selection  PhysicsNeMo config: 1 = fixed, 2 = flexible\\
-\texttt{fno\_typee} & \texttt{2} & loss form    : 1 = Peaceman + Darcy, 2 = flexible PhysicsNeMo\\
+\texttt{K\_\allowbreak{}unroll} & \texttt{4} & TBPTT window length (1 ... steppi)\\
+\texttt{unroll\_\allowbreak{}cost} & \texttt{AUTO} & rollout strategy: "AUTO" (predicted)  | "BOTH" (mixed)\\
+\texttt{allowable\_\allowbreak{}size} & \texttt{30} & max nz dimension supported by the FNO architecture\\
+\texttt{train\_\allowbreak{}interest} & \texttt{1} &  Physics \& numerical-method selection  PhysicsNeMo config: 1 = fixed, 2 = flexible\\
+\texttt{fno\_\allowbreak{}typee} & \texttt{2} & loss form    : 1 = Peaceman + Darcy, 2 = flexible PhysicsNeMo\\
 \texttt{Relperm} & \texttt{2} & relperm model: 1 = Corey, 2 = Stone II\\
-\texttt{pde\_method} & \texttt{1} & PDE gradients: 1 = approximate, 2 = extensive\\
-\texttt{gradient\_method} & \texttt{fdm} & gradient discretisation: "fdm" (finite difference)\\
+\texttt{pde\_\allowbreak{}method} & \texttt{1} & PDE gradients: 1 = approximate, 2 = extensive\\
+\texttt{gradient\_\allowbreak{}method} & \texttt{fdm} & gradient discretisation: "fdm" (finite difference)\\
 \texttt{ntrain} & \texttt{100} &  Dataset partitioning  number of training   samples\\
 \texttt{nval} & \texttt{1} & number of validation samples\\
 \texttt{ntest} & \texttt{1} & number of test       samples\\
 \texttt{seed} & \texttt{42} & RNG seed for reproducibility\\
-\texttt{Number\_of\_experts} & \texttt{1} &  Mixture of Experts (when Train\_Moe = "MoE")  expert-count strategy: 1 = elbow method, 2 = constant\\
-\texttt{Type\_of\_experts} & \texttt{3} & expert family        : 1 = polynomial, 2 = sparseGP, 3 = XGBoost\\
-\texttt{iteration\_experts} & \texttt{1000} & max optimisation iterations per expert\\
+\texttt{Number\_\allowbreak{}of\_\allowbreak{}experts} & \texttt{1} &  Mixture of Experts (when Train\_Moe = "MoE")  expert-count strategy: 1 = elbow method, 2 = constant\\
+\texttt{Type\_\allowbreak{}of\_\allowbreak{}experts} & \texttt{3} & expert family        : 1 = polynomial, 2 = sparseGP, 3 = XGBoost, 4 = sparseGP experts + XGBoost gate\\
+\texttt{iteration\_\allowbreak{}experts} & \texttt{1000} & max optimisation iterations per expert\\
 \texttt{steppi} & \texttt{10} &  Output \& I/O cadence  number of recorded timesteps\\
-\texttt{num\_edges} & \texttt{5} &  Graph Neural Network sub-config  edges per node in graph construction\\
-\texttt{edge\_feature\_size} & \texttt{3} & edge-feature embedding dimension\\
-\texttt{long\_rollout} & \texttt{gaussian} &  Long-horizon rollout strategy  "closed" (teacher forcing) | "gaussian" (noise-robust)\\
+\texttt{num\_\allowbreak{}edges} & \texttt{5} &  Graph Neural Network sub-config  edges per node in graph construction\\
+\texttt{edge\_\allowbreak{}feature\_\allowbreak{}size} & \texttt{3} & edge-feature embedding dimension\\
+\texttt{long\_\allowbreak{}rollout} & \texttt{gaussian} &  Long-horizon rollout strategy  "closed" (teacher forcing) | "gaussian" (noise-robust)\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{loss}}}\\[1pt]
+\texttt{well\_\allowbreak{}loss} & \texttt{(section)} &  Well model loss (the 1-D well model trained with the state heads)  The well model predicts Y, a block of columns per output (Norne: WOPR | WWPR | WGPR, one column per producer).  Each block listed here gets its own learned weight (uncertainty weighting, as the state heads), so a block that is hard to fit is not drowned by the others. outputs: names in column order, split into equal blocks      e.g. [WOPR, WWPR, WGPR] or name: number of columns, for unequal blocks       e.g. \{WOPR: 22, WWPR: 22, WGPR: 22, WBHP: 22\} [WELL] puts every column under one weight The names are the columns of the epoch table, so keep them short (\textless{}= 10 characters). learned: false keeps every weight fixed at its start value (the default: the well model has its own parameters, so its weights only shift effort between the outputs); true learns them (uncertainty weighting, capped at loss.lambda\_max) start:   weight of each output (any not listed is 1.0); fixed, or the starting value sources: weights of the two inputs the well model is trained on: the NVRS states (nvrs) and the states the state heads predict (predicted), as seen at inference. Only nvrs is used when custom.unroll is FALSE.\\
+\multicolumn{3}{@{}l}{\textbf{\texttt{loss.well\_loss}}}\\[1pt]
+\texttt{learned} & \texttt{false} & \\
+\texttt{outputs} & \texttt{[WOPR, WWPR, WGPR]} & \\
+\texttt{start} & \texttt{\{WOPR: 1.0, WWPR: 1.0, WGPR: 1.0\}} & \\
+\texttt{sources} & \texttt{\{nvrs: 0.9, predicted: 0.1\}} & \\
+\multicolumn{3}{@{}l}{\textbf{\texttt{loss}}}\\[1pt]
+\texttt{learned\_\allowbreak{}weights} & \texttt{false} &  Caps on the learned data weights  A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it running away (water and oil at 7.7 preceded the epoch-110 blow-up on 7 Dec).  lambda\_max caps every learned data term; lambda\_max\_terms lifts or lowers it for the terms named. fixed\_weights holds the terms named at that weight: not learned, no cap. learned\_weights: false holds every weight at its value under loss.weights below (pressure 10, water/oil/gas 2, physics residuals 1e-3, Peaceman Y 1): the data always outweigh the physics. true learns them (uncertainty weighting) within the caps that follow.\\
+\texttt{lambda\_\allowbreak{}max} & \texttt{2.0} & \\
+\texttt{lambda\_\allowbreak{}max\_\allowbreak{}terms} & \texttt{\{\}} & \\
+\texttt{fixed\_\allowbreak{}weights} & \texttt{\{\}} & used only with learned\_weights: true\\
+\texttt{phys\_\allowbreak{}max\_\allowbreak{}frac} & \texttt{0.1} & Each physics residual term is held at or below phys\_max\_frac x the smallest data term (pressure, water, oil, gas) on the same batch, so physics is below every data term at every step.  Physics stays on; only its pull is limited.  0 turns the cap off.\\
 \texttt{weights} & \texttt{(section)} & \\
 \multicolumn{3}{@{}l}{\textbf{\texttt{loss.weights}}}\\[1pt]
-\texttt{pressure} & \texttt{2.0} &  Primary data-fitting terms (raise for stronger data match)  pressure         field reconstruction\\
-\texttt{water\_sat} & \texttt{2.0} & water saturation matching\\
-\texttt{oil\_sat} & \texttt{1.0} & oil   saturation matching\\
-\texttt{gas\_sat} & \texttt{2.0} & gas   saturation matching\\
+\texttt{pressure} & \texttt{10.0} &  Primary data-fitting terms (raise for stronger data match)  pressure         field reconstruction\\
+\texttt{water\_\allowbreak{}sat} & \texttt{2.0} & water saturation matching\\
+\texttt{oil\_\allowbreak{}sat} & \texttt{2.0} & oil   saturation matching\\
+\texttt{gas\_\allowbreak{}sat} & \texttt{2.0} & gas   saturation matching\\
 \texttt{Y} & \texttt{1.0} & Peaceman well-model matching\\
-\texttt{autoregressive\_weight} & \texttt{0.1} & autoregressive prediction penalty\\
+\texttt{autoregressive\_\allowbreak{}weight} & \texttt{0.1} & autoregressive prediction penalty\\
 \texttt{pafter} & \texttt{1.0} &  Sequential-model data terms  sequential pressure         prediction\\
 \texttt{dp} & \texttt{1.0} & pressure         change prediction\\
 \texttt{swafter} & \texttt{1e-1} & sequential water saturation prediction\\
@@ -130,47 +144,47 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{dsgg} & \texttt{5e-1} & gas   saturation change prediction\\
 \texttt{soafter} & \texttt{1e-1} & sequential oil   saturation prediction\\
 \texttt{dsoo} & \texttt{1e-1} & oil   saturation change prediction\\
-\texttt{pressured} & \texttt{1e-6} &  Physics-informed regularisers (recommended range: 1e-7 - 1e-3)  pressure PDE residual\\
-\texttt{pressuredd} & \texttt{1e-6} & alternative pressure constraint\\
-\texttt{oild} & \texttt{1e-6} & oil-mass conservation\\
-\texttt{saturationd} & \texttt{1e-6} & water saturation transport\\
-\texttt{saturationdd} & \texttt{1e-6} & alternative water constraint\\
-\texttt{waterd} & \texttt{1e-6} & water-phase closure\\
-\texttt{saturationdg} & \texttt{1e-6} & gas saturation transport\\
-\texttt{saturationdgd} & \texttt{1e-6} & alternative gas constraint\\
-\texttt{gasd} & \texttt{1e-6} & gas-phase closure\\
+\texttt{pressured} & \texttt{1e-3} &  Physics-informed regularisers (recommended range: 1e-7 - 1e-3)  pressure PDE residual\\
+\texttt{pressuredd} & \texttt{1e-3} & alternative pressure constraint\\
+\texttt{oild} & \texttt{1e-3} & oil-mass conservation\\
+\texttt{saturationd} & \texttt{1e-3} & water saturation transport\\
+\texttt{saturationdd} & \texttt{1e-3} & alternative water constraint\\
+\texttt{waterd} & \texttt{1e-3} & water-phase closure\\
+\texttt{saturationdg} & \texttt{1e-3} & gas saturation transport\\
+\texttt{saturationdgd} & \texttt{1e-3} & alternative gas constraint\\
+\texttt{gasd} & \texttt{1e-3} & gas-phase closure\\
 \texttt{peacemanned} & \texttt{0.0} & Peaceman well-model constraint (off: well models learn from NVRS data only)\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{loss}}}\\[1pt]
-\texttt{noise\_std} & \texttt{0.02} &  Robust training via state-space noise injection  Gaussian-noise std for state variables\\
-\texttt{noise\_cycle\_weight} & \texttt{0.01} & weight of the noisy training pass (approx.  0.5-1.0)\\
-\texttt{noise\_prob} & \texttt{0.5} & per-batch probability of noise injection (0-1)\\
-\texttt{noise\_rel} & \texttt{0.05} & relative noise magnitude\\
-\texttt{noise\_abs} & \texttt{0.001} & absolute noise floor\\
+\texttt{noise\_\allowbreak{}std} & \texttt{0.02} &  Robust training via state-space noise injection  Gaussian-noise std for state variables\\
+\texttt{noise\_\allowbreak{}cycle\_\allowbreak{}weight} & \texttt{0.01} & weight of the noisy training pass (approx.  0.5-1.0)\\
+\texttt{noise\_\allowbreak{}prob} & \texttt{0.5} & per-batch probability of noise injection (0-1)\\
+\texttt{noise\_\allowbreak{}rel} & \texttt{0.05} & relative noise magnitude\\
+\texttt{noise\_\allowbreak{}abs} & \texttt{0.001} & absolute noise floor\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{scheduler}}}\\[1pt]
-\texttt{decay\_rate} & \texttt{0.949999988079071} & multiplicative decay factor per window\\
-\texttt{decay\_steps} & \texttt{1000} & steps between LR updates\\
+\texttt{decay\_\allowbreak{}rate} & \texttt{0.949999988079071} & multiplicative decay factor per window\\
+\texttt{decay\_\allowbreak{}steps} & \texttt{1000} & steps between LR updates\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{batch\_size}}}\\[1pt]
-\texttt{grid\_fno} & \texttt{16} & FNO  training batch\\
-\texttt{grid\_gnn} & \texttt{1} & GNN  training batch\\
+\texttt{grid\_\allowbreak{}fno} & \texttt{16} & FNO  training batch\\
+\texttt{grid\_\allowbreak{}gnn} & \texttt{1} & GNN  training batch\\
 \texttt{validation} & \texttt{1} & validation batch\\
 \texttt{test} & \texttt{1} & testing    batch\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{training}}}\\[1pt]
-\texttt{max\_steps} & \texttt{1000} & maximum training iterations\\
+\texttt{max\_\allowbreak{}steps} & \texttt{1000} & maximum training iterations\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{optimizer}}}\\[1pt]
-\texttt{weight\_decay} & \texttt{1e-4} & L2 regularisation strength\\
+\texttt{weight\_\allowbreak{}decay} & \texttt{1e-4} & L2 regularisation strength\\
 \texttt{lr} & \texttt{5e-4} & initial learning rate at a global batch of lr\_ref\_batch\\
-\texttt{lr\_ref\_batch} & \texttt{4} & global batch (GPUs x members per GPU) that lr is set for; the start LR is lr*sqrt(global/lr\_ref\_batch)\\
-\texttt{lr\_final} & \texttt{5e-5} & reached at the last optimiser step (exponential per batch)\\
+\texttt{lr\_\allowbreak{}ref\_\allowbreak{}batch} & \texttt{4} & global batch (GPUs x members per GPU) that lr is set for; the start LR is lr*sqrt(global/lr\_ref\_batch)\\
+\texttt{lr\_\allowbreak{}final} & \texttt{5e-5} & reached at the last optimiser step (exponential per batch)\\
 \texttt{gamma} & \texttt{1.0} & LR decay factor per epoch\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{cuda\_graphs}}}\\[1pt]
-\texttt{cuda\_graphs} & \texttt{true} & SECTION 7 ,  SYSTEM AND EXPERIMENT TRACKING CONFIGURATION Global system-level options for GPU performance optimisation and experiment provenance tracking via MLflow. CUDA graphs (cuda\_graphs: true) capture the full GPU computation graph at the first iteration and replay it on subsequent steps, eliminating CPU-GPU synchronisation overhead. Recommended for fixed-size input tensors. JIT compilation (jit: false) is disabled by default due to incompatibility with dynamic physics residual assembly; enable only for static computation graphs. CUDA-graph capture for fixed-shape speedup\\
+\texttt{cuda\_\allowbreak{}graphs} & \texttt{true} & SECTION 7 ,  SYSTEM AND EXPERIMENT TRACKING CONFIGURATION Global system-level options for GPU performance optimisation and experiment provenance tracking via MLflow. CUDA graphs (cuda\_graphs: true) capture the full GPU computation graph at the first iteration and replay it on subsequent steps, eliminating CPU-GPU synchronisation overhead. Recommended for fixed-size input tensors. JIT compilation (jit: false) is disabled by default due to incompatibility with dynamic physics residual assembly; enable only for static computation graphs. CUDA-graph capture for fixed-shape speedup\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{jit}}}\\[1pt]
 \texttt{jit} & \texttt{false} & TorchScript JIT compilation\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{use\_mlflow}}}\\[1pt]
-\texttt{use\_mlflow} & \texttt{True} & MLflow experiment tracking\\
+\texttt{use\_\allowbreak{}mlflow} & \texttt{True} & MLflow experiment tracking\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{use\_default}}}\\[1pt]
-\texttt{use\_default} & \texttt{True} & fall back to default config when keys missing\\
+\texttt{use\_\allowbreak{}default} & \texttt{True} & fall back to default config when keys missing\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{ckpt\_path}}}\\[1pt]
-\texttt{ckpt\_path} & \texttt{./checkpoints} & model-checkpoint directory\\
+\texttt{ckpt\_\allowbreak{}path} & \texttt{./\allowbreak{}checkpoints} & model-checkpoint directory\\
 \end{longtable}
 \end{small}

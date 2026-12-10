@@ -264,7 +264,7 @@ class CellAdjoint:
                 if 0 <= g < act.size and local[g] >= 0:
                     self.cells.setdefault(c.well, []).append(int(local[g]))
         # NVRS's internal rates: oil and water stb/day, gas scf/day; the summary's WGPR is
-        # Mscf/day (FIELD), so gas and GOR carry 1e-3.  Measured with ``calibrate``:
+        # Mscf/day (FIELD), so gas and GOR carry 1e-3.  Measured on SMALL3P with ``calibrate``:
         # every ratio within 1e-7 of these
         self.scale = (1.0, 1.0, 1.0e-3, 1.0, 1.0e-3)
         self.kv_kh, self.n, self._linux = kv_kh, 0, _linux
@@ -276,7 +276,7 @@ class CellAdjoint:
 
     def _run(self, x, tag, scale, adjoint=True, dtseq: Path | None = None, obsf: Path | None = None, poro=None):
         """``obsf``: an NVRS_ADJ_WELLOBS file written by the caller (any linear objective in the
-        well data); default: the observed data and sd.  ``poro``: the
+        well data, ``resopt.hm.nvrs_torch``); default: the study's data and sd.  ``poro``: the
         porosity of every cell; default the prior's porosity-ln k fit of x."""
         st = self.st
         if obsf is None:
@@ -337,7 +337,7 @@ class CellAdjoint:
         gradient, bad).  The gradient: dF/d ln k with porosity tied to ln k (poro None), or
         [dF/d ln k, dF/d ln phi] concatenated (porosity given: an independent field).
 
-        A few cells can carry gradients far out of line with the rest (seen in testing: 34 well
+        A few cells can carry gradients far out of line with the rest (seen on SMALL3P: 34 well
         cells with |dF/d log WI| of 1e4-2e6 while the median cell is ~1e2; a rerun with Newton to
         1e-6 gave the same numbers to 5 digits, at 5x the cost).  Those cells are winsorised -- the
         gradient of every other voxel is kept -- and the run's own misfit F is returned, so a line

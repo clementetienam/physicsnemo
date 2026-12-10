@@ -1,0 +1,20 @@
+{
+ "yaml.schemas": {
+  "./schemas/resopt.schema.json": [
+   "config/*.yaml",
+   "runs/norne_wf/placement.yaml"
+  ],
+  "./schemas/norne_deck_config.schema.json": [
+   "surrogate/src/conf/DECK_CONFIG.yaml"
+  ]
+ },
+ "files.associations": {
+  "*.DATA": "nvrs-deck",
+  "*.INC": "nvrs-deck"
+ },
+ "editor.quickSuggestions": {
+  "other": true,
+  "comments": false,
+  "strings": true
+ }
+}

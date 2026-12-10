@@ -294,7 +294,7 @@ class ARSurrogate:
     def hm_data_torch(self, lnk, poro, lay):
         """Per-well data in ``lay`` from ln k and porosity given as torch tensors (natural order,
         full grid; ``poro`` None keeps the template's), differentiable: reverse mode through the
-        rollout is the surrogate's adjoint."""
+        rollout is the surrogate's adjoint (resopt.hm.nvrs_torch.SurrogateSim)."""
         nx, ny, nz = self.shape
         r = self.run
         _, q = scaled(r, self.s)

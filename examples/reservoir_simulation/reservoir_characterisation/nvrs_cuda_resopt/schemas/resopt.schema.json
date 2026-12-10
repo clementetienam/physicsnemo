@@ -1,0 +1,1197 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "title": "resopt.yaml",
+ "type": "object",
+ "properties": {
+  "run": {
+   "type": "object",
+   "description": "SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES. SPDX-FileCopyrightText: All rights reserved. SPDX-License-Identifier: Apache-2.0 Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at     http://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License. Author: Clement Etienam ============================================================================= NVRS_CUDA_RESOPT deck -- one file drives the whole workflow =============================================================================   python -m resopt.pipeline deck                       # run every task switched on in `run:`   python -m resopt.pipeline deck --config my.yaml      # the same, from another deck   ./startup.sh --gui                                   # the same deck as clickable controls Sections   run               which tasks to do, in this order   workflow          the case, the GPUs, the forward engine   simulation        NVRS-CUDA: linear solver, precision, Tensor Core, learned Newton start   solver            the simulator settings the Solver tab and older stages read   priors            prior geostatistics for the ensemble   forward           the NVRS ensemble over the prior members   ml                learned timestep and Newton-start models   surrogate         the Norne PINO/FNO surrogate (surrogate/): data, training, inference, HM   ar_surrogate      the deck-agnostic autoregressive flow-map surrogate   history_matching  aREKI / ES-MDA / DDPM-DSI, and history matching with NVRS gradients   optimisation      well placement, completions and rates: GA, PSO, EnOpt, GA+EnOpt   report            what goes into runs/report.html Every value is a control in the app (Workflow tab): Yes/No is a toggle, a value from a known set is a row of buttons, a number is a stepper, and the comment above a key is its help text.  Units follow the case deck: Norne is METRIC (bar, sm3/day, m). =============================================================================",
+   "properties": {
+    "build": {
+     "description": "Build NVRS-CUDA and its solvers, and fetch the Norne data (./install.sh nvrs data); skipped when present",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "simulate": {
+     "description": "One NVRS-CUDA run of the case with the `simulation` settings below",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "regression": {
+     "description": "Norne precision regression: mixed vs fully FP64 vs Tensor Core Jacobian, with AmgX",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "solver_comparison": {
+     "description": "Multigrid comparison on one GPU: AmgX vs HYPRE vs Ginkgo",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "priors": {
+     "description": "Prior realisations (priors section)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "forward": {
+     "description": "NVRS-CUDA on every prior member, spread over the GPUs (forward section)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "dataset": {
+     "description": "Pack the forward runs into training tensors (states, rates, accepted timesteps)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "train_dt": {
+     "description": "Train the timestep model (ml.dt_model) on the runs' accepted substeps",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "train_prior": {
+     "description": "Train the Newton-start model (ml.prior_model)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "ml_check": {
+     "description": "Run the case with and without the learned timesteps and Newton start, and compare cost",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "surrogate": {
+     "description": "Norne PINO/FNO surrogate: labelled data, training, CCR well model, inference, alpha-REKI HM",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "ar_surrogate": {
+     "description": "Autoregressive flow-map surrogate on the forward runs (any deck)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "history_matching": {
+     "description": "Ensemble history matching (history_matching section)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "nvrs_adjoint_hm": {
+     "description": "History matching with gradients from NVRS itself (experimental; history_matching.nvrs_adjoint)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "optimise": {
+     "description": "Well placement and control optimisation (optimisation section)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "report": {
+     "description": "Collect tables and figures into runs/report.html",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    }
+   }
+  },
+  "workflow": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "case": {
+     "description": "Case the workflow runs on: a deck in decks/ (NORNE = decks/NORNE.DATA)",
+     "type": "string"
+    },
+    "forward_engine": {
+     "description": "Forward engine used to build labelled pairs and in history matching",
+     "enum": [
+      "NVRS-CUDA",
+      "OPM-Flow"
+     ]
+    },
+    "gpus": {
+     "description": "GPUs to use (runs are spread round-robin, one simulation per GPU)",
+     "type": "array"
+    },
+    "ranks": {
+     "description": "MPI ranks for one simulation (1 = one GPU; >1 splits the grid over GPUs with NCCL halos)",
+     "type": "integer"
+    },
+    "stop_on_error": {
+     "description": "Stop the task list at the first failure",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "runs_per_gpu": {
+     "description": "NVRS runs at a time on each GPU",
+     "type": "integer"
+    },
+    "mps": {
+     "description": "CUDA MPS so those runs share the GPU concurrently (Linux only; WSL time-slices instead)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    }
+   }
+  },
+  "simulation": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "binary": {
+     "description": "NVRS-CUDA build to run: standard, Tensor Core (TENSORCORE=1 build) or fully FP64",
+     "enum": [
+      "nvrs_cuda",
+      "nvrs_cuda_tc",
+      "nvrs_cuda_fp64"
+     ]
+    },
+    "linsolver": {
+     "description": "Stage-1 multigrid inside CPR (LINSOLVER)",
+     "enum": [
+      "AMGX",
+      "HYPRE",
+      "GINKGO"
+     ]
+    },
+    "mixed": {
+     "description": "1 = FP32 AMG preconditioner inside the FP64 Krylov (MIXED), 0 = FP64 AMG",
+     "type": "integer"
+    },
+    "emulate": {
+     "description": "1 = FP64 operator emulated from FP32 hi/lo slices (EMULATE, df64), 0 = native FP64",
+     "type": "integer"
+    },
+    "jacobian": {
+     "description": "Connection-block Jacobian: ANALYTIC or TENSORCORE (batched 3xTF32 product; needs the _tc binary)",
+     "enum": [
+      "ANALYTIC",
+      "TENSORCORE"
+     ]
+    },
+    "tc_precision": {
+     "description": "Tensor Core precision (TCPRECISION): TF32 (3xTF32 on Tensor Cores) or FP32 (CUDA cores)",
+     "enum": [
+      "TF32",
+      "FP32"
+     ]
+    },
+    "newton_tol": {
+     "description": "Newton tolerance on the scaled residual (NEWTONTOL)",
+     "type": "number"
+    },
+    "lin_tol": {
+     "description": "Linear tolerance (LINTOL) and its cap under inexact-Newton forcing (LINFORCINGMAX)",
+     "type": "number"
+    },
+    "lin_forcing_max": {
+     "type": "number"
+    },
+    "online_dt": {
+     "description": "Learned substep length, trained online while the run goes (ONLINEDT)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "online_prior": {
+     "description": "Learned Newton start, trained online while the run goes (ONLINEPRIOR)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "online_prior_cooldown": {
+     "description": "Substeps after a rejected prediction before trying again (ONLINEPRIORCOOLDOWN)",
+     "type": "integer"
+    },
+    "online_prior_forget": {
+     "description": "RLS forgetting factor (ONLINEPRIORFORGET) and cap on the predicted pressure change, bar (ONLINEPRIORMAXDP)",
+     "type": "number"
+    },
+    "online_prior_max_dp": {
+     "type": "number"
+    },
+    "ml_timestep": {
+     "description": "Use the ML timestep file from train-dt (DTSEQFILE), falling back to the controller after N bad substeps (DTSEQFALLBACK)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "ml_timestep_fallback": {
+     "type": "integer"
+    },
+    "ml_prior_file": {
+     "description": "Use the pressure/saturation/Rs prior file from train-prior (PRESSUREPRIOR)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "adjoint": {
+     "description": "Record the trajectory and write dF/dlog(m) after the run (ADJOINT; experimental)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "autoplot": {
+     "description": "Write the movie and well plots after the run (NVRS_AUTOPLOT); off for ensembles",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "extra_keywords": {
+     "description": "Further deck keywords appended verbatim, one per line (e.g. \"AMGREUSE 10\")",
+     "type": "string"
+    }
+   }
+  },
+  "solver": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "linsolver": {
+     "description": "Stage-1 multigrid inside CPR",
+     "enum": [
+      "AMGX",
+      "HYPRE",
+      "GINKGO"
+     ]
+    },
+    "mixed": {
+     "description": "1 = FP32 AMG preconditioner inside the FP64 Krylov (mixed precision), 0 = FP64 AMG",
+     "type": "integer"
+    },
+    "tensorcore": {
+     "description": "Connection-block Jacobian by Tensor Core GEMM (needs the TENSORCORE=1 build)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "tcprecision": {
+     "description": "Tensor Core precision: 32 = TF32 GEMM, 0 = FP32 on CUDA cores",
+     "type": "integer"
+    }
+   }
+  },
+  "priors": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "prior_method": {
+     "description": "Prior geostatistics: two-point (Gaussian random fields, as in Norne), multiple-point (built-in Direct Sampling) or mpslib (SNESIM / GENESIM via scikit-mps)",
+     "enum": [
+      "two-point",
+      "multiple-point",
+      "mpslib"
+     ]
+    },
+    "mpslib_method": {
+     "description": "mpslib algorithm when prior_method is mpslib",
+     "enum": [
+      "mps_snesim_tree",
+      "mps_snesim_list",
+      "mps_genesim"
+     ]
+    },
+    "ensemble_size": {
+     "description": "Number of prior realisations to simulate",
+     "type": "integer"
+    },
+    "range_cells": {
+     "description": "Correlation range of the Gaussian fields, in cells",
+     "type": "number"
+    },
+    "poro_perm_corr": {
+     "description": "Porosity / log-permeability correlation",
+     "type": "number"
+    },
+    "ds_neighbours": {
+     "description": "Multiple-point only: neighbours in a data event, acceptance threshold, max scanned fraction",
+     "type": "integer"
+    },
+    "ds_threshold": {
+     "type": "number"
+    },
+    "ds_scan_fraction": {
+     "type": "number"
+    },
+    "seed": {
+     "type": "integer"
+    },
+    "method": {
+     "description": "Prior model: channels (object-based fluvial channels, non-Gaussian), mps (direct sampling from a training image), mpslib, or gaussian (two-point)",
+     "type": "string"
+    },
+    "perm_min": {
+     "description": "Permeability bounds, mD",
+     "type": "number"
+    },
+    "perm_max": {
+     "type": "integer"
+    }
+   }
+  },
+  "forward": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "limit": {
+     "description": "Simulate only the first N members (0 = all of priors.ensemble_size)",
+     "type": "integer"
+    },
+    "keep_restarts": {
+     "description": "Keep each member's restart file (needed by dataset, ar_surrogate and the ML priors)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "resume": {
+     "description": "Skip members whose run already finished",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    }
+   }
+  },
+  "ml": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "dt_model": {
+     "description": "Timestep predictor written as DTSEQFILE: none, QuantileGBM (simple) or FNO1d",
+     "enum": [
+      "none",
+      "QuantileGBM",
+      "FNO1d"
+     ]
+    },
+    "dt_quantile": {
+     "description": "Quantile of the safe log-timestep to predict (lower = fewer chops, more substeps)",
+     "type": "number"
+    },
+    "prior_model": {
+     "description": "Pressure prior for the Newton initial iterate: none, Extrapolate, PODRidge or FNO3d",
+     "enum": [
+      "none",
+      "Extrapolate",
+      "PODRidge",
+      "FNO3d"
+     ]
+    },
+    "prior_blend": {
+     "description": "Blend of the prior into the initial iterate (PRIORBLEND) and cap on |dp| (PRIORMAXDP, 0 = none)",
+     "type": "number"
+    },
+    "prior_max_dp": {
+     "type": "number"
+    },
+    "fno_epochs": {
+     "type": "integer"
+    }
+   }
+  },
+  "surrogate": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "config": {
+     "description": "The surrogate's own deck (Hydra): PVT, grid, losses, inverse problem, scheduler",
+     "type": "string"
+    },
+    "numerical_solver": {
+     "description": "Simulator that labels the training ensemble and runs the reference: nvrs (GPU) or flow (OPM Flow)",
+     "enum": [
+      "nvrs",
+      "flow"
+     ]
+    },
+    "label_data": {
+     "description": "Steps to run, in order",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "train": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "ccr_and_inference": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "history_match": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "ranks": {
+     "description": "GPUs for training and history matching (torchrun DDP); data and inference use one",
+     "type": "integer"
+    },
+    "fno_type": {
+     "description": "Forward model: FNO (data-driven) or PINO (with the black-oil residual)",
+     "enum": [
+      "FNO",
+      "PINO"
+     ]
+    },
+    "model_type": {
+     "description": "Network: FNO or TRANSOLVER",
+     "enum": [
+      "FNO",
+      "TRANSOLVER"
+     ]
+    },
+    "ntrain": {
+     "description": "Realisations in the labelled training ensemble (custom.ntrain)",
+     "type": "integer"
+    },
+    "overrides": {
+     "description": "Further Hydra overrides, space-separated (e.g. \"custom.epochs=200 loss.weights.pressure=2\")",
+     "type": "string"
+    }
+   }
+  },
+  "ar_surrogate": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "epochs": {
+     "description": "Training epochs, learning rate and network width",
+     "type": "integer"
+    },
+    "lr": {
+     "type": "number"
+    },
+    "width": {
+     "type": "integer"
+    },
+    "J": {
+     "description": "Pair augmentation span J and unroll length K",
+     "type": "integer"
+    },
+    "K": {
+     "type": "integer"
+    },
+    "noise_std": {
+     "description": "State-noise standard deviation and probability during unrolls",
+     "type": "number"
+    },
+    "noise_prob": {
+     "type": "number"
+    },
+    "w_unroll": {
+     "description": "Loss weights: unroll, semigroup consistency, well rates",
+     "type": "number"
+    },
+    "w_semi": {
+     "type": "number"
+    },
+    "w_well": {
+     "type": "number"
+    },
+    "val_frac": {
+     "description": "Fraction of runs held out for validation",
+     "type": "number"
+    },
+    "ranks": {
+     "description": "GPUs (torchrun DDP; runs are sharded across ranks)",
+     "type": "integer"
+    },
+    "early_stopping": {
+     "type": "object",
+     "description": "Early stopping: stop once the best model's selection score has improved by less than min_delta (relative) over the last patience epochs.  The 2026-12-03 retrain: 0.403 at epoch 89, 0.388 at 206, only 0.7 % over its last 50 epochs -- this rule stops it at about epoch 203 of 600",
+     "properties": {
+      "patience": {
+       "type": "integer"
+      },
+      "min_delta": {
+       "type": "number"
+      }
+     }
+    },
+    "lr_final": {
+     "type": "number"
+    },
+    "horizon_frac": {
+     "type": "number"
+    },
+    "w_phys": {
+     "description": "physics loss, gradient-balanced: its gradient = w_phys x the data gradient (1 = equal)",
+     "type": "number"
+    },
+    "phys_trust": {
+     "description": "the physics weight is learned (uncertainty weighting) and scaled by this trust: the NVRS data are trusted more than the residual (0.1 = a tenth of one field term's pull)",
+     "type": "number"
+    },
+    "virtual": {
+     "type": "integer"
+    },
+    "mlflow": {
+     "description": "log every epoch to MLflow (offline, <surrogate dir>/mlruns), as Norne",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "train_on": {
+     "description": "which NVRS runs train the surrogate stage: prior (the prior ensemble's runs) or all (prior + the runs active learning added)",
+     "type": "string"
+    },
+    "well_model": {
+     "description": "well model: peaceman (the raw Peaceman equations on the predicted states, nothing learned) or fno1d (Norne's 1D FNO over time, a bounded factor on Peaceman)",
+     "type": "string"
+    },
+    "pressure_norm": {
+     "description": "pressure loss: anomaly ((p - p_ref) / p_scale; the wells see p_cell - p_bhp) or norne (p / maxP)",
+     "type": "string"
+    },
+    "split_prob": {
+     "description": "fraction of unroll batches taken in two random sub-steps per report step (finer-dt accuracy)",
+     "type": "number"
+    },
+    "select": {
+     "description": "best model: combined (mean of training-run and validation rollout RMSE, validation at dt and dt/2) or training (Norne: lowest training loss)",
+     "type": "string"
+    },
+    "use": {
+     "description": "which surrogate the workflow uses: active (physics loss + active learning) or passive (the surrogate stage's model)",
+     "type": "string"
+    },
+    "active": {
+     "type": "object",
+     "description": "Active learning with the black-oil physics loss (stage surrogate_al): start from a few NVRS runs, add the ones a small ensemble disagrees on most and whose rollouts break mass balance most, until max_runs or the held-out error stops improving by tol",
+     "properties": {
+      "initial": {
+       "type": "integer"
+      },
+      "batch": {
+       "type": "integer"
+      },
+      "max_runs": {
+       "type": "integer"
+      },
+      "ensemble": {
+       "type": "integer"
+      },
+      "candidates": {
+       "type": "integer"
+      },
+      "virtual": {
+       "type": "integer"
+      },
+      "w_phys": {
+       "type": "number"
+      },
+      "epochs_initial": {
+       "type": "integer"
+      },
+      "epochs_round": {
+       "type": "integer"
+      },
+      "tol": {
+       "type": "number"
+      }
+     }
+    }
+   }
+  },
+  "history_matching": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "assimilation": {
+     "description": "Inversion method: aREKI (default), ESMDA, EnKF, EnRML, IES, DGN, RML, ADJOINT or DDPM-DSI",
+     "enum": [
+      "aREKI",
+      "ESMDA",
+      "EnKF",
+      "EnRML",
+      "IES",
+      "DGN",
+      "RML",
+      "ADJOINT",
+      "DDPM-DSI"
+     ]
+    },
+    "parameterisation": {
+     "description": "Parameterisation of the field: vcae (default), none, pca, dct, ksvd, kmeans, normal_score, logit, level_set, autoencoder, gan, wgan, ddim",
+     "type": "string"
+    },
+    "n_assim": {
+     "description": "ES-MDA assimilation count, and alpha-REKI iteration cap",
+     "type": "integer"
+    },
+    "max_iter": {
+     "type": "integer"
+    },
+    "noise_percent": {
+     "description": "Observation noise as a percentage of the data value",
+     "type": "number"
+    },
+    "localisation_radius": {
+     "description": "Gaspari-Cohn localisation radius in cells (0 = off)",
+     "type": "integer"
+    },
+    "use_surrogate": {
+     "description": "Forward map: NVRS-CUDA (exact) or the trained surrogate (fast)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "ddpm_rank": {
+     "description": "DDPM-DSI: PCA rank of the parameter field, diffusion steps, training epochs, guidance",
+     "type": "integer"
+    },
+    "ddpm_steps": {
+     "type": "integer"
+    },
+    "ddpm_epochs": {
+     "type": "integer"
+    },
+    "ddpm_guidance": {
+     "type": "number"
+    },
+    "nvrs_adjoint": {
+     "type": "object",
+     "description": "",
+     "properties": {
+      "mode": {
+       "description": "Mode: twin (synthetic truth, then L-BFGS-B on the regularised misfit) or check (adjoint vs tangent vs FD)",
+       "enum": [
+        "twin",
+        "check"
+       ]
+      },
+      "layers": {
+       "description": "Layers whose in-layer transmissibility and pore-volume multipliers are estimated",
+       "type": "integer"
+      },
+      "sigma": {
+       "description": "Observation noise, bar, and spread of the true log multipliers",
+       "type": "number"
+      },
+      "truth_sd": {
+       "type": "number"
+      },
+      "iters": {
+       "description": "L-BFGS-B iterations",
+       "type": "integer"
+      },
+      "dtseq": {
+       "description": "Imposed substep file so every run follows the same path (empty = adaptive)",
+       "type": "string"
+      }
+     }
+    },
+    "forward": {
+     "description": "Forward model: nvrs (NVRS-CUDA) or surrogate (the autoregressive surrogate)",
+     "enum": [
+      "proxy",
+      "surrogate",
+      "nvrs"
+     ]
+    },
+    "method": {
+     "description": "Method: auto (by forward model: nvrs -> ADJOINT alone, surrogate -> HYBRID), IES2 (iES version 2, Luo 2015; the default ensemble method), aREKI, EKI, ESMDA, EnKF, EnRML, IES (Evensen 2019), DGN, RML, ADJOINT (deterministic, grid), PCN, SMC, or HYBRID (IES2 -> pCN -> SMC -> ADJOINT, each stage started from the previous stage's MAP)",
+     "type": "string"
+    },
+    "data": {
+     "description": "Data matched: producers WOPR WWPR WGPR WWCT WGOR, injectors WBHP",
+     "type": "array"
+    },
+    "ies_step": {
+     "type": "number"
+    },
+    "ies2": {
+     "type": "object",
+     "description": "iES version 2 (method IES2): Luo et al. 2015 iterative ensemble smoother, LM form with TSVD (X. Luo's reference iES.m; these are its setupCase.m defaults)",
+     "properties": {
+      "beta": {
+       "type": "number"
+      },
+      "max_outer": {
+       "type": "integer"
+      },
+      "max_inner": {
+       "type": "integer"
+      },
+      "init_lambda": {
+       "type": "number"
+      },
+      "lambda_reduction": {
+       "type": "number"
+      },
+      "lambda_increment": {
+       "type": "number"
+      },
+      "tsvd_cut": {
+       "type": "number"
+      },
+      "min_rn_change": {
+       "type": "number"
+      }
+     }
+    },
+    "rml_members": {
+     "type": "integer"
+    },
+    "sampling": {
+     "type": "object",
+     "description": "PCN / SMC (alone, from the prior) and the pCN / SMC stages of HYBRID: in the prior-ensemble subspace of the parameterisation's space (resopt.hm.sampling)",
+     "properties": {
+      "pcn_chains": {
+       "type": "integer"
+      },
+      "pcn_steps": {
+       "type": "integer"
+      },
+      "pcn_beta": {
+       "type": "number"
+      },
+      "smc_particles": {
+       "type": "integer"
+      },
+      "smc_mutate": {
+       "type": "integer"
+      },
+      "smc_ess": {
+       "type": "number"
+      },
+      "smc_max_temps": {
+       "type": "integer"
+      }
+     }
+    },
+    "adjoint": {
+     "type": "object",
+     "description": "ADJOINT: deterministic gradient history matching on the grid (ln k in every cell, no latent space): min J + lambda TV(ln k) by L-BFGS-B, the gradient from the forward model's adjoint (NVRS-CUDA's discrete adjoint, or the surrogate's reverse-mode differentiation); total variation keeps the channel edges sharp; lambda from lambda_0 = J/TV at the prior mean, divided by lambda_factor per stage until J <= tau n_d / 2 (Morozov's discrepancy principle)",
+     "properties": {
+      "regularisation": {
+       "type": "string"
+      },
+      "tv_eps": {
+       "type": "number"
+      },
+      "tv_wz": {
+       "type": "number"
+      },
+      "lambda_factor": {
+       "type": "number"
+      },
+      "max_stages": {
+       "type": "integer"
+      },
+      "tau": {
+       "type": "number"
+      },
+      "max_iter": {
+       "type": "integer"
+      },
+      "nvrs_max_iter": {
+       "description": "L-BFGS-B iterations per stage with forward: nvrs (one NVRS forward + adjoint run, ~80 s on SMALL3P, per evaluation)",
+       "type": "integer"
+      },
+      "nvrs_newton_tol": {
+       "description": "Newton tolerance of the NVRS forward + adjoint runs (NEWTONTOL; the deck's own is 1e-3)",
+       "type": "number"
+      },
+      "nvrs_first_step": {
+       "description": "largest ln k change of L-BFGS-B's first step on NVRS (unscaled, the bounded first step is the whole gradient: 7.6 in ln k, cells on the 20,000 mD bound, NVRS chopping its steps)",
+       "type": "number"
+      },
+      "nvrs_smooth": {
+       "description": "prior-preconditioned gradient on NVRS: Gaussian smoothing [sigma_z, sigma_y, sigma_x] in cells (about a channel width laterally).  Without it the adjoint gradient sits in the well-block cells and the match drove them onto the 0.1 / 20,000 mD bounds.  [] = the bare gradient",
+       "type": "array"
+      },
+      "nvrs_online_ml": {
+       "description": "NVRS-CUDA's in-run ML time step and ML Newton prior in the adjoint runs too: same gradient (0.05 %), 11 s instead of 28 s per forward + adjoint run on SMALL3P",
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      }
+     }
+    },
+    "torch": {
+     "type": "object",
+     "description": "TORCH (forward nvrs): NVRS-CUDA as a PyTorch operation (resopt.hm.nvrs_torch), torch.optim.LBFGS with the strong Wolfe line search, the gradient from NVRS's discrete adjoint.  Parameterisation none: ln k in every cell (TV-regularised); level_set: the signed distance to the facies boundary is updated (the boundaries move, Villegas-style), no TV",
+     "properties": {
+      "start": {
+       "description": "start field: best_prior (the prior realisation whose NVRS run fits best), prior_mean, or a list of study tags whose MAP is used",
+       "type": "string"
+      },
+      "iters": {
+       "type": "integer"
+      },
+      "lam_factor": {
+       "type": "number"
+      },
+      "smooth": {
+       "description": "Gaussian preconditioner of the update [sigma_z, sigma_y, sigma_x] in cells",
+       "type": "array"
+      },
+      "porosity": {
+       "description": "porosity: independent (a second field: the porosity-ln k fit of the current ln k times a smooth log correction, its gradient from the pore-volume part of NVRS's adjoint) or tied (the fit only)",
+       "type": "string"
+      },
+      "first_step": {
+       "description": "largest change on L-BFGS's first step: [level set in cells (or ln k), ln phi]; null = 1 cell for level_set, 0.5 for ln k.  torch's own first step (g / |g|_1 over 50,000 variables) moved the facies boundaries by a fraction of a cell",
+       "type": "array"
+      }
+     }
+    },
+    "els": {
+     "type": "object",
+     "description": "ELS-<assimilation> / SELE-<assimilation> (forward nvrs), C. Etienam's ensemble level set and sparse ensemble level set: the state [a, phi_k, b, phi_poro], phi the signed distance to the sand / shale boundary (+ sand), the update times [loc, narrow band, loc, narrow band], then the field / level-set recombination (disagreeing cells take the facies mean).  ELS: a, b = ln k, poro.  SELE: a, b the codes of ln k and poro from the parameterisation given as param (ksvd = K-SVD + OMP, as in the thesis; pca, dct, kmeans, ae, vcae).  <assimilation>: ESMDA, EKI, aREKI, EnRML, IES, IES2 (n_assim, max_iter, inflation, ies2 above apply)",
+     "properties": {
+      "band": {
+       "description": "narrow band half-width in cells",
+       "type": "number"
+      },
+      "localisation": {
+       "description": "localisation of the field rows (norne: Norne's well distance; none); code rows take 1",
+       "type": "string"
+      }
+     }
+    },
+    "sweep": {
+     "description": "Stages hm_sweep_nvrs / hm_sweep_surrogate: every [method, forward, parameterisation] below with that forward model, each scored and added to the report (a run already in the study is skipped). The gradient methods (RML, ADJOINT) differentiate through the surrogate (its adjoint).",
+     "type": "array"
+    },
+    "kalman": {
+     "description": "aREKI / ES-MDA update: norne (Norne's Get_Kalman_Gain_EKI / _ESMDA, rows scaled with Norne's compute_rowwise_scaling, perturbations drawn once) or resopt (ensemble-subspace SVD)",
+     "type": "string"
+    },
+    "localisation": {
+     "description": "localisation: auto (Norne's: the update times a Gaspari-Cohn weight on the distance to the nearest well, for grid-space parameters (parameterisation none); none in a latent space), norne, distance, adaptive (correlation-based) or none",
+     "type": "string"
+    },
+    "loc_length": {
+     "type": "integer"
+    },
+    "inflation": {
+     "description": "inflation after every update against ensemble collapse: [rtps, f] (relaxation to prior spread, Whitaker & Hamill 2012), [multiplicative, factor] or none (0.7: best MAP for EKI / aREKI / ES-MDA over 5 toy truths, and twice the coverage of 0.5) multiplicative 1.05 on every update (the user's setting for N = 20)",
+     "type": "array"
+    },
+    "retrain_surrogate": {
+     "description": "Train the surrogate again even if one exists",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "verify_with_nvrs": {
+     "description": "After a match on the surrogate, run the whole matched ensemble with NVRS (the user, 2026-12-06: never; NVRS checks only the MAP, the best member and the P10 / P50 / P90 members)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "noise": {
+     "type": "object",
+     "description": "Observation errors: [relative, absolute floor]",
+     "properties": {
+      "WOPR": {
+       "type": "array"
+      },
+      "WWPR": {
+       "type": "array"
+      },
+      "WGPR": {
+       "type": "array"
+      },
+      "WWCT": {
+       "type": "array"
+      },
+      "WGOR": {
+       "type": "array"
+      },
+      "WBHP": {
+       "type": "array"
+      }
+     }
+    },
+    "data_scaling": {
+     "type": "object",
+     "description": "Data scaling: none (the noise rule above), norne (Norne's compute_rowwise_scaling: every datum and its prediction scaled into [1, 10) by a power of ten, var = noise_level x scaled datum, data <= 1e-4 dropped) or max (each quantity divided by its largest value, var = noise_level x scaled datum, floored at floor^2).  Replaces the noise rule when set",
+     "properties": {
+      "method": {
+       "type": "string"
+      },
+      "noise_level": {
+       "type": "number"
+      }
+     }
+    }
+   }
+  },
+  "optimisation": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "optimiser": {
+     "description": "GA, PSO, EnOpt (StoSAG: robust expected NPV over the posterior/prior realisations), GA+EnOpt or PSO+EnOpt (GA or PSO places the wells, then EnOpt tunes the rates robustly)",
+     "enum": [
+      "GA",
+      "PSO",
+      "EnOpt",
+      "GA+EnOpt",
+      "PSO+EnOpt"
+     ]
+    },
+    "enopt_realisations": {
+     "description": "EnOpt: number of geological realisations in the expectation",
+     "type": "integer"
+    },
+    "population": {
+     "type": "integer"
+    },
+    "generations": {
+     "type": "integer"
+    },
+    "n_producers": {
+     "type": "integer"
+    },
+    "n_injectors": {
+     "type": "integer"
+    },
+    "rate_min": {
+     "description": "All rates and prices are in the deck's units. Norne is METRIC: sm3/day and $/sm3 (1 sm3 = 6.29 stb; 1 sm3 gas = 0.0353 Mscf). Water injection rate bounds per injector, sm3/day",
+     "type": "number"
+    },
+    "rate_max": {
+     "type": "number"
+    },
+    "use_proxy": {
+     "description": "Forward model: CRM proxy for screening, NVRS-CUDA for the final ranking",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "horizon_days": {
+     "type": "number"
+    },
+    "proxy_primary_rate": {
+     "description": "Proxy calibration: liquid rate of an average producer at the start, sm3/day (Norne peak ~227k stb/day over 22 producers ~ 1650 sm3/day per well)",
+     "type": "number"
+    },
+    "oil_price": {
+     "description": "Economics, $/sm3 ($70/stb oil, $3/Mscf gas, $6/stb produced water, $2/stb injected)",
+     "type": "number"
+    },
+    "gas_price": {
+     "type": "number"
+    },
+    "water_prod_cost": {
+     "type": "number"
+    },
+    "water_inj_cost": {
+     "type": "number"
+    },
+    "discount_rate": {
+     "type": "number"
+    },
+    "water_treatment_capacity": {
+     "description": "Water treatment and injection capacities (field, sm3/day); exceeding them is penalised",
+     "type": "number"
+    },
+    "injection_capacity": {
+     "type": "number"
+    },
+    "penalty": {
+     "description": "Exact-penalty weight per sm3 above capacity. It must exceed the marginal revenue of the water, oil_price * f_o/(1 - f_o), at every water cut the plan can reach: 25x the oil price covers water cuts down to 4 %.",
+     "type": "number"
+    },
+    "capex_producer": {
+     "type": "number"
+    },
+    "capex_injector": {
+     "type": "number"
+    },
+    "forward": {
+     "description": "Forward model: nvrs or surrogate",
+     "enum": [
+      "proxy",
+      "surrogate",
+      "nvrs"
+     ]
+    },
+    "target": {
+     "description": "What is optimised: controls (existing wells' rates), locations, or both",
+     "enum": [
+      "locations",
+      "rates",
+      "both"
+     ]
+    },
+    "max_new_wells": {
+     "description": "New wells the optimiser may add (0 = controls only); the study also compares 0..max",
+     "type": "integer"
+    },
+    "realisations": {
+     "description": "matched realisations the robust objective averages over",
+     "type": "integer"
+    },
+    "inj_rate_min": {
+     "description": "rate bounds, stb/day",
+     "type": "integer"
+    },
+    "inj_rate_max": {
+     "type": "integer"
+    },
+    "prod_rate_min": {
+     "type": "integer"
+    },
+    "prod_rate_max": {
+     "type": "integer"
+    },
+    "inj_bhp_max": {
+     "description": "Injector BHP ceiling after history, psi (history uses 7,000; the truth peaks ~5,500): stops a plan pressuring the field up, since NVRS does not enforce GCONINJE VREP",
+     "type": "integer"
+    },
+    "vrr_range": {
+     "description": "Random scenarios (prior/surrogate design): reservoir-volume injection / withdrawal range",
+     "type": "array"
+    },
+    "min_well_spacing": {
+     "description": "New wells keep at least this many cells (Chebyshev) from every other well",
+     "type": "integer"
+    },
+    "capex_new_well": {
+     "type": "integer"
+    },
+    "confirm_top": {
+     "description": "Confirm the best plans with NVRS-CUDA (top-N)",
+     "type": "integer"
+    },
+    "sweep_spacing": {
+     "description": "Sweeps for the workbook: new-well IJK grid spacing (cells), and rate levels",
+     "type": "integer"
+    },
+    "sweep_rates": {
+     "type": "integer"
+    },
+    "base_deck": {
+     "description": "Norne after the 110-member surrogate HM: the matched model written by runs/norne_wf/hm_to_deck.py, simulated by NVRS-CUDA (exact) for every candidate",
+     "type": "string"
+    }
+   }
+  },
+  "report": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "title": {
+     "description": "Title on runs/report.html",
+     "type": "string"
+    },
+    "include_solver_reports": {
+     "description": "Also link the simulator's own comparison reports (benchmark/runs/compare_*.html)",
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    }
+   }
+  },
+  "timeline": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "history_end": {
+     "description": "days: end of the observed history, end of the window the history match sees, end of the forecast the optimisation plans for, and the report step",
+     "type": "integer"
+    },
+    "assimilate_until": {
+     "type": "integer"
+    },
+    "forecast_end": {
+     "type": "integer"
+    },
+    "report_step": {
+     "type": "integer"
+    }
+   }
+  },
+  "parameterisation": {
+   "type": "object",
+   "description": "",
+   "properties": {
+    "library_size": {
+     "description": "prior realisations the parameterisations learn from",
+     "type": "integer"
+    },
+    "dct_keep": {
+     "type": "number"
+    },
+    "ksvd_atoms": {
+     "type": "integer"
+    },
+    "ksvd_sparsity": {
+     "type": "integer"
+    },
+    "kmeans_clusters": {
+     "type": "integer"
+    },
+    "latent_dim": {
+     "type": "integer"
+    },
+    "epochs": {
+     "type": "integer"
+    },
+    "ddim_T": {
+     "type": "integer"
+    },
+    "ddim_steps": {
+     "type": "integer"
+    }
+   }
+  }
+ }
+}

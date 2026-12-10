@@ -105,16 +105,18 @@ simulation:
   # Tensor Core precision (TCPRECISION): TF32 (3xTF32 on Tensor Cores) or FP32 (CUDA cores)
   tc_precision: TF32
   # Newton tolerance on the scaled residual (NEWTONTOL)
-  newton_tol: 1.0e-4
+  newton_tol: 1.0e-3
   # Linear tolerance (LINTOL) and its cap under inexact-Newton forcing (LINFORCINGMAX)
   lin_tol: 1.0e-4
   lin_forcing_max: 1.0e-2
-  # Learned Newton start, trained online while the run goes (ONLINEPRIOR); on by default
+  # Learned substep length, trained online while the run goes (ONLINEDT)
+  online_dt: Yes
+  # Learned Newton start, trained online while the run goes (ONLINEPRIOR)
   online_prior: Yes
   # Substeps after a rejected prediction before trying again (ONLINEPRIORCOOLDOWN)
   online_prior_cooldown: 3
   # RLS forgetting factor (ONLINEPRIORFORGET) and cap on the predicted pressure change, bar (ONLINEPRIORMAXDP)
-  online_prior_forget: 0.98
+  online_prior_forget: 0.9
   online_prior_max_dp: 300.0
   # Use the ML timestep file from train-dt (DTSEQFILE), falling back to the controller after N bad substeps (DTSEQFALLBACK)
   ml_timestep: No
@@ -259,7 +261,7 @@ optimisation:
   forward: proxy
   target: both
   # GA, PSO, EnOpt (StoSAG: robust expected NPV over the posterior/prior realisations),
-  # or GA+EnOpt (GA places the wells, then EnOpt tunes the rates robustly)
+  # GA+EnOpt or PSO+EnOpt (GA or PSO places the wells, then EnOpt tunes the rates robustly)
   optimiser: GA+EnOpt
   # EnOpt: number of geological realisations in the expectation
   enopt_realisations: 10

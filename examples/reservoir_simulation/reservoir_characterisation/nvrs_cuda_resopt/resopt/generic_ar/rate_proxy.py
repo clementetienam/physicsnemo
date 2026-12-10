@@ -361,6 +361,12 @@ def load_proxy(surrogate_path, proxy_dir, name, dev):
     (trained by this module).  Returns (model in eval mode, source)."""
     from .model import CCRHead
     ck = torch.load(surrogate_path, map_location="cpu", weights_only=False).get("rate_proxy") or {}
+    if name.startswith("gp_"):  # a CCR proxy with GP experts (resopt.generic_ar.gp_proxies)
+        from .gp_proxies import wrap
+        if name not in (ck.get("gp") or {}):
+            raise ValueError(f"no {name} proxy in the surrogate checkpoint (python -m resopt.generic_ar.gp_proxies)")
+        base, src = load_proxy(surrogate_path, proxy_dir, name[3:], dev)
+        return wrap(name, base, ck["gp"][name], dev), src + ", GP experts"
     if name in ck.get("state", {}):
         sd, ns, nd, src = ck["state"][name], ck["n_static"], ck["n_dyn"], "the surrogate checkpoint (joint training)"
         arch = ck.get(f"{name}_arch")
@@ -536,3 +542,181 @@ def _derived(r):
     o, w, g = r[..., 0], r[..., 1], r[..., 2]
     liq = o + w
     return np.stack([o, w, g, np.where(liq > 1e-3, w / np.maximum(liq, 1e-9), 0.0)], -1)
+
+
+def main(cfg_path="config/small3p_mps.yaml", n_test=4, n_es=3, from_surrogate=False):
+    """Train the proxies here (default), or with from_surrogate take the ones trained inside
+    train.py with the surrogate (the checkpoint's ``rate_proxy``), and test them on the held-out runs."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from resopt.generic_ar.infer import load, rollout
+    from resopt.hm.param import _device
+    from resopt.study import Study, load_cfg
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+    st = Study(load_cfg(cfg_path))
+    dev = torch.device(str(_device()))
+    out = st.out / "rate_proxy"
+    out.mkdir(parents=True, exist_ok=True)
+    outs = [Path(o) for o in st.state["prior_outputs"] if o]
+    t0 = time.time()
+    runs = {rd: load_run(rd, rd.parent / "FIELD.DATA") for rd in outs}
+    logger.info(f"rate proxy: {len(runs)} NVRS-CUDA runs loaded in {time.time() - t0:.0f}s")
+    tr_dirs, te_dirs = outs[:-n_test], outs[-n_test:]
+    fit_dirs, es_dirs = tr_dirs[:-n_es], tr_dirs[-n_es:]
+    S = {rd: run_samples(runs[rd]) for rd in outs}
+    tr_s = [x for rd in fit_dirs for x in S[rd]]
+    es_s = [x for rd in es_dirs for x in S[rd]]
+    logger.info(f"rate proxy: {len(tr_s)} producer sequences to fit, {len(es_s)} for early stopping, "
+                f"{sum(len(S[rd]) for rd in te_dirs)} to test ({n_test} held-out runs)")
+    # every proxy model, each a function samples -> (W, T, 4) physical
+    preds, info = {}, {}
+    if from_surrogate:
+        from .model import CCRHead
+        ck = torch.load(st.surrogate_path(), map_location="cpu", weights_only=False)
+        rp = ck.get("rate_proxy")
+        if not rp:
+            raise RuntimeError("the surrogate checkpoint has no rate proxies (train with --rate-proxy on)")
+        for bb in ("lstm", "fno1d", "lstm_ar", "fno1d_ar", "ccr_ar"):
+            if bb not in rp["state"]:
+                continue
+            if bb == "ccr_ar":
+                a2 = rp["ccr_ar_arch"]
+                m_ = CCRSeq(rp["n_static"], rp["n_dyn"], deg=a2["deg"], n_clusters=a2["n_clusters"], device=dev)
+            else:
+                m_ = RateProxy(rp["n_static"], rp["n_dyn"], backbone=bb.replace("_ar", ""), ar=bb.endswith("_ar")).to(dev)
+            m_.load_state_dict(rp["state"][bb]); m_.eval()
+
+            def f_(smp, m_=m_):
+                xs, xd, _, _ = _stack(smp, dev)
+                with torch.no_grad():
+                    return m_(xs, xd).cpu().numpy()
+            preds[bb] = f_
+        a_ = rp["ccr_arch"]
+        ccr = CCRHead(a_["n_feat"], a_["n_out"], n_clusters=a_["n_clusters"], deg=a_["deg"], device=dev, soft=True)
+        ccr.load_state_dict(rp["state"]["ccr"]); ccr.eval()
+        info = {k: {"best_epoch": rp["epoch"].get(k), "validation_loss": rp["validation_loss"].get(k)} for k in rp["epoch"]}
+        del ck
+    # standalone mode trains the rock proxies here; from_surrogate takes all of them from train.py
+    for bb in (() if from_surrogate else ("lstm", "fno1d", "lstm_ar", "fno1d_ar")):
+        t0 = time.time()
+        m_, inf_ = train_proxy(tr_s, es_s, dev, backbone=bb.replace("_ar", ""), ar=bb.endswith("_ar"))
+        inf_["train_seconds"] = time.time() - t0
+        info[bb] = {k: v for k, v in inf_.items() if k != "history"}
+        torch.save({"state": m_.state_dict(), "backbone": bb, "n_static": m_.xs_mu.numel(), "n_dyn": m_.xd_mu.numel()},
+                   out / f"rate_proxy_{bb}.pt")
+
+        def f_(smp, m_=m_):
+            xs, xd, _, _ = _stack(smp, dev)
+            with torch.no_grad():
+                return m_(xs, xd).cpu().numpy()
+        preds[bb] = f_
+    if not from_surrogate:
+        t0 = time.time()
+        ccr = train_ccr(tr_s, es_s, dev)
+        info["ccr"] = {"train_seconds": time.time() - t0}
+        torch.save({"state": ccr.state_dict(), "arch": ccr.arch()}, out / "rate_proxy_ccr.pt")
+        t0 = time.time()
+        cs_ = train_ccr_ar(tr_s, es_s, dev)
+        info["ccr_ar"] = {"train_seconds": time.time() - t0}
+        torch.save({"state": cs_.state_dict(), "arch": cs_.arch()}, out / "rate_proxy_ccr_ar.pt")
+
+        def f_cs(smp, m_=cs_):
+            xs, xd, _, _ = _stack(smp, dev)
+            with torch.no_grad():
+                return m_(xs, xd).cpu().numpy()
+        preds["ccr_ar"] = f_cs
+
+    def f_ccr(smp):
+        X, _, _ = _rows(smp)
+        with torch.no_grad():
+            P = ccr(torch.tensor(X, device=dev)).cpu().numpy()
+        return _clip_out(P.reshape(len(smp), -1, NQ))
+    preds["ccr"] = f_ccr
+    try:
+        t0 = time.time()
+        xgbm = train_xgb(tr_s, es_s, dev)  # standalone in both modes (trees: no back-propagation)
+        info["xgboost"] = {"train_seconds": time.time() - t0}
+
+        def f_xgb(smp):
+            X, _, _ = _rows(smp)
+            return _clip_out(np.stack([r.predict(X) for r in xgbm], -1).reshape(len(smp), -1, NQ))
+        preds["xgboost"] = f_xgb
+    except ImportError:
+        logger.info("rate proxy: xgboost is not installed -- XGBoost left out")
+    # held-out runs: the rock proxies vs the states route (flow maps -> states -> each of the three
+    # well models of the checkpoint)
+    from resopt.generic_ar.model import build_head
+    net, head, s, dt_max = load(st.surrogate_path(), dev)
+    ck = torch.load(st.surrogate_path(), map_location="cpu", weights_only=False)
+    sheads = {}
+    # the checkpoint's own head is one of the three (its head_arch names the backbone) and has no head_<name> copy
+    b0 = (ck.get("head_arch") or {}).get("backbone")
+    if b0 in ("fno1d", "lstm", "ccr") and ck.get(f"head_{b0}") is None:
+        ck[f"head_{b0}"], ck[f"head_arch_{b0}"] = ck["head"], ck["head_arch"]
+    for k_, hk, ak in (("states_fno1d", "head_fno1d", "head_arch_fno1d"), ("states_lstm", "head_lstm", "head_arch_lstm"),
+                       ("states_ccr", "head_ccr", "head_arch_ccr")):
+        if ck.get(hk) is not None and ck.get(ak) is not None:
+            h_ = build_head(dict(ck, head=ck[hk], head_arch=ck[ak]), dev).eval()
+            h_.pm = getattr(h_, "pm", None) or head.pm
+            sheads[k_] = h_
+    if not sheads:
+        sheads["states_kept"] = head
+    del ck
+    acc = {k: np.zeros((2, NQ)) for k in list(preds) + list(sheads)}
+    n_ent = np.zeros(NQ)
+    figs = []
+    for rd in te_dirs:
+        run = runs[rd]
+        smp = S[rd]
+        _, _, Y, M = _stack(smp, dev)
+        P = {k_: f_(smp) for k_, f_ in preds.items()}                         # (W, T, 4) each
+        names = [w for w, _ in run.wells]
+        for k_, h_ in sheads.items():
+            _, R = rollout(net, h_, s, dt_max, run, run.t, dev)              # (T, all wells, 4)
+            P[k_] = _derived(np.stack([R[:, names.index(x[4]), :3] for x in smp], 0))  # (W, T, 4)
+        Yn, Mn = Y.cpu().numpy(), M.cpu().numpy()
+        n_ent += Mn.sum((0, 1))
+        for k_, Pk in P.items():
+            acc[k_][0] += (np.abs(Pk[:, :Yn.shape[1]] - Yn) * Mn).sum((0, 1))
+            acc[k_][1] += (np.abs(Yn) * Mn).sum((0, 1))
+        t = np.asarray(run.t[1:], float)
+        fig, axs = plt.subplots(len(smp), NQ, figsize=(16, 2.5 * len(smp) + 0.6), squeeze=False)
+        for i, x in enumerate(smp):
+            for q in range(NQ):
+                ax = axs[i, q]
+                m_ = Mn[i, :, q] > 0
+                ax.plot(t[m_], Yn[i, m_, q], "k.-", lw=2.0, label="NVRS-CUDA")
+                for k_, Pk in P.items():
+                    c_, ls_, lab_ = STYLE.get(k_, ("tab:gray", "--", k_))
+                    ax.plot(t[m_], Pk[i, :len(t)][m_, q], color=c_, ls=ls_, lw=1.4, label=lab_)
+                ax.set_title(f"{x[4]}: {QTY[q]} ({UNITS[q]})", fontsize=9)
+                ax.grid(alpha=0.3)
+        axs[0, 0].legend(fontsize=7)
+        fig.suptitle(f"{rd.parent.name} (held-out run)", fontsize=12)
+        fig.tight_layout(rect=[0, 0, 1, 0.98])
+        fn = out / f"{rd.parent.name}.png"
+        fig.savefig(fn, dpi=80)
+        plt.close(fig)
+        figs.append(fn.name)
+    rel = {k_: dict(zip(QTY, (v_[0] / np.maximum(v_[1], 1e-9)).round(4).tolist())) for k_, v_ in acc.items()}
+    mae = {k_: dict(zip(QTY, (v_[0] / np.maximum(n_ent, 1.0)).round(4).tolist())) for k_, v_ in acc.items()}
+    for k_, v_ in mae.items():
+        logger.info(f"rate proxy test, {k_:9s}: mean absolute error " + ", ".join(f"{q} {e:.3g}" for q, e in v_.items()))
+    for k_, v_ in rel.items():
+        logger.info(f"rate proxy test, {k_:9s}: relative error " + ", ".join(f"{q} {e:.3f}" for q, e in v_.items()))
+    # the best of the nine well models (3 states route, 3 rock, 3 rock autoregressive) for the
+    # history match and the optimisation: lowest mean of the WOPR and WGPR relative errors
+    score = {k_: 0.5 * (v_["WOPR"] + v_["WGPR"]) for k_, v_ in rel.items() if k_ != "xgboost"}
+    best = min(score, key=score.get)
+    logger.info("well models ranked (mean of WOPR and WGPR relative error on the held-out runs): "
+                + ", ".join(f"{k_} {v_:.3f}" for k_, v_ in sorted(score.items(), key=lambda kv: kv[1])) + f" -> best {best}")
+    (out / "metrics.json").write_text(json.dumps({"best_well_model": best, "score": score, "relative_error": rel, "mean_abs_error": mae, "figures": figs, "test_runs": [p.parent.name for p in te_dirs],
+                                                  "n_train_runs": len(fit_dirs), "n_early_stop_runs": len(es_dirs),
+                                                  "models": info, "source": "train.py (joint)" if from_surrogate else "rate_proxy.py"}, indent=1))
+    return rel
+
+
+if __name__ == "__main__":
+    import sys
+    main(*(sys.argv[1:2] or []), from_surrogate="--from-surrogate" in sys.argv)

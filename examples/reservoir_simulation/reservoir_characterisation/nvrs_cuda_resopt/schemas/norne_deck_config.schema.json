@@ -1,0 +1,771 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "title": "DECK_CONFIG.yaml",
+ "type": "object",
+ "properties": {
+  "custom": {
+   "type": "object",
+   "description": "\u2551         NVIDIA PHYSICS-INFORMED NEURAL OPERATOR RESERVOIR SIMULATION         \u2551 \u2551                            CONFIGURATION DECK                                \u2551 Overview -------- This deck drives an end-to-end reservoir simulation workflow built on physics-informed neural operators (FNO / PINO / Transformer-based solvers). It governs three coupled stages:   1. Forward modelling   \u2014 surrogate operators that map static reservoir                            properties to dynamic state variables.   2. Inverse modelling   \u2014 ensemble-based history matching with optional                            DCT or VCAE parametrisation.   3. Uncertainty quant.  \u2014 ensemble propagation, localisation, and                            measurement-noise treatment. Conventions -----------   \u2022 Units are field units unless noted (psi, STB/day, mD, etc.).   \u2022 Boolean-style fields use the strings \"Yes\" / \"No\" (case-sensitive).   \u2022 Paths are resolved relative to the launch directory. Copyright (c) 2024-2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved. SPDX-License-Identifier: Apache-2.0 Author : Clement Etienam Version: 1.0 CUSTOM \u2014 application-specific configuration Everything reservoir-physics-specific lives under `custom`. Top-level keys outside this block (loss, scheduler, optimizer, \u2026) are framework-level.",
+   "properties": {
+    "WELLSPECS": {
+     "type": "object",
+     "description": "WELLSPECS \u2014 phase relative permeability tables Two-phase relative permeability curves used by the Peaceman well model and the surrogate's Stone-II / Corey relperm evaluators.   SWOW : Water-Oil drainage curve   \u2192  rows of [Sw,  Krw, Kro]   SWOG : Oil-Gas   drainage curve   \u2192  rows of [Sg,  Kro, Krg] Endpoint conventions:   \u2022 SWOW row 1   \u2014 connate water, Krw = 1, Kro = 0.   \u2022 SWOW last    \u2014 residual water (Krw \u2192 0), max Kro.   \u2022 SWOG row 1   \u2014 critical gas, Krg = 0.   \u2022 SWOG last    \u2014 max gas saturation (Krg \u2192 1).",
+     "properties": {
+      "SWOW": {
+       "description": "Water-Oil relative permeability \u2014 drainage curve [Sw, Krw, Kro]",
+       "type": "array"
+      },
+      "SWOG": {
+       "description": "Oil-Gas relative permeability \u2014 drainage curve [Sg, Kro, Krg]",
+       "type": "array"
+      }
+     }
+    },
+    "PROPS": {
+     "type": "object",
+     "description": "============================================================================== 1.2  RESERVOIR FLUID AND ROCK PROPERTIES (PVT + GRID) ============================================================================== PROPS defines the fundamental PVT relationships, initial conditions, compressibility values, and grid dimensions used by both the reference finite-volume simulator (OPM-Flow) and the PINO physics residual terms. Unit conventions (field units):   Pressure      : psi   Permeability  : milliDarcy (mD)   Porosity      : fraction (0\u20131)   Saturation    : fraction (0\u20131)   Viscosity     : centipoise (cP)   Compressibility: 1/psi   FVF           : reservoir barrels per stock-tank barrel (RB/STB)",
+     "properties": {
+      "BO": {
+       "description": "\u2500\u2500 PVT formation-volume factors and viscosities \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "BW": {
+       "type": "number"
+      },
+      "UO": {
+       "type": "number"
+      },
+      "UW": {
+       "type": "number"
+      },
+      "SWI": {
+       "description": "\u2500\u2500 Initial saturations \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "SWR": {
+       "type": "number"
+      },
+      "S1": {
+       "type": "number"
+      },
+      "SG1": {
+       "type": "number"
+      },
+      "SO1": {
+       "type": "number"
+      },
+      "CFW": {
+       "description": "\u2500\u2500 Fluid / rock compressibilities \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "CFO": {
+       "type": "number"
+      },
+      "CT": {
+       "type": "number"
+      },
+      "P1": {
+       "description": "\u2500\u2500 Pressure conditions \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "PB": {
+       "description": "regions 1-5 span 236.92-269.46 bar. The surrogate's pini channel is NVRS's own initial field / maxP (utils/initial_state.py), not this value",
+       "type": "number"
+      },
+      "PATM": {
+       "type": "number"
+      },
+      "initial_pressure": {
+       "type": "number"
+      },
+      "initial_water_saturation": {
+       "type": "number"
+      },
+      "RHOW": {
+       "description": "\u2500\u2500 Fluid densities (specific gravity \u21d2 relative to water) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "RHOO": {
+       "type": "number"
+      },
+      "RHOG": {
+       "type": "number"
+      },
+      "PVT_INCLUDE": {
+       "description": "\u2500\u2500 Physics residual (forward/tpfa_residual.py) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 The PINO residual reads PVTO/PVTG/PVTW/DENSITY/ROCK from this include (METRIC: bar, sm3, day) and uses these cell sizes [m] (medians of FULLNORNE2.EGRID). The BO/BW/UO/UW/CFO/PB/PATM values above are no longer used by the residual.",
+       "type": "string"
+      },
+      "DX": {
+       "type": "number"
+      },
+      "DY": {
+       "type": "number"
+      },
+      "DZ": {
+       "type": "number"
+      },
+      "KVKH": {
+       "type": "number"
+      },
+      "nx": {
+       "description": "\u2500\u2500 Reservoir grid dimensions [grid blocks] \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "integer"
+      },
+      "ny": {
+       "type": "integer"
+      },
+      "nz": {
+       "type": "integer"
+      },
+      "minn": {
+       "description": "\u2500\u2500 Rock-property bounds (used to clip / honour ensemble updates) \u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "maxx": {
+       "type": "number"
+      },
+      "minnp": {
+       "type": "number"
+      },
+      "maxxp": {
+       "type": "number"
+      }
+     }
+    },
+    "geostats": {
+     "type": "object",
+     "description": "============================================================================== 1.3  GEOSTATISTICAL PARAMETERS FOR ENSEMBLE GENERATION ============================================================================== geostats controls the spatial variability of the permeability and porosity fields used to generate the prior ensemble. Three generation modes are supported:   type_geo = 1 : Gaussian random field with exponential variogram,                  parameterised by len_scale (correlation length in grid blocks)                  and varr (log-normal variance of the permeability field).   type_geo = 2 : Norne field geostatistical prior, conditioned to the                  published Norne field geological model (Equinor open dataset).                  Ignores varr and len_scale.   type_geo = 3 : multiple-point statistics with MPSlib: every layer is                  simulated from a 2-D training image (geostats.mps), and each                  facies gets its own permeability and porosity.",
+     "properties": {
+      "varr": {
+       "type": "integer"
+      },
+      "len_scale": {
+       "type": "integer"
+      },
+      "type_geo": {
+       "enum": [
+        1,
+        2,
+        3
+       ]
+      },
+      "mps": {
+       "type": "object",
+       "description": "type_geo 3: each layer simulated from a 2-D training image with MPSlib, then rock per facies",
+       "properties": {
+        "training_image": {
+         "description": "channels / checkerboard are made locally; strebelle, lines, bangladesh, stones, maze come from MPSlib's library (downloaded once from GitHub); file = ti_file",
+         "enum": [
+          "channels",
+          "checkerboard",
+          "strebelle",
+          "lines",
+          "bangladesh",
+          "stones",
+          "maze",
+          "file"
+         ]
+        },
+        "ti_file": {
+         "type": "string"
+        },
+        "ti_channels": {
+         "type": "integer"
+        },
+        "ti_width": {
+         "type": "integer"
+        },
+        "method": {
+         "enum": [
+          "mps_snesim_tree",
+          "mps_snesim_list",
+          "mps_genesim"
+         ]
+        },
+        "template": {
+         "type": "array"
+        },
+        "n_multiple_grids": {
+         "type": "integer"
+        },
+        "n_cond": {
+         "type": "integer"
+        },
+        "facies_perm": {
+         "type": "array"
+        },
+        "facies_poro": {
+         "type": "array"
+        },
+        "perm_log_sd": {
+         "type": "number"
+        },
+        "poro_sd": {
+         "type": "number"
+        },
+        "exe_folder": {
+         "type": "string"
+        },
+        "seed": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    },
+    "INVERSE_PROBLEM": {
+     "type": "object",
+     "description": "============================================================================== 1.4  INVERSE PROBLEM \u2014 HISTORY MATCHING AND PARAMETER ESTIMATION ============================================================================== INVERSE_PROBLEM configures ensemble-based history matching (HM). Two inversion algorithms are supported:   aREKI  : Adaptive Regularised Ensemble Kalman Inversion            (Etienam et al., 2024) \u2014 adaptive inflation, no fixed \u03b1 schedule.   ESMDA  : Ensemble Smoother with Multiple Data Assimilation            (Emerick & Reynolds, 2013) \u2014 N_a assimilation steps with            \u03b1_i = N_a for all i. Two reparameterisation options are available to reduce the effective dimensionality of the parameter space:   DCT    : Discrete Cosine Transform \u2014 retains the top DCT% of spectral            coefficients as the inversion parameter vector, exploiting the            spatial smoothness of reservoir property fields.   VCAE   : Variational Convolutional Autoencoder \u2014 encodes the 3D            permeability/porosity fields into a low-dimensional latent            vector (latent_dim=600) learned from the geological prior.            Requires a pre-trained VCAE model in ../MODELS/.",
+     "properties": {
+      "DEFAULT": {
+       "description": "\u2500\u2500 Workflow toggles \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "parametrization_options": {
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "DO_DCT": {
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "Do_param_method": {
+       "enum": [
+        "DCT",
+        "VCAE"
+       ]
+      },
+      "DCT": {
+       "type": "integer"
+      },
+      "assimilation": {
+       "enum": [
+        "aREKI",
+        "ESMDA"
+       ]
+      },
+      "competition": {
+       "description": "History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs them, plus EKI, EnKF, EnRML, IES, IES2 and RML, all from the same prior and data (WOPR, WWPR, WGPR, zeros removed, Norne's row scaling and Cd); the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion is written as CHAMPION_RESERVOIR_MODEL for well placement. Every ensemble is saved. NVRS-CUDA never runs inside the loops: one run per method's best member (8), one per refiner result (3), so at most 11; the best of the best and the champion are chosen on those runs.",
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "competition_settings": {
+       "type": "object",
+       "description": "",
+       "properties": {
+        "max_iter": {
+         "type": "integer"
+        },
+        "enkf_windows": {
+         "type": "integer"
+        },
+        "rml_samples": {
+         "type": "integer"
+        },
+        "rml_iters": {
+         "type": "integer"
+        },
+        "k": {
+         "type": "integer"
+        },
+        "pcn_chains": {
+         "type": "integer"
+        },
+        "pcn_steps": {
+         "type": "integer"
+        },
+        "smc_particles": {
+         "type": "integer"
+        },
+        "lbfgs_iters": {
+         "type": "integer"
+        }
+       }
+      },
+      "Pretrained_Model": {
+       "description": "\u2500\u2500 Generative-model & training options \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "Train_Moe": {
+       "type": "string"
+      },
+      "Generate_ensemble": {
+       "enum": [
+        "afresh",
+        "pre-trained"
+       ]
+      },
+      "Decorrelationn": {
+       "description": "\u2500\u2500 Statistical post-processing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "Covariance_localisation": {
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "CD_matrix": {
+       "type": "string"
+      },
+      "Ensemble_size": {
+       "description": "\u2500\u2500 Ensemble & iteration controls \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "integer"
+      },
+      "Recommend_alpha": {
+       "enum": [
+        "Yes",
+        "No"
+       ]
+      },
+      "iteration_count": {
+       "type": "integer"
+      },
+      "Noise_level": {
+       "type": "number"
+      }
+     }
+    },
+    "PERMX_INCLUDE": {
+     "description": "Simulation deck files & numerical-solver back-end Paths to ECLIPSE-style include files plus the choice of numerical engine used when the surrogate is bypassed or benchmarked against a full solver.",
+     "type": "string"
+    },
+    "PORO_INCLUDE": {
+     "type": "string"
+    },
+    "FAULT_INCLUDE": {
+     "type": "string"
+    },
+    "FAULT_INCLUDEE": {
+     "type": "string"
+    },
+    "interest": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "file_location": {
+     "type": "string"
+    },
+    "numerical_solver": {
+     "enum": [
+      "nvrs",
+      "flow"
+     ]
+    },
+    "COMPLETIONS_DATA": {
+     "type": "string"
+    },
+    "FAULT_DATA": {
+     "type": "string"
+    },
+    "DECK": {
+     "type": "string"
+    },
+    "SUMMARY_DATA": {
+     "type": "string"
+    },
+    "well_measurements": {
+     "description": "well_measurements \u2014 observables to history-match Production data streams that drive the data-mismatch term during inversion. Add or remove entries to change which channels are matched. Available keywords:   TIME, WBHP, WBHPH, WBP, WGIR, WGLIR, WGOR, WGORH, WGPR, WGPRH,   WLPR, WLPRH, WLPT, WMCON, WOPR, WOPRH, WPI, WWCT, WWCTH, WWIR,   WWIRH, WWPR, WWPRH, YEARS",
+     "type": "array"
+    },
+    "input_properties": {
+     "description": "============================================================================== 1.7  BATCH FORWARD MODEL \u2014 STATIC-TO-DYNAMIC OPERATOR ============================================================================== The batch forward model learns the mapping:   G : (k, \u03c6, fault, p_ini, Sw_ini, So_ini) \u2192 (p(t), Sw(t), So(t)) where the inputs are static geological and initialisation fields and the outputs are the full 3D dynamic state trajectories over all steppi time steps. This is the non-sequential (teacher-forced) training mode.",
+     "type": "array"
+    },
+    "output_properties": {
+     "type": "array"
+    },
+    "input_properties2": {
+     "description": "input_properties2 / output_properties2 \u2014 sequential forward model The \"sequential\" surrogate is autoregressive: it advances state by one timestep given the current state, well controls, and \u0394t. Trained with truncated BPTT and used for rollout-style inference.   Inputs  at time t   : static fields + state(t) + controls + \u0394t + t   Outputs at time t+1 : state(t+1) and per-step deltas |\u0394state| ============================================================================== 1.8  SEQUENTIAL FORWARD MODEL \u2014 AUTOREGRESSIVE TIME-STEPPING OPERATOR ============================================================================== The sequential forward model learns the one-step advance map:   G_\u03b8 : (k, \u03c6, fault, p_t, Sw_t, So_t, q_w, q_t, \u0394t, t) \u2192 (p_{t+1}, Sw_{t+1}, So_{t+1}) At inference, predicted states (p\u0302_t, \u015cw_t, \u015co_t) are recursively fed back as inputs to produce long-horizon rollouts. This is the autoregressive (TBPTT) training mode, controlled by the unroll / K_unroll parameters in Section 1.9.",
+     "type": "array"
+    },
+    "output_properties2": {
+     "type": "array"
+    },
+    "model_Distributed": {
+     "description": "============================================================================== 1.9  NEURAL OPERATOR ARCHITECTURE AND TRAINING STRATEGY ============================================================================== Controls the operator architecture, distributed training strategy, autoregressive rollout configuration, and physics method selection. Autoregressive training with Truncated Backpropagation Through Time (TBPTT):   - unroll = TRUE  : enables K_unroll-step TBPTT windows   - K_unroll       : window length K; larger K improves long-horizon stability                      at the cost of increased memory; recommended range: 1\u2013steppi   - unroll_cost    : \"AUTO\" feeds model predictions back as inputs (closed-loop);                      \"BOTH\" alternates between ground-truth and model predictions                      (scheduled sampling / DAgger-style training) \u2500\u2500 Distributed compute \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "integer"
+    },
+    "enter": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "file_response": {
+     "enum": [
+      "yes",
+      "no"
+     ]
+    },
+    "reset_models": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "reset_mlruns": {
+     "enum": [
+      "Yes",
+      "No"
+     ]
+    },
+    "model_type": {
+     "description": "\u2500\u2500 Architecture selection \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "enum": [
+      "FNO",
+      "TRANSOLVER"
+     ]
+    },
+    "fno_type": {
+     "enum": [
+      "FNO",
+      "PINO"
+     ]
+    },
+    "unroll": {
+     "description": "\u2500\u2500 Autoregressive training \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "enum": [
+      "TRUE",
+      "FALSE"
+     ]
+    },
+    "K_unroll": {
+     "type": "integer"
+    },
+    "unroll_cost": {
+     "enum": [
+      "AUTO",
+      "TEACHER"
+     ]
+    },
+    "allowable_size": {
+     "type": "integer"
+    },
+    "train_interest": {
+     "description": "\u2500\u2500 Physics & numerical-method selection \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "enum": [
+      1,
+      2
+     ]
+    },
+    "fno_typee": {
+     "type": "integer"
+    },
+    "Relperm": {
+     "enum": [
+      1,
+      2
+     ]
+    },
+    "pde_method": {
+     "enum": [
+      1,
+      2
+     ]
+    },
+    "gradient_method": {
+     "type": "string"
+    },
+    "ntrain": {
+     "description": "\u2500\u2500 Dataset partitioning \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "integer"
+    },
+    "nval": {
+     "type": "integer"
+    },
+    "ntest": {
+     "type": "integer"
+    },
+    "seed": {
+     "type": "integer"
+    },
+    "Number_of_experts": {
+     "description": "\u2500\u2500 Mixture of Experts (when Train_Moe = \"MoE\") \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "integer"
+    },
+    "Type_of_experts": {
+     "enum": [
+      1,
+      2,
+      3
+     ]
+    },
+    "iteration_experts": {
+     "type": "integer"
+    },
+    "steppi": {
+     "description": "\u2500\u2500 Output & I/O cadence \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "integer"
+    },
+    "num_edges": {
+     "description": "\u2500\u2500 Graph Neural Network sub-config \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "integer"
+    },
+    "edge_feature_size": {
+     "type": "integer"
+    },
+    "long_rollout": {
+     "description": "\u2500\u2500 Long-horizon rollout strategy \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "string"
+    }
+   }
+  },
+  "loss": {
+   "type": "object",
+   "description": "================================================================================ SECTION 2 \u2014 MULTI-OBJECTIVE LOSS FUNCTION ================================================================================ Defines the weighted composite training objective:   L(\u03b8) = \u03a3_k  w_k \u00b7 L_k(\u03b8) where each L_k is a mean-squared error (MSE) term. The weights are grouped into:   (a) Primary data-fitting terms  \u2014 matching predicted fields to simulator outputs   (b) Sequential model terms      \u2014 matching one-step predictions and increments   (c) Physics residual terms      \u2014 penalising violations of the discretised PDEs       (tune in range 1e-7 \u2013 1e-3; start low and increase if physical drift appears) Additionally, Gaussian noise injection is applied during training to improve robustness of the autoregressive surrogate to error accumulation at inference. The noise schedule is controlled by noise_std, noise_cycle_weight, noise_prob, noise_rel, and noise_abs.",
+   "properties": {
+    "well_loss": {
+     "type": "object",
+     "description": "\u2500\u2500 Well model loss (the 1-D well model trained with the state heads) \u2500\u2500\u2500 The well model predicts Y, a block of columns per output (Norne: WOPR | WWPR | WGPR, one column per producer).  Each block listed here gets its own learned weight (uncertainty weighting, as the state heads), so a block that is hard to fit is not drowned by the others.   outputs: names in column order, split into equal blocks      e.g. [WOPR, WWPR, WGPR]            or name: number of columns, for unequal blocks       e.g. {WOPR: 22, WWPR: 22, WGPR: 22, WBHP: 22}            [WELL] puts every column under one weight            The names are the columns of the epoch table, so keep them short (<= 10 characters).   learned: false keeps every weight fixed at its start value (the default: the well            model has its own parameters, so its weights only shift effort between the            outputs); true learns them (uncertainty weighting, capped at loss.lambda_max)   start:   weight of each output (any not listed is 1.0); fixed, or the starting value   sources: weights of the two inputs the well model is trained on: the NVRS states (nvrs)            and the states the state heads predict (predicted), as seen at inference.            Only nvrs is used when custom.unroll is FALSE.",
+     "properties": {
+      "learned": {
+       "type": "boolean"
+      },
+      "outputs": {
+       "type": "array"
+      },
+      "start": {
+       "type": "object",
+       "description": "",
+       "properties": {
+        "WOPR": {
+         "type": "number"
+        },
+        "WWPR": {
+         "type": "number"
+        },
+        "WGPR": {
+         "type": "number"
+        }
+       }
+      },
+      "sources": {
+       "type": "object",
+       "description": "",
+       "properties": {
+        "nvrs": {
+         "type": "number"
+        },
+        "predicted": {
+         "type": "number"
+        }
+       }
+      }
+     }
+    },
+    "learned_weights": {
+     "description": "\u2500\u2500 Caps on the learned data weights \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it running away (water and oil at 7.7 preceded the epoch-110 blow-up on 7 Dec).  lambda_max caps every learned data term; lambda_max_terms lifts or lowers it for the terms named. fixed_weights holds the terms named at that weight: not learned, no cap. learned_weights: false holds every weight at its value under loss.weights below (pressure 10, water/oil/gas 2, physics residuals 1e-3, Peaceman Y 1): the data always outweigh the physics. true learns them (uncertainty weighting) within the caps that follow.",
+     "type": "boolean"
+    },
+    "lambda_max": {
+     "type": "number"
+    },
+    "lambda_max_terms": {
+     "type": "object",
+     "description": "",
+     "properties": {}
+    },
+    "fixed_weights": {
+     "type": "object",
+     "description": "",
+     "properties": {}
+    },
+    "phys_max_frac": {
+     "description": "Each physics residual term is held at or below phys_max_frac x the smallest data term (pressure, water, oil, gas) on the same batch, so physics is below every data term at every step.  Physics stays on; only its pull is limited.  0 turns the cap off.",
+     "type": "number"
+    },
+    "weights": {
+     "type": "object",
+     "description": "",
+     "properties": {
+      "pressure": {
+       "description": "\u2500\u2500 Primary data-fitting terms (raise for stronger data match) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "water_sat": {
+       "type": "number"
+      },
+      "oil_sat": {
+       "type": "number"
+      },
+      "gas_sat": {
+       "type": "number"
+      },
+      "Y": {
+       "type": "number"
+      },
+      "autoregressive_weight": {
+       "type": "number"
+      },
+      "pafter": {
+       "description": "\u2500\u2500 Sequential-model data terms \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "dp": {
+       "type": "number"
+      },
+      "swafter": {
+       "type": "number"
+      },
+      "dsww": {
+       "type": "number"
+      },
+      "sgafter": {
+       "type": "number"
+      },
+      "dsgg": {
+       "type": "number"
+      },
+      "soafter": {
+       "type": "number"
+      },
+      "dsoo": {
+       "type": "number"
+      },
+      "pressured": {
+       "description": "\u2500\u2500 Physics-informed regularisers (recommended range: 1e-7 \u2013 1e-3) \u2500\u2500\u2500\u2500\u2500",
+       "type": "number"
+      },
+      "pressuredd": {
+       "type": "number"
+      },
+      "oild": {
+       "type": "number"
+      },
+      "saturationd": {
+       "type": "number"
+      },
+      "saturationdd": {
+       "type": "number"
+      },
+      "waterd": {
+       "type": "number"
+      },
+      "saturationdg": {
+       "type": "number"
+      },
+      "saturationdgd": {
+       "type": "number"
+      },
+      "gasd": {
+       "type": "number"
+      },
+      "peacemanned": {
+       "type": "number"
+      }
+     }
+    },
+    "noise_std": {
+     "description": "\u2500\u2500 Robust training via state-space noise injection \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+     "type": "number"
+    },
+    "noise_cycle_weight": {
+     "type": "number"
+    },
+    "noise_prob": {
+     "type": "number"
+    },
+    "noise_rel": {
+     "type": "number"
+    },
+    "noise_abs": {
+     "type": "number"
+    }
+   }
+  },
+  "scheduler": {
+   "type": "object",
+   "description": "================================================================================ SECTION 3 \u2014 LEARNING RATE SCHEDULER ================================================================================ Exponential decay schedule applied to the base learning rate:   lr(step) = lr_0 \u00b7 decay_rate ^ (step / decay_steps) decay_rate = 0.95 per 1,000 steps corresponds to approximately a 5% reduction in learning rate every 1,000 gradient updates, providing smooth convergence without premature learning rate collapse.",
+   "properties": {
+    "decay_rate": {
+     "type": "number"
+    },
+    "decay_steps": {
+     "type": "integer"
+    }
+   }
+  },
+  "batch_size": {
+   "type": "object",
+   "description": "================================================================================ SECTION 4 \u2014 BATCH SIZE CONFIGURATION ================================================================================ Mini-batch sizes for different model architectures and evaluation phases. Reduce grid_fno if GPU memory is exceeded on large 3D grids (nx \u00d7 ny \u00d7 nz). GNN training operates on graph representations and requires batch_size=1 due to variable graph topology across geological realisations.",
+   "properties": {
+    "grid_fno": {
+     "type": "integer"
+    },
+    "grid_gnn": {
+     "type": "integer"
+    },
+    "validation": {
+     "type": "integer"
+    },
+    "test": {
+     "type": "integer"
+    }
+   }
+  },
+  "training": {
+   "type": "object",
+   "description": "================================================================================ SECTION 5 \u2014 TRAINING STOPPING CRITERIA ================================================================================ Training terminates when the step counter reaches max_steps or when the validation loss satisfies the convergence tolerance defined in the PhysicsNeMo trainer callback.",
+   "properties": {
+    "max_steps": {
+     "type": "integer"
+    }
+   }
+  },
+  "optimizer": {
+   "type": "object",
+   "description": "================================================================================ SECTION 6 \u2014 OPTIMISER CONFIGURATION ================================================================================ Adam optimiser (Kingma & Ba, 2015) with L2 weight decay regularisation. The effective learning rate at step n is:   lr_eff(n) = lr \u00b7 gamma^n \u00b7 scheduler_decay(n) where gamma is applied per epoch and scheduler_decay per decay_steps. Weight decay (L2 regularisation) penalises large parameter norms and reduces overfitting on small geological training ensembles (ntrain ~ 100).",
+   "properties": {
+    "weight_decay": {
+     "type": "number"
+    },
+    "lr": {
+     "type": "number"
+    },
+    "lr_ref_batch": {
+     "type": "integer"
+    },
+    "lr_final": {
+     "type": "number"
+    },
+    "gamma": {
+     "type": "number"
+    }
+   }
+  },
+  "cuda_graphs": {
+   "description": "================================================================================ SECTION 7 \u2014 SYSTEM AND EXPERIMENT TRACKING CONFIGURATION ================================================================================ Global system-level options for GPU performance optimisation and experiment provenance tracking via MLflow. CUDA graphs (cuda_graphs: true) capture the full GPU computation graph at the first iteration and replay it on subsequent steps, eliminating CPU-GPU synchronisation overhead. Recommended for fixed-size input tensors. JIT compilation (jit: false) is disabled by default due to incompatibility with dynamic physics residual assembly; enable only for static computation graphs.",
+   "type": "boolean"
+  },
+  "jit": {
+   "type": "boolean"
+  },
+  "use_mlflow": {
+   "type": "boolean"
+  },
+  "use_default": {
+   "type": "boolean"
+  },
+  "ckpt_path": {
+   "type": "string"
+  }
+ }
+}
