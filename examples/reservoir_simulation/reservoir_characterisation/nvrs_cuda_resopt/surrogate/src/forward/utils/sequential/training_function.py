@@ -500,6 +500,10 @@ def run_training_loop(
                 # epoch-mean unweighted loss of each term, shown next to its lambda in the epoch table
                 _tl = {f"termloss_{k}": v for k, v in sorted(_LW.epoch_losses().items())}
                 log_data.update(_tl)
+                # data loss of each well-model output block (cfg.loss.well_loss.outputs)
+                from forward.learned_weights import WELL_BLOCKS as _WB
+                _wb = {f"training_data_well_{k}_loss": v for k, v in _WB.pop("train").items()}
+                log_data.update(_wb); _tl = {**_tl, **_wb}
                 for _k, _v in {**_lam, **_tl}.items():
                     mlflow.log_metric(_k, _v, step=epoch)
                 from forward.learned_weights import prof_report as _prof_report
@@ -648,6 +652,9 @@ def run_training_loop(
                     validation_log_data["Validation_data_peacemann_loss"] = (
                         peacemann_loss
                     )
+                    from forward.learned_weights import WELL_BLOCKS as _WB
+                    for _k, _v in _WB.pop("validation").items():
+                        validation_log_data[f"Validation_data_well_{_k}_loss"] = _v
                     log.log_epoch(validation_log_data)
                     if validation_loss < current_validation_loss:
                         log.log_epoch(

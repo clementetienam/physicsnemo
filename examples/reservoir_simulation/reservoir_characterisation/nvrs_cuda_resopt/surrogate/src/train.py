@@ -101,7 +101,7 @@ from forward.machine_extract import (
     InitializeLoggers,
     check_and_remove_dirs,
 )
-from forward.learned_weights import LW, prof
+from forward.learned_weights import LW, prof, WELL_BLOCKS
 from forward.simulator import (
     simulation_data_types,
 )
@@ -940,10 +940,6 @@ def training_step(
 
     # ---- Peacemann head ----
     if cfg.custom.unroll == "TRUE":
-        peacemann_loss_true = loss_func(
-            peacemann_pred, target_peacemann["Y"],
-            "peaceman", cfg.loss.weights.Y, p=2.0,
-        )
 
         def to_torch(arr):
             return torch.from_numpy(arr).to(device, dtype=torch.float32, non_blocking=True)
@@ -998,21 +994,16 @@ def training_step(
         inn = (to_torch(innn) / max_inn_fcn.to(device=device, dtype=torch.float32)).transpose(1, 2).contiguous()
 
         peacemann_pred_prev = model(inn, mode="peacemann")["peacemann"]
-        peacemann_loss_prev = loss_func(
-            peacemann_pred_prev, target_peacemann["Y"],
-            "peaceman", cfg.loss.weights.Y, p=2.0,
+        # learned weights per output block and per input source (cfg.loss.well_loss)
+        peacemann_loss, _shown = _well_loss(
+            cfg,
+            [("nvrs", peacemann_pred, target_peacemann["Y"]),
+             ("predicted", peacemann_pred_prev, target_peacemann["Y"])],
         )
-        W1, W2 = 0.5, 0.5
-        metrics_accumulator["peacemann_loss"] = (
-            W1 * peacemann_loss_true.item() + W2 * peacemann_loss_prev.item()
-        )
-        peacemann_loss = W1 * peacemann_loss_true + W2 * peacemann_loss_prev
+        metrics_accumulator["peacemann_loss"] = _shown
     else:
-        peacemann_loss = loss_func(
-            peacemann_pred, target_peacemann["Y"],
-            "peaceman", cfg.loss.weights.Y, p=2.0,
-        )
-        metrics_accumulator["peacemann_loss"] = peacemann_loss.item()
+        peacemann_loss, _shown = _well_loss(cfg, [("nvrs", peacemann_pred, target_peacemann["Y"])])
+        metrics_accumulator["peacemann_loss"] = _shown
 
     if cfg.custom.unroll == "TRUE":
         # the Peaceman physics term below differentiates through the same prediction
@@ -1366,6 +1357,11 @@ def _validation_step_impl(
     )
     loss += peacemann_loss
     metrics_accumulator["peacemann_loss"] = peacemann_loss.item()
+    with torch.no_grad():  # the same loss per output block (cfg.loss.well_loss.outputs), for the table
+        _e2 = (peacemann_pred - target_peacemann["Y"]).pow(2)
+        for _key, _c0, _n in _well_blocks(cfg, peacemann_pred.shape[1]):
+            WELL_BLOCKS.add("validation", _key[len("well_"):],
+                            float(cfg.loss.weights.Y) * float(_e2.narrow(1, _c0, _n).sum()))
 
     denom = steppi if cfg.custom.unroll == "TRUE" else 1
 
@@ -1375,6 +1371,67 @@ def _validation_step_impl(
         )
 
     return loss
+
+
+# ---- well model: learned weights inside its loss (forward/learned_weights.py) ----
+# Y is split into the blocks named in cfg.loss.well_loss.outputs (Norne: oil | water | gas, one
+# column per producer), and the well model is trained on two input sources (the NVRS states and
+# the states the state heads predict).  The blocks and the sources share the well model's
+# parameters, so each gets a learned uncertainty weight, as the state heads' terms do.
+_SRC_KEYS = {"nvrs": "well_src_nvrs", "predicted": "well_src_predicted"}
+
+
+def _well_blocks(cfg, n_cols):
+    """[(weight key, first column, number of columns)] from cfg.loss.well_loss.outputs."""
+    wl = cfg.loss.get("well_loss", {}) or {}
+    outs = wl.get("outputs", ["all"])
+    if hasattr(outs, "items"):
+        names, widths = list(outs.keys()), [int(v) for v in outs.values()]
+    else:
+        names = [str(n) for n in outs] or ["all"]
+        if n_cols % len(names):
+            raise ValueError(f"loss.well_loss.outputs {names}: {n_cols} well-model columns do not split "
+                             f"into {len(names)} equal blocks; give the widths, e.g. {{WOPR: 22, WWPR: 22, ...}}")
+        widths = [n_cols // len(names)] * len(names)
+    if sum(widths) != n_cols:
+        raise ValueError(f"loss.well_loss.outputs widths add to {sum(widths)}, the well model has {n_cols} columns")
+    start = wl.get("start", {}) or {}
+    blocks, c0 = [], 0
+    for n, w in zip(names, widths):
+        LW.seed(f"well_{n}", start.get(n, 1.0))
+        blocks.append((f"well_{n}", c0, w)); c0 += w
+    return blocks
+
+
+def _well_loss(cfg, srcs):
+    """Learned-weighted well loss.  srcs: [(source, pred, target)] with source "nvrs" or
+    "predicted" and the well-model layout (B, columns, steps).  Returns the loss to backpropagate
+    and the unweighted loss (sources averaged) shown as the well data loss."""
+    y = float(cfg.loss.weights.Y)
+    blocks = _well_blocks(cfg, srcs[0][1].shape[1])
+    starts = (cfg.loss.get("well_loss", {}) or {}).get("sources", {}) or {}
+    wb = [LW.w(k) for k, _, _ in blocks]
+    errs, ws, parts = [], [], []
+    for src, pred, target in srcs:
+        e2 = (pred - target).pow(2)
+        e = [e2.narrow(1, c0, n).sum() for _, c0, n in blocks]
+        if len(srcs) > 1:
+            LW.seed(_SRC_KEYS[src], starts.get(src, 1.0 / len(srcs)))
+            w = LW.w(_SRC_KEYS[src])
+        else:
+            w = 1.0
+        errs.append(e); ws.append(w)
+        parts.append(w * sum(wk * ek for wk, ek in zip(wb, e)))
+    loss = y * sum(parts)
+    for k, (key, _, _) in enumerate(blocks):
+        LW.observe(key, wb[k] * sum(w * float(e[k].detach()) for w, e in zip(ws, errs)))
+    if len(srcs) > 1:
+        for (src, _, _), w, e in zip(srcs, ws, errs):
+            LW.observe(_SRC_KEYS[src], w * sum(wk * float(ek.detach()) for wk, ek in zip(wb, e)))
+    for k, (key, _, _) in enumerate(blocks):  # unweighted, sources averaged: the table's data loss
+        WELL_BLOCKS.add("train", key[len("well_"):], y * sum(float(e[k].detach()) for e in errs) / len(errs))
+    shown = y * sum(float(sum(e).detach()) for e in errs) / len(errs)
+    return loss, shown
 
 
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")

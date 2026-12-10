@@ -70,20 +70,38 @@ def _f(v):
     return "-" if v is None else f"{v:.3e}"
 
 
-def _trow(label, vals):
-    """One table row: label then a value per column of _COLS (None prints '-')."""
+def _trow(label, vals, cols=_COLS):
+    """One table row: label then a value per column (None prints '-')."""
     if all(v is None for v in vals):
         return []
-    return [f"{_IN}{label:<{_LBL}s}" + "".join(f"\u2502{_f(v):>{_CW}s}" for v in vals)]
+    return [f"{_IN}{label:<{_LBL}s}" + "".join(f"│{_f(v):>{_CW}s}" for v in vals)]
 
 
-def _head():
-    return [f"{_IN}{'':<{_LBL}s}" + "".join(f"\u2502{c:>{_CW}s}" for c in _COLS),
-            _rule("\u253c")]
+def _head(cols=_COLS, label=""):
+    return [f"{_IN}{label:<{_LBL}s}" + "".join(f"│{c[:_CW]:>{_CW}s}" for c in cols),
+            _rule("┼", cols)]
 
 
-def _rule(cross="\u253c"):
-    return _IN + "\u2500" * _LBL + "".join(cross + "\u2500" * _CW for _ in _COLS)
+def _rule(cross="┼", cols=_COLS):
+    return _IN + "─" * _LBL + "".join(cross + "─" * _CW for _ in cols)
+
+
+# The well model's output blocks (cfg.loss.well_loss.outputs, e.g. WOPR | WWPR | WGPR) are
+# columns of the table: data loss, learned weight and weighted term each.  Its two input sources
+# (NVRS states, predicted states) have one line under the table.
+_SRC = (("src_nvrs", "NVRS inputs"), ("src_predicted", "predicted inputs"))
+
+
+def _well_names(m, pre):
+    """Block names in config order (the data-loss keys keep it; lambda / termloss are sorted)."""
+    names = []
+    for a, b in ((pre + "well_", "_loss"), ("lambda_well_", ""), ("termloss_well_", "")):
+        for k in m:
+            if k.startswith(a) and (not b or k.endswith(b)):
+                n = k[len(a):len(k) - len(b)] if b else k[len(a):]
+                if n and n not in names and n not in dict(_SRC):
+                    names.append(n)
+    return names
 
 
 def _pretty(k):
@@ -96,8 +114,12 @@ def _pretty(k):
 
 def format_epoch(name, epoch, m):
     ep = f"{epoch}/{_TOTAL[0]}" if _TOTAL[0] else f"{epoch}"
-    rows = ["", "=" * _W, f"{_EP}Epoch {ep}"] if name != "validation" else []
-    rows += [f"{_SEC}{name}"] + _head()
+    pre = "Validation_data_" if name == "validation" else "training_data_"
+    wells = _well_names(m, pre)
+    cols = _COLS[:4] + (tuple(wells) if wells else ("well",))
+    width = len(_IN) + _LBL + (_CW + 1) * len(cols)
+    rows = ["", "=" * max(_W, width), f"{_EP}Epoch {ep}"] if name != "validation" else []
+    rows += [f"{_SEC}{name}"] + _head(cols)
     used = set()
 
     def take(key):
@@ -106,18 +128,25 @@ def format_epoch(name, epoch, m):
             return m[key]
         return None
 
-    pre = "Validation_data_" if name == "validation" else "training_data_"
-    rows += _trow("data loss", [take(f"{pre}{q}_loss") for q in _ORDER])
+    nw = len(cols) - 4
+    if wells:
+        take(f"{pre}peacemann_loss")  # the sum of the blocks, shown per block instead
+        wl = [take(f"{pre}well_{n}_loss") for n in wells]
+        ww = [take(f"lambda_well_{n}") for n in wells]
+        wt = [take(f"termloss_well_{n}") for n in wells]
+    else:
+        wl, ww, wt = [take(f"{pre}peacemann_loss")], [None], [None]
+    rows += _trow("data loss", [take(f"{pre}{q}_loss") for q in _ORDER[:4]] + wl, cols)
     ph = {q: take(f"training_physics_{q}_loss") for q in ("pressure", "water", "gas")}
-    rows += _trow("physics loss", [ph["pressure"], ph["water"], None, ph["gas"], None])
+    rows += _trow("physics loss", [ph["pressure"], ph["water"], None, ph["gas"]] + [None] * nw, cols)
     # learned weight and epoch-mean unweighted loss of each term (forward/learned_weights.py)
     lam = {lbl: (take(f"lambda_{k}"), take(f"termloss_{k}")) for k, lbl in _LAMBDA}
-    rows += _trow("data weight", [lam["pressure"][0], lam["water"][0], lam["oil"][0], lam["gas"][0], None])
-    rows += _trow("data term", [lam["pressure"][1], lam["water"][1], lam["oil"][1], lam["gas"][1], None])
-    rows += _trow("residual weight", [lam["res p"][0], lam["res w"][0], None, lam["res g"][0], None])
-    rows += _trow("residual term", [lam["res p"][1], lam["res w"][1], None, lam["res g"][1], None])
+    rows += _trow("data weight", [lam["pressure"][0], lam["water"][0], lam["oil"][0], lam["gas"][0]] + ww, cols)
+    rows += _trow("data term", [lam["pressure"][1], lam["water"][1], lam["oil"][1], lam["gas"][1]] + wt, cols)
+    rows += _trow("residual weight", [lam["res p"][0], lam["res w"][0], None, lam["res g"][0]] + [None] * nw, cols)
+    rows += _trow("residual term", [lam["res p"][1], lam["res w"][1], None, lam["res g"][1]] + [None] * nw, cols)
     lr_p, lr_s, lr_w = take("Learning Rate - pressure"), take("Learning Rate - saturation"), take("Learning Rate - peacemann")
-    rows += _trow("learning rate", [lr_p, lr_s, lr_s, lr_s, lr_w])
+    rows += _trow("learning rate", [lr_p, lr_s, lr_s, lr_s] + [lr_w] * nw, cols)
     total = take("training_loss") if name != "validation" else take("Validation_loss")
     change = None
     for k in list(m):
@@ -126,7 +155,12 @@ def format_epoch(name, epoch, m):
             used.add(k)
             word = "up" if "increased" in kl else ("down" if "decreased" in kl else "unchanged")
             change = f"{word} {m[k]:.3e}" if word != "unchanged" else word
-    rows.append(_rule("\u2534"))
+    rows.append(_rule("┴", cols))
+    src = [(lbl, take(f"lambda_well_{k}"), take(f"termloss_well_{k}")) for k, lbl in _SRC]
+    for lbl, w, t in src:
+        if w is not None:
+            rows.append(f"{_IN}{'weight, ' + lbl:<{_KL}s}{w:>{_CW}.3e}"
+                        + (f"   (term {t:.3e})" if t is not None else ""))
     if total is not None:
         rows.append(f"{_IN}{'total':<{_KL}s}{total:>{_CW}.3e}" + (f"   ({change} on the previous epoch)" if change else ""))
     rest = [(k, v) for k, v in m.items() if k not in used]

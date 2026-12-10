@@ -53,6 +53,30 @@ PHYSICS = ("pressured", "saturationd", "gasd", "pressuredd", "saturationdd",
            "oild", "waterd", "saturationdg", "saturationdgd", "peacemanned")
 
 
+class BlockLosses:
+    """Epoch-mean unweighted loss of each well-model output block, per phase (train /
+    validation), for the epoch table; train.py adds, training_function.py pops once per epoch."""
+
+    def __init__(self):
+        self.sum, self.n, self.order = {}, {}, []
+
+    def add(self, phase, name, value):
+        if name not in self.order:
+            self.order.append(name)
+        k = (phase, name)
+        self.sum[k] = self.sum.get(k, 0.0) + float(value)
+        self.n[k] = self.n.get(k, 0) + 1
+
+    def pop(self, phase):
+        out = {n: self.sum[(phase, n)] / self.n[(phase, n)] for n in self.order if self.n.get((phase, n))}
+        for n in self.order:
+            self.sum.pop((phase, n), None); self.n.pop((phase, n), None)
+        return out
+
+
+WELL_BLOCKS = BlockLosses()
+
+
 class LearnedWeights:
     """Per-term learned weights with an Adam step on log-variance s_k."""
 
@@ -107,6 +131,12 @@ class LearnedWeights:
             self.s[key] = max(self.s[key], -math.log(self.lam_max))
 
     # ------------------------------------------------------------ data terms
+    def seed(self, key, w0):
+        """Starting weight of a data term not in cfg.loss.weights (kept if already learned or
+        resumed), capped at lambda_max like every learned data weight."""
+        if key not in self.s:
+            self.s[key] = -math.log(min(max(float(w0), 1e-12), self.lam_max))
+
     def w(self, key):
         """Current weight of data term `key` (pass as combined_loss(weight=...))."""
         if not self.on:
