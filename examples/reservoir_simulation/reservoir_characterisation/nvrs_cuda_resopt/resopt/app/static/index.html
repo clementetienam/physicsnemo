@@ -1020,7 +1020,8 @@ function lineChart(el, series, {logy=false, xlabel="", ylabel="", height=260, ma
   const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (fy(v) - y0) / (y1 - y0)) * (H - T - B);
   const ticks = [];
   for (let i = 0; i <= 4; i++) { const yv = y0 + (y1 - y0) * i / 4; ticks.push(`<line x1="${L}" x2="${W-R}" y1="${T + (1 - i/4) * (H-T-B)}" y2="${T + (1 - i/4) * (H-T-B)}" stroke="#222"/><text x="${L-6}" y="${T + (1 - i/4) * (H-T-B) + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">${fmtNum(logy ? 10 ** yv : yv)}</text>`); }
-  for (let i = 0; i <= 5; i++) { const xv = x0 + (x1 - x0) * i / 5; ticks.push(`<text x="${X(xv)}" y="${H-B+16}" fill="#9a9a9a" font-size="11" text-anchor="middle">${Math.round(xv)}</text>`); }
+  const xst = Math.max(1, Math.ceil((x1 - x0) / 5));  // whole-number ticks, none repeated
+  for (let xv = Math.ceil(x0); xv <= x1 + 1e-9; xv += xst) { ticks.push(`<text x="${X(xv)}" y="${H-B+16}" fill="#9a9a9a" font-size="11" text-anchor="middle">${Math.round(xv)}</text>`); }
   const vl = vlines.map(([x, t]) => `<line x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${H-B}" stroke="#555" stroke-dasharray="4 4"/><text x="${X(x)+4}" y="${T+11}" fill="#9a9a9a" font-size="11">${esc(t)}</text>`).join("");
   const paths = series.map(s => `<path d="${s.pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("")}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`).join("");
   const mk = marker ? `<circle cx="${X(marker[0])}" cy="${Y(marker[1])}" r="5" fill="#fff" stroke="#000" stroke-width="2"/>` : "";
@@ -1049,13 +1050,17 @@ let ML = {runs:[]}, MLSEL = null;
 const MLSERIES = [["training_loss","training loss","#76b900"],["Validation_loss","validation loss","#4aa3ff"],["selection_score","selection score","#f2b632"]];
 async function loadMlflow(){
   try { ML = await api("/api/mlflow"); } catch(e){ return; }
+  // a run the user did not click gives way to the run training now
+  const live = ML.runs.find(r => r.status === "running" && r.last.step != null);
+  if (MLSEL && !MLPICKED && live && MLSEL.run !== live.run) MLSEL = null;
   if (!MLSEL || !ML.runs.find(r => r.run === MLSEL.run)) MLSEL = ML.runs.find(r => r.status === "running" && r.last.step != null) || ML.runs.find(r => r.last.step != null) || null;
   $("#mlruns").innerHTML = `<thead><tr><th>Run</th><th>Experiment</th><th>Status</th><th>Started</th><th>Epochs</th><th>Training loss</th><th>Validation loss</th><th>Selection score</th></tr></thead><tbody>` +
     ML.runs.map(r => `<tr data-run="${r.run}" class="${MLSEL && r.run === MLSEL.run ? "sel" : ""}"><td>${esc(r.name)}</td><td class="muted">${esc(r.exp_name)}</td><td><span class="badge ${r.status === "running" ? "running" : r.status === "finished" ? "done" : r.status === "failed" ? "failed" : ""}">${esc(r.status)}</span></td><td>${fmtT(r.start)}</td><td class="num">${r.last.step != null ? r.last.step + 1 : ""}</td><td class="num">${fmtNum(r.last.training_loss)}</td><td class="num">${fmtNum(r.last.Validation_loss)}</td><td class="num">${fmtNum(r.last.selection_score)}</td></tr>`).join("") + "</tbody>";
   if (!ML.runs.length) $("#mlruns").innerHTML = `<tr><td class="muted">No MLflow runs yet: train the surrogate.</td></tr>`;
   plotMl();
 }
-$("#mlruns").onclick = e => { const tr = e.target.closest("tr[data-run]"); if (!tr) return; MLSEL = ML.runs.find(r => r.run === tr.dataset.run); $$("#mlruns tr").forEach(x => x.classList.toggle("sel", x === tr)); plotMl(); };
+var MLPICKED = false;
+$("#mlruns").onclick = e => { const tr = e.target.closest("tr[data-run]"); if (!tr) return; MLPICKED = true; MLSEL = ML.runs.find(r => r.run === tr.dataset.run); $$("#mlruns tr").forEach(x => x.classList.toggle("sel", x === tr)); plotMl(); };
 async function plotMl(){
   if (!MLSEL) { $("#mlchart").innerHTML = ""; $("#mllegend").innerHTML = ""; return; }
   const d = await api(`/api/mlflow/${MLSEL.exp}/${MLSEL.run}?metrics=${MLSERIES.map(s => s[0]).join(",")}`);
