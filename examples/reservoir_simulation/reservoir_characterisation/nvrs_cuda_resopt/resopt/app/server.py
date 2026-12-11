@@ -631,8 +631,19 @@ def _ext_poll():
 threading.Thread(target=_ext_poll, daemon=True).start()
 
 
+# start and exit markers of each step in runs/norne_wf/norne110.log (norne110.sh, post_train.sh)
+_EXT_MARK = {"train": ("== train:", "== train exit"),
+             "metrics": ("== plot_metrics_run.py start", "== plot_metrics_run.py exit"),
+             "ccr": ("== moe_ccr.py start", "== moe_ccr.py exit"),
+             "compare": ("== inference.py start", "== inference.py exit"),
+             "allsteps": ("== all_steps start", "== all_steps exit"),
+             "truedata": ("== make_true_data.py start", "== make_true_data.py exit"),
+             "hm": ("== run_inverse.py start", "== run_inverse.py exit"),
+             "place": ("== placement start", "== placement exit")}
+
+
 @app.get("/api/norne/extlog/{step}")
-def norne_extlog(step: str, n: int = 150):
+def norne_extlog(step: str, n: int = 150, section: int = 0):
     """The last n lines of the log of a Norne step started outside the GUI (norne110.sh, post_train.sh):
     labelling writes runs/norne_wf/label*.log, every other step runs/norne_wf/norne110.log."""
     wf = paths.RUNS / "norne_wf"
@@ -643,11 +654,22 @@ def norne_extlog(step: str, n: int = 150):
         f = wf / "norne110.log"
     if not f.exists():
         return {"file": str(f), "lines": []}
-    with open(f, "rb") as fh:
-        fh.seek(0, 2)
-        size = fh.tell()
-        fh.seek(max(0, size - 200_000))
-        txt = fh.read().decode(errors="replace")
+    if section and step in _EXT_MARK and step != "label":
+        # a finished step: its own section of the chain log, the newest one (start marker to exit marker)
+        a, b = _EXT_MARK[step]
+        data = f.read_bytes()
+        i = data.rfind(a.encode())
+        if i < 0:
+            return {"file": str(f), "lines": []}
+        j = data.find(b.encode(), i)
+        j = len(data) if j < 0 else data.find(b"\n", j) + 1 or len(data)
+        txt = data[max(i, j - 400_000):j].decode(errors="replace")
+    else:
+        with open(f, "rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - 200_000))
+            txt = fh.read().decode(errors="replace")
     lines = [ln.split("\r")[-1] for ln in txt.splitlines()]
     return {"file": str(f), "lines": lines[-int(n):]}
 

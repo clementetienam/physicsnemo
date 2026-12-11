@@ -615,7 +615,8 @@ function streamTo(tab, id, name){
 function attachExtLog(tab){  // a step of this tab running outside the GUI (norne110.sh): tail its log
   const st = (NST.external || []).find(s => STEPS[s]?.tab === tab);
   const el = tabLog(tab);
-  if (!st || !el) return false;
+  if (!el) return false;
+  if (!st) return attachLastLog(tab, el);
   if (TABLOG[tab]?.es) { TABLOG[tab].es.close(); }
   TABLOG[tab] = {id: "ext:" + st};
   el.style.display = "";
@@ -623,6 +624,21 @@ function attachExtLog(tab){  // a step of this tab running outside the GUI (norn
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
     el.textContent = `${st}: running, started outside this page (${d.file})\n` + d.lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
     if (atEnd) el.scrollTop = el.scrollHeight;
+  }).catch(() => {});
+  return true;
+}
+function attachLastLog(tab, el){  // nothing of this tab running: the log of its newest finished step
+  if (Object.entries(NST.jobs || {}).some(([s]) => STEPS[s]?.tab === tab)) return false;  // a GUI job has its own log
+  const done = Object.entries(NST.done || {}).filter(([s, t]) => t && STEPS[s]?.tab === tab).sort((a, b) => b[1] - a[1]);
+  if (!done.length) return false;
+  const [st, t] = done[0], key = "last:" + st + ":" + t;
+  if (TABLOG[tab]?.id === key) return true;  // already shown, a finished log does not change
+  if (TABLOG[tab]?.es) { TABLOG[tab].es.close(); }
+  TABLOG[tab] = {id: key};
+  el.style.display = "";
+  fetch(`/api/norne/extlog/${st}?section=1&n=300`).then(r => r.json()).then(d => {
+    el.textContent = `${st}: finished ${new Date(t * 1000).toLocaleString()}, last run's log (${d.file})\n` + d.lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+    el.scrollTop = el.scrollHeight;
   }).catch(() => {});
   return true;
 }
