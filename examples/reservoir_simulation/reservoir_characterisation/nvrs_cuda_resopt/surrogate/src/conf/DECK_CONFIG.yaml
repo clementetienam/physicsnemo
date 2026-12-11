@@ -249,7 +249,7 @@ custom:
     # ensemble is saved. NVRS-CUDA never runs inside the loops: one run per method's best member (9) and
     # one for the L-BFGS result, so at most 10; the best of the best and the champion are chosen on those.
     competition: "Yes"
-    competition_settings: {max_iter: 6, enkf_windows: 4, rml_samples: 10, rml_iters: 8, dgn_samples: 10, dgn_iters: 8, k: 30, lbfgs_iters: 100}
+    competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 8, dgn_samples: 10, dgn_iters: 8, k: 30, lbfgs_iters: 100}
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model

@@ -125,8 +125,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         t1 = time.time()
         try:
             if m == "EnKF":
+                # one assimilation window per report step (rule 2026-12-11: EnKF assimilates every
+                # step, 10 for Norne); enkf_windows: a number merges steps into that many windows
+                ts = np.asarray(t_idx)[order]
+                nw = cfg.get("enkf_windows", "all")
+                nw = len(np.unique(ts)) if str(nw).lower() == "all" else int(nw)
                 r = history_match(prior, lambda Z: fwd(Z)[:, order], d[order], Cd[order], method=m,
-                                  n_assim=int(cfg.get("enkf_windows", 4)), bounds=(lo, hi), seed=0)
+                                  n_assim=nw, n_times=ts, bounds=(lo, hi), seed=0)
             else:
                 r = history_match(prior, fwd, d, Cd, method=m, max_iter=int(cfg.get("max_iter", 10)),
                                   bounds=(lo, hi), seed=0)

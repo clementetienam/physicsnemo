@@ -372,7 +372,10 @@ def _enkf(prior, forward, d_obs, Cd_diag, n_windows, n_times, taper, bounds, see
     nd = d_obs.size
     M = np.array(prior, float)
     res = HMResult([M.copy()], [], [], [], [])
-    t_of = np.arange(nd) % n_times if n_times else np.arange(nd)
+    if n_times is not None and np.ndim(n_times) == 1 and np.size(n_times) == nd:
+        t_of = np.unique(np.asarray(n_times), return_inverse=True)[1]  # each datum's report step, ranked 0..T-1
+    else:
+        t_of = np.arange(nd) % n_times if n_times else np.arange(nd)
     T = int(t_of.max()) + 1
     edges = np.linspace(0, T, max(1, min(n_windows, T)) + 1).astype(int)
     for w in range(len(edges) - 1):
