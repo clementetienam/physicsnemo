@@ -561,8 +561,8 @@ function renderNset(){
       <label title="The last fraction of the members is held out for testing (NORNE_VAL_FRAC)">Held out <input class="text mono" data-ns="val_frac" value="${esc(s.val_frac)}"></label>
       <label>GPU <select data-ns="gpu">${gs.map(i => `<option value="${i}" ${i === s.gpu ? "selected" : ""}>${esc(gpuName(i))}</option>`).join("")}</select></label>
       ${s.deck ? `<span class="muted" title="${esc(s.deck.full)}">Deck <a href="#" data-godeck class="mono" style="color:${s.deck.exists ? "var(--green2)" : "var(--red)"}">${esc(s.deck.value)}</a>${s.deck.exists ? "" : " (not found)"}</span>` : ""}
-      ${train ? `<label title="Pressure network for training (NORNE_PRESSURE_MODEL); inference uses what was trained">Pressure net <select data-nm="pressure_model">${["FNO","UFNO"].map(m => `<option ${m === (s.pressure_model || "FNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>
-      <label title="Water, oil and gas saturation networks for training (NORNE_SATURATION_MODEL)">Saturation nets <select data-nm="saturation_model">${["FNO","UFNO"].map(m => `<option ${m === (s.saturation_model || "FNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>` : ""}
+      ${train ? `<label title="Pressure network for training (NORNE_PRESSURE_MODEL); inference uses what was trained">Pressure net <select data-nm="pressure_model">${["FNO","UFNO"].map(m => `<option ${m === (s.pressure_model || "UFNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+      <label title="Water, oil and gas saturation networks for training (NORNE_SATURATION_MODEL)">Saturation nets <select data-nm="saturation_model">${["FNO","UFNO"].map(m => `<option ${m === (s.saturation_model || "UFNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>` : ""}
       ${train ? `<span class="muted">Training GPUs</span><span class="gpusel">${gs.map(i => `<label class="${s.train_gpus.includes(i) ? "on" : ""}"><input type="checkbox" data-tg value="${i}" ${s.train_gpus.includes(i) ? "checked" : ""}> ${esc(gpuName(i))}</label>`).join("")}</span>` : ""}`;
   });
 }

@@ -473,7 +473,7 @@ def stop_job(jid: str):
 NORNE_STAGE_SH = Path(__file__).with_name("norne_stage.sh")
 NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
 NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1],
-                  "pressure_model": "FNO", "saturation_model": "FNO"}  # state networks: FNO or UFNO
+                  "pressure_model": "UFNO", "saturation_model": "UFNO"}  # state networks: FNO or UFNO
 
 
 def _norne_settings_file() -> Path:
@@ -536,8 +536,8 @@ def norne_run(req: NorneRun):
     kv = {"NTRAIN": int(s["ntrain"]), "NORNE_VAL_FRAC": float(s["val_frac"]), "GPU": int(s["gpu"]),
           "TRAIN_GPUS": ",".join(str(int(g)) for g in s["train_gpus"]) or str(int(s["gpu"])),
           "SOLVER": _norne_solver(),
-          "NORNE_PRESSURE_MODEL": "UFNO" if str(s.get("pressure_model")).upper() == "UFNO" else "FNO",
-          "NORNE_SATURATION_MODEL": "UFNO" if str(s.get("saturation_model")).upper() == "UFNO" else "FNO"}
+          "NORNE_PRESSURE_MODEL": "FNO" if str(s.get("pressure_model", "UFNO")).upper() == "FNO" else "UFNO",
+          "NORNE_SATURATION_MODEL": "FNO" if str(s.get("saturation_model", "UFNO")).upper() == "FNO" else "UFNO"}
     if os.environ.get("RESOPT_NVRS_HOME"):
         kv["RESOPT_NVRS_HOME"] = os.environ["RESOPT_NVRS_HOME"]
     if req.force:
@@ -670,6 +670,11 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
             size = fh.tell()
             fh.seek(max(0, size - 200_000))
             txt = fh.read().decode(errors="replace")
+        # a running step: only its newest section, not the end of an earlier run before it
+        if step in _EXT_MARK and step != "label":
+            k = txt.rfind(_EXT_MARK[step][0])
+            if k >= 0:
+                txt = txt[k:]
     lines = _undouble([ln.split("\r")[-1] for ln in txt.splitlines()][-3 * int(n):])
     return {"file": str(f), "lines": lines[-int(n):]}
 
