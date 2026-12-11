@@ -258,7 +258,10 @@ optimisation:
   base_deck: G:/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt/runs/norne_wf/placement/matched/NVRS_FULLNORNE.DATA
   # proxy only inside the search: NVRS-CUDA runs once, on the converged best plan
   # (runs/norne_wf/placement_nvrs_check.py, called by placement.ps1)
-  forward: proxy
+  # perwell: the per-well hybrid well model (PW-HYBRID, any number of wells) on the matched model with
+  # the best R2 to the true data (HM_MODELS.joblib); proxy: the CRM proxy
+  forward: perwell
+  perwell_gpu: 1
   target: both
   # GA, PSO, EnOpt (StoSAG: robust expected NPV over the posterior/prior realisations),
   # GA+EnOpt or PSO+EnOpt (GA or PSO places the wells, then EnOpt tunes the rates robustly)

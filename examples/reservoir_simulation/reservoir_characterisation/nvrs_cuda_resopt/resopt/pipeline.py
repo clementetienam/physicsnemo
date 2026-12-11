@@ -926,6 +926,9 @@ def st_optimise(a):
         print("  model: posterior mean of the history match")
     if kind == "proxy":
         fwd = CRMProxy(perm, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))
+    elif kind == "perwell":  # per-well hybrid well model on the best-R2 matched model, any number of wells
+        from resopt.optim.forward import PerWellForward
+        fwd = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
     elif kind == "surrogate":
         rc = ensure_ar_surrogate(a, yes(c.get("retrain_surrogate", "No")))
         if rc:
@@ -961,6 +964,8 @@ def st_optimise(a):
         print(f"  gen {h['gen']:3d}  best NPV {h['best'] / 1e6:10.1f} M$   mean {h['mean'] / 1e6:10.1f} M$", flush=True)
         live.add(str(c["optimiser"]), h["gen"], h["best"], plan)
     def make_fwd(k):  # the chosen forward model on one permeability realisation (nx, ny, nz)
+        if kind == "perwell":  # one matched model: the same forward for every realisation
+            return fwd
         if kind == "proxy":
             return CRMProxy(k, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))
         if kind == "surrogate":

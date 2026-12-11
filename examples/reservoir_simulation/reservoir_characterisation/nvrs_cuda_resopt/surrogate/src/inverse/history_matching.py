@@ -920,13 +920,47 @@ def run_history_matching_loop(
         _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
         _cd = np.asarray(_to_np(CDd), float)
         _cd = np.diag(_cd) if _cd.ndim == 2 else _cd.ravel()
-        run_competition(
+        _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
             to_absolute_path("../RESULTS/HM_RESULTS"),
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
         )
+        # the champion saved as BEST/MEAN_RESERVOIR_MODEL are (ensemble_results.py, the Norne way): rock
+        # PERM/PORO/FAULT plus the surrogate's PRESSURE (bar), SWAT, SOIL, SGAS and Simulated_data_plots,
+        # so well placement reads the matched model's states.  Every rank runs the forward (it is
+        # collective); with one member only rank 0's input is computed; rank 0 writes.
+        try:
+            import gzip
+            import pickle
+            _zc = np.asarray(_comp_out[0], np.float64).ravel()
+            _dc, _o = {}, 0
+            for _k, _n in _comp_layout:
+                _dc[_k] = _zc[_o:_o + _n].reshape(-1, 1).astype(np.float32)
+                _o += _n
+            _epy1 = ensemble_pytorch(
+                _dc, nx, ny, nz, 1, effective, oldfolder,
+                target_min, target_max, minK, maxK, minT, maxT, minP, maxP,
+                minQ, maxQ, minQw, maxQw, minQg, maxQg,
+                steppi, device, steppi_indices, input_variables, cfg,
+            )
+            _T1 = Time[:1] if getattr(Time, "shape", (0,))[0] == Ne else Time
+            _so1 = _forward_chunk(_epy1, 1, _T1)
+            if dist.rank == 0:
+                _champ = dict(_dc)
+                for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS"):
+                    if _k in _so1:
+                        _champ[_k] = np.asarray(_to_np(_so1[_k]), np.float32)
+                _champ["Simulated_data_plots"] = np.asarray(_to_np(_so1["ouut_p"]))
+                _cdir = os.path.join(to_absolute_path("../RESULTS/HM_RESULTS"), "CHAMPION_RESERVOIR_MODEL")
+                os.makedirs(_cdir, exist_ok=True)
+                with gzip.open(os.path.join(_cdir, "CHAMPION_RESERVOIR_MODEL.pkl.gz"), "wb") as _f:
+                    pickle.dump(_champ, _f)
+                logger.info("  champion saved with its surrogate states: CHAMPION_RESERVOIR_MODEL.pkl.gz "
+                            f"({', '.join(_champ)})")
+        except Exception as _ex:  # the rock-only champion from competition.py stands
+            logger.info(f"  champion states not saved: {type(_ex).__name__}: {_ex}")
 
     # ── α evolution plot (rank 0 only) ───────────────────────────────────────
     if dist.rank == 0:

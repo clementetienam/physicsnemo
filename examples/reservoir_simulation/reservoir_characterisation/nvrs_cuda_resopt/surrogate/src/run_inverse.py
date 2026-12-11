@@ -744,6 +744,13 @@ def main(cfg: DictConfig) -> None:
         flow=flow,
     )
     os.chdir(oldfolder)
+    if dist.rank == 0:  # every matched model in one dict: HM_RESULTS/HM_MODELS.joblib
+        try:
+            from inverse.utils.hm_models_joblib import build as _build_hm_models
+            _build_hm_models(to_absolute_path("../RESULTS/HM_RESULTS"), log=logger.info,
+                             true_mat=True_mat, times=Time_unie1, well_names=well_names)
+        except Exception as _ex:
+            logger.info(f"HM_MODELS.joblib not written: {type(_ex).__name__}: {_ex}")
     if dist.rank == 0:
         logger.info("****************************************************************")
         logger.info("              SECTION ADAPTIVE REKI (α-REKI) ENDED              ")

@@ -76,6 +76,12 @@ def load():
     ctrl = schedule_controls(str(SIM / "NORPT_NOKH.SCH"), wells)[si - 1]          # (T, n_pr, 4)
     X, Yw = build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl, t, Y)
     log(f"per-well rows: X {X.shape}, Y {Yw.shape}, report steps {si.tolist()}, {len(wells)} producers")
+    # a NEW well (placement) has no history control: the median rate target of the open producers at
+    # each report step, open flag 1 (saved in perwell_choice.json with the time axis)
+    op = ctrl[:, :, 3] > 0.5
+    new_ctrl = np.stack([np.array([np.median(ctrl[k, op[k], q]) if op[k].any() else 0.0 for k in range(len(si))])
+                         for q in range(3)] + [np.ones(len(si))], 1)
+    load.extra = {"t_days": t.tolist(), "new_well_ctrl": new_ctrl.tolist(), "n_producers_trained": len(wells)}
     return X, Yw, wells, si
 
 
@@ -232,7 +238,8 @@ def main():
             torch.save({"state": m.state_dict(), "kind": "lstm" if c == "PW-LSTM" else "fno",
                         "n_features": X.shape[2], "T": X.shape[1]}, OUTM / f"{c.lower().replace('-', '_')}.pt")
     (OUTM / "perwell_choice.json").write_text(json.dumps({"per_quantity": pick, "y_scale": ysc.tolist(),
-                                                          "features": list(FEATURES)}, indent=1))
+                                                          "features": list(FEATURES),
+                                                          **getattr(load, "extra", {})}, indent=1))
     WM.mkdir(parents=True, exist_ok=True)
     (WM / "perwell.json").write_text(json.dumps(res, indent=1))
     np.savez_compressed(WM / "perwell_heldout.npz", Y_true=Yw[te].astype(np.float32),

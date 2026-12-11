@@ -8,10 +8,10 @@
 #   2. resopt's optimise stage (placement.yaml): GA over 4 producers + 2 injectors, NPV over
 #      3650 days, every candidate on the CRM proxy; then ONE NVRS-CUDA run of the best plan (GPU 1).
 # Run it only after run_inverse.py has finished:  .\runs\norne_wf\placement.ps1  [-Which MEAN]
-param([string]$Which = "CHAMPION")
+param([string]$Which = "AUTO")   # AUTO: the matched model with the best R2 to the true data (HM_MODELS.joblib)
 $ErrorActionPreference = "Stop"
 $R = "G:\NVIDIA\DevTech_work\physicsnemo_src\examples\reservoir_simulation\nvrs_cuda_resopt"
-$best = "$R\surrogate\RESULTS\HM_RESULTS\${Which}_RESERVOIR_MODEL\${Which}_RESERVOIR_MODEL.pkl.gz"
+$best = if ($Which -in @("AUTO", "P10", "P50", "P90")) { "$R\surrogate\RESULTS\HM_RESULTS\HM_MODELS.joblib" } else { "$R\surrogate\RESULTS\HM_RESULTS\${Which}_RESERVOIR_MODEL\${Which}_RESERVOIR_MODEL.pkl.gz" }
 if (-not (Test-Path $best)) { throw "no history-matched model yet: $best (run_inverse.py has not finished)" }
 
 wsl -e bash -c "source /root/physicsnemo_venv/bin/activate && python /mnt/g/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt/runs/norne_wf/hm_to_deck.py --which $Which"

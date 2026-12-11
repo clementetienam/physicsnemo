@@ -40,6 +40,16 @@ def load_model(which, member):
     if member is not None:  # a labelled member, in the units labelling wrote (mD)
         d = pickle.load(gzip.open(SUR / "data" / "static.pkl.gz"))
         return d["ensemble"][:, member], d["ensemblep"][:, member], d["ensemblefault"][:, member], f"member {member}"
+    hmj = SUR / "RESULTS" / "HM_RESULTS" / "HM_MODELS.joblib"
+    if which in ("AUTO", "P10", "P50", "P90") or (which != "CHAMPION" and not (
+            SUR / "RESULTS" / "HM_RESULTS" / f"{which}_RESERVOIR_MODEL").exists()):
+        # every matched model in one file (inverse/utils/hm_models_joblib.py); AUTO = best R2 to the true data
+        import joblib
+        J = joblib.load(hmj)
+        name = J["meta"].get("best_by_r2", "BEST") if which == "AUTO" else which
+        print(f"matched model: {name} from {hmj}" + (" (best R2 against the true data)" if which == "AUTO" else ""))
+        d = J[name]
+        return d["PERM"], d["PORO"], d["FAULT"], f"{hmj}:{name}"
     f = SUR / "RESULTS" / "HM_RESULTS" / f"{which}_RESERVOIR_MODEL" / f"{which}_RESERVOIR_MODEL.pkl.gz"
     d = pickle.load(gzip.open(f))
     return d["PERM"], d["PORO"], d["FAULT"], str(f)
@@ -47,7 +57,7 @@ def load_model(which, member):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--which", default="CHAMPION", choices=["CHAMPION", "BEST", "MEAN"])
+    ap.add_argument("--which", default="CHAMPION", choices=["AUTO", "CHAMPION", "BEST", "MEAN", "P10", "P50", "P90"])
     ap.add_argument("--member", type=int, default=None)
     ap.add_argument("--out", default=str(R / "runs" / "norne_wf" / "placement" / "matched"))
     a = ap.parse_args()

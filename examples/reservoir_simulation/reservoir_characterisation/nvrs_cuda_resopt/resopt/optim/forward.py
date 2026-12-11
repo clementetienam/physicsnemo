@@ -96,6 +96,62 @@ class CRMProxy:
         return Profile(self.t, qo, 0.5 * qo, qw, np.full(K, inj.sum()), len(prods), len(injs))
 
 
+# ----------------------------------------------------------------- per-well hybrid
+class PerWellForward:
+    """Producer rates from the per-well hybrid well model (PW-HYBRID) on the history-matched model, for
+    any number of wells at any location: surrogate/src/perwell_service.py runs once inside WSL on the GPU
+    and answers one plan per call.  Its report times (the training steps, days) are stretched over the
+    horizon.  Injected water is costed from the plan's injection rates; the per-well states are those of
+    the matched model, so injectors do not change the producers' predicted rates."""
+
+    def __init__(self, t_end=3650.0, venv="/root/physicsnemo_venv", src=None, gpu="1"):
+        import threading
+        src = src or _wsl_path(Path(__file__).resolve().parents[2] / "surrogate" / "src")
+        cmd = (f"source {venv}/bin/activate && cd {src} && CUDA_DEVICE_ORDER=PCI_BUS_ID "
+               f"CUDA_VISIBLE_DEVICES={gpu} python -u perwell_service.py")
+        argv = ["wsl", "-e", "bash", "-lc", cmd] if os.name == "nt" else ["bash", "-lc", cmd]
+        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        import json as _json
+        self._json = _json
+        head = self._json.loads(self.proc.stdout.readline() or "{}")
+        if not head.get("ready"):
+            raise RuntimeError("perwell_service.py did not start (see its stderr)")
+        self.model = head["model"]
+        t = np.asarray(head["t_days"], float)
+        self.t = t / t[-1] * t_end
+        self._lock = threading.Lock()
+        print(f"  forward: per-well hybrid on the matched model {self.model}, {len(self.t)} report steps "
+              f"stretched over {t_end:g} days", flush=True)
+
+    def rates(self, plan: Plan) -> np.ndarray:
+        """(n_producers, T, 3) WOPR, WWPR, WGPR in sm3/day."""
+        prods = [dict(i=w.i, j=w.j, k1=w.k1, k2=w.k2) for w in plan.wells if w.kind == "PROD"]
+        if not prods:
+            return np.zeros((0, len(self.t), 3))
+        with self._lock:  # the GA evaluates plans on threads; one request at a time
+            self.proc.stdin.write(self._json.dumps({"wells": prods}) + "\n")
+            self.proc.stdin.flush()
+            r = self._json.loads(self.proc.stdout.readline())
+        if "error" in r:
+            raise RuntimeError(f"perwell_service: {r['error']}")
+        return np.asarray(r["rates"], float)
+
+    def __call__(self, plan: Plan) -> Profile:
+        q = self.rates(plan)
+        K = len(self.t)
+        inj = sum(w.rate for w in plan.wells if w.kind == "INJ")
+        qo, qw, qg = (q[..., i].sum(0) if len(q) else np.zeros(K) for i in range(3))
+        return Profile(self.t, qo, qg, qw, np.full(K, float(inj)), plan.n_prod, plan.n_inj,
+                       extra={"per_well": q, "model": self.model})
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=30)
+        except Exception:
+            self.proc.kill()
+
+
 # ------------------------------------------------------------------------- NVRS
 _SCHED = re.compile(r"^\s*SCHEDULE\b", re.M)
 

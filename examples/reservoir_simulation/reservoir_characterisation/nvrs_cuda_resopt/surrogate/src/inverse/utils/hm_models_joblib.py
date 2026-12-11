@@ -1,0 +1,161 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: Apache-2.0
+# Author: Clement Etienam
+"""One file with every history-matched model: RESULTS/HM_RESULTS/HM_MODELS.joblib.
+
+    {"BEST":     {"PERM", "PORO", "FAULT", "PRESSURE", "SWAT", "SOIL", "SGAS", "WELLS"},
+     "MEAN":     {...}, "P10": {...}, "P50": {...}, "P90": {...}, "PRIOR": {...},
+     "CHAMPION": {...}   (the competition champion, when the competition ran),
+     "meta":     {...}}
+
+Read from what the history match already wrote (the Norne way): PERCENTILE/
+Posterior_Ensembles_percentile.joblib holds P10, P50, P90, best, mean and the prior in that column order,
+each with its surrogate states; CHAMPION_RESERVOIR_MODEL.pkl.gz holds the champion.
+Shapes: PERM/PORO/FAULT (n_cells,) or (n_faults,); PRESSURE (bar) and saturations (T, nx, ny, nz);
+WELLS (T, 3 N_pr) as WOPR | WWPR | WGPR.  Smaller on disk: rock and pressure float32, saturations float16
+(steps of 5e-4), compress=3.  P10 should equal BEST and P50 is often close to MEAN: logged.
+"""
+from __future__ import annotations
+
+import gzip
+import os
+import pickle
+
+import joblib
+import numpy as np
+
+ORDER = ("P10", "P50", "P90", "BEST", "MEAN", "PRIOR")
+STATE_KEYS = (("PRESSURE", "Pressures"), ("SWAT", "Water_saturation"), ("SOIL", "Oil_saturation"),
+              ("SGAS", "Gas_saturation"))
+
+
+def _rock(a, m):
+    a = np.asarray(a)
+    return np.asarray(a[:, m] if a.ndim == 2 else a, np.float32)
+
+
+def _state(key, a):
+    return np.asarray(a, np.float32 if key == "PRESSURE" else np.float16)
+
+
+QN = ("WOPR", "WWPR", "WGPR")
+PLOT_MODELS = ("BEST", "MEAN", "P10", "P50", "P90", "CHAMPION")
+
+
+def _r2(p, y):
+    return float(1.0 - np.sum((p - y) ** 2) / max(np.sum((y - y.mean()) ** 2), 1e-12))
+
+
+def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
+    """Production profiles of BEST, MEAN, P10, P50, P90 (and CHAMPION) against the true data, one 5 x 5
+    figure per quantity for the producers; R2 per model and quantity; a bar chart of R2 and a histogram of
+    the per-well R2 of each model.  The model with the highest mean R2 over WOPR, WWPR and WGPR is the
+    best-matched model (meta "best_by_r2"), the one well placement starts from."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    models = [m for m in PLOT_MODELS if m in out and "WELLS" in out[m]]
+    T, nq = true_mat.shape
+    n_pr = nq // 3
+    t = np.arange(T) if times is None else np.asarray(times, float).ravel()[:T]
+    names = list(well_names) if well_names is not None else [f"P{i + 1}" for i in range(n_pr)]
+    cols = {m: matplotlib.colormaps["jet"](v) for m, v in zip(models, np.linspace(0.05, 0.95, len(models)))}
+    pdir = os.path.join(hm_dir, "HM_MODELS_PLOTS")
+    os.makedirs(pdir, exist_ok=True)
+    r2 = {m: {} for m in models}
+    r2_well = {m: {} for m in models}
+    for q, qn in enumerate(QN):
+        Y = true_mat[:, q * n_pr:(q + 1) * n_pr]
+        for m in models:
+            P = np.asarray(out[m]["WELLS"], float)[:T, q * n_pr:(q + 1) * n_pr]
+            r2[m][qn] = _r2(P, Y)
+            r2_well[m][qn] = [_r2(P[:, w], Y[:, w]) if np.ptp(Y[:, w]) > 0 else np.nan for w in range(n_pr)]
+        fig, axs = plt.subplots(5, 5, figsize=(22, 18))
+        for w, ax in enumerate(axs.ravel()):
+            if w >= n_pr:
+                ax.axis("off")
+                continue
+            ax.plot(t, Y[:, w], "k-", lw=2.4, label="True")
+            for m in models:
+                P = np.asarray(out[m]["WELLS"], float)[:T, q * n_pr + w]
+                ax.plot(t, P, "--", color=cols[m], lw=1.5, label=f"{m} (R2 {r2[m][qn]:.3f})")
+            ax.set_title(names[w], fontsize=10)
+            ax.grid(alpha=0.3)
+        h, lb = axs.ravel()[0].get_legend_handles_labels()
+        fig.legend(h, lb, loc="lower right", bbox_to_anchor=(0.98, 0.04), fontsize=12)
+        fig.suptitle(f"{qn}: history-matched models against the true data (sm3/day)", fontsize=16)
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        fig.savefig(os.path.join(pdir, f"{qn}_models.png"), dpi=110)
+        plt.close(fig)
+    mean_r2 = {m: float(np.mean([r2[m][qn] for qn in QN])) for m in models}
+    best = max(mean_r2, key=mean_r2.get)
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(18, 6))
+    x = np.arange(len(QN) + 1)
+    wd = 0.8 / len(models)
+    for i, m in enumerate(models):
+        a1.bar(x + i * wd, [r2[m][qn] for qn in QN] + [mean_r2[m]], wd, color=cols[m],
+               label=m + ("  (best)" if m == best else ""))
+    a1.set_xticks(x + 0.4 - wd / 2, list(QN) + ["mean"])
+    a1.set_ylabel("R2 against the true data")
+    a1.legend(loc="lower left", fontsize=9)
+    a1.grid(axis="y", alpha=0.3)
+    for m in models:
+        v = np.concatenate([np.asarray(r2_well[m][qn], float) for qn in QN])
+        a2.hist(np.clip(v[np.isfinite(v)], -1, 1), bins=30, alpha=0.45, color=cols[m], label=m)
+    a2.set_xlabel("per-well R2 (WOPR, WWPR, WGPR; clipped at -1)")
+    a2.set_ylabel("count")
+    a2.legend()
+    fig.suptitle(f"Accuracy of the history-matched models; best by mean R2: {best} ({mean_r2[best]:.3f})")
+    fig.tight_layout()
+    fig.savefig(os.path.join(pdir, "R2_models.png"), dpi=110)
+    plt.close(fig)
+    log(f"HM_MODELS: R2 {', '.join(f'{m} {mean_r2[m]:.3f}' for m in models)}; best by R2: {best}; plots in {pdir}")
+    return {"r2": r2, "r2_per_well": r2_well, "mean_r2": mean_r2, "best_by_r2": best, "plots": pdir}
+
+
+def build(hm_dir, log=print, true_mat=None, times=None, well_names=None):
+    hm_dir = str(hm_dir)
+    src = os.path.join(hm_dir, "PERCENTILE", "Posterior_Ensembles_percentile.joblib")
+    if not os.path.exists(src):
+        src = os.path.join(hm_dir, "Posterior_Ensembles_percentile.joblib")
+    X = joblib.load(src)
+    out = {}
+    for m, name in enumerate(ORDER):
+        d = {}
+        for key, rk in (("PERM", "PERM_Reali"), ("PORO", "PORO_Reali"), ("FAULT", "FAULT_Reali")):
+            if X.get(rk) is not None and m < np.asarray(X[rk]).shape[-1]:
+                d[key] = _rock(X[rk], m)
+        for key, sk in STATE_KEYS:
+            if X.get(sk) is not None:
+                d[key] = _state(key, np.asarray(X[sk])[m])
+        if X.get("Simulated_data_plots") is not None:
+            d["WELLS"] = np.asarray(np.asarray(X["Simulated_data_plots"])[m], np.float32)
+        out[name] = d
+    ch = os.path.join(hm_dir, "CHAMPION_RESERVOIR_MODEL", "CHAMPION_RESERVOIR_MODEL.pkl.gz")
+    if os.path.exists(ch):
+        with gzip.open(ch, "rb") as f:
+            c = pickle.load(f)
+        d = {k: _rock(c[k], 0) for k in ("PERM", "PORO", "FAULT") if k in c}
+        for key, _ in STATE_KEYS:
+            if key in c:
+                d[key] = _state(key, np.asarray(c[key])[0])
+        if "Simulated_data_plots" in c:
+            d["WELLS"] = np.asarray(np.asarray(c["Simulated_data_plots"])[0], np.float32)
+        out["CHAMPION"] = d
+    out["meta"] = {"models": [k for k in out if k != "meta"], "source": src,
+                   "units": {"PERM": "as the history match keeps it", "PRESSURE": "bar",
+                             "WELLS": "WOPR | WWPR | WGPR, sm3/day"},
+                   "layout": {"states": "(T, nx, ny, nz)", "WELLS": "(T, 3 N_pr)"}}
+    for a, b in (("P10", "BEST"), ("P50", "MEAN")):
+        if "PERM" in out[a] and "PERM" in out[b]:
+            log(f"HM_MODELS: {a} vs {b} max |dPERM| = {float(np.max(np.abs(out[a]['PERM'] - out[b]['PERM']))):.4g}")
+    if true_mat is not None:
+        try:
+            out["meta"].update(score_and_plot(out, np.asarray(true_mat, float), times, well_names, hm_dir, log))
+        except Exception as ex:  # the file is still written; say why the plots are missing
+            log(f"HM_MODELS: production plots not made: {type(ex).__name__}: {ex}")
+    dst = os.path.join(hm_dir, "HM_MODELS.joblib")
+    joblib.dump(out, dst, compress=3)
+    log(f"HM_MODELS: {', '.join(out['meta']['models'])} -> {dst} ({os.path.getsize(dst) / 1e6:.1f} MB)")
+    return dst
