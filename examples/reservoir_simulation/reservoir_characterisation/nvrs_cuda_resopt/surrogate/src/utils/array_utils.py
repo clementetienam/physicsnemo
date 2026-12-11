@@ -692,3 +692,18 @@ def log_system_info(logger=None):
     _SYSTEM_LOGGED = True
     for line in format_system_info().splitlines():
         (logger.info if logger is not None else print)(line)
+
+
+# ── Report steps the surrogate is trained on (rule, 2026-12-11) ─────────────────────────────────
+# Always the first and the last report step of the deck (Norne: step 1 = day 8, step 247 =
+# day 3312) and steppi - 2 distinct steps drawn at random in between, sorted.  The draw is logged
+# and saved in conversions.mat (steppi_indices), which every later stage reads.
+def norne_report_steps(steppi, n_report=None, seed=None):
+    import os
+    n = int(n_report or os.environ.get("NORNE_N_REPORT", "247"))
+    if steppi < 2 or steppi > n:
+        raise ValueError(f"steppi = {steppi} must be between 2 and the {n} report steps")
+    s = os.environ.get("NORNE_STEP_SEED", "") if seed is None else seed
+    rng = np.random.default_rng(None if s in ("", None) else int(s))
+    mid = np.sort(rng.choice(np.arange(2, n), size=steppi - 2, replace=False))
+    return np.concatenate([[1], mid, [n]]).astype(int)

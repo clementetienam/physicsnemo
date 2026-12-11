@@ -344,11 +344,21 @@ def _file_control(cfg_path: Path, p: str, v: Any):
         folder = t.parent
         pre = v.replace("\\", "/").rsplit("/", 1)[0] + "/" if "/" in v.replace("\\", "/") else ""
         if t.is_dir():
-            items = sorted(d.name for d in folder.iterdir() if d.is_dir() and not d.name.startswith("."))
+            def _isdir(d):  # a WSL symlink (surrogate/RUNS while labelling) cannot be read from Windows
+                try:
+                    return d.is_dir()
+                except OSError:
+                    return False
+            items = sorted(d.name for d in folder.iterdir() if _isdir(d) and not d.name.startswith("."))
             return {"kind": "file", "folder": True, "options": [pre + n for n in items],
                     "base": "" if q.is_absolute() else str(b), "dir": str(folder), "linux": _linux_cfg(cfg_path)}
         ext = t.suffix.lower()
-        files = sorted((f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")),
+        def _isfile(f):
+            try:
+                return f.is_file()
+            except OSError:
+                return False
+        files = sorted((f for f in folder.iterdir() if _isfile(f) and not f.name.startswith(".")),
                        key=lambda f: (f.suffix.lower() != ext, f.name.lower()))
         return {"kind": "file", "folder": False, "options": [pre + f.name for f in files][:300],
                 "base": "" if q.is_absolute() else str(b), "dir": str(folder), "linux": _linux_cfg(cfg_path)}

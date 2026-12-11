@@ -722,6 +722,10 @@ def compare_and_analyze_results(
     # ── 2. Build Time vector ─────────────────────────────────────────────────────
     os.chdir(to_absolute_path("../simulator_data"))
     Time = Get_Time(nx, ny, nz, steppi, steppi_indices, Ne)
+    if Time.shape[1] < steppi and _Time_in is not None and np.asarray(_Time_in).shape[1] >= steppi:
+        # all-steps test (NORNE_ALL_STEPS): the training data hold only the trained report
+        # steps, so the times come from the simulator run being compared
+        Time = np.asarray(_Time_in)
     Time_unie = np.zeros(steppi)
     for i in range(steppi):
         Time_unie[i] = Time[0, i, 0, 0, 0]
@@ -964,6 +968,10 @@ def compare_and_analyze_results(
     # ── 11. Rebuild Time vector (matches original behaviour) ─────────────────────
     os.chdir(to_absolute_path("../simulator_data"))
     Time = Get_Time(nx, ny, nz, steppi, steppi_indices, Ne)
+    if Time.shape[1] < steppi and _Time_in is not None and np.asarray(_Time_in).shape[1] >= steppi:
+        # all-steps test (NORNE_ALL_STEPS): the training data hold only the trained report
+        # steps, so the times come from the simulator run being compared
+        Time = np.asarray(_Time_in)
     Time_unie = np.zeros(steppi)
     for i in range(steppi):
         Time_unie[i] = Time[0, i, 0, 0, 0]
@@ -1053,6 +1061,10 @@ def compare_and_analyze_results(
     # ── 11. Rebuild Time vector (matches original behaviour) ─────────────────────
     os.chdir(to_absolute_path("../simulator_data"))
     Time = Get_Time(nx, ny, nz, steppi, steppi_indices, Ne)
+    if Time.shape[1] < steppi and _Time_in is not None and np.asarray(_Time_in).shape[1] >= steppi:
+        # all-steps test (NORNE_ALL_STEPS): the training data hold only the trained report
+        # steps, so the times come from the simulator run being compared
+        Time = np.asarray(_Time_in)
     Time_unie = np.zeros(steppi)
     for i in range(steppi):
         Time_unie[i] = Time[0, i, 0, 0, 0]
@@ -1099,6 +1111,58 @@ def compare_and_analyze_results(
         Time_vector, well_names, N_pr, cfg,
     )
 
+    # ── 13b. HYBRID well model (per quantity, well_model_choice.json): the head carried to
+    #         history matching and well placement; results in PEACEMANN_HYBRID ─────────────
+    FNO_hyb_wopr = FNO_hyb_wwpr = FNO_hyb_wgpr = None
+    if os.environ.get("NORNE_INFER_HYBRID", "1") == "1":
+        try:
+            os.chdir(oldfolder)
+            _hdir = to_absolute_path(os.path.join(os.path.dirname(source_directory), "PEACEMANN_HYBRID"))
+            if os.path.exists(_hdir):
+                shutil.rmtree(_hdir)
+            os.makedirs(_hdir, exist_ok=True)
+            for fname in ("Evolution.gif", "R2L2.png"):
+                _src = os.path.join(source_directory, fname)
+                if os.path.exists(_src):
+                    shutil.copy(_src, os.path.join(_hdir, fname))
+            logger.info("Using the HYBRID well model (best candidate per quantity)")
+            _t3 = time.time()
+            simout = Forward_model_ensemble(
+                Ne, inn, steppi,
+                min_inn_fcn, max_inn_fcn,
+                target_min,  target_max,
+                minK, maxK, minT, maxT, minP, maxP,
+                models, device,
+                min_out_fcn, max_out_fcn,
+                Time, active_mask_3d,
+                "HYBRID", num_cores, pred_type, oldfolder, degg, experts,
+                min_out_fcn2, max_out_fcn2,
+                min_inn_fcn2, max_inn_fcn2,
+                producers, compdat_data,
+                output_variables, well_measurements,
+                cfg, N_pr, lenwels, active_mask_3d_yes,
+                awater, agas, aoil, aqq,
+                nx, ny, nz,
+                minQ, maxQ, minQw, maxQw, minQg, maxQg,
+            )
+            print(f"Reservoir simulation with NVIDIA PhysicsNeMo (HYBRID well model)  took: "
+                  f"{timedelta(seconds=round(time.time() - _t3))} secs (Wall clock time)")
+            ouut_hyb = simout["ouut_p"]
+            os.chdir(_hdir)
+            write_rsm(ouut_hyb[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
+            write_rsm(out_fcn_true[0, :, :], Time_vector, "Flow", well_names, N_pr)
+            FNO_hyb_wopr = ouut_hyb[0, :, :N_pr]
+            FNO_hyb_wwpr = ouut_hyb[0, :, N_pr:2 * N_pr]
+            FNO_hyb_wgpr = ouut_hyb[0, :, 2 * N_pr:3 * N_pr]
+            plot_rsm_percentile(FNO_hyb_wopr, Truedata_wopr, Time_vector, well_names, N_pr, "WOPR")
+            plot_rsm_percentile(FNO_hyb_wwpr, Truedata_wwpr, Time_vector, well_names, N_pr, "WWPR")
+            plot_rsm_percentile(FNO_hyb_wgpr, Truedata_wgpr, Time_vector, well_names, N_pr, "WGPR")
+        except Exception as _ex:  # the three heads above stand; say why the hybrid is missing
+            logger.info(f"HYBRID well model pass skipped: {type(_ex).__name__}: {_ex}")
+            FNO_hyb_wopr = None
+        os.chdir(oldfolder)
+        os.chdir(to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS"))
+
     # ── 14. RMSE summary + histogram (CCR vs FNO vs FNO+CCR hybrid) ──────────
     def compute_rmse(pred, true):
         """Compute normalised RMSE between predicted and true arrays.
@@ -1142,6 +1206,13 @@ def compare_and_analyze_results(
     avg_hybrid = np.mean([rmse[t]["FNO+CCR"] for t in rmse])
 
     avg_scores = {"CCR": avg_ccr, "FNO": avg_fno, "FNO+CCR": avg_hybrid}
+    if FNO_hyb_wopr is not None:
+        for _t, _p, _y in (("wopr", FNO_hyb_wopr, Truedata_wopr), ("wwpr", FNO_hyb_wwpr, Truedata_wwpr),
+                           ("wgpr", FNO_hyb_wgpr, Truedata_wgpr)):
+            rmse[_t]["HYBRID"] = compute_rmse(_p, _y)
+        avg_scores["HYBRID"] = float(np.mean([rmse[t]["HYBRID"] for t in rmse]))
+        print(f"  HYBRID well model — WOPR {rmse['wopr']['HYBRID']:.4f}  WWPR {rmse['wwpr']['HYBRID']:.4f}  "
+              f"WGPR {rmse['wgpr']['HYBRID']:.4f}  avg {avg_scores['HYBRID']:.4f}")
     best       = min(avg_scores, key=avg_scores.get)
     best_avg   = avg_scores[best]
 
@@ -1177,6 +1248,8 @@ def compare_and_analyze_results(
         "Neural Operator — FNO+CCR",
     ]
     keys = ["CCR", "FNO", "FNO+CCR"]
+    if FNO_hyb_wopr is not None:
+        keys.append("HYBRID"); labels.append("HYBRID well model (per quantity)"); colors.append("#000000")
 
     for ax, tag, title in zip(axes.flatten(), tags, titles, strict=False):
         values = [rmse[tag][k] for k in keys]

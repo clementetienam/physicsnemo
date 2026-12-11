@@ -7,15 +7,15 @@
    its well model) and the same data (WOPR, WWPR, WGPR; zero points removed; Norne's row scaling
    and Cd):
        aREKI and ES-MDA exactly as the Norne code runs them (inverse/history_matching.py loop),
-       and on top EKI, EnKF, EnRML, IES, IES2 (resopt.hm.ensemble) and RML (resopt.hm.refine.rml from the
-       prior mean).
+       and on top EKI, EnKF, EnRML, IES, IES2 (resopt.hm.ensemble), RML and DGN (resopt.hm.refine, from
+       the prior mean).
    Parameters are the rock as aREKI updates it (PERM, PORO, FAULT), no new parameterisation.
    Every ensemble iteration and refiner step runs on the surrogate: NVRS-CUDA is never inside a loop.
-2. The best member of each (lowest surrogate data misfit) gets ONE NVRS-CUDA run (8 runs);
+2. The best member of each (lowest surrogate data misfit) gets ONE NVRS-CUDA run (9 runs);
    the lowest NVRS misfit is the best of the best.
-3. The best of the best starts pCN-MCMC, SMC and L-BFGS (torch.optim.LBFGS) on the surrogate; each
-   of the three results gets ONE NVRS-CUDA run (3 runs).  The champion is the lowest NVRS misfit
-   of those three and the best of the best.  8 + 3 = 11 NVRS-CUDA runs at most.
+3. The best of the best starts L-BFGS (torch.optim.LBFGS, at most 300 iterations) on the surrogate;
+   its result gets ONE NVRS-CUDA run.  The champion is the lower NVRS misfit of the L-BFGS result and
+   the best of the best.  9 + 1 = 10 NVRS-CUDA runs at most.  No pCN-MCMC, no SMC.
 4. Saved under RESULTS/HM_RESULTS:
        COMPETITION/<method>_ensemble.npz   every ensemble (prior and each method's posterior)
        COMPETITION/refine_<method>.npz     each refiner's point and sample
@@ -41,7 +41,8 @@ if str(_R) not in sys.path:
     sys.path.insert(0, str(_R))
 
 ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
-REFINERS = ("pCN", "SMC", "L-BFGS")
+# rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 300 iterations
+REFINERS = ("L-BFGS",)
 
 
 def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
@@ -70,7 +71,7 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
     return emb(best[1][None])[0], None, hist
 
 
-MAX_NVRS = 11   # 8 methods' best members + 3 refiners
+MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the L-BFGS result
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
@@ -82,7 +83,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     from one NVRS-CUDA run of rock vector z (None: rank on the surrogate).  Returns (champion z, best-of-best
     method's ensemble, summary dict)."""
     from resopt.hm.ensemble import history_match
-    from resopt.hm.refine import Target, rml, pcn_, smc_
+    from resopt.hm.refine import Target, rml, dgn
     from resopt.hm.sampling import Subspace
 
     cfg = dict(cfg or {})
@@ -143,11 +144,18 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         enter("RML", t.z(S), time.time() - t1)
     except Exception as ex:
         log(f"  [RML] failed: {type(ex).__name__}: {ex}")
+    t1 = time.time()
+    try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
+        t = Target(sub, prior.mean(0), fwd, d, sd)
+        _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
+                      iters=int(cfg.get("dgn_iters", 8)), log=log)
+        enter("DGN", t.z(S), time.time() - t1)
+    except Exception as ex:
+        log(f"  [DGN] failed: {type(ex).__name__}: {ex}")
 
     n_nvrs = [0]
 
-    def check(z, tag):
-        """One NVRS-CUDA run of z: its data misfit, or None (no NVRS, a failure or the budget spent)."""
+    def _check_local(z, tag):
         if nvrs is None or n_nvrs[0] >= MAX_NVRS:
             return None
         n_nvrs[0] += 1
@@ -161,6 +169,21 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}] failed: {type(ex).__name__}: {ex}")
             return None
 
+    def check(z, tag):
+        """One NVRS-CUDA run of z: its data misfit, or None (no NVRS, a failure or the budget spent).
+        Under torchrun only rank 0 runs NVRS (nvrs is None elsewhere); its answer is broadcast so every
+        rank picks the same best of the best and runs the same L-BFGS (the forward is collective)."""
+        v = _check_local(z, tag)
+        try:
+            import torch.distributed as _td
+            if _td.is_available() and _td.is_initialized() and _td.get_world_size() > 1:
+                box = [v, n_nvrs[0]]
+                _td.broadcast_object_list(box, src=0)
+                v, n_nvrs[0] = box
+        except ImportError:
+            pass
+        return v
+
     for k, v in ent.items():  # one NVRS run per method: its best member
         v["nvrs"] = check(v["Z"][v["best"]], k)
     key = lambda k: (ent[k]["nvrs"] is None, ent[k]["nvrs"] if ent[k]["nvrs"] is not None else ent[k]["phi"][ent[k]["best"]])  # noqa: E731
@@ -172,14 +195,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     for k in order_m:
         nv = ent[k]["nvrs"]
         log(f"    {k:6s} {ent[k]['phi'][ent[k]['best']]:.5g} | {'-' if nv is None else f'{nv:.5g}'}")
-    log(f"  best of the best: {bob} (NVRS {ent[bob]['nvrs']}); refining it with pCN-MCMC, SMC and L-BFGS")
+    log(f"  best of the best: {bob} (NVRS {ent[bob]['nvrs']}); refining it with L-BFGS "
+        f"(at most {int(cfg.get('lbfgs_iters', 300))} iterations)")
 
     t = Target(sub, z_bob, fwd, d, sd)
     ens_xi = sub.coords(ent[bob]["Z"])
     ref = {}
-    runs = {"pCN": lambda: pcn_(t, int(cfg.get("pcn_chains", 20)), int(cfg.get("pcn_steps", 40)), log=log),
-            "SMC": lambda: smc_(t, ens_xi, int(cfg.get("smc_particles", 60)), log=log),
-            "L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 40)), log=log)}
+    runs = {"L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 300)), log=log)}
     for m in REFINERS:
         t1, n0 = time.time(), t.n_fwd
         try:

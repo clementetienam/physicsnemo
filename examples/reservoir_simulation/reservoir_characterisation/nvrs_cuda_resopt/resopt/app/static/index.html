@@ -247,7 +247,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div>
         <div class="card"><h3>Log</h3><div class="log sm" data-log></div></div>
-        <div class="card"><h3>Reports</h3>
+        <div class="card"><h3>Simulation report (reduced size)</h3><div class="secframe" data-section="simulate"></div></div>
+        <div class="card"><h3>All reports</h3>
           <p>Every run writes a report: each NVRS run its own page (fields, wells, timing), and with <b>Compare with OPM Flow</b> the side-by-side comparison. The newest opens below when a run ends; any other model's reports under <span class="mono">runs/</span> are listed too.</p>
           <div class="row" style="gap:6px;margin-bottom:6px"><select id="rep_pick" style="flex:1;min-width:0"></select>
             <button class="btn sm" id="rep_show">Show</button><a class="btn sm ghost" id="rep_open" target="_blank" rel="noopener">Open in a new tab</a></div>
@@ -290,7 +291,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       <div style="max-height:260px;overflow:auto"><table class="list" id="mlruns"></table></div>
       <div class="legend" id="mllegend"></div>
       <div class="chart" id="mlchart"></div>
-      <div id="metricspng"></div>
+      <div class="secframe" data-section="train"></div>
     </div>
     <div class="card"><h3>Surrogate settings</h3><p>Losses, optimiser, scheduler and the fluid properties used by the physics loss. The workflow fixes PINO, the batch size (4) and at most 300 epochs, so those are not listed.</p>
       <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_train"></div></div>
@@ -307,6 +308,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
     </div>
+    <div class="card"><h3>Well-model report</h3><div class="secframe" data-section="ccr"></div></div>
   </section>
 
   <!-- ============================================================ 5 compare -->
@@ -320,7 +322,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
     </div>
-    <div class="card"><h3>Comparison results</h3><div id="allsteps_links"></div><div class="gallery" id="gal_compare"></div></div>
+    <div class="card"><h3>Comparison: 10 trained report steps</h3><div class="secframe" data-section="compare"></div></div>
+    <div class="card"><h3>All-steps stress test</h3><div class="secframe" data-section="allsteps"></div></div>
   </section>
 
   <!-- ============================================================ 6 history matching -->
@@ -334,7 +337,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
     </div>
-    <div class="card"><h3>Competition result</h3><div id="comp"></div><div class="gallery" id="gal_hm" style="margin-top:10px"></div></div>
+    <div class="card"><h3>Competition result</h3><div id="comp"></div><div class="secframe" data-section="hm" style="margin-top:10px"></div></div>
     <div class="card"><h3>Norne history-matching settings</h3><p><span class="mono">competition: Yes</span> runs every method and picks the champion; <span class="mono">No</span> runs the one method in <span class="mono">assimilation</span>.</p>
       <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_hm_norne"></div></div>
     <div class="card stage"><h3>Any other deck</h3>
@@ -354,6 +357,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div class="card"><h3>Log</h3><div class="log sm" data-log></div></div>
     </div>
+    <div class="card"><h3>Placement report: decisions, movie, NVRS check</h3><div class="secframe" data-section="place"></div></div>
     <div class="card"><h3>Live: the best plan of every generation</h3>
       <div class="row" style="margin-bottom:8px">
         <button class="btn sm" id="lv_play">Play</button>
@@ -438,8 +442,7 @@ function show(id){
   if (id === "results") loadResults();
   if (id === "guide") loadGuide();
   if (id === "train") loadMlflow();
-  if (id === "compare") loadGallery("gal_compare", "FORWARD_RESULTS,COMPARE_RESULTS");
-  if (id === "hm") loadGallery("gal_hm", "HM_RESULTS");
+  document.querySelectorAll(`#${id} .secframe`).forEach(el => loadSection(el));
   if (id === "place") loadLive();
   if (id === "dash") { loadExternal(); loadDashTrain(); }
   if (["label","train","ccr","compare","hm","place"].includes(id)) { loadSummary(); attachTabLog(id); }
@@ -558,13 +561,16 @@ function renderNset(){
       <label title="The last fraction of the members is held out for testing (NORNE_VAL_FRAC)">Held out <input class="text mono" data-ns="val_frac" value="${esc(s.val_frac)}"></label>
       <label>GPU <select data-ns="gpu">${gs.map(i => `<option value="${i}" ${i === s.gpu ? "selected" : ""}>${esc(gpuName(i))}</option>`).join("")}</select></label>
       ${s.deck ? `<span class="muted" title="${esc(s.deck.full)}">Deck <a href="#" data-godeck class="mono" style="color:${s.deck.exists ? "var(--green2)" : "var(--red)"}">${esc(s.deck.value)}</a>${s.deck.exists ? "" : " (not found)"}</span>` : ""}
+      ${train ? `<label title="Pressure network for training (NORNE_PRESSURE_MODEL); inference uses what was trained">Pressure net <select data-nm="pressure_model">${["FNO","UFNO"].map(m => `<option ${m === (s.pressure_model || "FNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+      <label title="Water, oil and gas saturation networks for training (NORNE_SATURATION_MODEL)">Saturation nets <select data-nm="saturation_model">${["FNO","UFNO"].map(m => `<option ${m === (s.saturation_model || "FNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>` : ""}
       ${train ? `<span class="muted">Training GPUs</span><span class="gpusel">${gs.map(i => `<label class="${s.train_gpus.includes(i) ? "on" : ""}"><input type="checkbox" data-tg value="${i}" ${s.train_gpus.includes(i) ? "checked" : ""}> ${esc(gpuName(i))}</label>`).join("")}</span>` : ""}`;
   });
 }
 document.addEventListener("change", async e => {
-  const k = e.target.dataset?.ns, tg = e.target.hasAttribute?.("data-tg");
-  if (!k && !tg) return;
+  const k = e.target.dataset?.ns, tg = e.target.hasAttribute?.("data-tg"), nm = e.target.dataset?.nm;
+  if (!k && !tg && !nm) return;
   const upd = {};
+  if (nm) upd[nm] = e.target.value;
   if (k) { const v = Number(e.target.value); if (isNaN(v) || v <= 0) return; upd[k] = k === "val_frac" ? v : Math.round(v); }
   if (tg) { const v = [...e.target.closest(".gpusel").querySelectorAll("input:checked")].map(i => Number(i.value)); if (!v.length) { e.target.checked = true; return; } upd.train_gpus = v; }
   NST.settings = await api("/api/norne/settings", upd);
@@ -604,9 +610,24 @@ function streamTo(tab, id, name){
   const es = new EventSource(`/api/jobs/${id}/stream`);
   TABLOG[tab] = {id, es};
   es.onmessage = e => { const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent += JSON.parse(e.data).replace(/\x1b\[[0-9;]*m/g, "") + "\n"; if (atEnd) el.scrollTop = el.scrollHeight; };
-  es.addEventListener("end", e => { const j = JSON.parse(e.data); el.textContent += `\n[${j.status}, ${Math.round(j.elapsed)} s]\n`; el.scrollTop = el.scrollHeight; es.close(); loadNorneStatus(); loadJobs(); loadSummary(); if (tab === "solver") loadReports(true); });
+  es.addEventListener("end", e => { const j = JSON.parse(e.data); el.textContent += `\n[${j.status}, ${Math.round(j.elapsed)} s]\n`; el.scrollTop = el.scrollHeight; es.close(); loadNorneStatus(); loadJobs(); loadSummary(); if (tab === "solver") loadReports(true); document.querySelectorAll(`#${tab} .secframe`).forEach(el => loadSection(el)); });
+}
+function attachExtLog(tab){  // a step of this tab running outside the GUI (norne110.sh): tail its log
+  const st = (NST.external || []).find(s => STEPS[s]?.tab === tab);
+  const el = tabLog(tab);
+  if (!st || !el) return false;
+  if (TABLOG[tab]?.es) { TABLOG[tab].es.close(); }
+  TABLOG[tab] = {id: "ext:" + st};
+  el.style.display = "";
+  fetch(`/api/norne/extlog/${st}`).then(r => r.json()).then(d => {
+    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+    el.textContent = `${st}: running, started outside this page (${d.file})\n` + d.lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+    if (atEnd) el.scrollTop = el.scrollHeight;
+  }).catch(() => {});
+  return true;
 }
 function attachTabLog(tab){  // show the newest job of this tab's steps
+  if (attachExtLog(tab)) return;
   const js = Object.entries(NST.jobs || {}).filter(([s]) => STEPS[s]?.tab === tab).map(([, j]) => j);
   if (!js.length) return;
   js.sort((a, b) => a.t0 - b.t0);
@@ -1047,10 +1068,8 @@ async function loadDashTrain(){
 // ------------------------------------------------- summaries and galleries
 async function loadSummary(){
   let s; try { s = await api("/api/norne/summary"); } catch(e){ return; }
-  $("#metricspng").innerHTML = s.metrics_png ? `<p class="muted" style="margin-top:12px">Training curves (plot_metrics_run.py):</p><a href="/api/file?path=${encodeURIComponent(s.metrics_png)}" target="_blank"><img src="/api/file?path=${encodeURIComponent(s.metrics_png)}&t=${Date.now()}" style="max-width:100%;background:#fff;border-radius:4px"></a>` : "";
   $("#mpsprev").style.display = s.mps_preview ? "" : "none";
   $("#mpsprev").innerHTML = s.mps_preview ? `<h3>Prior preview</h3><a href="/api/file?path=${encodeURIComponent(s.mps_preview)}" target="_blank"><img src="/api/file?path=${encodeURIComponent(s.mps_preview)}&t=${Date.now()}" style="max-width:100%;background:#fff;border-radius:4px"></a>` : "";
-  $("#allsteps_links").innerHTML = s.allsteps.length ? `<p>Every-step reports: ${s.allsteps.map(p => `<a href="/api/file?path=${encodeURIComponent(p)}" target="_blank">${esc(p.split(/[\\/]/).slice(-3).join("/"))}</a>`).join(", ")}</p>` : "";
   const c = s.competition;
   $("#comp").innerHTML = c ? `<div class="kv" style="margin-bottom:10px"><span>Champion</span><b>${esc(c.champion.method)} (NVRS misfit ${fmtNum(c.champion.nvrs)}, surrogate ${fmtNum(c.champion.misfit)})</b>
       <span>Best of the best</span><b>${esc(c.best_of_best.method)}</b><span>NVRS-CUDA runs</span><b>${c.nvrs_runs}</b><span>Prior</span><b>best ${fmtNum(c.prior.best)}, mean ${fmtNum(c.prior.mean)}</b></div>
@@ -1064,6 +1083,19 @@ async function loadSummary(){
       <span>NPV on the proxy</span><b>${p.proxy_npv != null ? (p.proxy_npv / 1e6).toFixed(1) + " M$" : "n/a"}</b><span>Optimiser (${esc(p.optimiser)})</span><b>${p.optimiser_npv != null ? (p.optimiser_npv / 1e6).toFixed(1) + " M$" : ""}</b></div>
       <table class="list" style="margin-top:8px"><thead><tr><th>Well</th><th>Type</th><th>i</th><th>j</th><th>Layers</th><th>Rate</th></tr></thead><tbody>${p.wells.map(w => `<tr><td>${esc(w.name)}</td><td>${w.kind === "INJ" ? "injector" : "producer"}</td><td class="num">${w.i}</td><td class="num">${w.j}</td><td class="num">${w.k1}-${w.k2}</td><td class="num">${w.kind === "INJ" ? Math.round(w.rate) : ""}</td></tr>`).join("")}</tbody></table>`;
 }
+// one HTML page per section (runs/norne_wf/section_reports.py), shown in a frame; never loose PNGs
+async function loadSection(el, quiet){
+  const name = el.dataset.section;
+  if (!quiet) el.innerHTML = `<span class="muted">Building the ${esc(name)} report...</span>`;
+  let r; try { r = await api(`/api/norne/section/${name}`); } catch(e){ if (!quiet) el.innerHTML = `<span class="muted">Report not available: ${esc(String(e))}</span>`; return; }
+  if (!r.path) { if (!quiet || el.dataset.built) { el.innerHTML = `<span class="muted">Nothing yet: the report appears here when the step has run.</span>`; el.dataset.built = ""; } return; }
+  if (quiet && el.dataset.built === String(r.built)) return;  // unchanged: keep the page (and its scroll)
+  el.dataset.built = String(r.built);
+  const u = `/api/report?path=${encodeURIComponent(r.path)}&t=${r.built}`;
+  el.innerHTML = `<div class="row" style="margin:4px 0"><a class="btn sm ghost" href="${u}" target="_blank" rel="noopener">Open in a new tab</a></div><iframe src="${u}" style="width:100%;height:900px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+}
+// a section page rebuilt by a run (new results) replaces the one on screen within a minute
+setInterval(() => document.querySelectorAll(".secframe").forEach(el => { if (el.offsetParent !== null) loadSection(el, true); }), 60000);
 async function loadGallery(id, under){
   const rs = await api(`/api/results?under=${encodeURIComponent(under)}`);
   $("#" + id).innerHTML = rs.filter(r => /\.(png|gif|jpg|html)$/i.test(r.name)).slice(0, 60).map(r => {
@@ -1285,6 +1317,7 @@ loadStatus(); loadDecks(); loadConfig("resopt"); loadConfig("norne"); loadConfig
 loadNorneStatus().then(() => { renderNset(); show(start); });
 setInterval(loadJobs, 3000); setInterval(loadStatus, 15000);
 setInterval(() => { loadNorneStatus(); if (TAB === "place") loadLive(); }, 4000);
+setInterval(() => { if (["label","train","ccr","compare","hm","place"].includes(TAB)) attachExtLog(TAB); }, 10000);
 setInterval(() => { if (TAB === "train") loadMlflow(); if (TAB === "dash") { loadExternal(); loadDashTrain(); } if (["hm","place","train","compare"].includes(TAB)) loadSummary(); }, 30000);
 </script>
 </body>

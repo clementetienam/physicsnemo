@@ -21,17 +21,25 @@ if [[ "${SKIP_LABEL:-0}" != "1" ]]; then
   echo "== keep the 200-member data and models aside ($(date))"
   B=$H/before_norne110_$STAMP; mkdir -p "$B/data" "$B/MODELS"
   for f in "$R"/surrogate/data/*; do [[ -e "$f" ]] && mv "$f" "$B/data/"; done
-  # the report-time axis depends only on the schedule; train.py needs it and only inference.py writes it
-  cp "$B/data/time_train.pkl.gz" "$R/surrogate/data/" 2>/dev/null || true
+  # time_train.pkl.gz: extract_data.py writes it at the newly drawn report steps (no copy of the old one)
   for f in PINO LSTM RATE_PROXY learned_loss_weights.pt; do
     [[ -e "$R/surrogate/MODELS/$f" ]] && mv "$R/surrogate/MODELS/$f" "$B/MODELS/"
   done
+  # rule (2026-12-11): a new retrain starts clean.  The GUI pages and their images and the MLflow runs
+  # are deleted; the CCR machines, well-model results and HM results (every ensemble) are archived in $B.
+  echo "== clean start: GUI reports, images, MLflow deleted; well models and HM results archived in $B ($(date))"
+  rm -rf "$H/reports"/*.html "$H/reports/_fig" "$R/surrogate/src/mlruns" "$R/surrogate/RESULTS/FORWARD_RESULTS"
+  for f in ML_MACHINE ML_MACHINE_gp ML_MACHINE_rock_gp ML_MACHINE_rock_xgb; do
+    [[ -e "$R/surrogate/$f" ]] && mv "$R/surrogate/$f" "$B/"
+  done
+  [[ -e "$H/well_models_110" ]] && mv "$H/well_models_110" "$B/"
+  [[ -e "$R/surrogate/RESULTS/HM_RESULTS" ]] && mv "$R/surrogate/RESULTS/HM_RESULTS" "$B/"
   rm -rf "$H/val_runs"
   LRUNS=/root/norne_runs/RUNS
   rm -rf "$R/surrogate/RUNS" "$LRUNS"; mkdir -p "$LRUNS"; ln -s "$LRUNS" "$R/surrogate/RUNS"
   echo "== label $NTRAIN members, NVRS-CUDA $(readlink -f /root/nvrs_build) ($(date))"
   NORNE_KEEP_RUNS=val NTRAIN=$NTRAIN LABEL_LOG=label110.log bash "$H/label.sh"
-  for f in conversions.mat data_train.pkl.gz data_test.pkl.gz data_train_peaceman.pkl.gz data_test_peaceman.pkl.gz static.pkl.gz; do
+  for f in conversions.mat data_train.pkl.gz data_test.pkl.gz data_train_peaceman.pkl.gz data_test_peaceman.pkl.gz static.pkl.gz time_train.pkl.gz; do
     [[ -f "$R/surrogate/data/$f" ]] || { echo "LABELLING FAILED: surrogate/data/$f missing"; exit 1; }
   done
   echo "== labelling finished ($(date)); held-out runs: $(ls $H/val_runs 2>/dev/null | tr '\n' ' ')"
@@ -42,8 +50,8 @@ cd "$R/surrogate/src"
 if [[ "${SKIP_TRAIN:-0}" != "1" ]]; then
   rm -f "$R/surrogate/MODELS/learned_loss_weights.pt"
   (
-    # NORNE_SINGLE_GPU=1: the Ada alone (one process), otherwise DDP on A6000 + Ada
-    if [[ "${NORNE_SINGLE_GPU:-0}" == "1" ]]; then GPUS=1; NPROC=1; else GPUS=0,1; NPROC=2; fi
+    # rule (2026-12-11): train on the Ada alone (NORNE_SINGLE_GPU=0 brings back DDP on A6000 + Ada)
+    if [[ "${NORNE_SINGLE_GPU:-1}" == "1" ]]; then GPUS=1; NPROC=1; else GPUS=0,1; NPROC=2; fi
     export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=$GPUS MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1
     export NCCL_CUMEM_ENABLE=0 NCCL_P2P_DISABLE=1 NCCL_SHM_DISABLE=1
     export NORNE_TIME_BUDGET_H=0 NORNE_CKPT_EVERY=25 NORNE_LOG_EVERY=1

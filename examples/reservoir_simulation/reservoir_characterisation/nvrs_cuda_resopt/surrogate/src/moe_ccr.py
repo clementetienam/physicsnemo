@@ -2001,7 +2001,44 @@ def run_all_variants() -> int:
                               f"custom.Type_of_experts={experts}"], cwd=here, env=env)
         print(f"== CCR {name} exit {rc} ({datetime.datetime.now():%H:%M:%S})", flush=True)
         bad += rc != 0
+    if os.environ.get("NORNE_WELL_COMPETITION", "1") != "0":
+        bad += well_competition(here)
     return 1 if bad else 0
+
+
+def well_competition(here: Path) -> int:
+    """The 12-way well-model competition, after the CCR variants are trained: the 11 candidates
+    (FNO-CCR states / rock x XGBoost-XGBoost / XGBoost-sparse GP x hard / soft, FNO-1D FNO,
+    FNO-LSTM, FNO-LSTM rock) and the per-quantity hybrid (the best candidate for WOPR, WWPR and
+    WGPR each) on the held-out members against NVRS-CUDA.  The LSTMs are trained first if their
+    checkpoints are missing.  Writes runs/norne_wf/well_models_110/well_model_choice.json (read by
+    the history match, placement and inference) and the GUI's well-model page reports/ccr.html.
+    NORNE_WELL_COMPETITION=0 skips it."""
+    import subprocess
+    import sys
+    wf = here.parents[1] / "runs" / "norne_wf"
+    models = here.parent / "MODELS"
+    steps = []
+    if not (models / "LSTM" / "checkpoints_peacemann_lstm" / "lstm_peacemann.pt").exists():
+        steps.append(("LSTM well model (states)", [str(here / "train_well_lstm.py"), "--gp", "1"], here))
+    if not (models / "RATE_PROXY" / "rate_proxy_lstm.pt").exists():
+        steps.append(("LSTM well model (rock)", [str(here / "train_rate_proxy.py"), "--backbone", "lstm", "--gp", "1"], here))
+    steps += [("held-out scores of every well model", [str(wf / "compare_well_models.py")], wf),
+              ("per-quantity hybrid", [str(wf / "hybrid_well_select.py")], wf)]
+    # per-well layout (utils/well_perwell.py): models shared by all wells, so a new well can be
+    # predicted; tested on held-out members and on left-out wells.  NORNE_PERWELL=0 skips it.
+    if os.environ.get("NORNE_PERWELL", "1") != "0":
+        steps.append(("per-well well models (any well location)", [str(here / "train_well_perwell.py")], here))
+    steps.append(("well-model page", [str(wf / "section_reports.py"), "ccr"], wf))
+    for label, cmd, cwd in steps:
+        print(f"== well competition: {label} ({datetime.datetime.now():%H:%M:%S})", flush=True)
+        rc = subprocess.call([sys.executable, *cmd], cwd=cwd)
+        if rc and label.startswith("per-well"):  # the 22-producer chain does not depend on it
+            print(f"== well competition: {label} failed ({rc}); going on without it", flush=True)
+        elif rc:
+            print(f"== well competition: {label} failed ({rc})", flush=True)
+            return 1
+    return 0
 
 
 if __name__ == "__main__":

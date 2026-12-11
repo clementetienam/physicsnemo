@@ -553,6 +553,13 @@ def ensemble_pytorch(
             device, dtype=torch.float32
         )
 
+    # the raw rock, member first (chunks slice it with the rest): the rock-to-well models of the
+    # HYBRID well model (utils/well_hybrid.py) read permeability in mD, porosity and the fault multipliers
+    if "PERM" in param and "PORO" in param:
+        inn["_rock_k"] = np.ascontiguousarray(np.asarray(param["PERM"], np.float32).T)
+        inn["_rock_p"] = np.ascontiguousarray(np.asarray(param["PORO"], np.float32).T)
+        if "FAULT" in param:
+            inn["_rock_f"] = np.ascontiguousarray(np.asarray(param["FAULT"], np.float32).T)
     return inn
 
 

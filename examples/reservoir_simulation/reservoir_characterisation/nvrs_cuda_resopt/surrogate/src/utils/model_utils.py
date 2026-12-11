@@ -273,15 +273,34 @@ UFNO_ARCH = {
 
 def create_state_model(head, input_dim, n_out, device, for_training=False):
     """A state head ("pressure", "saturation" (water), "oil", "gas").  Training writes its choice to
-    MODELS/PINO/checkpoints_<head>/arch.json (NORNE_UFNO_HEADS, comma list of heads built as U-FNO,
-    default none); every loader builds what that file says, so inference is the trained
+    MODELS/PINO/checkpoints_<head>/arch.json (NORNE_PRESSURE_MODEL / NORNE_SATURATION_MODEL = FNO or UFNO,
+    or NORNE_UFNO_HEADS, comma list of heads built as U-FNO; default none); every loader builds what that file says, so inference is the trained
     architecture.  No file: the FNO (the earlier checkpoints)."""
     import json as _json
     path = os.path.join(_MODELS_PINO, f"checkpoints_{head}", "arch.json")
     if for_training:
         heads = {h.strip().lower() for h in os.environ.get("NORNE_UFNO_HEADS", "").split(",") if h.strip()}
-        if os.environ.get("NORNE_PRESSURE_MODEL", "").upper() == "UFNO":
-            heads.add("pressure")
+        # DECK_CONFIG custom.state_model ("FNO" | "UFNO"): every state head, unless an env choice below
+        try:
+            import yaml as _yaml
+            _cf = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf", "DECK_CONFIG.yaml")
+            _sm = str((_yaml.safe_load(open(_cf)) or {}).get("custom", {}).get("state_model", "")).strip().upper().replace("-", "")
+        except Exception:
+            _sm = ""
+        if _sm == "UFNO" and not os.environ.get("NORNE_UFNO_HEADS"):
+            heads = {"pressure", "saturation", "oil", "gas"}
+        elif _sm not in ("", "FNO", "UFNO"):
+            raise ValueError(f"custom.state_model = {_sm}: use FNO or UFNO")
+        # NORNE_PRESSURE_MODEL (pressure) and NORNE_SATURATION_MODEL (water, oil, gas): FNO or UFNO,
+        # each overriding NORNE_UFNO_HEADS for its heads when set
+        for var, hs in (("NORNE_PRESSURE_MODEL", ("pressure",)),
+                        ("NORNE_SATURATION_MODEL", ("saturation", "oil", "gas"))):
+            choice = os.environ.get(var, "").strip().upper().replace("-", "")
+            if choice in ("FNO", "UFNO"):
+                for h in hs:
+                    (heads.add if choice == "UFNO" else heads.discard)(h)
+            elif choice:
+                raise ValueError(f"{var}={choice}: use FNO or UFNO")
         arch = {"model": "UFNO", **UFNO_ARCH[head]} if head in heads else {"model": "FNO"}
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as fh:

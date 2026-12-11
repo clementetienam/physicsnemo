@@ -1076,6 +1076,13 @@ def ensemble_pytorch(
         inn["soini"] = torch.from_numpy(ini_ensembles["soini"]).to(
             device, dtype=torch.float32
         )
+    # the raw rock, member first, for the HYBRID well model's rock-to-well heads
+    # (utils/well_hybrid.py), as inverse/inversion_operation_ensemble.ensemble_pytorch gives it
+    if "PERM" in param and "PORO" in param:
+        inn["_rock_k"] = np.ascontiguousarray(np.asarray(param["PERM"], np.float32).T)
+        inn["_rock_p"] = np.ascontiguousarray(np.asarray(param["PORO"], np.float32).T)
+        if "FAULT" in param:
+            inn["_rock_f"] = np.ascontiguousarray(np.asarray(param["FAULT"], np.float32).T)
     return inn
 
 

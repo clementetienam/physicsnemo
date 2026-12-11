@@ -343,6 +343,42 @@ def load_svgp(path, device):
     return model
 
 
+# Loaded CCR artefacts, kept for the life of the process: the history match calls the CCR once per
+# ensemble chunk and iteration, and reloading 66 gates, scalers and every expert from disk each
+# time cost more than the predictions themselves.  Keyed by absolute file path.
+_CCR_CACHE: dict = {}
+
+
+def _warm_linalg(device):
+    """Initialise torch's lazy CUDA linear algebra once, on the calling thread: the sparse-GP
+    experts' first Cholesky from several threads at once fails ("lazy wrapper should be called at
+    most once")."""
+    if torch.cuda.is_available() and str(device).startswith("cuda") and not _CCR_CACHE.get("_linalg_warm"):
+        a = torch.eye(2, device=device, dtype=torch.float64)
+        torch.linalg.cholesky_ex(a); torch.linalg.cholesky_ex(a.float()); torch.linalg.solve_triangular(a, a, upper=False)
+        _CCR_CACHE["_linalg_warm"] = True
+
+
+def _cached(path, loader):
+    path = os.path.abspath(path)
+    if path not in _CCR_CACHE:
+        _CCR_CACHE[path] = loader(path)
+    return _CCR_CACHE[path]
+
+
+def _load_pickle(path):
+    with open(path, "rb") as fh:
+        return pickle.load(fh)
+
+
+def _load_booster(path):
+    b = xgb.Booster({"nthread": 4})
+    b.load_model(path)
+    if torch.cuda.is_available():  # GPU only: gates and experts predict on the GPU
+        b.set_param({"device": "cuda"})
+    return b
+
+
 def _ccr_gate(loaded_model, inputtest, nclusters, experts):
     """Cluster membership probabilities (n, nclusters) from the CCR classifier.
 
@@ -368,15 +404,12 @@ def _ccr_expert(ii, i, a00, numcols, training_master, oldfolder, deg, experts, d
     """Prediction (m, 1) of expert i of machine ii on the scaled inputs a00 (m, numcols)."""
     a00 = np.reshape(a00, (-1, numcols), "F")
     if experts == 1:  # polynomial (ridge) expert
-        os.chdir(training_master)
-        with open(f"Regressor_Machine_{ii}_Cluster_{i}.pkl", "rb") as file:
-            model0 = pickle.load(file)
-        with open(f"polfeat_{ii}_Cluster_{i}.pkl", "rb") as filex:
-            poly0 = pickle.load(filex)
-        os.chdir(oldfolder)
+        model0 = _cached(os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.pkl"), _load_pickle)
+        poly0 = _cached(os.path.join(training_master, f"polfeat_{ii}_Cluster_{i}.pkl"), _load_pickle)
         return np.reshape(predict_machine3(a00, deg, model0, poly0), (-1, 1))
     if experts == 4:  # SVGP expert (ApproximateGP)
-        model = load_svgp(os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.pth"), device)
+        model = _cached(os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.pth"),
+                        lambda q: load_svgp(q, device))
         if isinstance(model, dict):  # constant cluster
             return np.full((a00.shape[0], 1), model["const"], dtype=np.float64)
         x = torch.tensor(a00, dtype=torch.float32, device=device)
@@ -408,10 +441,8 @@ def _ccr_expert(ii, i, a00, numcols, training_master, oldfolder, deg, experts, d
             for b in range(0, x.shape[0], 4096):
                 out.append(model(x[b : b + 4096]).mean.detach().cpu().numpy())
         return np.reshape(np.concatenate(out), (-1, 1))
-    loaded_modelr = xgb.Booster({"nthread": 4})  # XGBoost expert
-    os.chdir(training_master)
-    loaded_modelr.load_model(f"Regressor_Machine_{ii}_Cluster_{i}.bin")
-    os.chdir(oldfolder)
+    loaded_modelr = _cached(os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.bin"),
+                            _load_booster)  # XGBoost expert
     return np.reshape(predict_machine(a00, loaded_modelr), (-1, 1))
 
 
@@ -465,18 +496,13 @@ def PREDICTION_CCR__MACHINE(
     """
     experts = int(np.asarray(experts).ravel()[0])  # callers pass an int or the array from exper.mat
     nclusters = int(np.asarray(nclusters).ravel()[0])
-    os.chdir(training_master)
+    tm = str(training_master)
     if experts == 2:
-        with open(f"Classifier_{ii}.pkl", "rb") as file:
-            loaded_model = pickle.load(file)
+        loaded_model = _cached(os.path.join(tm, f"Classifier_{ii}.pkl"), _load_pickle)
     else:
-        loaded_model = xgb.Booster({"nthread": 4})
-        loaded_model.load_model(f"Classifier_{ii}.bin")
-    with open(f"clfx_{ii}.asv", "rb") as fh:
-        clfx = pickle.load(fh)
-    with open(f"clfy_{ii}.asv", "rb") as fh:
-        clfy = pickle.load(fh)
-    os.chdir(oldfolder)
+        loaded_model = _cached(os.path.join(tm, f"Classifier_{ii}.bin"), _load_booster)
+    clfx = _cached(os.path.join(tm, f"clfx_{ii}.asv"), _load_pickle)
+    clfy = _cached(os.path.join(tm, f"clfy_{ii}.asv"), _load_pickle)
     inputtest = clfx.transform(inputtest)
     P = _ccr_gate(loaded_model, inputtest, nclusters, experts)
     mode = pred_type if pred_type in ("soft", "hard") else os.environ.get("NORNE_CCR_PRED", "soft")
@@ -1112,7 +1138,9 @@ def Forward_model_ensemble(
 
     # ── Decide which Peacemann inputs need to be built ───────────────────────
     # "LSTM" (NVRS-CUDA resopt): the LSTM well model on the same inputs as the 1-D FNO
-    run_fno = Trainmoe in ("FNO", "BOTH", "LSTM")
+    # "HYBRID": the best well model per quantity (WOPR, WWPR, WGPR) of the 12-way competition
+    # (runs/norne_wf/well_models_110/well_model_choice.json, utils/well_hybrid.py)
+    run_fno = Trainmoe in ("FNO", "BOTH", "LSTM", "HYBRID")
     modelPl = models.get("peacemann_lstm") if Trainmoe == "LSTM" else None
     if Trainmoe == "LSTM" and modelPl is None:
         raise ValueError("Train_Moe = LSTM needs models['peacemann_lstm'] (train_well_lstm.py)")
@@ -1194,6 +1222,14 @@ def Forward_model_ensemble(
     ouut_fno = None
     ouut_ccr = None
 
+    if Trainmoe == "HYBRID":
+        from utils.well_hybrid import get_hybrid
+        _rk = [x_true.get(k) for k in ("_rock_k", "_rock_p", "_rock_f")]
+        # member-first in the ensemble dict -> (cells, n) and (53, n), as well_hybrid reads them
+        _rock = None if any(v is None for v in _rk) else tuple(np.asarray(v).T for v in _rk)
+        ouut_hyb = get_hybrid(device).predict(np.transpose(innn_fno_full, (0, 2, 1)), modelPe, _rock)
+        run_fno = False
+
     # ── FNO Peacemann (every rank processes its slice, then gather) ──────────
     if run_fno:
         innn_fno_t = torch.from_numpy(innn_fno_full).to(device, torch.float32)
@@ -1230,21 +1266,26 @@ def Forward_model_ensemble(
             to_absolute_path("../ML_MACHINE/clustersizescost.mat")
         )["cluster"]
         cluster_all = np.reshape(cluster_all, (-1, 1), "F")
-        ies = Parallel(n_jobs=num_cores, backend="loky")(
-            delayed(PREDICTION_CCR__MACHINE)(
-                ib, int(cluster_all[ib, 0]),
-                innn_flat, innn_flat.shape[1],
-                to_absolute_path("../ML_MACHINE"),
-                oldfolder, pred_type, degg, experts, device,
-            )
-            for ib in range(useq)
-        )
+        # in this process, on the GPU, with the machines cached (_CCR_CACHE) and 8 threads: no
+        # worker processes reloading every machine from disk on each call (5.4 s -> 0.6 s for 240
+        # rows, same numbers).  The random-forest gate (experts 2) changes directory: serial there.
+        from concurrent.futures import ThreadPoolExecutor
+        _ccr_dir = to_absolute_path("../ML_MACHINE")
+        _one = lambda ib: PREDICTION_CCR__MACHINE(
+            ib, int(cluster_all[ib, 0]), innn_flat, innn_flat.shape[1], _ccr_dir,
+            oldfolder, pred_type, degg, experts, device)
+        _warm_linalg(device)
+        with ThreadPoolExecutor(1 if int(np.asarray(experts).ravel()[0]) == 2 else 8) as _pool:
+            ies = list(_pool.map(_one, range(useq)))
         ouut_ccr = np.array(Split_Matrix(np.hstack(ies), N))
         ouut_ccr = ouut_ccr * rate_scale_on_axis(max_out_fcn, 2, 3)
         ouut_ccr[ouut_ccr <= 0] = 0
     # ── Decide the final ouut_p ───────────────────────────────────────────────
     if Trainmoe in ("FNO", "LSTM"):
         ouut_p = ouut_fno
+
+    elif Trainmoe == "HYBRID":
+        ouut_p = ouut_hyb
 
     elif Trainmoe == "MoE":
         ouut_p = ouut_ccr
@@ -1260,7 +1301,7 @@ def Forward_model_ensemble(
     else:
         raise ValueError(
             f"Unknown Trainmoe value: {Trainmoe!r}. "
-            f"Expected 'FNO', 'MoE', or 'BOTH'."
+            f"Expected 'FNO', 'MoE', 'BOTH', 'LSTM' or 'HYBRID'."
         )
 
     # ── Build sim ────────────────────────────────────────────────────────────

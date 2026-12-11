@@ -13,14 +13,16 @@
 #                                          trained report steps -> simulator_data/Flow.xlsx (skipped when
 #                                          surrogate/TRUE_MODEL_NVRS already holds that run)
 #   6. run_inverse.py                      history matching on the surrogate only: aREKI and ES-MDA as the Norne
-#                                          loop runs them, EKI, EnKF, EnRML, IES, IES2, RML; WOPR+WWPR+WGPR, zeros
-#                                          removed, Norne row scaling and Cd; best of the best and the champion
-#                                          chosen on NVRS-CUDA (one run per method's best member, one per pCN /
-#                                          SMC / L-BFGS result; never inside a loop); every ensemble saved
+#                                          loop runs them, EKI, EnKF, EnRML, IES, IES2, RML, DGN (200 members,
+#                                          6 iterations); WOPR+WWPR+WGPR, zeros removed, Norne row scaling and
+#                                          Cd; best of the best chosen on NVRS-CUDA (one run per entrant's best
+#                                          member), then L-BFGS (<= 300 iterations) and one NVRS run of its
+#                                          result; never inside a loop; every ensemble saved
 #   7. placement.ps1                       GA+EnOpt well placement on the champion, proxy only inside the search,
 #                                          then ONE NVRS-CUDA run of the converged best plan
 # SKIP="plot_metrics_run.py ..." leaves steps out; WAIT_FOR_DONE=1 first waits for "== norne110 done" in
-# norne110.log (a pipeline already running).  Ada only (GPU 1).
+# norne110.log (a pipeline already running).  Ada (GPU 1) for everything except the HM surrogate
+# inference, which runs on Ada + A6000 (hm_two_gpu below).
 set -uo pipefail
 R=/mnt/g/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt
 H=$R/runs/norne_wf
@@ -34,10 +36,14 @@ exec >> "$L" 2>&1
 SKIP=" ${SKIP:-} "
 skip() { [[ "$SKIP" == *" $1 "* ]]; }
 source /root/physicsnemo_venv/bin/activate
+export MPLBACKEND=Agg  # no Tk: it aborts inference at exit from a worker thread
 export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_GPU=1 MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1
 export RESOPT_NVRS_HOME=/root/nvrs_build
 export NORNE_VAL_FRAC=${NORNE_VAL_FRAC:-0.0909091}   # members 100-109 of 110 held out, as trained
-export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-pressure,saturation,oil,gas} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
+# state networks, FNO or UFNO: one choice for pressure, one for the saturations (water, oil, gas).
+# Only training reads them; inference builds what each head's arch.json records.
+export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-FNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-FNO}
+export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
 OV="custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No custom.file_response=no custom.reset_models=No custom.model_Distributed=2"
 step() {  # name, command...
   local n=$1; shift
@@ -51,13 +57,31 @@ step plot_metrics_run.py python plot_metrics_run.py $OV
 step moe_ccr.py python moe_ccr.py $OV
 step inference.py python inference.py $OV
 step all_steps env NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=247 python inference.py $OV   # a random training member
+# the true data always at the trained report steps (conversions.mat): an existing true-model NVRS run
+# is read again (NORNE_TRUE_REUSE=1), otherwise NVRS-CUDA runs it once
 if [[ -f "$R/surrogate/TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" ]]; then
-  echo "== make_true_data.py skipped: surrogate/TRUE_MODEL_NVRS holds the true-model NVRS run behind Flow.xlsx"
+  step make_true_data.py env NORNE_TRUE_REUSE=1 python "$H/make_true_data.py"
 else
   step make_true_data.py python "$H/make_true_data.py"
 fi
 cd "$R/surrogate/src"
-step run_inverse.py python run_inverse.py $OV
+# rule (2026-12-11): surrogate inference for the HM (200 members) on the Ada AND the A6000, one torchrun
+# rank per GPU (the forward is sharded member-wise; NVRS-CUDA checks on rank 0, GPU 1 = Ada).
+# NORNE_HM_GPUS=1 runs it on the Ada alone.  If the two-GPU run fails it is run again on the Ada.
+hm_two_gpu() {
+  ( export CUDA_VISIBLE_DEVICES=${NORNE_HM_GPUS:-0,1} NCCL_CUMEM_ENABLE=0 NCCL_P2P_DISABLE=1 NCCL_SHM_DISABLE=1 \
+           NVRS_GPU=1 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_ASYNC_ERROR_HANDLING=1
+    n=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
+    echo "== run_inverse.py on GPU(s) $CUDA_VISIBLE_DEVICES ($n rank(s))"
+    if [[ $n -gt 1 ]]; then
+      torchrun --standalone --nproc_per_node=$n run_inverse.py ${OV/custom.model_Distributed=2/custom.model_Distributed=1}
+    else
+      python run_inverse.py $OV
+    fi ) && return 0
+  echo "== run_inverse.py on two GPUs failed: again on the Ada alone ($(date))"
+  python run_inverse.py $OV
+}
+step run_inverse.py hm_two_gpu
 step placement /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass \
   -File 'G:\NVIDIA\DevTech_work\physicsnemo_src\examples\reservoir_simulation\nvrs_cuda_resopt\runs\norne_wf\placement.ps1'
 echo "== post_train done ($(date)); history match: surrogate/RESULTS/HM_RESULTS/COMPETITION/competition.json, placement: runs/optimise/nvrs_check.json"

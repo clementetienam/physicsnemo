@@ -21,6 +21,8 @@
 #   GPU           GPU for the one-GPU steps, default 1
 #   TRAIN_GPUS    GPUs for training, comma separated, default 0,1 (DDP)
 #   SOLVER        labelling simulator: nvrs or flow, default nvrs
+#   NORNE_PRESSURE_MODEL    pressure network for training: FNO or UFNO, default FNO
+#   NORNE_SATURATION_MODEL  water, oil and gas networks for training: FNO or UFNO, default FNO
 #   FORCE=1       label: label again even though data exist (the old data are moved aside, never deleted)
 #                 truedata: run the true model again
 # The environment and the Hydra overrides are those of runs/norne_wf/norne110.sh and post_train.sh, so a
@@ -38,7 +40,10 @@ VENV=${NORNE_VENV:-/root/physicsnemo_venv}
 [[ -f "$VENV/bin/activate" ]] && source "$VENV/bin/activate"
 export RESOPT_NVRS_HOME=${RESOPT_NVRS_HOME:-/root/nvrs_build}
 export CUDA_DEVICE_ORDER=PCI_BUS_ID MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1
-export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-pressure,saturation,oil,gas} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
+# state networks, FNO or UFNO: one choice for pressure, one for the saturations (water, oil, gas).
+# Only training reads them; inference builds what each head's arch.json records.
+export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-FNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-FNO}
+export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
 OV="custom.fno_type=PINO custom.ntrain=$NTRAIN custom.interest=No custom.enter=No custom.file_response=no custom.reset_models=No custom.model_Distributed=2"
 cd "$R/surrogate/src" || exit 1
 

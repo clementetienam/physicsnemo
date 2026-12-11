@@ -269,7 +269,11 @@ def main(cfg: DictConfig) -> None:
     else:
         steppi = cfg.custom.steppi
         # steppi_indices = cfg.custom.steppi_indices
-        steppi_indices = np.linspace(1, 164, steppi, dtype=int)
+        # steppi_indices = np.linspace(1, 164, steppi, dtype=int)
+        # rule: first + last report step + random steps in between (utils/array_utils.py)
+        from utils.array_utils import norne_report_steps
+        steppi_indices = norne_report_steps(steppi)
+        logger.info(f"report steps for training (first, random, last): {steppi_indices.tolist()}")
         N_ens = cfg.custom.ntrain
 
     # Print confirmation on each rank
@@ -927,6 +931,14 @@ def main(cfg: DictConfig) -> None:
 
         # Add other necessary variables
         X_data1["Time"] = Timea
+        # the training time axis at THESE report steps (train.py reads it; the old copy would be the
+        # previous step selection)
+        try:
+            with gzip.open(to_absolute_path("../data/time_train.pkl.gz"), "wb") as _ft:
+                pickle.dump(np.asarray(Timea[:1]), _ft)
+            logger.info(f"time_train.pkl.gz written: days {np.asarray(Timea)[0, :, 0, 0, 0].tolist()}")
+        except Exception as _ex:
+            logger.warning(f"time_train.pkl.gz not written: {_ex}")
         X_data1["actnum"] = actnumm
         X_data1["Qw"] = Qwa
         X_data1["Qg"] = Qga

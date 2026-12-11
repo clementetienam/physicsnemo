@@ -1,0 +1,247 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: Apache-2.0
+# Author: Clement Etienam
+"""Per-well well models: one model shared by every well, so a NEW well (well placement) can be predicted.
+
+Data (utils/well_perwell.py): every (member, producer) pair is one sequence X (T, 14) of that well's
+own features (states and rock at its completion cells, its rate target and open flag) and Y (T, 3)
+its NVRS-CUDA WOPR, WWPR, WGPR.  Labels and states are NVRS-CUDA's (data_train.pkl.gz,
+data_train_peaceman.pkl.gz), as for the other well models.
+
+Candidates (all shared across wells, all on the GPU):
+    PW-LSTM      LSTM over the report steps
+    PW-FNO-1D    1-D FNO over the report steps (physicsnemo FNO, dimension 1)
+    PW-XGB       XGBoost per quantity on (well, step) rows (device cuda)
+    PW-HYBRID    per quantity, the candidate with the lowest leave-wells-out error
+
+Two tests, both on members never trained on:
+    held-out members   members 100-109, the 22 producers (as the 12-way well-model test)
+    leave-wells-out    4 folds over the producers: fit on members 0-99 of the other wells, score on
+                       members 100-109 of the left-out wells: the error at a well the model never saw,
+                       which is what well placement needs.  The hybrid is chosen on this test.
+Final models are fitted on members 0-99 of all 22 producers and saved in MODELS/PERWELL; results in
+runs/norne_wf/well_models_110/perwell.json and perwell_heldout.npz.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import pickle
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import scipy.io as sio
+import torch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from utils.well_perwell import FEATURES, build, schedule_controls  # noqa: E402
+
+SUR = HERE.parent
+DATA, SIM = SUR / "data", SUR / "simulator_data"
+OUTM = SUR / "MODELS" / "PERWELL"
+WM = SUR.parent / "runs" / "norne_wf" / "well_models_110"
+QN = ("WOPR", "WWPR", "WGPR")
+DEV = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+if DEV.type != "cuda":
+    raise SystemExit("GPU only: no CUDA device")
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def load():
+    from train_rate_proxy import completions
+    from utils.opm_utils import read_compdats2
+    _, pr, _ = read_compdats2(str(SIM / "NORPT_NOKH.SCH"), str(SIM / "summaryShort.inc"))
+    wells = [e[-1] for e in pr]
+    comp = completions(str(SIM / "NORPT_NOKH.SCH"), wells)
+    conv = sio.loadmat(DATA / "conversions.mat")
+    si = np.ravel(conv["steppi_indices"]).astype(int)
+    max_out = np.asarray(conv["max_out_fcn"], np.float64).ravel()
+    with gzip.open(DATA / "data_train_peaceman.pkl.gz", "rb") as f:
+        Y = np.asarray(pickle.load(f)["Y"], np.float64) * max_out[None, None, :]   # sm3/day
+    with gzip.open(DATA / "data_train.pkl.gz", "rb") as f:
+        d = pickle.load(f)
+    P, Sw, Sg, So = (np.asarray(d[k], np.float32) for k in ("Pressure", "Water_saturation", "Gas_saturation",
+                                                             "Oil_saturation"))
+    K = np.asarray(d["permeability"], np.float32)[:, 0]
+    Phi = np.asarray(d["porosity"], np.float32)[:, 0]
+    t = np.asarray(d["Time"])[0, :, 0, 0, 0].astype(float)
+    del d
+    ctrl = schedule_controls(str(SIM / "NORPT_NOKH.SCH"), wells)[si - 1]          # (T, n_pr, 4)
+    X, Yw = build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl, t, Y)
+    log(f"per-well rows: X {X.shape}, Y {Yw.shape}, report steps {si.tolist()}, {len(wells)} producers")
+    return X, Yw, wells, si
+
+
+# ── candidates ──────────────────────────────────────────────────────────────────────────────────
+class LSTMNet(torch.nn.Module):
+    def __init__(self, f, h=96):
+        super().__init__()
+        self.inp = torch.nn.Linear(f, h)
+        self.rnn = torch.nn.LSTM(h, h, num_layers=2, batch_first=True)
+        self.out = torch.nn.Sequential(torch.nn.Linear(h, h), torch.nn.GELU(), torch.nn.Linear(h, 3))
+
+    def forward(self, x):
+        z, _ = self.rnn(torch.nn.functional.gelu(self.inp(x)))
+        return self.out(z)
+
+
+class FNONet(torch.nn.Module):
+    def __init__(self, f, T):
+        super().__init__()
+        from physicsnemo.models.fno import FNO
+        self.net = FNO(in_channels=f, out_channels=3, decoder_layers=1, decoder_layer_size=64, dimension=1,
+                       latent_channels=48, num_fno_layers=4, num_fno_modes=max(2, T // 2), padding=4)
+
+    def forward(self, x):                      # (B, T, F) -> (B, T, 3)
+        return self.net(x.transpose(1, 2)).transpose(1, 2)
+
+
+def fit_torch(kind, Xtr, Ytr, Xva, Yva, epochs=400, seed=0):
+    torch.manual_seed(seed)
+    net = (LSTMNet(Xtr.shape[2]) if kind == "lstm" else FNONet(Xtr.shape[2], Xtr.shape[1])).to(DEV)
+    opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
+    sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, epochs)
+    xt, yt = torch.tensor(Xtr, device=DEV), torch.tensor(Ytr, device=DEV)
+    xv, yv = torch.tensor(Xva, device=DEV), torch.tensor(Yva, device=DEV)
+    best, state = np.inf, None
+    for ep in range(epochs):
+        net.train()
+        for b in torch.randperm(len(xt), device=DEV).split(256):
+            opt.zero_grad()
+            loss = torch.nn.functional.mse_loss(net(xt[b]), yt[b])
+            loss.backward()
+            opt.step()
+        sch.step()
+        net.eval()
+        with torch.no_grad():
+            v = float(torch.nn.functional.mse_loss(net(xv), yv))
+        if v < best:
+            best, state = v, {k: x.detach().clone() for k, x in net.state_dict().items()}
+    net.load_state_dict(state)
+    net.eval()
+    return net
+
+
+def pred_torch(net, X):
+    with torch.no_grad():
+        return net(torch.tensor(X, device=DEV)).cpu().numpy()
+
+
+def fit_xgb(Xtr, Ytr, seed=0):
+    import xgboost as xgb
+    A = Xtr.reshape(-1, Xtr.shape[2])
+    ms = []
+    for q in range(3):
+        m = xgb.XGBRegressor(device="cuda", tree_method="hist", n_estimators=800, max_depth=7, learning_rate=0.04,
+                             subsample=0.8, colsample_bytree=0.9, random_state=seed)
+        m.fit(A, Ytr.reshape(-1, 3)[:, q])
+        ms.append(m)
+    return ms
+
+
+def pred_xgb(ms, X):
+    A = X.reshape(-1, X.shape[2])
+    return np.stack([m.predict(A) for m in ms], -1).reshape(X.shape[0], X.shape[1], 3)
+
+
+CANDS = ("PW-LSTM", "PW-FNO-1D", "PW-XGB")
+
+
+def fit_predict(name, Xtr, Ytr, Xva, Yva, Xte):
+    if name == "PW-XGB":
+        m = fit_xgb(Xtr, Ytr)
+        return m, pred_xgb(m, Xte)
+    m = fit_torch("lstm" if name == "PW-LSTM" else "fno", Xtr, Ytr, Xva, Yva)
+    return m, pred_torch(m, Xte)
+
+
+def rel(P, Y):
+    """relative L2 error per quantity over all rows and steps."""
+    return [float(np.linalg.norm(P[..., q] - Y[..., q]) / (np.linalg.norm(Y[..., q]) + 1e-9)) for q in range(3)]
+
+
+def main():
+    X, Yw, wells, si = load()
+    n_pr = len(wells)
+    N = X.shape[0] // n_pr
+    n_val = int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.0909091")) * N))
+    n_tr = N - n_val                                     # members 0..n_tr-1 train, the rest held out
+    mem = np.repeat(np.arange(N), n_pr)
+    wel = np.tile(np.arange(n_pr), N)
+    ysc = np.maximum(Yw[mem < n_tr].reshape(-1, 3).max(0), 1e-6)   # one scale per quantity
+    Ys = (Yw / ysc).astype(np.float32)
+    in_val = (mem >= n_tr - 10) & (mem < n_tr)           # early stopping: last 10 training members
+    res = {"wells": wells, "report_steps": si.tolist(), "features": list(FEATURES), "y_scale": ysc.tolist(),
+           "held_out_members": [int(n_tr), int(N - 1)], "heldout": {}, "leave_wells_out": {}}
+
+    # 1. held-out members, all producers
+    tr, te = mem < n_tr, mem >= n_tr
+    preds_ho = {}
+    for c in CANDS:
+        t0 = time.time()
+        _, p = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[te])
+        preds_ho[c] = np.clip(p, 0, None) * ysc
+        res["heldout"][c] = rel(preds_ho[c], Yw[te])
+        log(f"[held-out members] {c}: rel L2 oil/water/gas {np.round(res['heldout'][c], 3).tolist()} ({time.time() - t0:.0f} s)")
+
+    # 2. leave wells out: 4 folds over the producers
+    rng = np.random.default_rng(0)
+    folds = np.array_split(rng.permutation(n_pr), 4)
+    lwo = {c: np.zeros((int(te.sum() // n_pr) * n_pr, Yw.shape[1], 3)) for c in CANDS}
+    yt_lwo = np.zeros_like(lwo[CANDS[0]])
+    rows_te = np.flatnonzero(te)
+    for fi, fw in enumerate(folds):
+        out_w = np.isin(wel, fw)
+        fit_rows = tr & ~out_w
+        sel = te & out_w
+        pos = np.searchsorted(rows_te, np.flatnonzero(sel))
+        yt_lwo[pos] = Yw[sel]
+        for c in CANDS:
+            _, p = fit_predict(c, X[fit_rows & ~in_val], Ys[fit_rows & ~in_val], X[fit_rows & in_val],
+                               Ys[fit_rows & in_val], X[sel])
+            lwo[c][pos] = np.clip(p, 0, None) * ysc
+        log(f"[leave wells out] fold {fi + 1}/4 done: wells {[wells[w] for w in fw]}")
+    for c in CANDS:
+        res["leave_wells_out"][c] = rel(lwo[c], yt_lwo)
+        log(f"[leave wells out] {c}: rel L2 oil/water/gas {np.round(res['leave_wells_out'][c], 3).tolist()}")
+    res["folds"] = [[wells[w] for w in fw] for fw in folds]
+
+    # 3. hybrid per quantity, chosen on the leave-wells-out test
+    pick = {QN[q]: min(CANDS, key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    hyb_ho = np.stack([preds_ho[pick[QN[q]]][..., q] for q in range(3)], -1)
+    hyb_lwo = np.stack([lwo[pick[QN[q]]][..., q] for q in range(3)], -1)
+    res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, yt_lwo)}
+    log(f"PW-HYBRID per quantity {pick}: held-out {np.round(res['hybrid']['heldout'], 3).tolist()}, "
+        f"leave-wells-out {np.round(res['hybrid']['leave_wells_out'], 3).tolist()}")
+
+    # 4. final models on all producers, members 0..n_tr-1
+    OUTM.mkdir(parents=True, exist_ok=True)
+    for c in sorted(set(pick.values())):
+        m, _ = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[:1])
+        if c == "PW-XGB":
+            for q, mq in enumerate(m):
+                mq.save_model(str(OUTM / f"pw_xgb_{QN[q]}.json"))
+        else:
+            torch.save({"state": m.state_dict(), "kind": "lstm" if c == "PW-LSTM" else "fno",
+                        "n_features": X.shape[2], "T": X.shape[1]}, OUTM / f"{c.lower().replace('-', '_')}.pt")
+    (OUTM / "perwell_choice.json").write_text(json.dumps({"per_quantity": pick, "y_scale": ysc.tolist(),
+                                                          "features": list(FEATURES)}, indent=1))
+    WM.mkdir(parents=True, exist_ok=True)
+    (WM / "perwell.json").write_text(json.dumps(res, indent=1))
+    np.savez_compressed(WM / "perwell_heldout.npz", Y_true=Yw[te].astype(np.float32),
+                        Y_true_lwo=yt_lwo.astype(np.float32), wells=np.array(wells),
+                        **{f"ho__{c}": preds_ho[c].astype(np.float32) for c in CANDS},
+                        **{f"lwo__{c}": lwo[c].astype(np.float32) for c in CANDS},
+                        ho__HYBRID=hyb_ho.astype(np.float32), lwo__HYBRID=hyb_lwo.astype(np.float32))
+    log(f"saved {OUTM} and {WM / 'perwell.json'}")
+
+
+if __name__ == "__main__":
+    main()

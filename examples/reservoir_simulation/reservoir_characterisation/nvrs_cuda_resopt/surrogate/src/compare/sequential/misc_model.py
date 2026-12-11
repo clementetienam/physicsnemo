@@ -310,6 +310,26 @@ def Plot_PhysicsNeMo(
     cbar.mappable.set_clim(minii, maxii)
 
 
+def _norne3d(nx, ny, nz):
+    """The 3-D corner-point renderer of norne_compare.html (runs/norne_wf/viz/norne3d.py, jet),
+    used for every Norne field figure.  None for another grid, when the module is missing, or when
+    NORNE_FLAT_PLOTS=1 asks for the older flat panels."""
+    if os.environ.get("NORNE_FLAT_PLOTS") == "1" or (int(nx), int(ny), int(nz)) != (46, 112, 22):
+        return None
+    import sys
+    from pathlib import Path
+    viz = Path(__file__).resolve().parents[4] / "runs" / "norne_wf" / "viz"
+    if not (viz / "norne3d.py").exists():
+        return None
+    if str(viz) not in sys.path:
+        sys.path.insert(0, str(viz))
+    try:
+        import norne3d
+        return norne3d
+    except Exception:
+        return None
+
+
 def compute_metrics(y_true, y_pred):
     """
     Compute R-squared and relative L2 accuracy between true and predicted arrays.
@@ -452,6 +472,48 @@ def process_step(
 
     current_time = dt[kk]
     # Time_vector[kk] = current_time
+
+    n3 = _norne3d(nx, ny, nz)
+    if n3 is not None:
+        # the norne_compare.html view: NVRS-CUDA | surrogate | difference, full 3-D, jet.
+        # The accuracies are computed exactly as in the flat panels below.
+        act = np.asarray(active_mask) > 0
+
+        def _xyz(a):  # the forward's (nz, nx, ny) layout -> (nx, ny, nz), which norne3d draws
+            a = np.asarray(a)
+            return np.moveaxis(a, 0, -1) if a.shape == (nz, nx, ny) else a
+
+        act = _xyz(act)
+        # the drawing mask is Norne's ACTNUM (simulator_data/actnum.out, (nx, ny, nz) Fortran order,
+        # as the rock panels use): the forward's "effective" cell mask is in another cell order
+        # and leaves the 3-D view empty.  The accuracies below keep the old mask.
+        from pathlib import Path as _P
+        _an = _P(__file__).resolve().parents[3] / "simulator_data" / "actnum.out"
+        if _an.exists():
+            act = np.reshape(np.genfromtxt(_an, dtype=float), (nx, ny, nz), "F") > 0
+        rows, res = [], []
+        for lab, s, t, acc in (("Pressure", pressure, pressure_true, Accuracy_presure),
+                               ("Water saturation", Swater, Swater_true, Accuracy_water),
+                               ("Oil saturation", Soil, Soil_true, Accuracy_oil),
+                               ("Gas saturation", Sgas, Sgas_true, Accuracy_gas)):
+            sk, tk = np.asarray(s[0, kk], float), np.asarray(t[0, kk], float)
+            m = 1.0 if lab == "Oil saturation" else active_mask  # the flat panels score oil unmasked
+            look = (sk * m)[:, :, ::-1]
+            lookf = (tk * m)[:, :, ::-1]
+            R2, L2 = compute_metrics(look.ravel(), lookf.ravel())
+            acc[kk, 0], acc[kk, 1] = R2, L2
+            res += [R2, L2]
+            rows.append((lab, "jet", np.where(act, _xyz(tk), np.nan), np.where(act, _xyz(sk), np.nan)))
+        # the step's fields beside its frame: frames can be redrawn without the GPU
+        np.savez_compressed(os.path.join(fol, "fields_step" + str(int(kk)) + ".npz"), active=act,
+                            **{nm + "_" + w: np.asarray(_xyz(a[0, kk]), np.float16)
+                               for nm, s_, t_ in (("pressure", pressure, pressure_true), ("water", Swater, Swater_true),
+                                                  ("oil", Soil, Soil_true), ("gas", Sgas, Sgas_true))
+                               for w, a in (("ref", t_), ("cmp", s_))})
+        n3.compare_panel(os.path.join(fol, "Dynamic" + str(int(kk)) + ".png"),
+                         "Timestep -- " + str(current_time) + " days", rows,
+                         ref="NVRS-CUDA", cmp="PhysicsNeMo")
+        return tuple(res)
 
     f_3 = plt.figure(figsize=(20, 20), dpi=200)
 

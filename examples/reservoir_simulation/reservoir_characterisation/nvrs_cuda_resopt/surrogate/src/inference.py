@@ -55,6 +55,7 @@ Outputs:
 """
 
 # Standard Library
+import json
 import os
 import sys
 import time
@@ -182,7 +183,7 @@ def _all_steps_file_away(fr, hold, sub, n, logger):
 
 
 def _all_steps_html(root, perm, poro, nx, ny, nz, N_injw, N_pr, N_injg,
-                    injectors, producers, gas_injectors, steppi, train_indices, days, logger):
+                    injectors, producers, gas_injectors, steppi, train_indices, days, logger, actnum=None):
     """index.html in root: the member's permeability and porosity (3-D, jet), the field
     GIFs over all steps, accuracy per step and the well-model plots."""
     import glob
@@ -192,7 +193,17 @@ def _all_steps_html(root, perm, poro, nx, ny, nz, N_injw, N_pr, N_injg,
     from compare.sequential.misc_model import Plot_PhysicsNeMo
 
     os.makedirs(root, exist_ok=True)
-    for arr, varii, fname in ((perm, "perm", "permeability.png"), (poro, "porosity", "porosity.png")):
+    from compare.sequential.misc_model import _norne3d
+    n3 = _norne3d(nx, ny, nz)
+    if n3 is not None:
+        # the norne_compare.html view (3-D corner point, jet); inactive cells blank
+        act = (np.asarray(actnum).reshape(nx, ny, nz) > 0 if actnum is not None
+               else np.reshape(np.asarray(poro, float), (nx, ny, nz), "F") > 0)
+        for arr, lab, fname in ((perm, "permeability", "permeability.png"), (poro, "porosity (-)", "porosity.png")):
+            f = np.where(act, np.reshape(np.asarray(arr, float), (nx, ny, nz), "F"), np.nan)
+            n3.rock_panel(os.path.join(root, fname), lab, [(lab, "jet", f)])
+    for arr, varii, fname in (() if n3 is not None else
+                              ((perm, "perm", "permeability.png"), (poro, "porosity", "porosity.png"))):
         fig = plt.figure(figsize=(9, 7))
         ax = fig.add_subplot(1, 1, 1, projection="3d")
         Plot_PhysicsNeMo(ax, nx, ny, nz, np.asarray(arr).ravel(), N_injw, N_pr, N_injg,
@@ -290,10 +301,25 @@ def main(cfg: DictConfig) -> None:
             to_absolute_path("../RESULTS/FORWARD_RESULTS"), exist_ok=True
         )
     else:
+        # keep the all-steps results (COMPARE_RESULTS/<model>/ALL_STEPS_*) across a 10-step rerun
+        import glob as _glob
+        _keep = {}
+        _cr = to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS")
+        _kdir = to_absolute_path("../RESULTS/_all_steps_kept")
+        for _d in _glob.glob(os.path.join(_cr, "*", "ALL_STEPS_*")):
+            _dst = os.path.join(_kdir, os.path.basename(os.path.dirname(_d)), os.path.basename(_d))
+            os.makedirs(os.path.dirname(_dst), exist_ok=True)
+            shutil.move(_d, _dst)
+            _keep[_dst] = _d
         shutil.rmtree(to_absolute_path("../RESULTS/FORWARD_RESULTS"))
         os.makedirs(
             to_absolute_path("../RESULTS/FORWARD_RESULTS"), exist_ok=True
         )
+        for _src, _back in _keep.items():
+            os.makedirs(os.path.dirname(_back), exist_ok=True)
+            shutil.move(_src, _back)
+        if os.path.isdir(_kdir):
+            shutil.rmtree(_kdir, ignore_errors=True)
     oldfolder = os.getcwd()
     os.chdir(oldfolder)
 
@@ -438,6 +464,13 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     index = int(os.environ.get("NORNE_INFER_MEMBER", random.randint(0, cfg.custom.ntrain - _n_val - 1)))
     os.environ["NORNE_INIT_MEMBER"] = str(index)
     logger.info(f"Inference on training member {index}")
+    try:  # the member, for the section report (runs/norne_wf/section_reports.py draws its rock)
+        _mdir = to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS")
+        os.makedirs(_mdir, exist_ok=True)
+        with open(os.path.join(_mdir, "member.json"), "w") as _fh:
+            json.dump({"member": index, "time": time.strftime("%Y-%m-%d %H:%M:%S")}, _fh)
+    except OSError as _ex:
+        logger.info(f"member.json not written: {_ex}")
     perm_use = perm_ensemble[:, index].reshape(-1, 1)
     poro_use = poro_ensemble[:, index].reshape(-1, 1)
     fault_use = fault_ensemble[:, index].reshape(-1, 1)
@@ -1391,7 +1424,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS"),
             perm_use, poro_use, nx, ny, nz, N_injw, N_pr, N_injg,
             injectors, producers, gas_injectors, steppi, train_steppi_indices,
-            np.asarray(Time)[0, :, 0, 0, 0], logger,
+            np.asarray(Time)[0, :, 0, 0, 0], logger, actnum=active_mask_3d,
         )
     os.chdir(oldfolder)
     logger.info(

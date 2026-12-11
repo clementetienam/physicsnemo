@@ -647,6 +647,8 @@ def setup_models_and_data(
         )
     elif Trainmoe == "LSTM":
         TEMPLATEFILE["Peaceman modelling inference"] = "Inference peacemann = LSTM"
+    elif Trainmoe == "HYBRID":
+        TEMPLATEFILE["Peaceman modelling inference"] = "Inference peacemann = HYBRID per quantity (12-way competition)"
     else:
         TEMPLATEFILE["Peaceman modelling inference"] = "Inference peacemann = FNO"
     if Trainmoe == "MoE":

@@ -378,6 +378,52 @@ def report(path: str):
     return FileResponse(f, media_type="text/html")
 
 
+# One self-contained HTML per Norne section (runs/norne_wf/section_reports.py), rebuilt when its
+# results are newer than the page.  The GUI shows that page, never loose PNGs.
+SECTION_SH = paths.ROOT / "runs" / "norne_wf" / "section_reports.py"
+_SECTION_LOCK = threading.Lock()
+
+
+def _section_sources(name: str) -> list[Path]:
+    N = paths.NORNE
+    cmp = N / "RESULTS" / "FORWARD_RESULTS" / "RESULTS" / "COMPARE_RESULTS"
+    if name == "train":
+        return list((N / "MODELS" / "PINO").glob("metrics_grid_*.png")) + list((N / "src" / "mlruns").glob("*/*/metrics/training_loss"))
+    if name == "compare":
+        return [f for f in cmp.glob("PINO/PEACEMANN_*/*.png")] + list(cmp.glob("member.json"))
+    if name == "allsteps":
+        return list(cmp.glob("PINO/ALL_STEPS_*/RESULTS/COMPARE_RESULTS/**/R2L2.png"))
+    if name == "ccr":  # the 12-way well-model competition (moe_ccr.py -> hybrid_well_select.py)
+        wm = N.parent / "runs" / "norne_wf" / "well_models_110"
+        return [wm / f for f in ("well_model_choice.json", "well_models_heldout.npz", "well_model_hybrid_heldout.npz", "perwell.json")
+                if (wm / f).exists()]
+    if name == "simulate":
+        R = paths.RUNS
+        return list((R / "nvrs" / "compare").glob("compare_*.html")) + list(R.glob("norne_wf/ablation_report/compare_*.html")) \
+            + list(R.glob("norne_orig/report/compare_*.html"))
+    if name == "place":
+        return [f for f in (paths.RUNS / "optimise" / "live.json", paths.RUNS / "optimise" / "nvrs_check.json") if f.exists()]
+    if name == "hm":
+        return list((N / "RESULTS" / "HM_RESULTS").glob("*.png")) + list((N / "RESULTS" / "HM_RESULTS").glob("COMPETITION/competition.json"))
+    raise HTTPException(404, f"unknown section {name}")
+
+
+@app.get("/api/norne/section/{name}")
+def norne_section(name: str):
+    """The section's one HTML page, rebuilt first if its results are newer."""
+    src = _section_sources(name)
+    out = paths.ROOT / "runs" / "norne_wf" / "reports" / f"{name}.html"
+    if not src:
+        return {"path": None}
+    newest = max(f.stat().st_mtime for f in src)
+    if not out.exists() or out.stat().st_mtime < newest:
+        with _SECTION_LOCK:
+            venv = os.environ.get("NORNE_VENV", "/root/physicsnemo_venv")
+            cmd = f"cd {paths.to_wsl(SECTION_SH.parent)} && {venv}/bin/python {SECTION_SH.name} {name}"
+            subprocess.run(paths.shell(cmd), capture_output=True, timeout=900)
+    return {"path": str(out) if out.exists() else None, "built": out.stat().st_mtime if out.exists() else None}
+
+
 @app.get("/api/jobs")
 def jobs():
     return [j.info() for j in sorted(JOBS.values(), key=lambda j: -j.t0)]
@@ -426,7 +472,8 @@ def stop_job(jid: str):
 # resopt/app/norne_stage.sh with the environment and overrides of the full chain.
 NORNE_STAGE_SH = Path(__file__).with_name("norne_stage.sh")
 NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
-NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1]}
+NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1],
+                  "pressure_model": "FNO", "saturation_model": "FNO"}  # state networks: FNO or UFNO
 
 
 def _norne_settings_file() -> Path:
@@ -488,7 +535,9 @@ def norne_run(req: NorneRun):
         return start_job("norne:place", ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)])
     kv = {"NTRAIN": int(s["ntrain"]), "NORNE_VAL_FRAC": float(s["val_frac"]), "GPU": int(s["gpu"]),
           "TRAIN_GPUS": ",".join(str(int(g)) for g in s["train_gpus"]) or str(int(s["gpu"])),
-          "SOLVER": _norne_solver()}
+          "SOLVER": _norne_solver(),
+          "NORNE_PRESSURE_MODEL": "UFNO" if str(s.get("pressure_model")).upper() == "UFNO" else "FNO",
+          "NORNE_SATURATION_MODEL": "UFNO" if str(s.get("saturation_model")).upper() == "UFNO" else "FNO"}
     if os.environ.get("RESOPT_NVRS_HOME"):
         kv["RESOPT_NVRS_HOME"] = os.environ["RESOPT_NVRS_HOME"]
     if req.force:
@@ -580,6 +629,27 @@ def _ext_poll():
 
 
 threading.Thread(target=_ext_poll, daemon=True).start()
+
+
+@app.get("/api/norne/extlog/{step}")
+def norne_extlog(step: str, n: int = 150):
+    """The last n lines of the log of a Norne step started outside the GUI (norne110.sh, post_train.sh):
+    labelling writes runs/norne_wf/label*.log, every other step runs/norne_wf/norne110.log."""
+    wf = paths.RUNS / "norne_wf"
+    if step == "label":
+        logs = sorted(wf.glob("label*.log"), key=lambda f: f.stat().st_mtime)
+        f = logs[-1] if logs else wf / "norne110.log"
+    else:
+        f = wf / "norne110.log"
+    if not f.exists():
+        return {"file": str(f), "lines": []}
+    with open(f, "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        fh.seek(max(0, size - 200_000))
+        txt = fh.read().decode(errors="replace")
+    lines = [ln.split("\r")[-1] for ln in txt.splitlines()]
+    return {"file": str(f), "lines": lines[-int(n):]}
 
 
 @app.get("/api/norne/running")

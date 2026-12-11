@@ -46,7 +46,9 @@ Typical Usage:
 """
 
 # Standard Library
+import gc
 import os
+import time
 
 
 # Third-party Libraries
@@ -330,9 +332,36 @@ def run_history_matching_loop(
 
         `Forward_model_ensemble` is rank-aware: it shards work across ranks
         and gathers identical full results to every rank.
+
+        Members are run in chunks of NORNE_HM_CHUNK (default 24): the forward builds the full
+        pressure and saturation fields of every member it is given in float64, which for 110
+        Norne members peaks above 50 GB of host memory. Every member is computed on its own,
+        so chunking gives the same numbers. Only the well output (sim, ouut_p) is kept here.
         """
+        N_all = int(next(v.shape[0] for v in ensemblepy.values() if hasattr(v, "shape")))
+        chunk = max(1, int(os.environ.get("NORNE_HM_CHUNK", "24")))
+        if N_all <= chunk:
+            out = _forward_chunk(ensemblepy, N_all, Time)
+            return {"sim": out["sim"], "ouut_p": out["ouut_p"]}
+        sims, outs = [], []
+        _t0 = time.time()
+        for lo in range(0, N_all, chunk):
+            hi = min(lo + chunk, N_all)
+            part = {k: (v[lo:hi] if hasattr(v, "shape") and v.shape[0] == N_all else v)
+                    for k, v in ensemblepy.items()}
+            T = Time[lo:hi] if getattr(Time, "shape", (0,))[0] == N_all else Time
+            out = _forward_chunk(part, hi - lo, T)
+            sims.append(np.asarray(_to_np(out["sim"])))
+            outs.append(np.asarray(_to_np(out["ouut_p"])))
+            del out, part
+            gc.collect()
+        logger.info(f"  surrogate forward: {N_all} members in {N_all // chunk + (N_all % chunk > 0)} chunks, "
+                    f"{time.time() - _t0:.1f} s (no NVRS-CUDA)")
+        return {"sim": np.hstack(sims), "ouut_p": np.concatenate(outs, axis=0)}
+
+    def _forward_chunk(ensemblepy, N_chunk, Time):
         return Forward_model_ensemble(
-            ensemble.shape[1] if hasattr(ensemble, "shape") else len(ensemble),
+            N_chunk,
             ensemblepy,
             steppi,
             min_inn_fcn, max_inn_fcn, target_min, target_max,
@@ -417,6 +446,18 @@ def run_history_matching_loop(
             
         nonlocal use_k, use_p, use_f, locmat
 
+        if dist.rank == 0 and os.environ.get("NORNE_MEMTRACE") == "1":  # memory per iteration (diagnostic)
+            import tracemalloc, resource
+            if not tracemalloc.is_tracing():
+                tracemalloc.start(8)
+            _snap = tracemalloc.take_snapshot()
+            logger.info(f"  [mem] RSS peak {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6:.1f} GB, "
+                        f"now {int(open('/proc/self/statm').read().split()[1]) * 4096 / 1e9:.1f} GB")
+            if getattr(_run_one_iteration, "_snap", None) is not None:
+                for st in _snap.compare_to(_run_one_iteration._snap, "traceback")[:6]:
+                    logger.info(f"  [mem] +{st.size_diff / 1e6:.0f} MB  " + " <- ".join(
+                        f"{fr.filename.split('/')[-1]}:{fr.lineno}" for fr in st.traceback[:6]))
+            _run_one_iteration._snap = _snap
         if dist.rank == 0:
             logger.info("*" * 64)
             logger.info(f"  Iteration {iteration_count + 1} / {Termm}")

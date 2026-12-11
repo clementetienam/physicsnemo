@@ -370,7 +370,7 @@ def main(cfg: DictConfig) -> None:
     input_variables = cfg.custom.input_properties
     output_variables = cfg.custom.output_properties
 
-    Ne = 500 if DEFAULT == "Yes" else int(cfg.custom.INVERSE_PROBLEM.Ensemble_size)
+    Ne = int(cfg.custom.INVERSE_PROBLEM.get("Ensemble_size", 200))  # 200 (user 2026-12-11), DEFAULT or not
     N_ens = Ne
 
 
@@ -445,7 +445,7 @@ def main(cfg: DictConfig) -> None:
     TEMPLATEFILE["Data assimilation method"] = (
         "ADAPT_REKI (Vanilla Adaptive Ensemble Kalman Inversion)\n"
     )
-    Termm = 20 if DEFAULT == "Yes" else cfg.custom.INVERSE_PROBLEM.iteration_count
+    Termm = int(cfg.custom.INVERSE_PROBLEM.get("iteration_count", 20))  # aREKI cap and ES-MDA steps, both modes
     TEMPLATEFILE["Iterations"] = Termm
 
     if DEFAULT == "Yes":

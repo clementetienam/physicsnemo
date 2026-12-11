@@ -1,0 +1,620 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: Apache-2.0
+# Author: Clement Etienam
+"""One self-contained HTML report per Norne workflow section, for the GUI and for reading alone.
+
+    python section_reports.py [train|compare|allsteps|hm|all]   (default all)
+
+Writes runs/norne_wf/reports/<section>.html.  Every figure is embedded (JPEG, at most 1400 px
+wide) and the field evolution is one reduced GIF (at most 60 frames, 900 px wide), so a page
+stays a few MB.  The 3-D fields are those of norne_compare.html (runs/norne_wf/viz/norne3d.py:
+corner-point grid, wells, jet, elev 30 / azim 45).
+
+    train     MLflow curves of the latest training run and plot_metrics_run.py's grid
+    compare   the 10-step test: member rock, field GIF, accuracy per step, well models
+    allsteps  the latest all-steps stress test, the same layout
+    hm        the history-matching competition table and the HM figures
+    ccr       the learned well models (moe_ccr.py) and the hybrid's head per well (pie chart)
+    simulate  the newest OPM Flow vs NVRS-CUDA report (compare.py), images re-encoded smaller
+    place     well placement: NPV decision by decision, a movie of the plan, final plan, NVRS check
+"""
+from __future__ import annotations
+
+import base64
+import glob
+import gzip
+import html
+import io
+import json
+import os
+import pickle
+import re
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SUR = ROOT / "surrogate"
+OUT = HERE / "reports"
+CMP = SUR / "RESULTS" / "FORWARD_RESULTS" / "RESULTS" / "COMPARE_RESULTS"
+HM = SUR / "RESULTS" / "HM_RESULTS"
+MLR = SUR / "src" / "mlruns"
+HEADS = ("PEACEMANN_HYBRID", "PEACEMANN_FNO_CCR", "PEACEMANN_FNO", "PEACEMANN_CCR")
+HEAD_NAME = {"PEACEMANN_HYBRID": "HYBRID well model (per quantity)", "PEACEMANN_FNO_CCR": "FNO + CCR well head", "PEACEMANN_FNO": "FNO well head",
+             "PEACEMANN_CCR": "CCR well head"}
+
+CSS = """body{font-family:Segoe UI,Arial,sans-serif;max-width:1400px;margin:auto;padding:16px;color:#222}
+h1{color:#1a4f7a;font-size:22px} h2{border-bottom:2px solid #1a4f7a;padding-bottom:4px;margin-top:30px;font-size:18px}
+img{max-width:100%;display:block;margin:8px auto} .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px} .note{background:#f3f6fa;border-left:4px solid #1a4f7a;padding:10px 14px}
+table{border-collapse:collapse;margin:8px 0;font-variant-numeric:tabular-nums} td,th{border:1px solid #ccc;padding:4px 10px;text-align:right}
+th{background:#f3f3f3} td:first-child,th:first-child{text-align:left} details summary{cursor:pointer;font-weight:600;margin:10px 0}
+.muted{color:#777}"""
+
+
+def _jpeg(path, width=1400):
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    if im.width > width:
+        im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=80, optimize=True)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def img(path, cap=None, width=1400):
+    if not path or not Path(path).exists():
+        return ""
+    c = f"<p class='muted' style='text-align:center'>{html.escape(cap)}</p>" if cap else ""
+    return f"<img src='{_jpeg(path, width)}'>{c}"
+
+
+def gif(frames, width=900, max_frames=60, ms=450):
+    """The field evolution as one small GIF: at most max_frames frames (evenly spaced, first and
+    last kept), width px wide, 128 colours."""
+    from PIL import Image
+    if not frames:
+        return ""
+    n = len(frames)
+    if n > max_frames:
+        idx = sorted({round(i * (n - 1) / (max_frames - 1)) for i in range(max_frames)})
+        frames = [frames[i] for i in idx]
+    ims = []
+    for f in frames:
+        im = Image.open(f).convert("RGB")
+        if im.width > width:
+            im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+        ims.append(im.quantize(colors=128, method=Image.MEDIANCUT, dither=Image.NONE))
+    buf = io.BytesIO()
+    ims[0].save(buf, "GIF", save_all=True, append_images=ims[1:], duration=ms, loop=0, optimize=True)
+    return ("<img src='data:image/gif;base64," + base64.b64encode(buf.getvalue()).decode() + "'>"
+            f"<p class='muted' style='text-align:center'>{len(ims)} of {n} report steps; columns NVRS-CUDA, "
+            "PhysicsNeMo, difference; rows pressure and water, oil, gas saturation</p>")
+
+
+def page(title, body):
+    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
+            f"<style>{CSS}</style></head><body><h1>{html.escape(title)}</h1>"
+            f"<p class='muted'>Built {time.strftime('%Y-%m-%d %H:%M')}</p>{body}</body></html>")
+
+
+def write(name, text):
+    OUT.mkdir(parents=True, exist_ok=True)
+    p = OUT / f"{name}.html"
+    p.write_text(text, encoding="utf-8")
+    print(p, f"{p.stat().st_size / 1e6:.1f} MB")
+    return p
+
+
+def _frames(d):
+    fs = glob.glob(str(d / "Dynamic*.png"))
+    return sorted(fs, key=lambda f: int(re.findall(r"(\d+)", Path(f).name)[-1]))
+
+
+def _rock(member, tag):
+    """The member's permeability and porosity, drawn as norne_compare.html draws them."""
+    import numpy as np
+    import scipy.io as sio
+    sys.path.insert(0, str(HERE / "viz"))
+    import norne3d
+    maxK = float(sio.loadmat(SUR / "data" / "conversions.mat")["maxK"].ravel()[0])
+    with gzip.open(SUR / "data" / "data_train.pkl.gz", "rb") as f:
+        d = pickle.load(f)
+    act = np.asarray(d["Pressure"][member, 0]) > 0
+    figs = OUT / "_fig"
+    figs.mkdir(parents=True, exist_ok=True)
+    out = []
+    for key, lab, sc in (("permeability", "Permeability (mD)", maxK), ("porosity", "Porosity", 1.0)):
+        f = np.where(act, np.asarray(d[key][member, 0], float) * sc, np.nan)
+        out.append(norne3d.rock_panel(figs / f"{tag}_{key}.png", lab, [(lab, "jet", f)]))
+    return out
+
+
+def _forward_body(base, title_note, member):
+    """The compare / all-steps body from one results folder (base = .../COMPARE_RESULTS)."""
+    b = f"<p class='note'>{title_note}</p>"
+    if member is not None:
+        try:
+            rk = _rock(member, base.parent.parent.name if "ALL_STEPS" in str(base) else "compare")
+            b += f"<h2>Rock of training member {member}</h2><div class='g2'>{img(rk[0], width=900)}{img(rk[1], width=900)}</div>"
+        except Exception as ex:  # the rest of the page still builds
+            b += f"<p class='muted'>Rock figure not drawn: {html.escape(str(ex))}</p>"
+    heads = [h for h in HEADS if (base / "PINO" / h).is_dir()]
+    dyn = next((_frames(base / "PINO" / h) for h in heads if _frames(base / "PINO" / h)), [])
+    b += "<h2>Pressure and saturations over the report steps</h2>" + (gif(dyn) or "<p class='muted'>No field panels.</p>")
+    for i, h in enumerate(heads):
+        d = base / "PINO" / h
+        b += (f"<details {'open' if i == 0 else ''}><summary>{HEAD_NAME[h]}: accuracy and well rates</summary>"
+              f"{img(d / 'R2L2.png')}<div class='g3'>{img(d / 'WOPR.png', 'WOPR')}{img(d / 'WWPR.png', 'WWPR')}"
+              f"{img(d / 'WGPR.png', 'WGPR')}</div>{img(d / 'Compare_time.png', 'run time', 800)}</details>")
+    if (base / "Histogram.png").exists():
+        b += "<h2>Well-model comparison</h2>" + img(base / "Histogram.png", width=1000)
+    return b
+
+
+def _member(base):
+    f = base / "member.json"
+    if f.exists():
+        return int(json.loads(f.read_text())["member"])
+    return None
+
+
+def build_compare():
+    if not (CMP / "PINO").is_dir():
+        return None
+    m = _member(CMP)
+    note = ("The surrogate against NVRS-CUDA on the 10 report steps it was trained on"
+            + (f", training member {m}." if m is not None else "."))
+    return write("compare", page("Norne surrogate: 10-step comparison", _forward_body(CMP, note, m)))
+
+
+def build_allsteps():
+    runs = sorted(glob.glob(str(CMP / "PINO" / "ALL_STEPS_*" / "RESULTS" / "COMPARE_RESULTS")),
+                  key=os.path.getmtime)
+    if not runs:
+        return None
+    base = Path(runs[-1])
+    m = _member(base)
+    note = ("The surrogate rolled out autoregressively over every simulator report step from the initial state, "
+            "against NVRS-CUDA" + (f", training member {m}" if m is not None else "") +
+            ". Training used 10 of these steps; the rest were never seen. Folder: "
+            + html.escape(str(base.relative_to(SUR))))
+    return write("allsteps", page("Norne surrogate: all-steps stress test", _forward_body(base, note, m)))
+
+
+def _latest_training_run():
+    best = None
+    for meta in glob.glob(str(MLR / "*" / "*" / "meta.yaml")):
+        d = Path(meta).parent
+        f = d / "metrics" / "training_loss"
+        if f.exists():
+            n = sum(1 for _ in open(f))
+            key = (os.path.getmtime(f), n)
+            if best is None or key > best[0]:
+                best = (key, d)
+    return best[1] if best else None
+
+
+def build_train():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    run = _latest_training_run()
+    b = ""
+    if run is not None:
+        def m(name):
+            p = run / "metrics" / name
+            if not p.exists():
+                return [], []
+            xs, ys = [], []
+            for line in open(p):
+                _, v, s = line.split()
+                xs.append(int(s)); ys.append(float(v))
+            return xs, ys
+        x, tr = m("training_loss"); _, va = m("Validation_loss")
+        if tr and va:
+            i = min(range(len(va)), key=va.__getitem__)
+            b += (f"<p class='note'>MLflow run {run.name}: {len(tr)} epochs. Training loss {tr[0]:.3g} to {tr[-1]:.3g}; "
+                  f"validation loss {va[0]:.3g} to {va[-1]:.3g}, lowest {va[i]:.3g} at epoch {x[i]}.</p>")
+        figs = OUT / "_fig"
+        figs.mkdir(parents=True, exist_ok=True)
+        fig, ax = plt.subplots(figsize=(9, 4))
+        for n_, lab in (("training_loss", "training"), ("Validation_loss", "validation")):
+            xs, ys = m(n_)
+            if ys:
+                ax.semilogy(xs, ys, label=lab, lw=1.6)
+        ax.set_xlabel("epoch"); ax.set_ylabel("loss (log)"); ax.grid(alpha=.3); ax.legend()
+        fig.savefig(figs / "train_total.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+        heads = ["pressure", "water", "oil", "gas", "peacemann"]
+        fig, axs = plt.subplots(1, 5, figsize=(18, 3.6))
+        for ax, h in zip(axs, heads):
+            for n_, lab in ((f"training_data_{h}_loss", "train data"), (f"Validation_data_{h}_loss", "val data"),
+                            (f"training_physics_{h}_loss", "physics")):
+                xs, ys = m(n_)
+                if ys:
+                    ax.semilogy(xs, ys, label=lab, lw=1.3)
+            ax.set_title(h); ax.set_xlabel("epoch"); ax.grid(alpha=.3)
+        axs[0].legend(fontsize=8)
+        fig.savefig(figs / "train_heads.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+        b += ("<h2>Total loss</h2>" + img(figs / "train_total.png", width=1000) +
+              "<h2>Per head: training data, validation data, physics residual</h2>" + img(figs / "train_heads.png"))
+    grid = sorted((SUR / "MODELS" / "PINO").glob("metrics_grid_*.png"), key=os.path.getmtime)
+    if grid:
+        b += "<h2>Metrics grid (plot_metrics_run.py)</h2>" + img(grid[-1])
+    arch = []
+    for h in ("pressure", "saturation", "oil", "gas"):
+        f = SUR / "MODELS" / "PINO" / f"checkpoints_{h}" / "arch.json"
+        if f.exists():
+            arch.append(f"{h}: {json.loads(f.read_text()).get('model', 'FNO')}")
+    if arch:
+        b = f"<p>State networks: {', '.join(arch)}</p>" + b
+    return write("train", page("Norne surrogate: training", b or "<p class='muted'>No training run yet.</p>"))
+
+
+def build_hm():
+    f = HM / "COMPETITION" / "competition.json"
+    b = ""
+    if f.exists():
+        c = json.loads(f.read_text())
+        num = lambda v: "-" if v is None else f"{v:.5g}"  # noqa: E731
+        b += (f"<p class='note'>Champion: <b>{html.escape(c['champion']['method'])}</b>, NVRS misfit {num(c['champion']['nvrs'])}, "
+              f"surrogate {num(c['champion']['misfit'])}. Best of the best: {html.escape(c['best_of_best']['method'])}. "
+              f"NVRS-CUDA runs: {c['nvrs_runs']}. Prior best {num(c['prior']['best'])}, mean {num(c['prior']['mean'])}.</p>")
+        rows = sorted(c["methods"].items(), key=lambda kv: (kv[1]["nvrs"] is None, kv[1]["nvrs"] or kv[1]["best"]))
+        b += ("<table><tr><th>Method</th><th>Best member (surrogate)</th><th>Ensemble mean</th><th>Best member in NVRS-CUDA</th><th>Time, s</th></tr>"
+              + "".join(f"<tr><td>{html.escape(k)}</td><td>{num(v['best'])}</td><td>{num(v['mean'])}</td><td>{num(v['nvrs'])}</td><td>{num(v['s'])}</td></tr>" for k, v in rows)
+              + "".join(f"<tr><td>{html.escape(k)} (refiner)</td><td>{num(v['misfit'])}</td><td></td><td>{num(v['nvrs'])}</td><td>{num(v['s'])}</td></tr>"
+                        for k, v in (c.get("refiners") or {}).items()) + "</table>")
+    else:
+        b += "<p class='muted'>The competition has not finished yet; the figures below are from the running history match.</p>"
+    pngs = sorted(HM.glob("*.png"), key=os.path.getmtime)
+    for p in pngs:
+        b += f"<h2>{html.escape(p.stem.replace('_', ' '))}</h2>" + img(p, width=1200)
+    return write("hm", page("Norne history matching", b))
+
+
+BUILD = {"train": build_train, "compare": build_compare, "allsteps": build_allsteps, "hm": build_hm}
+
+# ── well models (moe_ccr.py) ────────────────────────────────────────────────────────────────────
+ML = SUR / "ML_MACHINE"
+LOG = HERE / "norne110.log"
+
+
+def _pie(path, labels, values, title):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.pie(values, labels=[f"{l} ({v})" for l, v in zip(labels, values)], autopct="%1.0f%%", startangle=90,
+           colors=plt.get_cmap("jet")([0.15, 0.85, 0.5, 0.3, 0.7][:len(values)]), wedgeprops=dict(edgecolor="white"))
+    ax.set_title(title)
+    fig.savefig(path, dpi=90, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
+
+WM = HERE / "well_models_110"
+QNAME = {"WOPR": "Oil rate WOPR (sm3/day)", "WWPR": "Water rate WWPR (sm3/day)", "WGPR": "Gas rate WGPR (sm3/day)"}
+
+
+def _wm_colours(names):
+    """A distinct colour per candidate (no red: red is NVRS-CUDA); the hybrid black."""
+    import matplotlib.pyplot as plt
+    pal = [c for i, c in enumerate(plt.get_cmap("tab20").colors) if i not in (6, 7)]  # tab20 6, 7 are reds
+    out, j = {}, 0
+    for n in names:
+        if n.startswith("HYBRID"):
+            out[n] = "black"
+        else:
+            out[n] = pal[j % len(pal)]; j += 1
+    return out
+
+
+def _well_panels(names, preds, Y, wells, member, col, fd, label=None):
+    """One 5 x 5 figure per quantity: a subplot per producer, the 12 well models (colours, the
+    hybrid black dashed) against NVRS-CUDA (red), one held-out member."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    n_pr = len(wells); T = Y.shape[1]; t = np.arange(1, T + 1)
+    out = []
+    for q, qn in enumerate(("WOPR", "WWPR", "WGPR")):
+        fig, axs = plt.subplots(5, 5, figsize=(22, 19))
+        for w in range(25):
+            ax = axs.flat[w]
+            if w >= n_pr:
+                ax.axis("off")
+                continue
+            c = q * n_pr + w
+            for n in names:
+                hy = n.startswith("HYBRID")
+                ax.plot(t, preds[n][member, :, c], color=col[n], lw=2.2 if hy else 1.1, ls="--" if hy else "-",
+                        zorder=3 if hy else 2)
+            ax.plot(t, Y[member, :, c], color="red", lw=2.6, zorder=4)
+            ax.set_title(wells[w], fontsize=11, fontweight="bold")
+            ax.tick_params(labelsize=7); ax.grid(alpha=0.3)
+            if w % 5 == 0:
+                ax.set_ylabel(qn, fontsize=9)
+            if w >= 20 or w + 5 >= n_pr:
+                ax.set_xlabel("report step", fontsize=8)
+        hand = [Line2D([], [], color="red", lw=2.6, label="NVRS-CUDA (true)")] + [
+            Line2D([], [], color=col[n], lw=2.2 if n.startswith("HYBRID") else 1.4,
+                   ls="--" if n.startswith("HYBRID") else "-", label=n) for n in names]
+        axs.flat[24].legend(handles=hand, loc="center", fontsize=10, frameon=True, title="Well model")
+        fig.suptitle(f"{QNAME[qn]} per producer: 11 well models and the hybrid against NVRS-CUDA (red), "
+                     f"held-out member {member if label is None else label}", fontsize=15)
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        p = fd / f"wm_panel_{qn}.png"
+        fig.savefig(p, dpi=75); plt.close(fig)
+        out.append((qn, p))
+    return out
+
+
+def _perwell_block(fd):
+    """Per-well well models (one model for every well, so new wells can be placed): held-out members
+    and leave-wells-out errors, from train_well_perwell.py."""
+    jf = WM / "perwell.json"
+    if not jf.exists():
+        return ""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    r = json.loads(jf.read_text())
+    names = list(r["heldout"]) + ["PW-HYBRID"]
+    get = lambda n, k: r["hybrid"][k] if n == "PW-HYBRID" else r[k][n]  # noqa: E731
+    Q = ("WOPR", "WWPR", "WGPR")
+    rows = "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n == 'PW-HYBRID' else ''}><td>{html.escape(n)}</td>" +
+                   "".join(f"<td>{v:.3f}</td>" for v in get(n, "heldout")) +
+                   "".join(f"<td>{v:.3f}</td>" for v in get(n, "leave_wells_out")) + "</tr>" for n in names)
+    fig, axs = plt.subplots(1, 3, figsize=(16, 4.5))
+    x = np.arange(len(names))
+    for q in range(3):
+        axs[q].bar(x - 0.2, [get(n, "heldout")[q] for n in names], 0.4, label="held-out members, known wells", color="tab:blue")
+        axs[q].bar(x + 0.2, [get(n, "leave_wells_out")[q] for n in names], 0.4, label="wells never seen", color="tab:orange")
+        axs[q].set_xticks(x); axs[q].set_xticklabels(names, rotation=30, ha="right", fontsize=8)
+        axs[q].set_title(f"{Q[q]}: relative L2 error"); axs[q].grid(axis="y", alpha=0.3)
+    axs[2].legend(fontsize=8)
+    fig.tight_layout(); fig.savefig(fd / "wm_perwell.png", dpi=80, bbox_inches="tight"); plt.close(fig)
+    pq = r["hybrid"]["per_quantity"]
+    return ("<h2>Per-well well models: any well location</h2><p class='note'>One model shared by every well, "
+            "fed only that well's own inputs (states and rock at its completion cells, its rate target, open or "
+            "shut), so a new well in well placement is just a new row. \"Wells never seen\": fitted without "
+            f"those producers (4 folds: {'; '.join(', '.join(f) for f in r['folds'])}) and scored on held-out members. "
+            "The per-well hybrid takes, per quantity, the model with the lowest error on wells never seen: "
+            + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in pq.items()) + ".</p>"
+            "<table><tr><th>Model</th>" + "".join(f"<th>{q} held-out</th>" for q in Q) +
+            "".join(f"<th>{q} wells never seen</th>" for q in Q) + "</tr>" + rows + "</table>"
+            + img(fd / "wm_perwell.png", width=1400))
+
+
+def build_ccr():
+    """The well-model page: the 12-way competition (11 candidates and the per-quantity hybrid) on
+    the held-out members against NVRS-CUDA, and a 5 x 5 panel per quantity (every producer, the 12
+    models, NVRS-CUDA in red).  Also written alone as reports/well_models_12way.html."""
+    jf, hz, nf = WM / "well_model_choice.json", WM / "well_models_heldout.npz", WM / "well_model_hybrid_heldout.npz"
+    if not (jf.exists() and hz.exists() and nf.exists()):
+        return None
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    sys.path.insert(0, str(HERE))
+    from hybrid_well_select import CANDIDATES
+    r = json.loads(jf.read_text())
+    z0, zh = np.load(hz), np.load(nf)
+    Y = zh["Y_true"]; wells = [str(w) for w in z0["wells"]]; n_pr = len(wells)
+    members = [int(m) for m in z0["members"]]
+    preds = {k: z0[v] for k, v in CANDIDATES.items() if v in z0.files}
+    preds["HYBRID (per quantity)"] = zh["hybrid"]
+    names = list(preds)
+    col = _wm_colours(names)
+    fd = OUT / "_fig"; fd.mkdir(parents=True, exist_ok=True)
+    Q = ("WOPR", "WWPR", "WGPR")
+
+    def stats(P, sl):
+        a, t = P[..., sl], Y[..., sl]
+        return (float(np.linalg.norm(a - t) / (np.linalg.norm(t) + 1e-9)),
+                float(1 - ((a - t) ** 2).sum() / (((t - t.mean()) ** 2).sum() + 1e-12)),
+                float(np.sqrt(((a - t) ** 2).mean())),
+                np.linalg.norm(a - t, axis=(0, 2)) / (np.linalg.norm(t, axis=(0, 2)) + 1e-9))
+    S = {n: [stats(preds[n], slice(q * n_pr, (q + 1) * n_pr)) for q in range(3)] for n in names}
+    pq = r["per_quantity"]
+    b = ("<p class='note'>The 11 candidate well models and the hybrid on the held-out members "
+         f"{members[0]}-{members[-1]} (never trained on) against NVRS-CUDA. The hybrid takes the best "
+         "candidate for each quantity and is carried to history matching, well placement and inference: "
+         + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in pq.items()) + ".</p>")
+    rk = sorted(names, key=lambda n: np.mean([S[n][q][0] for q in range(3)]))
+    b += ("<h2>Competition: 11 well models and the hybrid</h2><table><tr><th>rank</th><th>Well model</th>" +
+          "".join(f"<th>{q} rel L2</th><th>{q} R\u00b2</th><th>{q} RMSE</th>" for q in Q) + "</tr>" +
+          "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n.startswith('HYBRID') else ''}>"
+                  f"<td>{i + 1}</td><td><span style='display:inline-block;width:12px;height:12px;margin-right:6px;"
+                  f"background:{matplotlib.colors.to_hex(col[n])}'></span>{html.escape(n)}</td>" +
+                  "".join(f"<td>{S[n][q][0]:.3f}</td><td>{S[n][q][1]:.3f}</td><td>{S[n][q][2]:.0f}</td>" for q in range(3)) +
+                  "</tr>" for i, n in enumerate(rk)) + "</table>")
+    # bars: relative L2, R2, RMSE per quantity, the best framed
+    fig, axs = plt.subplots(3, 3, figsize=(18, 13))
+    for q in range(3):
+        for r_, (lab, idx) in enumerate((("relative L2 error", 0), ("R\u00b2", 1), ("RMSE (sm3/day)", 2))):
+            ax = axs[r_, q]
+            vals = np.array([S[n][q][idx] for n in names])
+            ax.bar(range(len(names)), vals, color=[col[n] for n in names])
+            best = int(np.flatnonzero(vals == (vals.max() if idx == 1 else vals.min()))[-1])  # ties: the hybrid
+            ax.bar([best], [vals[best]], color="none", edgecolor="red", lw=2.5)
+            ax.set_xticks(range(len(names))); ax.set_xticklabels(names, rotation=60, ha="right", fontsize=7)
+            ax.set_title(f"{Q[q]}: {lab}"); ax.grid(axis="y", alpha=0.3)
+            if idx == 1:
+                ax.set_ylim(max(-1.0, vals.min() - 0.05), 1.0)
+    fig.suptitle("Held-out members: 11 well models and the hybrid (red frame: best)", fontsize=14)
+    fig.tight_layout(); fig.savefig(fd / "wm_comp.png", dpi=80, bbox_inches="tight"); plt.close(fig)
+    fig, axs = plt.subplots(1, 3, figsize=(18, 5))
+    for q in range(3):
+        for n in names:
+            hy = n.startswith("HYBRID")
+            axs[q].plot(np.arange(1, Y.shape[1] + 1), S[n][q][3], color=col[n], lw=2.4 if hy else 1.2,
+                        ls="--" if hy else "-", label=n)
+        axs[q].set_title(f"{Q[q]}: relative error per report step"); axs[q].set_xlabel("report step"); axs[q].grid(alpha=0.3)
+    axs[2].legend(fontsize=7, loc="center left", bbox_to_anchor=(1.01, 0.5))
+    fig.tight_layout(); fig.savefig(fd / "wm_steps.png", dpi=80, bbox_inches="tight"); plt.close(fig)
+    b += img(fd / "wm_comp.png", width=1400) + img(fd / "wm_steps.png", width=1400)
+    # 5 x 5 panels, one per quantity
+    member = 0
+    panels = _well_panels(names, preds, Y, wells, member, col, fd, label=members[member])
+    pb = "".join(f"<h2>{QNAME[qn]}: every producer, held-out member {members[member]}</h2>" + img(p, width=1500)
+                 for qn, p in panels)
+    b += pb
+    b += _perwell_block(fd)
+    write("well_models_12way", page("Norne well models: 12-way per producer",
+                                    f"<p class='note'>Held-out member {members[member]}; NVRS-CUDA in red.</p>" + pb))
+    return write("ccr", page("Norne well models", b))
+
+
+# ── simulate (OPM Flow vs NVRS-CUDA, compare.py) ────────────────────────────────────────────────
+def shrink_html(src, dst, width=1400, gif_width=900):
+    """A copy of a compare.py report with every embedded PNG re-encoded as JPEG (at most width px)
+    and every GIF downscaled, so the page is a fraction of the size."""
+    from PIL import Image, ImageSequence
+    h = Path(src).read_text(encoding="utf-8", errors="ignore")
+
+    def png(m):
+        try:
+            im = Image.open(io.BytesIO(base64.b64decode(m.group(1)))).convert("RGB")
+            if im.width > width:
+                im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=80, optimize=True)
+            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        except Exception:
+            return m.group(0)
+
+    def gif_(m):
+        try:
+            g = Image.open(io.BytesIO(base64.b64decode(m.group(1))))
+            fr = [f.convert("RGB") for f in ImageSequence.Iterator(g)]
+            if len(fr) > 60:
+                idx = sorted({round(i * (len(fr) - 1) / 59) for i in range(60)})
+                fr = [fr[i] for i in idx]
+            fr = [f.resize((gif_width, round(f.height * gif_width / f.width)), Image.LANCZOS) if f.width > gif_width else f
+                  for f in fr]
+            fr = [f.quantize(colors=128, method=Image.MEDIANCUT, dither=Image.NONE) for f in fr]
+            buf = io.BytesIO()
+            fr[0].save(buf, "GIF", save_all=True, append_images=fr[1:], duration=g.info.get("duration", 400), loop=0, optimize=True)
+            return "data:image/gif;base64," + base64.b64encode(buf.getvalue()).decode()
+        except Exception:
+            return m.group(0)
+
+    h = re.sub(r"data:image/png;base64,([A-Za-z0-9+/=]+)", png, h)
+    h = re.sub(r"data:image/gif;base64,([A-Za-z0-9+/=]+)", gif_, h)
+    OUT.mkdir(parents=True, exist_ok=True)
+    Path(dst).write_text(h, encoding="utf-8")
+    print(dst, f"{Path(dst).stat().st_size / 1e6:.1f} MB (from {Path(src).stat().st_size / 1e6:.1f} MB)")
+    return Path(dst)
+
+
+def simulate_sources():
+    runs = ROOT / "runs"
+    fs = list((runs / "nvrs" / "compare").glob("compare_*.html")) + list(runs.glob("norne_wf/ablation_report/compare_*.html")) \
+        + list(runs.glob("norne_orig/report/compare_*.html"))
+    return sorted(fs, key=os.path.getmtime)
+
+
+def build_simulate():
+    fs = simulate_sources()
+    if not fs:
+        return None
+    return shrink_html(fs[-1], OUT / "simulate.html")
+
+
+# ── well placement (live movie, NPV progress, NVRS check) ──────────────────────────────────────
+OPT = ROOT / "runs" / "optimise"
+
+
+def build_place():
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    live = OPT / "live.json"
+    b = ""
+    figs = OUT / "_fig"
+    figs.mkdir(parents=True, exist_ok=True)
+    if live.exists():
+        d = json.loads(live.read_text())
+        fr = d.get("frames", [])
+        b += (f"<p class='note'>Optimiser {html.escape(str(d.get('optimiser')))}, status {html.escape(str(d.get('status')))}: "
+              f"{len(fr)} decisions recorded (the best plan of every generation / iteration).</p>")
+        if fr:
+            npv = [f["npv"] / 1e6 for f in fr]
+            fig, ax = plt.subplots(figsize=(9, 3.6))
+            ax.plot(range(1, len(npv) + 1), npv, "-o", ms=3, color="#1a4f7a")
+            ph = [f["phase"] for f in fr]
+            for i in range(1, len(ph)):
+                if ph[i] != ph[i - 1]:
+                    ax.axvline(i + 0.5, color="#b33", ls="--", lw=1)
+                    ax.text(i + 0.6, min(npv), ph[i], color="#b33", fontsize=9)
+            ax.set_xlabel("decision"); ax.set_ylabel("NPV, M$"); ax.set_title("NPV of the best plan, decision by decision"); ax.grid(alpha=.3)
+            fig.savefig(figs / "place_npv.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+            b += "<h2>Real-time decisions: NPV of the best plan</h2>" + img(figs / "place_npv.png", width=1000)
+            m = np.array([[np.nan if v is None else v for v in row] for row in d["map"]], float)
+            frames = []
+            idx = sorted({round(i * (len(fr) - 1) / max(1, min(60, len(fr)) - 1)) for i in range(min(60, len(fr)))})
+            for k in idx:
+                f = fr[k]
+                fig, ax = plt.subplots(figsize=(6.4, 6.4 * d["ny"] / max(d["nx"], 1) if d["ny"] < 2 * d["nx"] else 8))
+                ax.imshow(m, origin="lower", cmap="jet", interpolation="nearest")
+                for w in f["wells"]:
+                    inj = w["kind"] == "INJ"
+                    ax.plot(w["i"], w["j"], "v" if inj else "o", ms=9, mec="white", mfc="#1f4fff" if inj else "#ff2020")
+                    ax.text(w["i"] + 0.8, w["j"] + 0.8, w["name"], fontsize=7, color="white", weight="bold")
+                ax.set_title(f"{f['phase']} step {f['step']}: NPV {f['npv'] / 1e6:.1f} M$", fontsize=10)
+                ax.set_xticks([]); ax.set_yticks([])
+                p = figs / f"place_{k:04d}.png"
+                fig.savefig(p, dpi=80, bbox_inches="tight"); plt.close(fig)
+                frames.append(str(p))
+            b += ("<h2>Movie: the plan as the optimiser decides</h2><p class='muted'>Top view, log10 of the mean "
+                  "permeability (jet); red circles producers, blue triangles injectors.</p>" + gif(frames, 700, 60, 350))
+            last = fr[-1]["wells"]
+            kinds = [sum(w["kind"] != "INJ" for w in last), sum(w["kind"] == "INJ" for w in last)]
+            b += "<h2>Final plan</h2>" + img(_pie(figs / "place_pie.png", ["producers", "injectors"], kinds, "Wells in the best plan"), width=420)
+            rates = [w["rate"] for w in last if w["kind"] == "INJ"]
+            if rates:
+                fig, ax = plt.subplots(figsize=(6, 3.4))
+                ax.hist(rates, bins=min(10, len(rates)), color="#1a4f7a", edgecolor="white")
+                ax.set_xlabel("injection rate"); ax.set_ylabel("wells"); ax.set_title("Injection rates in the best plan")
+                fig.savefig(figs / "place_rates.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+                b += img(figs / "place_rates.png", width=700)
+    chk = OPT / "nvrs_check.json"
+    if chk.exists():
+        c = json.loads(chk.read_text())
+        b += ("<h2>Best plan checked in NVRS-CUDA</h2><table><tr><th>Quantity</th><th>Value</th></tr>"
+              + "".join(f"<tr><td>{html.escape(str(k))}</td><td>{html.escape(str(v))}</td></tr>"
+                        for k, v in c.items() if not isinstance(v, (list, dict))) + "</table>")
+        if c.get("wells"):
+            b += ("<table><tr><th>Well</th><th>Type</th><th>i</th><th>j</th><th>Layers</th><th>Rate</th></tr>"
+                  + "".join(f"<tr><td>{html.escape(w['name'])}</td><td>{w['kind']}</td><td>{w['i']}</td><td>{w['j']}</td>"
+                            f"<td>{w['k1']}-{w['k2']}</td><td>{w.get('rate', '')}</td></tr>" for w in c["wells"]) + "</table>")
+    for r in sorted(OPT.glob("result*.json"), key=os.path.getmtime):
+        try:
+            c = json.loads(r.read_text())
+        except ValueError:
+            continue
+        hist = c.get("history") or c.get("npv_history")
+        if isinstance(hist, list) and hist and all(isinstance(v, (int, float)) for v in hist):
+            fig, ax = plt.subplots(figsize=(8, 3.2))
+            ax.plot(np.asarray(hist) / 1e6, color="#1a4f7a"); ax.set_title(r.stem); ax.set_ylabel("NPV, M$"); ax.grid(alpha=.3)
+            fig.savefig(figs / f"{r.stem}.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+            b += img(figs / f"{r.stem}.png", width=900)
+    if not b:
+        return None
+    return write("place", page("Well placement", b))
+
+
+BUILD.update({"ccr": build_ccr, "simulate": build_simulate, "place": build_place})
+
+
+if __name__ == "__main__":
+    which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    for k in (BUILD if which == "all" else [which]):
+        BUILD[k]()

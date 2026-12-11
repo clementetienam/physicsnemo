@@ -31,16 +31,21 @@ from utils.ecl_binary import EclBinaryParser  # noqa: E402
 def main():
     sd = SUR / "simulator_data"
     run = SUR / "TRUE_MODEL_NVRS"
-    if run.exists():
-        shutil.rmtree(run)
-    shutil.copytree(sd, run)
     si = np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["steppi_indices"]).astype(int)
-    gpu = os.environ.get("NVRS_GPU", "1")
-    t0 = time.time()
-    r = subprocess.run(["bash", str(SUR / "scripts" / "run_nvrs.sh"), "FULLNORNE.DATA", gpu], cwd=run)
-    print(f"NVRS-CUDA, true Norne model: exit {r.returncode}, {time.time() - t0:.0f} s")
-    if r.returncode != 0:
-        sys.exit(r.returncode)
+    # NORNE_TRUE_REUSE=1: the true-model NVRS run is already there (all 247 report steps); read it
+    # again at the trained report steps instead of running NVRS-CUDA again
+    if os.environ.get("NORNE_TRUE_REUSE", "0") == "1" and (run / "FULLNORNE.UNSMRY").exists():
+        print(f"true Norne model: reusing the NVRS-CUDA run in {run}, report steps {si.tolist()}")
+    else:
+        if run.exists():
+            shutil.rmtree(run)
+        shutil.copytree(sd, run)
+        gpu = os.environ.get("NVRS_GPU", "1")
+        t0 = time.time()
+        r = subprocess.run(["bash", str(SUR / "scripts" / "run_nvrs.sh"), "FULLNORNE.DATA", gpu], cwd=run)
+        print(f"NVRS-CUDA, true Norne model: exit {r.returncode}, {time.time() - t0:.0f} s")
+        if r.returncode != 0:
+            sys.exit(r.returncode)
     raw = pd.read_excel(sd / "Flow.xlsx", header=None)          # the layout historydata() reads
     names = [str(x) for x in raw.iloc[1, 1:23]]
     os.chdir(run)
