@@ -405,7 +405,8 @@ custom:
   reset_mlruns: "No"           # "Yes" wipes MLflow run history, "No" is opposite
   # ── Architecture selection ─────────────────────────────────────────────────
   model_type: "FNO"            # backbone: "FNO" | "TRANSOLVER"
-  state_model: "FNO"           # state heads (pressure, water, oil, gas): "FNO" | "UFNO" (U-FNO)
+  state_model: "UFNO"          # state heads (pressure, water, oil, gas): "FNO" | "UFNO" (U-FNO)
+  well_head_layout: "perwell"   # 1-D FNO well head: "perwell" (one FNO shared by all wells, any number of wells) | "fixed" (old 4 N_pr + 2 head)
   fno_type: "FNO"              # variant : "FNO" (data-driven) | "PINO" (physics-informed)
 
   # ── Autoregressive training ────────────────────────────────────────────────

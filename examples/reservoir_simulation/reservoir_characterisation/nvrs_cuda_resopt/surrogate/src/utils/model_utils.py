@@ -319,6 +319,44 @@ def create_pressure_model(input_dim, n_out, device, for_training=False):
     return create_state_model("pressure", input_dim, n_out, device, for_training)
 
 
+def well_head_layout():
+    """DECK_CONFIG custom.well_head_layout: "perwell" (default) or "fixed"."""
+    try:
+        import yaml as _yaml
+        _cf = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "conf", "DECK_CONFIG.yaml")
+        v = str((_yaml.safe_load(open(_cf)) or {}).get("custom", {}).get("well_head_layout", "perwell"))
+    except Exception:
+        v = "perwell"
+    return os.environ.get("NORNE_WELL_HEAD_LAYOUT", v).strip().lower()
+
+
+class PerWellFNO(Module):
+    """1-D FNO well head shared by all wells.  Input (B, 4 n + 2, T) in the layout the training and
+    inference code already build: [perm per well (n), pressure (1), So per well (n), Sg per well (n),
+    Sw per well (n), time (1)].  Each well becomes its own row with 6 channels [perm_w, p, So_w, Sg_w,
+    Sw_w, t]; one FNO maps it to (n_q, T); output (B, n_q n, T) in the block order [q0 wells, q1 wells,
+    ...] the targets use.  n is read from the input at every call, so the number of wells is free."""
+
+    def __init__(self, n_q, output_shape, device, **kw):
+        super().__init__()
+        self.n_q = int(n_q)
+        self.inner = FNOModel(input_dim=6, steppi=self.n_q, output_shape=output_shape, device=device,
+                              num_layers=4, dimension=1, **kw)
+        self.meta = type("", (), {})()
+        self.meta.name = "perwell_fno_model"
+
+    def forward(self, x):
+        B, C, T = x.shape
+        n = (C - 2) // 4
+        k, p = x[:, :n], x[:, n:n + 1]
+        so, sg, sw = x[:, n + 1:2 * n + 1], x[:, 2 * n + 1:3 * n + 1], x[:, 3 * n + 1:4 * n + 1]
+        t = x[:, 4 * n + 1:4 * n + 2]
+        rows = torch.stack([k, p.expand(B, n, T), so, sg, sw, t.expand(B, n, T)], 2)  # (B, n, 6, T)
+        y = self.inner(rows.reshape(B * n, 6, T))                                   # (B n, n_q o, T)
+        y = y.reshape(B, n, -1, T).transpose(1, 2)                                  # (B, n_q o, n, T)
+        return y.reshape(B, -1, T)
+
+
 def create_fno_model(
     input_dim,
     steppi,
@@ -376,6 +414,15 @@ def create_fno_model(
     """
     if dimension not in [1, 2, 3]:
         raise ValueError(f"Invalid dimension: {dimension}. Must be 1, 2 or 3.")
+    # The 1-D well head (input 4 N_pr + 2 channels, output n_q N_pr): built per well, one FNO
+    # shared by every well, so any number of wells (new wells in placement) goes through it.
+    # DECK_CONFIG custom.well_head_layout: "perwell" (default) | "fixed" (the old 22-column head).
+    if dimension == 1 and well_head_layout() == "perwell" and input_dim > 2 and (input_dim - 2) % 4 == 0:
+        n_pr = (input_dim - 2) // 4
+        if steppi % n_pr == 0:
+            return PerWellFNO(steppi // n_pr, output_shape, device, decoder_layers=decoder_layers,
+                              decoder_layer_size=decoder_layer_size, latent_channels=latent_channels,
+                              num_fno_layers=num_fno_layers, padding=padding, num_fno_modes=num_fno_modes)
     return FNOModel(
         input_dim=input_dim,
         steppi=steppi,

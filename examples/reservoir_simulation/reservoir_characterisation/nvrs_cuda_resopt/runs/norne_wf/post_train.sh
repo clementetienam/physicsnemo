@@ -42,7 +42,7 @@ export RESOPT_NVRS_HOME=/root/nvrs_build
 export NORNE_VAL_FRAC=${NORNE_VAL_FRAC:-0.0909091}   # members 100-109 of 110 held out, as trained
 # state networks, FNO or UFNO: one choice for pressure, one for the saturations (water, oil, gas).
 # Only training reads them; inference builds what each head's arch.json records.
-export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-FNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-FNO}
+export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-UFNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-UFNO}
 export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
 OV="custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No custom.file_response=no custom.reset_models=No custom.model_Distributed=2"
 step() {  # name, command...
