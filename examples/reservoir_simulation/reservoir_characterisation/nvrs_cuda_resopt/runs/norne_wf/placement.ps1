@@ -18,14 +18,10 @@ wsl -e bash -c "source /root/physicsnemo_venv/bin/activate && python /mnt/g/NVID
 if ($LASTEXITCODE -ne 0) { throw "hm_to_deck.py failed" }
 
 # the optimise stage writes runs\optimise: keep what is there (e.g. the 2026-12-01 results)
-if (Test-Path "$R\runs\optimise") {
-    Move-Item "$R\runs\optimise" "$R\runs\optimise_before_$(Get-Date -Format yyyyMMdd_HHmm)"
-}
 $env:RESOPT_NVRS_HOME = "/root/nvrs_build"   # the build that labelled the training data
 Set-Location $R
-& "$R\.venv\Scripts\python.exe" -m resopt.pipeline deck --config "$R\runs\norne_wf\placement.yaml" 2>&1 |
+# two quick searches (per-well hybrid and CRM proxy), each winning plan run once with NVRS-CUDA,
+# the plan with the higher NVRS NPV is the answer (runs/optimise, placement_competition.json)
+& "$R\.venv\Scripts\python.exe" "$R\runs\norne_wf\placement_competition.py" 2>&1 |
     Tee-Object -FilePath "$R\runs\norne_wf\placement.log"
 if ($LASTEXITCODE -ne 0) { throw "placement failed" }
-# the one NVRS-CUDA run of the placement: the converged best plan on the matched deck
-& "$R\.venv\Scripts\python.exe" "$R\runs\norne_wf\placement_nvrs_check.py" 2>&1 |
-    Tee-Object -FilePath "$R\runs\norne_wf\placement.log" -Append

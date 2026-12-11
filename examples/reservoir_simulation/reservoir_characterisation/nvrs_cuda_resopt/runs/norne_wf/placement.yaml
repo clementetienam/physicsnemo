@@ -267,9 +267,9 @@ optimisation:
   # GA+EnOpt or PSO+EnOpt (GA or PSO places the wells, then EnOpt tunes the rates robustly)
   optimiser: GA+EnOpt
   # EnOpt: number of geological realisations in the expectation
-  enopt_realisations: 10
-  population: 24
-  generations: 30
+  enopt_realisations: 3   # quick exploratory placement (user 2026-12-11)
+  population: 16   # quick exploratory placement (user 2026-12-11)
+  generations: 12   # quick exploratory placement (user 2026-12-11)
   n_producers: 4
   n_injectors: 2
   # All rates and prices are in the deck's units. Norne is METRIC: sm3/day and $/sm3

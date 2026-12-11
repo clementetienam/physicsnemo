@@ -1,0 +1,129 @@
+"""Well placement as a quick exploratory search, two forward models in competition, NVRS-CUDA as judge.
+
+1. The same search (placement.yaml: GA places the wells, EnOpt tunes the rates; small and fast) is run
+   twice on the matched model: forward "perwell" (the per-well hybrid well model on the best-R2
+   history-matched model, any number of wells) and forward "proxy" (the CRM proxy).
+   Results: runs/optimise_perwell and runs/optimise_crm.
+2. Each winning plan is run ONCE with NVRS-CUDA on the matched deck (2 NVRS runs in all).
+3. The plan with the higher NVRS NPV is the answer: copied to runs/optimise (result.json, the GUI and
+   reports read it); the comparison is in runs/optimise/placement_competition.json and nvrs_check.json.
+
+    python runs/norne_wf/placement_competition.py        # from nvrs_cuda_resopt, Windows .venv
+"""
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+R = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(R))
+from resopt import paths, pipeline  # noqa: E402
+
+H = R / "runs" / "norne_wf"
+YAML = H / "placement.yaml"
+ENTRANTS = {"perwell": "per-well hybrid (PW-HYBRID)", "proxy": "CRM proxy"}
+OUTDIR = {"perwell": "optimise_perwell", "proxy": "optimise_crm"}
+
+
+def search(kind):
+    """One placement search with forward `kind`; its runs/optimise moved to runs/<OUTDIR[kind]>."""
+    txt = YAML.read_text()
+    lines, sec = [], ""
+    for ln in txt.splitlines():  # only optimisation: forward (run: has its own "forward: No" switch)
+        if ln and not ln[0].isspace() and not ln.startswith("#"):
+            sec = ln.split(":")[0].strip()
+        if sec == "optimisation" and ln.startswith("  forward:"):
+            ln = "  forward: " + kind
+        lines.append(ln)
+    y = H / f"placement_{kind}.yaml"
+    y.write_text("\n".join(lines) + "\n")
+    opt, dst = paths.RUNS / "optimise", paths.RUNS / OUTDIR[kind]
+    for d in (opt, dst):  # earlier results are moved aside, never deleted
+        if d.exists():
+            shutil.move(str(d), str(d.parent / f"{d.name}_before_{time.strftime('%Y%m%d_%H%M%S')}"))
+    t0 = time.time()
+    print(f"== placement search, forward {ENTRANTS[kind]} ({time.strftime('%c')})", flush=True)
+    rc = subprocess.call([sys.executable, "-m", "resopt.pipeline", "deck", "--config", str(y)], cwd=str(R))
+    if rc != 0 or not (opt / "result.json").exists():
+        print(f"   search with {kind} failed (exit {rc})", flush=True)
+        return None
+    shutil.move(str(opt), str(dst))
+    res = json.loads((dst / "result.json").read_text())
+    res["search_seconds"] = round(time.time() - t0, 1)
+    return res
+
+
+def main():
+    from resopt.optim.forward import CRMProxy, NVRSForward, PerWellForward
+    from resopt.optim.npv import Economics, npv
+    from resopt.optim.wells import Plan, Well
+    import numpy as np
+
+    pipeline.CONFIG[0] = YAML
+    c = pipeline.cfg()["optimisation"]
+    econ = Economics(oil_price=c["oil_price"], gas_price=c["gas_price"], water_prod_cost=c["water_prod_cost"],
+                     water_inj_cost=c["water_inj_cost"], discount_rate=c["discount_rate"],
+                     water_treatment_capacity=c["water_treatment_capacity"],
+                     injection_capacity=c["injection_capacity"], capex_producer=c["capex_producer"],
+                     capex_injector=c["capex_injector"], penalty_water=c.get("penalty", 1300.0),
+                     penalty_inj=c.get("penalty", 1300.0))
+    results = {k: search(k) for k in ENTRANTS}
+    base = Path(c["base_deck"])
+    nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda", t_end=c["horizon_days"],
+                     gpus=pipeline.cfg()["workflow"]["gpus"])
+    # both forward models on both plans, to see which one predicts NVRS better
+    pf = base.parent / "matched_perm.npy"
+    fwds = {}
+    if pf.exists():
+        nx, ny, nz = 46, 112, 22
+        act = pipeline._norne_array("ACTNUM_0704.prop", nx * ny * nz).reshape(nz, ny, nx).transpose(2, 1, 0).astype(bool)
+        fwds["proxy"] = CRMProxy(np.load(pf), act, t_end=c["horizon_days"],
+                                 primary_rate=c.get("proxy_primary_rate", 1650.0))
+    try:
+        fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+    except Exception as ex:
+        print(f"   per-well forward not available for the cross-check: {ex}", flush=True)
+    rows, n_nvrs = {}, 0
+    for k, res in results.items():
+        if res is None:
+            continue
+        plan = Plan([Well(**w) for w in res["wells"]])
+        t0 = time.time()
+        J, info = npv(nv(plan), econ)
+        n_nvrs += 1
+        rows[k] = {"forward": ENTRANTS[k], "nvrs_npv": J, "nvrs_seconds": round(time.time() - t0, 1),
+                   "optimiser": res.get("optimiser"), "optimiser_npv": res.get("npv"),
+                   "search_seconds": res.get("search_seconds"), "wells": res["wells"], "nvrs_info": info,
+                   "predicted_npv": {f: npv(fw(plan), econ)[0] for f, fw in fwds.items()}}
+        print(f"   {ENTRANTS[k]}: optimiser NPV {float(res.get('npv') or np.nan) / 1e6:.1f} M$, "
+              f"NVRS-CUDA NPV {J / 1e6:.1f} M$", flush=True)
+    if "perwell" in fwds:
+        fwds["perwell"].close()
+    if not rows:
+        raise SystemExit("no placement search finished")
+    win = max(rows, key=lambda k: rows[k]["nvrs_npv"])
+    # which forward model was closer to NVRS on the plans both were asked about
+    err = {f: float(np.mean([abs(r["predicted_npv"][f] - r["nvrs_npv"]) / max(abs(r["nvrs_npv"]), 1.0)
+                             for r in rows.values() if f in r["predicted_npv"]])) for f in fwds}
+    summary = {"winner": win, "winner_forward": ENTRANTS[win], "winner_nvrs_npv": rows[win]["nvrs_npv"],
+               "nvrs_runs": n_nvrs, "entrants": rows, "forward_relative_npv_error_vs_nvrs": err}
+    opt = paths.RUNS / "optimise"
+    if opt.exists():
+        shutil.move(str(opt), str(opt.parent / f"optimise_before_{time.strftime('%Y%m%d_%H%M%S')}"))
+    shutil.copytree(paths.RUNS / OUTDIR[win], opt)
+    (opt / "placement_competition.json").write_text(json.dumps(summary, indent=1, default=float))
+    w = rows[win]
+    (opt / "nvrs_check.json").write_text(json.dumps(
+        {"nvrs_runs": n_nvrs, "nvrs_npv": w["nvrs_npv"], "nvrs_seconds": w["nvrs_seconds"], "nvrs_info": w["nvrs_info"],
+         "optimiser": w["optimiser"], "optimiser_npv": w["optimiser_npv"], "wells": w["wells"],
+         "forward": ENTRANTS[win], "proxy_npv": w["predicted_npv"].get("proxy"),
+         "perwell_npv": w["predicted_npv"].get("perwell")}, indent=1, default=float))
+    print(f"== placement answer: the {ENTRANTS[win]} plan, NVRS-CUDA NPV {w['nvrs_npv'] / 1e6:.1f} M$ "
+          f"({n_nvrs} NVRS runs); forward NPV error vs NVRS: "
+          + ", ".join(f"{ENTRANTS[f]} {100 * e:.1f} %" for f, e in err.items()), flush=True)
+
+
+if __name__ == "__main__":
+    main()
