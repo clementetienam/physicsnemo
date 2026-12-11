@@ -145,7 +145,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     try:
         t = Target(sub, prior.mean(0), fwd, d, sd)
         _, S, _ = rml(t, k=int(cfg.get("k", 30)), n=int(cfg.get("rml_samples", 10)),
-                      iters=int(cfg.get("rml_iters", 25)), log=log)
+                      iters=int(cfg.get("rml_iters", 6)), log=log)
         enter("RML", t.z(S), time.time() - t1)
     except Exception as ex:
         log(f"  [RML] failed: {type(ex).__name__}: {ex}")
@@ -153,7 +153,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
         t = Target(sub, prior.mean(0), fwd, d, sd)
         _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
-                      iters=int(cfg.get("dgn_iters", 8)), log=log)
+                      iters=int(cfg.get("dgn_iters", 6)), log=log)
         enter("DGN", t.z(S), time.time() - t1)
     except Exception as ex:
         log(f"  [DGN] failed: {type(ex).__name__}: {ex}")
