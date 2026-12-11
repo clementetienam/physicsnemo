@@ -670,8 +670,22 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
             size = fh.tell()
             fh.seek(max(0, size - 200_000))
             txt = fh.read().decode(errors="replace")
-    lines = [ln.split("\r")[-1] for ln in txt.splitlines()]
+    lines = _undouble([ln.split("\r")[-1] for ln in txt.splitlines()][-3 * int(n):])
     return {"file": str(f), "lines": lines[-int(n):]}
+
+
+def _undouble(lines, kmax=400):
+    """Drop a block of lines repeated straight after itself (a log written twice, e.g. tee -a onto a
+    file that is also the tee's own output, as the restart of 2026-12-11 14:28 left norne110.log)."""
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        for k in range(1, min(kmax, (n - i) // 2) + 1):
+            if lines[i:i + k] == lines[i + k:i + 2 * k]:
+                out.extend(lines[i:i + k]); i += 2 * k
+                break
+        else:
+            out.append(lines[i]); i += 1
+    return out
 
 
 @app.get("/api/norne/running")
