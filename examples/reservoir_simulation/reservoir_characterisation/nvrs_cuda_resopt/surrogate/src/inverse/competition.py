@@ -13,7 +13,7 @@
    Every ensemble iteration and refiner step runs on the surrogate: NVRS-CUDA is never inside a loop.
 2. The best member of each (lowest surrogate data misfit) gets ONE NVRS-CUDA run (9 runs);
    the lowest NVRS misfit is the best of the best.
-3. The best of the best starts L-BFGS (torch.optim.LBFGS, at most 300 iterations) on the surrogate;
+3. The best of the best starts L-BFGS (torch.optim.LBFGS, at most 100 iterations) on the surrogate;
    its result gets ONE NVRS-CUDA run.  The champion is the lower NVRS misfit of the L-BFGS result and
    the best of the best.  9 + 1 = 10 NVRS-CUDA runs at most.  No pCN-MCMC, no SMC.
 4. Saved under RESULTS/HM_RESULTS:
@@ -41,7 +41,7 @@ if str(_R) not in sys.path:
     sys.path.insert(0, str(_R))
 
 ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
-# rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 300 iterations
+# rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
 REFINERS = ("L-BFGS",)
 
 
@@ -196,12 +196,12 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         nv = ent[k]["nvrs"]
         log(f"    {k:6s} {ent[k]['phi'][ent[k]['best']]:.5g} | {'-' if nv is None else f'{nv:.5g}'}")
     log(f"  best of the best: {bob} (NVRS {ent[bob]['nvrs']}); refining it with L-BFGS "
-        f"(at most {int(cfg.get('lbfgs_iters', 300))} iterations)")
+        f"(at most {int(cfg.get('lbfgs_iters', 100))} iterations)")
 
     t = Target(sub, z_bob, fwd, d, sd)
     ens_xi = sub.coords(ent[bob]["Z"])
     ref = {}
-    runs = {"L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 300)), log=log)}
+    runs = {"L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log)}
     for m in REFINERS:
         t1, n0 = time.time(), t.n_fwd
         try:

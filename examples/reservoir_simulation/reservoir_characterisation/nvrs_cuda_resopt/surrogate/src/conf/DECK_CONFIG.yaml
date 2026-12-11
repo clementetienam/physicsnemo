@@ -244,12 +244,12 @@ custom:
     # History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs
     # them, plus EKI, EnKF, EnRML, IES, IES2, RML and DGN, all from the same prior (Ensemble_size, at most
     # 200 members, 6 iterations) and data (WOPR, WWPR, WGPR, zeros removed, Norne's row scaling and Cd);
-    # the best of the best goes to L-BFGS on the surrogate (at most lbfgs_iters = 300 iterations); no
+    # the best of the best goes to L-BFGS on the surrogate (at most lbfgs_iters = 100 iterations); no
     # pCN-MCMC, no SMC. The champion is written as CHAMPION_RESERVOIR_MODEL for well placement. Every
     # ensemble is saved. NVRS-CUDA never runs inside the loops: one run per method's best member (9) and
     # one for the L-BFGS result, so at most 10; the best of the best and the champion are chosen on those.
     competition: "Yes"
-    competition_settings: {max_iter: 6, enkf_windows: 4, rml_samples: 10, rml_iters: 8, dgn_samples: 10, dgn_iters: 8, k: 30, lbfgs_iters: 300}
+    competition_settings: {max_iter: 6, enkf_windows: 4, rml_samples: 10, rml_iters: 8, dgn_samples: 10, dgn_iters: 8, k: 30, lbfgs_iters: 100}
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model

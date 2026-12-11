@@ -16,7 +16,7 @@
 #                                          loop runs them, EKI, EnKF, EnRML, IES, IES2, RML, DGN (200 members,
 #                                          6 iterations); WOPR+WWPR+WGPR, zeros removed, Norne row scaling and
 #                                          Cd; best of the best chosen on NVRS-CUDA (one run per entrant's best
-#                                          member), then L-BFGS (<= 300 iterations) and one NVRS run of its
+#                                          member), then L-BFGS (<= 100 iterations) and one NVRS run of its
 #                                          result; never inside a loop; every ensemble saved
 #   7. placement.ps1                       GA+EnOpt well placement on the champion, proxy only inside the search,
 #                                          then ONE NVRS-CUDA run of the converged best plan
