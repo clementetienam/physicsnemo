@@ -558,6 +558,21 @@ def run_history_matching_loop(
         if iteration_count == 0 and not _PRIOR_SIM:  # the prior's forward, reused by the competition
             _PRIOR_SIM.append((np.asarray(_to_np(simDatafinal), np.float64).T.copy(),
                                np.asarray(True_data, np.float64).ravel().copy()))
+        # the best ensemble this loop has forwarded (lowest best-member data RMSE): the competition
+        # scores a method on its best ensemble, not its last (an update can make it worse)
+        try:
+            _G_it = np.asarray(_to_np(simDatafinal), np.float64).T
+            _d_it = np.asarray(True_data, np.float64).ravel()
+            _r_it = float(np.min(np.linalg.norm(_G_it - _d_it[None, :], axis=1) / _d_it.size))
+            _b_it = _BEST_IT.get(_CUR_LOOP[0])
+            if _b_it is None or _r_it < _b_it["rmse"]:
+                _BEST_IT[_CUR_LOOP[0]] = dict(
+                    rmse=_r_it, it=int(iteration_count), G=_G_it.copy(), d=_d_it.copy(),
+                    Z=np.hstack([_to_np(v_).T for k_, v_ in (("PERM", ensemble), ("PORO", ensemblep),
+                                                             ("FAULT", ensemblef)) if k_ in input_variables]
+                                ).astype(np.float64))
+        except Exception:
+            pass
 
         # ── tensor conversions ───────────────────────────────────────────────
         Nop          = True_data.shape[0]
@@ -780,6 +795,8 @@ def run_history_matching_loop(
     tinumeanprior = tinubestprior = best_cost_mean = best_cost_best = None
     cc_ini = None
     _PRIOR_SIM = []    # (prior forward (N, n_d), its data) from the main loop's first iteration
+    _BEST_IT = {}      # per Norne loop ("main", "aREKI", "ESMDA"): its best forwarded ensemble so far
+    _CUR_LOOP = ["main"]
     _comp_out = None   # the competition's (champion, champion method's posterior, summary)
     _champ_idx = None  # index of the champion's entry in the best / mean lists (chm)
 
@@ -932,6 +949,7 @@ def run_history_matching_loop(
             """aREKI or ES-MDA from the prior, exactly as the loop above runs it (same update, data,
             scaling, Cd, perturbations, localisation); the loop's own state is put back after."""
             nonlocal use_k, use_p, use_f
+            _CUR_LOOP[0] = "aREKI" if areki_mode else "ESMDA"
             keep = (use_k, use_p, use_f, len(alpha_big))
             _lists = (mean_cost, best_cost, ensemble_bestK, ensemble_meanK, ensemble_bestP, ensemble_meanP,
                       ensemble_bestf, ensemble_meanf)
@@ -1016,6 +1034,9 @@ def run_history_matching_loop(
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
             to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth, prior_G=_pG,
+            # each Norne loop's best forwarded ensemble: the competition scores a method on its best
+            norne_best={**({("aREKI" if use_areki else "ESMDA"): _BEST_IT["main"]} if "main" in _BEST_IT else {}),
+                        **{k_: v_ for k_, v_ in _BEST_IT.items() if k_ != "main"}},
             only=(assimilation if solo else None),
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),

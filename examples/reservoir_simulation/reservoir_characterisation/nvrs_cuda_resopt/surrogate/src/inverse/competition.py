@@ -206,7 +206,8 @@ MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the 
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
-                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None):
+                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None,
+                    norne_best=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -233,7 +234,52 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     sd = np.sqrt(Cd)
     lo, hi = bounds
     clip = lambda Z: np.clip(np.atleast_2d(Z), lo, hi)  # noqa: E731
-    fwd = lambda Z: forward(clip(Z))  # noqa: E731
+    # fwd = lambda Z: forward(clip(Z))  # noqa: E731
+    # every full-ensemble forward of the running entrant is scored; its best ensemble so far (lowest
+    # best-member data RMSE) is kept, and the entrant is judged on that, not on its last update
+    _cur, _bt = [None], {}
+
+    def fwd(Z):
+        Zc = clip(Z)
+        G = forward(Zc)
+        if _cur[0] is not None and Zc.shape[0] == np.atleast_2d(prior).shape[0]:
+            try:
+                R_ = np.linalg.norm(np.atleast_2d(G) - d[None, :], axis=1) / d.size
+                r_, m_ = float(np.min(R_)), float(np.mean(R_))
+                b_ = _bt.get(_cur[0])
+                n_ = (b_ or {}).get("n", 0) + 1
+                saved = b_ is None or r_ < b_["rmse"]
+                pm, pb = (b_ or {}).get("pm"), (b_ or {}).get("pb")
+                bm = min(m_, (b_ or {}).get("bm", np.inf))
+                if saved:
+                    _bt[_cur[0]] = dict(rmse=r_, Z=np.array(Zc, copy=True), G=np.array(G, copy=True))
+                    b_ = _bt[_cur[0]]
+                b_.update(n=n_, pm=m_, pb=r_, bm=bm)
+                # the same per-iteration table as the aREKI / ES-MDA loop
+                _iter_table(_cur[0], n_, pm, pb, m_, r_, bm, b_["rmse"], saved)
+            except Exception:
+                pass
+        return G
+
+    def _iter_table(name, k, pm, pb, cm, cb, bm, bb, saved):
+        f = lambda v: f"{float(v):12.4f}" if v is not None else f"{'-':>12s}"  # noqa: E731
+        ch = lambda c, p: f"{'prior':>10s}" if p is None else f"{float(c) - float(p):+10.4f}"  # noqa: E731
+        _mx = 1 if name == "EnKF" else int(cfg.get("max_iter", 10))
+        log("\u2500" * 78)
+        log(f"  {name} forward {k}" + (f" of up to {_mx + 1}" if name != "EnKF" else ""))
+        log("\u2500" * 78)
+        rule = "      " + "-" * 76
+        log(rule)
+        log(f"      | {'Data RMSE':14s} | {'previous':>12s} | {'this iter':>12s} | {'change':>10s} | {'best so far':>12s} |")
+        log(rule)
+        log(f"      | {'ensemble mean':14s} | {f(pm)} | {f(cm)} | {ch(cm, pm)} | {f(bm)} |")
+        log(f"      | {'best member':14s} | {f(pb)} | {f(cb)} | {ch(cb, pb)} | {f(bb)} |")
+        log(rule)
+        if pb is None:
+            log("      best so far saved: the starting ensemble (the only one scored yet)")
+        else:
+            log("      best so far saved: " + ("yes, this ensemble has the best member so far" if saved
+                                               else "no, kept the earlier best (the update still goes on)"))
     phi = lambda G: 0.5 * np.sum(((np.atleast_2d(G) - d) / sd) ** 2, axis=1)  # noqa: E731
     out = Path(hm_dir) / "COMPETITION"
     if write:
@@ -276,14 +322,26 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
 
     def enter(name, Z, secs):
         Z = clip(Z)
-        _G = fwd(Z)
+        # _G = fwd(Z)
+        _cur[0] = None
+        _G = forward(Z)
+        # the best ensemble the method produced (its forwards above, or the Norne loop's iterations)
+        b_ = _bt.get(name) or (norne_best or {}).get(name)
+        _note = None
+        if b_ is not None and np.asarray(b_["G"]).shape == np.asarray(_G).shape \
+                and b_["rmse"] < float(np.min(rmse(_G))):
+            _note = f"its best ensemble (the last update gave {float(np.min(rmse(_G))):.4f})"
+            Z, _G = np.asarray(b_["Z"], float), np.asarray(b_["G"], float)
         ph = phi(_G)
         save(name, Z, ph)
         j = int(np.argmin(ph))
         ent[name] = dict(Z=Z, phi=ph, best=j, s=round(secs, 1))
         # log(f"  [{name}] best member {j}: misfit {ph[j]:.5g}, ensemble mean misfit {ph.mean():.5g} ({secs:.0f} s)")
+        # _score_table(f"Data RMSE: {name} posterior", rmse(_G), j,
+        #              "taken from the run above (no re-run)" if secs < 1 else f"run took {secs:.0f} s")
         _score_table(f"Data RMSE: {name} posterior", rmse(_G), j,
-                     "taken from the run above (no re-run)" if secs < 1 else f"run took {secs:.0f} s")
+                     _note or ("its last update (the best it produced)" if secs < 1 else
+                               f"run took {secs:.0f} s; its last update is its best"))
 
     def _head(title, rows):
         """One section per entrant: its method and settings (same forward and data for all), as a
@@ -350,10 +408,12 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                     log(f"    EnKF {_span}: {now - _tk[0]:.0f} s ({_what})")
                 else:
                     _w = "step" if _m == "IES2" else "iteration"
-                    log(f"    {_m} {_w} {_tk[1]}: {now - _tk[0]:.0f} s (surrogate forward + update)")
+                    # log(f"    {_m} {_w} {_tk[1]}: {now - _tk[0]:.0f} s (surrogate forward + update)")
+                    log(f"      iteration time: {now - _tk[0]:.0f} s (surrogate forward + update, {_m} {_w} {_tk[1]})")
             _tk[0] = now
         # Norne: covariance localisation only (Gaspari-Cohn, _loc_kw), no inflation (history_match's
         # default RTPS 0.5 is switched off for every ensemble entrant)
+        _cur[0] = m
         try:
             if m == "EnKF":
                 # one assimilation window per report step (rule 2026-12-11: EnKF assimilates every

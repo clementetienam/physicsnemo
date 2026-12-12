@@ -497,7 +497,8 @@ def Get_Kalman_Gain_EKI(
             else Sig[indices[0].item()]
         )
         if dist.rank == 0:
-            logger.debug(f"Using computed tolerance from singular values: {tol.item()}")
+            # logger.debug(f"Using computed tolerance from singular values: {tol.item()}")  (noise in the HM log)
+            pass
     else:
         if dist.rank == 0:
             logger.info("using default tolerance")
