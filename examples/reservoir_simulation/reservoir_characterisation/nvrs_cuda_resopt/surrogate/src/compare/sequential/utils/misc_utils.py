@@ -914,6 +914,16 @@ def compare_and_analyze_results(
     plot_rsm_percentile(CCRhard_wwpr, Truedata_wwpr, Time_vector, well_names, N_pr, "WWPR")
     plot_rsm_percentile(CCRhard_wgpr, Truedata_wgpr, Time_vector, well_names, N_pr, "WGPR")
 
+    # ── 7b. HYBRID only (NORNE_COMPARE_HYBRID_ONLY, the default): the forward above ran the
+    #        hybrid well model, its plots are in PEACEMANN_HYBRID; no other head is run ─────────
+    if os.environ.get("NORNE_COMPARE_HYBRID_ONLY", "1") == "1":
+        _rm = lambda p, t: float(np.sqrt(np.sum((np.reshape(p, (-1, 1), "F") - np.reshape(t, (-1, 1), "F")) ** 2))
+                                 / np.reshape(t, (-1, 1), "F").shape[0])
+        _rep.summary({"WOPR": _rm(CCRhard_wopr, Truedata_wopr), "WWPR": _rm(CCRhard_wwpr, Truedata_wwpr),
+                      "WGPR": _rm(CCRhard_wgpr, Truedata_wgpr)})
+        os.chdir(to_absolute_path(oldfolder))
+        return
+
     # ── 8. Switch to FNO comparison folder, copy GIF/R2L2 from CCR ──────────────
     os.chdir(to_absolute_path(oldfolder))
     Trainmoe  = "FNO"

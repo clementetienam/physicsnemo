@@ -326,24 +326,31 @@ def main(cfg: DictConfig) -> None:
     os.chdir(oldfolder)
 
     Trainmoe = "MoE"
-    # logger.info("-----------------------------------------------------------------")
-    logger.info(
+    # the comparison runs the HYBRID well model alone: the per-rate choice of the 12-way selection
+    # on the Well models step (well_model_choice.json), the model carried to HM and placement.
+    # NORNE_COMPARE_HYBRID_ONLY=0 runs the four heads (CCR, FNO-1D, FNO+CCR, HYBRID) as before.
+    _HYB_ONLY = os.environ.get("NORNE_COMPARE_HYBRID_ONLY", "1") == "1"
+    if _HYB_ONLY:
+        Trainmoe = "HYBRID"
+    _log_ccr = (lambda *a, **k: None) if _HYB_ONLY else logger.info
+    # _log_ccr("-----------------------------------------------------------------")
+    _log_ccr(
         "Using Cluster Classify Regress (CCR) for peacemann model -Hard Prediction          "
     )
 
-    logger.info("References for CCR include: ")
-    logger.info(
+    _log_ccr("References for CCR include: ")
+    _log_ccr(
         " (1): David E. Bernholdt, Mark R. Cianciosa, David L. Green, Jin M. Park,\n\
 Kody J. H. Law, and Clement Etienam. Cluster, classify, regress:A general\n\
 method for learning discontinuous functions.Foundations of Data Science,\n\
 1(2639-8001-2019-4-491):491, 2019.\n"
     )
 
-    logger.info(
+    _log_ccr(
         "(2): Clement Etienam, Kody Law, Sara Wade. Ultra-fast Deep Mixtures of\n\
 Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     )
-    logger.info(
+    _log_ccr(
         "-----------------------------------------------------------------------"
     )
     pred_type = 1
@@ -393,6 +400,8 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 "TRANSOLVER",
                 "PEACEMANN_CCR",
             )
+    if _HYB_ONLY:
+        folderr = folderr.replace("PEACEMANN_CCR", "PEACEMANN_HYBRID")
     os.makedirs(to_absolute_path(folderr), exist_ok=True)
     absolute_path = os.path.abspath(folderr)
     logger.info(f"Resolved path: {absolute_path}")
@@ -860,7 +869,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 "oil": "./checkpoints_oil",
             }
             if "PRESSURE" in output_variables:
-                logger.info("Loading Surrogate Model for Pressure")
+                logger.debug("Loading Surrogate Model for Pressure")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["pressure"], "fno_pressure_forward_model.pth"
@@ -877,7 +886,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
-                logger.info("Loading Surrogate Model for Gas")
+                logger.debug("Loading Surrogate Model for Gas")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["gas"], "fno_gas_forward_model.pth"
@@ -894,7 +903,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                     "SGAS",
                 )
                 models["gas"] = fno_supervised_gas
-            logger.info("Loading Surrogate Model for Peacemann")
+            logger.debug("Loading Surrogate Model for Peacemann")
             if excel == 1:
                 model_path = os.path.join(
                     base_paths["peacemann"], "fno_peacemann_forward_model.pth"
@@ -911,7 +920,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             )
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
-                logger.info("Loading Surrogate Model for Saturation")
+                logger.debug("Loading Surrogate Model for Saturation")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["saturation"], "fno_saturation_forward_model.pth"
@@ -930,7 +939,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
-                logger.info("Loading Surrogate Model for oil")
+                logger.debug("Loading Surrogate Model for oil")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["oil"], "fno_oil_forward_model.pth"
@@ -979,7 +988,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 "oil": "./checkpoints_oil",
             }
             if "PRESSURE" in output_variables:
-                logger.info("Loading Surrogate Model for Pressure")
+                logger.debug("Loading Surrogate Model for Pressure")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["pressure"], "pino_pressure_forward_model.pth"
@@ -997,7 +1006,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
-                logger.info("Loading Surrogate Model for Gas")
+                logger.debug("Loading Surrogate Model for Gas")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["gas"], "pino_gas_forward_model.pth"
@@ -1013,7 +1022,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                     "SGAS",
                 )
                 models["gas"] = fno_supervised_gas
-            logger.info("Loading Surrogate Model for Peacemann")
+            logger.debug("Loading Surrogate Model for Peacemann")
             if excel == 1:
                 model_path = os.path.join(
                     base_paths["peacemann"], "pino_peacemann_forward_model.pth"
@@ -1030,7 +1039,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             )
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
-                logger.info("Loading Surrogate Model for Saturation")
+                logger.debug("Loading Surrogate Model for Saturation")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["saturation"], "pino_saturation_forward_model.pth"
@@ -1047,7 +1056,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
-                logger.info("Loading Surrogate Model for oil")
+                logger.debug("Loading Surrogate Model for oil")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["oil"], "pino_oil_forward_model.pth"
@@ -1097,7 +1106,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 "oil": "./checkpoints_oil",
             }
             if "PRESSURE" in output_variables:
-                logger.info("Loading Surrogate Model for Pressure")
+                logger.debug("Loading Surrogate Model for Pressure")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["pressure"], "transolver_pressure_forward_model.pth"
@@ -1114,7 +1123,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
-                logger.info("Loading Surrogate Model for Gas")
+                logger.debug("Loading Surrogate Model for Gas")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["gas"], "transolver_gas_forward_model.pth"
@@ -1131,7 +1140,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                     "SGAS",
                 )
                 models["gas"] = fno_supervised_gas
-            logger.info("Loading Surrogate Model for Peacemann")
+            logger.debug("Loading Surrogate Model for Peacemann")
             if excel == 1:
                 model_path = os.path.join(
                     base_paths["peacemann"], "fno_peacemann_forward_model.pth"
@@ -1148,7 +1157,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             )
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
-                logger.info("Loading Surrogate Model for Saturation")
+                logger.debug("Loading Surrogate Model for Saturation")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["saturation"], "transolver_saturation_forward_model.pth"
@@ -1168,7 +1177,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
-                logger.info("Loading Surrogate Model for oil")
+                logger.debug("Loading Surrogate Model for oil")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["oil"], "transolver_oil_forward_model.pth"
@@ -1217,7 +1226,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 "oil": "./checkpoints_oil",
             }
             if "PRESSURE" in output_variables:
-                logger.info("Loading Surrogate Model for Pressure")
+                logger.debug("Loading Surrogate Model for Pressure")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["pressure"], "pi-transolver_pressure_forward_model.pth"
@@ -1235,7 +1244,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["pressure"] = fno_supervised_pressure
             if "SGAS" in output_variables:
-                logger.info("Loading Surrogate Model for Gas")
+                logger.debug("Loading Surrogate Model for Gas")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["gas"], "pi-transolver_gas_forward_model.pth"
@@ -1251,7 +1260,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                     "SGAS",
                 )
                 models["gas"] = fno_supervised_gas
-            logger.info("Loading Surrogate Model for Peacemann")
+            logger.debug("Loading Surrogate Model for Peacemann")
             if excel == 1:
                 model_path = os.path.join(
                     base_paths["peacemann"], "pino_peacemann_forward_model.pth"
@@ -1268,7 +1277,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             )
             models["peacemann"] = fno_supervised_peacemann
             if "SWAT" in output_variables:
-                logger.info("Loading Surrogate Model for Saturation")
+                logger.debug("Loading Surrogate Model for Saturation")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["saturation"], "pi-transolver_saturation_forward_model.pth"
@@ -1285,7 +1294,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 )
                 models["saturation"] = fno_supervised_saturation
             if "SOIL" in output_variables:
-                logger.info("Loading Surrogate Model for oil")
+                logger.debug("Loading Surrogate Model for oil")
                 if excel == 1:
                     model_path = os.path.join(
                         base_paths["oil"], "pi-transolver_oil_forward_model.pth"
@@ -1305,7 +1314,11 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     os.chdir(oldfolder)
     active_mask_3d_new = active_mask_3d
     # logger.info("********************Model Loaded*************************************")
-    _rep.section("Well model 1 of 4: CCR", head="CCR")  # runs for the state plots; not reported
+    if _HYB_ONLY:
+        _rep.section("Surrogate with the HYBRID well model (per-rate choice of the 12-way well-model selection)",
+                     head="HYBRID")
+    else:
+        _rep.section("Well model 1 of 4: CCR", head="CCR")  # runs for the state plots; not reported
     start_time_plots2 = time.time()
     simout = Forward_model_ensemble(
         Ne,

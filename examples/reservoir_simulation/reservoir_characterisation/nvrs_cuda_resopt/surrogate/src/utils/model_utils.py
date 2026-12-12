@@ -653,7 +653,12 @@ def load_modell(model, model_path, is_distributed, device, express, namee):
         The loaded model.
     """
     logger = setup_logging(__name__)
-    logger.info(f"Loading model from: {model_path}")
+    # logger.info(f"Loading model from: {model_path}")  (one aligned table row instead)
+    try:
+        from compare.sequential import report as _rep
+        _rep.loaded(model_path)
+    except Exception:
+        logger.info(f"Loading model from: {model_path}")
 
     if express == 1:
         state_dict = torch.load(model_path, map_location=device)

@@ -77,6 +77,20 @@ def table(headers, rows, nd=2):
         _out("  " + "   ".join(j(s, c) for c, s in enumerate(r)))
 
 
+_LOADED = []
+
+
+def loaded(path):
+    """One row per trained network loaded: the header with the first one."""
+    import os
+    name = os.path.basename(os.path.dirname(str(path))).replace("checkpoints_", "").replace("_", " ").capitalize() or "-"
+    if not _LOADED:
+        _out("  Network      Checkpoint")
+        _out("  ----------   " + "-" * 60)
+    _LOADED.append(path)
+    _out(f"  {name:<10}   {path}")
+
+
 def timing(surrogate_s, nvrs_s, speedup):
     TIMES[HEAD["name"]] = (float(surrogate_s), float(nvrs_s), speedup)
     table(["Surrogate (s)", "NVRS-CUDA (s)", "Speedup"], [[float(surrogate_s), float(nvrs_s), f"{speedup}x"]])

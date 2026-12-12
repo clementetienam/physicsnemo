@@ -584,7 +584,7 @@ def Get_Time(nx, ny, nz, steppi, steppi_indices, N):
         Array of shape (N, steppi, nx, ny, nz) with broadcast time values.
     """
     logger = setup_logging(__name__)
-    logger.info("Load simulated labelled training data")
+    logger.debug("Load simulated labelled training data")
     with gzip.open(to_absolute_path("../data/data_train.pkl.gz"), "rb") as f2:
         mat = pickle.load(f2)
     X_data1 = mat
