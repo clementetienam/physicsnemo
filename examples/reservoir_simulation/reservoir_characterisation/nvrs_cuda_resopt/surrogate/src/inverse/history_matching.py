@@ -967,6 +967,11 @@ def run_history_matching_loop(
                 ("Forward", "surrogate only (no NVRS-CUDA)")], strong=True)
         if not solo:
             _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
+        if dist.rank == 0:  # the set-up of the other entrants is its own section, not part of the last loop
+            logger.info("")
+            logger.info("\u2550" * 78)
+            logger.info("  COMPETITION: SETTING UP THE OTHER ENTRANTS (same prior, data and forward)")
+            logger.info("\u2550" * 78)
         _cd = np.asarray(_to_np(CDd), float)
         _cd = np.diag(_cd) if _cd.ndim == 2 else _cd.ravel()
         # the same localisation as the Norne loop (locmat, per cell) for the other ensemble entrants
