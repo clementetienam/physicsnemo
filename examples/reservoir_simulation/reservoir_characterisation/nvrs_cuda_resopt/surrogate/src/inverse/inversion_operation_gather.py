@@ -1551,7 +1551,7 @@ def initialize_arrays(Nt, Ne, num_variables):
     return np.zeros((Nt, Ne, num_variables))
 
 
-def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=None):
+def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=None, first=True):
     """
     Plot Ne ensemble realisations plus the true model curve on a single axis.
 
@@ -1599,7 +1599,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
                label="True model", zorder=4)
     _ad = _assim_day()
     if _ad is not None:  # end of the assimilated data: forecast to the right
-        _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+        _mark_assim(ax, _ad, words=first)  # arrows on panel [0, 0] only; the dashed line on every panel
 
     # optional vertical line
     if vline_x is not None:
@@ -1608,8 +1608,9 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
 
     # axes styling
     ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=5)
-    ax.set_ylabel(ylabel,         fontsize=16, fontweight="bold", labelpad=5)
-    ax.set_title(title,           fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
+    # ax.set_ylabel(ylabel,         fontsize=16, fontweight="bold", labelpad=5)
+    ax.set_ylabel(ylabel if first else "", fontsize=16, fontweight="bold", labelpad=5)  # panel [0, 0] only
+    ax.set_title(title,           fontsize=19, fontweight="bold", pad=(30 if (first and _assim_day() is not None) else 8))
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0)
     ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1627,6 +1628,8 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
                     fontsize=13, framealpha=0.88, edgecolor="#CCCCCC")
     for text in leg.get_texts():
         text.set_fontweight("bold")
+    if not first:  # the same legend on every panel: panel [0, 0] only
+        leg.remove()
 
 
 def plot_rsm_inner(
@@ -1691,6 +1694,7 @@ def plot_rsm_inner(
             ylabels[vi],
             ax,
             vline_x=vline_x,
+            first=(vi == 0),
         )
 
     # hide unused subplots
