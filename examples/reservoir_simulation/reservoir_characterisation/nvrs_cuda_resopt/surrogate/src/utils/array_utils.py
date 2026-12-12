@@ -643,9 +643,15 @@ def format_data_check(data, title="data"):
     return "\n".join(L)
 
 
+_CHECKED = set()
+
+
 def log_data_check(data, logger=None, title="data"):
     if os.environ.get("RANK", "0") != "0":
         return
+    if title in _CHECKED:  # the same file loaded again later in the run: shown once
+        return
+    _CHECKED.add(title)
     for line in format_data_check(data, title).splitlines():
         (logger.info if logger is not None else print)(line)
 

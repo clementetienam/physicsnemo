@@ -801,6 +801,8 @@ def main(cfg: DictConfig) -> None:
 
 
 if __name__ == "__main__":
+    from utils.log_tidy import install as _tidy_logs
+    _tidy_logs()  # readable HM log: no per-line prefixes, rank 0 only, banners as titles
     # try:
     #     avail_code = is_available()
     #     setup_logging().info(

@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: Apache-2.0
+# Author: Clement Etienam
+"""Readable logs for long runs (history matching): one place for every logger in the process.
+
+install() changes, for INFO and below only (warnings and errors keep their full prefix):
+  * no "time - module - INFO -" prefix: the message alone, indented two spaces;
+  * rank 0 only under torchrun (the other ranks repeated every line);
+  * the old "|----|" banners become a title between dashed rules;
+  * bookkeeping lines (lenwels, N_pr, the author line) are dropped;
+  * the same sentence twice within 5 s (two code paths announcing one step) is shown once;
+  * a few spelling slips in old messages are corrected.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+
+_RULE = "-" * 78
+_BANNER = re.compile(r"^\|\s*-{10,}\s*\|$")
+_TITLE = re.compile(r"^\|\s+(.+?)\s*\|$")
+_NOISE = re.compile(r"^(lenwels = |N_pr = |Novel Implementation by )")
+_FIX = {"decorrrlation": "decorrelation", "reccomended": "recommended",
+        "localisaion": "localisation", "Covarance": "Covariance"}
+_KEEP = {"PINO", "FNO", "U-FNO", "α-REKI", "REKI", "TRANSOLVER", "PI-TRANSOLVER", "ES-MDA", "EnKF"}
+_seen: dict[str, float] = {}
+_done = []
+
+
+def _title(t):
+    t = t.strip().rstrip(":").strip()
+    words = t.split()
+    out = [w if w in _KEEP else w.lower() for w in words]
+    if out and out[0] not in _KEEP:
+        out[0] = out[0].capitalize()
+    return " ".join(out)
+
+
+def install():
+    if _done:
+        return
+    _done.append(1)
+    rank0 = os.environ.get("RANK", "0") == "0"
+    orig_handle = logging.Handler.handle
+    orig_format = logging.Formatter.format
+
+    def handle(self, record):
+        if record.levelno <= logging.INFO:
+            if not rank0:
+                return False
+            m = record.getMessage().strip()
+            if _BANNER.match(m) or _NOISE.match(m):
+                return False
+            if len(m) > 30 and not set(m) <= set("-=| "):
+                t = _seen.get(m)
+                if t is not None and record.created - t < 5.0:
+                    return False
+                _seen[m] = record.created
+        return orig_handle(self, record)
+
+    def fmt(self, record):
+        if record.levelno <= logging.INFO:
+            m = record.getMessage().rstrip("\n")
+            for a, b in _FIX.items():
+                m = m.replace(a, b)
+            t = _TITLE.match(m.strip())
+            if t:
+                return f"{_RULE}\n  {_title(t.group(1))}\n{_RULE}"
+            m = m.replace("=" * 78, _RULE)
+            if not m or m[0] in " -|":
+                return m
+            return "  " + m
+        return orig_format(self, record)
+
+    logging.Handler.handle = handle
+    logging.Formatter.format = fmt

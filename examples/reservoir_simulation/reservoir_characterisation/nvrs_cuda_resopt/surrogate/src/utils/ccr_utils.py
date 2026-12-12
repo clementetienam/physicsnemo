@@ -694,6 +694,15 @@ def run_transolver(x, model):
 
 
 _DYNA_IDX = {}
+_SAID = set()
+
+
+def _say_once(key):
+    """True the first time key is asked for, on rank 0: a method line once per run, not per call."""
+    if key in _SAID or os.environ.get("RANK", "0") != "0":
+        return False
+    _SAID.add(key)
+    return True
 
 
 def _get_dyna_gpu(steppi, well_indices, field, device):
@@ -938,7 +947,7 @@ def Forward_model_ensemble(
         agas, awater = np.asarray(agas)[_anc], np.asarray(awater)[_anc]
         aoil, aqq = np.asarray(aoil)[_anc], np.asarray(aqq)[_anc]
         steppi = len(_anc)
-        if logger is not None:
+        if logger is not None and _say_once("compact"):
             logger.info(f"  surrogate on the {steppi} trained report steps; the well inputs are "
                         f"interpolated in time to all {_steppi_full}")
 
@@ -1269,7 +1278,7 @@ def Forward_model_ensemble(
                 if _k in resultss:
                     _a = resultss[_k]
                     resultss[_k] = np.stack([_to_all_steps(_a[m]) for m in range(_a.shape[0])]).astype(np.float32)
-        elif logger is not None and rank == 0:
+        elif logger is not None and _say_once("fields"):
             logger.info(f"  {N} members: the 3-D fields are kept at the {steppi} trained steps "
                         f"(all {_steppi_full} would need {_big / 1e9:.0f} GB); rates at all {_steppi_full}")
 

@@ -177,6 +177,9 @@ def history_rates(deck, producers):
     return _HIST[(str(Path(deck).resolve()), tuple(producers))]
 
 
+_SAID_FILL = set()
+
+
 def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors, logger=None):
     """All-steps run: the rates at the anchor (trained) steps are the well model's; the steps in between
     are filled per rate, NORNE_RATE_FILL (default "history,liquid,history" for oil, water, gas):
@@ -211,7 +214,9 @@ def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors,
                     v = np.interp(days, days[a], ya)
                 v[a] = ya
                 out[m, :, c] = np.clip(v, 0.0, None)
-    if logger is not None:
+    # once per run on rank 0 (HM calls this for every chunk of members)
+    if logger is not None and "fill" not in _SAID_FILL and os.environ.get("RANK", "0") == "0":
+        _SAID_FILL.add("fill")
         logger.info(f"  rates between the trained steps: oil {modes[0]}, water {modes[1]}, gas {modes[2]}")
     return out
 
