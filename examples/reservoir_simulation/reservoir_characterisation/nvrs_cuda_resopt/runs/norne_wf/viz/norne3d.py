@@ -90,7 +90,7 @@ def rock_panel(path, title, fields, elev=30, azim=45):
     plt.close(fig)
     return path
 
-def rock_grid(path, title, fields, ncols=4, elev=30, azim=45, shared=True):
+def rock_grid(path, title, fields, ncols=4, elev=30, azim=45, shared=True, unit=""):
     """Several rock fields on Norne's corner-point grid in a grid of panels (jet), one shared colour
     range (1st-99th percentile of all panels) so the panels compare directly; wells drawn on each."""
     ac = _lib("NVRS-CUDA", "surrogate")
@@ -106,14 +106,20 @@ def rock_grid(path, title, fields, ncols=4, elev=30, azim=45, shared=True):
         lo, hi = (glo, ghi) if shared else np.nanpercentile(f[np.isfinite(f)], [1, 99])
         ax = fig.add_subplot(nrow, ncols, c + 1, projection="3d")
         ac._draw_structure(ax, geom, f, lo, hi, "jet", wells(), elev, azim, label_sep=0.07, label_wells=(c == 0))
-        ax.set_title(label, fontsize=17, fontweight="bold")
+        ax.set_title(label, fontsize=20, fontweight="bold")
         if not shared:
             sm = cm.ScalarMappable(cmap=plt.get_cmap("jet"), norm=colors.Normalize(lo, hi)); sm.set_array([])
-            fig.colorbar(sm, ax=ax, fraction=0.03, pad=0.08, shrink=0.6)
+            cb = fig.colorbar(sm, ax=ax, fraction=0.03, pad=0.08, shrink=0.6)
+            cb.ax.tick_params(labelsize=16)  # legible ticks (user 2026-12-12)
+            if unit:
+                cb.set_label(unit, fontsize=18, fontweight="bold")
     if shared:
         sm = cm.ScalarMappable(cmap=plt.get_cmap("jet"), norm=colors.Normalize(glo, ghi)); sm.set_array([])
-        fig.colorbar(sm, ax=fig.axes, fraction=0.015, pad=0.02, shrink=0.7)
-    fig.suptitle(title, fontsize=20, fontweight="bold")
+        cb = fig.colorbar(sm, ax=fig.axes, fraction=0.015, pad=0.02, shrink=0.7)
+        cb.ax.tick_params(labelsize=18)  # legible ticks (user 2026-12-12)
+        if unit:
+            cb.set_label(unit, fontsize=20, fontweight="bold")
+    fig.suptitle(title, fontsize=24, fontweight="bold")
     ac.place_well_labels(fig)
     fig.savefig(path, dpi=ac.PANEL_DPI, bbox_inches="tight")
     plt.close(fig)

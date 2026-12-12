@@ -53,7 +53,7 @@ def main():
             v[~act[: v.size]] = np.nan
             ff.append((lab, "jet", v.reshape((NX, NY, NZ), order="F")))
         p = hm_dir / f"Reservoir_models_{key}.png"
-        norne3d.rock_grid(str(p), f"{key} ({unit}): true and history-matched models", ff, ncols=4)
+        norne3d.rock_grid(str(p), f"{key} ({unit}): true and history-matched models", ff, ncols=4, unit=unit)
         print(f"  figure: {p.name} ({len(ff)} panels: {', '.join(l for l, _, _ in ff)})")
 
 

@@ -174,7 +174,7 @@ def _rock_corner_point(ensembleout, X_data1, nx, ny, nz, act, oldfolder):
             v[a[:n] == 0] = np.nan
             ff.append((lab, "jet", v.reshape((nx, ny, nz), order="F")))
         norne3d.rock_grid(str(out / f"Reservoir_models_{key}.png"),
-                          f"{key} ({unit}): true, prior and history-matched models", ff, ncols=4)
+                          f"{key} ({unit}): true, prior and history-matched models", ff, ncols=4, unit=unit)
         _sp = out.parent / f"Reservoir_models_{key}.png"   # also on the HM page (it embeds HM_RESULTS/*.png)
         import shutil as _sh
         _sh.copyfile(out / f"Reservoir_models_{key}.png", _sp)

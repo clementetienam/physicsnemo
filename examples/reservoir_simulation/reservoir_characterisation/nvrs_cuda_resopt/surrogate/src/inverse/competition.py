@@ -196,10 +196,10 @@ def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, m
         _std = [f_ for f_ in fields if "std" in f_[0]]
         norne3d.rock_grid(str(hm_dir / f"CHAMPION_{key}.png"),
                           f"{key} ({unit}): true, champion, posterior mean, prior mean" if _tv is not None
-                          else f"{key} ({unit}): champion, posterior mean, prior mean", _vals, ncols=2, shared=True)
+                          else f"{key} ({unit}): champion, posterior mean, prior mean", _vals, ncols=2, shared=True, unit=unit)
         if _std:
             norne3d.rock_grid(str(hm_dir / f"CHAMPION_{key}_STD.png"), f"{key} ({unit}): posterior spread ({bob})",
-                              _std, ncols=1, shared=True)
+                              _std, ncols=1, shared=True, unit=unit)
         log(f"  figure: CHAMPION_{key}.png ({'true, ' if _tv is not None else ''}champion, posterior mean, "
             f"prior mean and posterior spread, 3-D corner-point)")
 
