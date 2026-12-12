@@ -1114,9 +1114,15 @@ def Forward_model_ensemble(
         # NORNE_AR_ANCHORS (set by inference.py in the all-steps run): the state networks step only
         # between these report steps (the trained ones, so the same dT as in training); the states at
         # the other steps are interpolated in time afterwards (_fill_between_anchors below).
+        # NORNE_T_SHIFT_DAYS (time-shift test for forecasting past the last trained day, 2026-12-12):
+        # the state networks' absolute-time input moved back by that many days (not below 0); dT and the
+        # rest unchanged.  If the rates barely change, the networks do not lean on absolute time and a
+        # forecast past day 3312 can step with time shifted back into the trained range.
+        _tshift = float(os.environ.get("NORNE_T_SHIFT_DAYS", "0") or 0) / float(np.ravel(maxT)[0])
         for t in _ar_steps:
             dt_in = _ar_dt[t] * torch.ones_like(perm_sample, device=device)
-            t_in  = t_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
+            # t_in  = t_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
+            t_in  = torch.clamp(t_full[0, t, 0, 0, 0] - _tshift, min=0.0) * torch.ones_like(perm_sample, device=device)
             temp = {
                 "perm":  perm_sample, "poro":  poro_sample,
                 "pini":  pbefore,     "sini":  swbefore,
