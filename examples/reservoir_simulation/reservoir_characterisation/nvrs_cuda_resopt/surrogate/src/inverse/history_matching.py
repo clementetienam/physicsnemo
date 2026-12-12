@@ -554,6 +554,9 @@ def run_history_matching_loop(
 
         assert simout["sim"].shape[0] == flat_true.shape[0], "row mismatch"
         simDatafinal = simout["sim"][mask] * scale_mat
+        if iteration_count == 0 and not _PRIOR_SIM:  # the prior's forward, reused by the competition
+            _PRIOR_SIM.append((np.asarray(_to_np(simDatafinal), np.float64).T.copy(),
+                               np.asarray(True_data, np.float64).ravel().copy()))
 
         # ── tensor conversions ───────────────────────────────────────────────
         Nop          = True_data.shape[0]
@@ -773,6 +776,7 @@ def run_history_matching_loop(
     # ── run the loop (unchanged) ──────────────────────────────────────────────
     tinumeanprior = tinubestprior = best_cost_mean = best_cost_best = None
     cc_ini = None
+    _PRIOR_SIM = []    # (prior forward (N, n_d), its data) from the main loop's first iteration
     _comp_out = None   # the competition's (champion, champion method's posterior, summary)
     _champ_idx = None  # index of the champion's entry in the best / mean lists (chm)
 
@@ -993,9 +997,14 @@ def run_history_matching_loop(
                 _comp_truth = {"PERM": _kt / float(np.asarray(maxK).ravel()[0]), "PORO": _pt}  # the HM variables: k / maxK, porosity
             except Exception as _ex:
                 logger.info(f"  true rock not read ({type(_ex).__name__}: {_ex}); champion by RMSE alone")
+        # the prior was already run at the main loop's iteration 1: reuse it when its data match
+        _pG = None
+        if _PRIOR_SIM and _PRIOR_SIM[0][0].shape == (len(_comp_prior), _d.size) \
+                and np.allclose(_PRIOR_SIM[0][1], _d, rtol=1e-5, atol=1e-8):
+            _pG = _PRIOR_SIM[0][0]
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
-            to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth,
+            to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth, prior_G=_pG,
             only=(assimilation if solo else None),
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),

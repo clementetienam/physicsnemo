@@ -206,7 +206,7 @@ MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the 
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
-                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None):
+                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -262,7 +262,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
 
     prior = np.asarray(prior, float)
     t0 = time.time()
-    _G0 = fwd(prior)
+    # prior_G: the prior's forward from the main loop (same members, same data), not run again
+    _G0 = fwd(prior) if prior_G is None else np.asarray(prior_G, float)
     ph0 = phi(_G0)
     save("prior", prior, ph0)
     # log(f"  competition: prior best misfit {ph0.min():.5g}, mean {ph0.mean():.5g} ({len(prior)} members, "
