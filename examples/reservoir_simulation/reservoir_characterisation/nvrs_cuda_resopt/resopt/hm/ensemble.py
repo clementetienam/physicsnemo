@@ -284,7 +284,8 @@ def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray]
             return Mn
     m = method.upper()
     infl = inflation or ("none", 0)
-    if m == "ENKF":
+    if m == "ENKF":  # EnKF dropped as a method (user 2026-12-12); its code below is kept, never reached
+        raise ValueError(f"EnKF is no longer a method: one of {', '.join(METHODS)}")
         return _enkf(prior, forward, d_obs, Cd_diag, n_assim, n_times, taper, bounds, seed, callback, infl, post,
                      one_forward=enkf_one_forward)
     if m == "ENRML":
