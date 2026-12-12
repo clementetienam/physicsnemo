@@ -55,6 +55,8 @@ Outputs:
 """
 
 # Standard Library
+from compare.sequential import report as _rep
+_rep.quiet()
 import json
 import os
 import sys
@@ -324,7 +326,7 @@ def main(cfg: DictConfig) -> None:
     os.chdir(oldfolder)
 
     Trainmoe = "MoE"
-    logger.info("-----------------------------------------------------------------")
+    # logger.info("-----------------------------------------------------------------")
     logger.info(
         "Using Cluster Classify Regress (CCR) for peacemann model -Hard Prediction          "
     )
@@ -405,7 +407,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     mat = sio.loadmat(to_absolute_path("../data/conversions.mat"))
     from utils.array_utils import log_conversions; log_conversions(mat, logger)
     for key in mat:
-        logger.info(f"For key '{key}':")
+        logger.debug(f"For key '{key}':")
     minK = mat["minK"]
     maxK = mat["maxK"]
     minT = mat["minT"]
@@ -527,11 +529,12 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         PORO_INCLUDE,
     )
     excel = 1
-    logger.info("---------------------------------------------------------------------")
+    # logger.info("---------------------------------------------------------------------")
     logger.info("")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                 RUN NVRS-CUDA                                   |")
-    logger.info("|-----------------------------------------------------------------|")
+    # logger.info("|-----------------------------------------------------------------|")
+    # logger.info("|                 RUN NVRS-CUDA                                   |")
+    # logger.info("|-----------------------------------------------------------------|")
+    _rep.section("Run NVRS-CUDA (the reference)")
     start_time_plots1 = time.time()
     Run_simulator(path_out, oldfolder2, string_simulation_command)
     elapsed_time_secs = (time.time() - start_time_plots1) / 2
@@ -545,9 +548,10 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     output_variables = cfg.custom.output_properties
     input_variables2 = cfg.custom.input_properties2
     # output_variables2 = cfg.custom.output_properties2
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                 DATA CURATION IN PROCESS                        |")
-    logger.info("|-----------------------------------------------------------------|")
+    # logger.info("|-----------------------------------------------------------------|")
+    # logger.info("|                 DATA CURATION IN PROCESS                        |")
+    # logger.info("|-----------------------------------------------------------------|")
+    _rep.section("Data curation")
     N = Ne
     pressure = []
     Sgas = []
@@ -637,16 +641,18 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         lenwels,
     )
 
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("|                 DATA CURATION FINISHED                          |")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info("---------------------------------------------------------------------")
+    # logger.info("|-----------------------------------------------------------------|")
+    # logger.info("|                 DATA CURATION FINISHED                          |")
+    # logger.info("|-----------------------------------------------------------------|")
+    # _rep.section("Data curation finished")
+    # logger.info("---------------------------------------------------------------------")
     logger.info("")
-    logger.info("|-----------------------------------------------------------------|")
-    logger.info(
-        "|          RUN  NVIDIA PHYSICSNEMO RESERVOIR SIMULATION SURROGATE     |"
-    )
-    logger.info("|-----------------------------------------------------------------|")
+    # logger.info("|-----------------------------------------------------------------|")
+    # logger.info(
+    # "|          RUN  NVIDIA PHYSICSNEMO RESERVOIR SIMULATION SURROGATE     |"
+    # )
+    _rep.section("Run the PhysicsNeMo surrogate")
+    # logger.info("|-----------------------------------------------------------------|")
     os.chdir(folder)
     Qg = np.zeros((steppi, nx, ny, nz))
     Qw = np.zeros((steppi, nx, ny, nz))
@@ -699,7 +705,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
 
 
     logger.info("Finished constructing Pytorch inputs")
-    logger.info("*******************Load the trained Forward models*******************")
+    # logger.info("*******************Load the trained Forward models*******************")
     input_variables2 = cfg.custom.input_properties2
     # output_variables2 = cfg.custom.output_properties2
     input_keys = []
@@ -822,25 +828,27 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     if cfg.custom.model_type == "FNO":
         if cfg.custom.fno_type == "FNO":
             os.chdir("../MODELS/FNO")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
-            logger.info(
-                "|                     FNO MODEL LEARNING    :                     |"
-            )
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|                     FNO MODEL LEARNING    :                     |"
+            # )
+            _rep.section("Load the trained surrogate (FNO)")
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
 
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
-            logger.info(
-                "|   PRESSURE MODEL = FNO;   SATUARATION MODEL = FNO; PEACEMAN MODEL = FNO |"
-            )
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|   PRESSURE MODEL = FNO;   SATUARATION MODEL = FNO; PEACEMAN MODEL = FNO |"
+            # )
+            print("  Pressure, saturation and well models: FNO", flush=True)
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
             models = {}
             base_paths = {
                 "pressure": "./checkpoints_pressure",
@@ -938,25 +946,27 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 models["oil"] = fno_supervised_oil
         else:
             os.chdir("../MODELS/PINO")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
-            logger.info(
-                "|                     PINO MODEL LEARNING    :                     |"
-            )
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|                     PINO MODEL LEARNING    :                     |"
+            # )
+            _rep.section("Load the trained surrogate (PINO)")
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
 
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
-            logger.info(
-                "|   PRESSURE MODEL = FNO;   SATUARATION MODEL = FNO; PEACEMAN MODEL = FNO |"
-            )
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|   PRESSURE MODEL = FNO;   SATUARATION MODEL = FNO; PEACEMAN MODEL = FNO |"
+            # )
+            print("  Pressure, saturation and well models: FNO", flush=True)
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
 
             models = {}
             base_paths = {
@@ -1055,25 +1065,27 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     else:
         if cfg.custom.fno_type == "FNO":
             os.chdir("../MODELS/TRANSOLVER")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
-            logger.info(
-                "|                     TRANSOLVER MODEL LEARNING    :              |"
-            )
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|                     TRANSOLVER MODEL LEARNING    :              |"
+            # )
+            _rep.section("Load the trained surrogate (Transolver)")
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
 
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
-            logger.info(
-                "| PRESSURE MODEL = TRANSOLVER;  SATUARATION MODEL = TRANSOLVER; PEACEMAN MODEL = FNO |"
-            )
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "| PRESSURE MODEL = TRANSOLVER;  SATUARATION MODEL = TRANSOLVER; PEACEMAN MODEL = FNO |"
+            # )
+            print("  Pressure and saturation: Transolver, well model: FNO", flush=True)
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
             models = {}
             base_paths = {
                 "pressure": "./checkpoints_pressure",
@@ -1172,25 +1184,27 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 models["oil"] = fno_supervised_oil
         else:
             os.chdir("../MODELS/PI-TRANSOLVER")
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
-            logger.info(
-                "|                     PI-TRANSOLVER MODEL LEARNING    :           |"
-            )
-            logger.info(
-                "|-----------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|                     PI-TRANSOLVER MODEL LEARNING    :           |"
+            # )
+            _rep.section("Load the trained surrogate (PI-Transolver)")
+            # logger.info(
+            # "|-----------------------------------------------------------------|"
+            # )
 
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
-            logger.info(
-                "|   PRESSURE MODEL = PI-TRANSOLVER;   SATUARATION MODEL = PI-TRANSOLVER; PEACEMAN MODEL = FNO |"
-            )
-            logger.info(
-                "|-------------------------------------------------------------------------|"
-            )
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
+            # logger.info(
+            # "|   PRESSURE MODEL = PI-TRANSOLVER;   SATUARATION MODEL = PI-TRANSOLVER; PEACEMAN MODEL = FNO |"
+            # )
+            print("  Pressure and saturation: PI-Transolver, well model: FNO", flush=True)
+            # logger.info(
+            # "|-------------------------------------------------------------------------|"
+            # )
 
             models = {}
             base_paths = {
@@ -1288,7 +1302,8 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
 
     os.chdir(oldfolder)
     active_mask_3d_new = active_mask_3d
-    logger.info("********************Model Loaded*************************************")
+    # logger.info("********************Model Loaded*************************************")
+    _rep.section("Well model 1 of 4: CCR", head="CCR")  # runs for the state plots; not reported
     start_time_plots2 = time.time()
     simout = Forward_model_ensemble(
         Ne,
@@ -1346,7 +1361,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     msg = (
         f"Reservoir simulation with Nvidia PhysicsNeMo (CCR - Hard prediction)  took: {timedelta(seconds=round(elapsed_time_secs2))} secs (Wall clock time)"
     )
-    logger.info(msg)
+    # logger.info(msg)
 
     if "PRESSURE" in output_variables:
         pressure = simout["PRESSURE"]

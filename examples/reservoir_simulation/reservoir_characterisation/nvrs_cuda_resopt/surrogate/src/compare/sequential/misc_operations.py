@@ -803,7 +803,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
                 facecolor="white", edgecolor="none")
     plt.clf()
     plt.close()
-    print(f"  Saved {vc['fname']}  |  Overall R² = {r2_all:.2f}%")
+    # print(f"  Saved {vc['fname']}  |  Overall R² = {r2_all:.2f}%")
+    from compare.sequential import report as _rep
+    _rep.r2(vc["fname"], r2_all)
 
 
 def MyLossClement(a, b):

@@ -466,9 +466,9 @@ def process_step(
         L2 accuracy for gas saturation at this time step.
     """
     os.chdir(fol)
-    progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
-    ShowBar(progressBar)
-    time.sleep(1)
+    # progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
+    # ShowBar(progressBar)
+    # time.sleep(1)
 
     current_time = dt[kk]
     # Time_vector[kk] = current_time

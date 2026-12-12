@@ -42,6 +42,8 @@ Usage:
 """
 
 # Standard Library
+from compare.sequential import report as _rep
+_rep.quiet()
 import os
 import time
 import math
@@ -267,10 +269,11 @@ def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
 
     os.chdir(to_absolute_path(oldfolder))
 
-    msg = (f"{slower} execution took: {slower_time} seconds\n"
-           f"{faster} execution took: {faster_time} seconds\n"
-           f"Speedup =  {speedup}X  ")
-    print(msg)
+    # msg = (f"{slower} execution took: {slower_time} seconds\n"
+           # f"{faster} execution took: {faster_time} seconds\n"
+           # f"Speedup =  {speedup}X  ")
+    # print(msg)
+    _rep.timing(physicsnemo_time, flow_time, speedup)
     return speedup
 
 
@@ -459,12 +462,12 @@ def plot_rsm_three_curves(
     plt.clf()
     plt.close()
 
-    print(
-        f"  Saved {vc['fname']:<18} | "
-        f"Mean R²  {lbl_ccr} = {r2_ccr_mean:.2f}%   "
-        f"{lbl_fno} = {r2_fno_mean:.2f}%   "
-        f"{lbl_hybrid} = {r2_hybrid_mean:.2f}%"
-    )
+    # print(
+        # f"  Saved {vc['fname']:<18} | "
+        # f"Mean R²  {lbl_ccr} = {r2_ccr_mean:.2f}%   "
+        # f"{lbl_fno} = {r2_fno_mean:.2f}%   "
+        # f"{lbl_hybrid} = {r2_hybrid_mean:.2f}%"
+    # )
 
 
 # =============================================================================
@@ -739,7 +742,7 @@ def compare_and_analyze_results(
     Accuracy_water   = np.zeros((steppi, 2))
     Accuracy_gas     = np.zeros((steppi, 2))
 
-    results = Parallel(n_jobs=num_cores, backend="loky", verbose=10)(
+    results = Parallel(n_jobs=num_cores, backend="loky", verbose=0)(
         delayed(process_step)(
             kk, steppi, dt,
             pressure, active_cells_ensemble, pressure_true,
@@ -755,9 +758,9 @@ def compare_and_analyze_results(
     )
     os.chdir(to_absolute_path(oldfolder))
 
-    progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, steppi - 1, steppi - 1)
-    ShowBar(progressBar)
-    time.sleep(1)
+    # progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, steppi - 1, steppi - 1)
+    # ShowBar(progressBar)
+    # time.sleep(1)
 
     for kk, (R2p, L2p, R2w, L2w, R2o, L2o, R2g, L2g) in enumerate(results):
         Accuracy_presure[kk, 0] = R2p
@@ -883,7 +886,7 @@ def compare_and_analyze_results(
     plt.close()
 
     # ── 5. Animated GIF of dynamic snapshots ─────────────────────────────────────
-    print("Now - Creating GIF")
+    # print("Now - Creating GIF")
     imgs = sorted(glob.glob("*Dynamic*"),
                   key=lambda x: [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", x)])
     frames = [Image.open(i) for i in imgs]
@@ -891,12 +894,12 @@ def compare_and_analyze_results(
                    append_images=frames[1:], save_all=True, duration=500, loop=0)
 
     # ── 6. CSV writes & first percentile plot (CCR baseline) ────────────────────
-    print("Saving prediction in CSV file")
+    # print("Saving prediction in CSV file")
     write_rsm(ouut_peacemann[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
     write_rsm(out_fcn_true[0,    :, :], Time_vector, "Flow",    well_names, N_pr)
     CCRhard  = ouut_peacemann[0, :, :]
     Truedata = out_fcn_true[0,    :, :]
-    print("Plotting well responses and accuracies")
+    # print("Plotting well responses and accuracies")
     
 
     # ── 7. Slice CCR predictions per phase (single block of 3*N_pr cols) ────────
@@ -915,8 +918,9 @@ def compare_and_analyze_results(
     os.chdir(to_absolute_path(oldfolder))
     Trainmoe  = "FNO"
     pred_type = 1
-    logger.info("----------------------------------------------------------------------")
-    logger.info("Using FNO for peacemann model           ")
+    # logger.info("----------------------------------------------------------------------")
+    # logger.info("Using FNO for peacemann model           ")
+    _rep.section("Well model 2 of 4: FNO-1D", head="FNO-1D")
     #folderr1,_, source_directory, destination_directory1,_ = _select_compare_folder(cfg)
     folderr1, _, source_directory, destination_directory1, _ = _select_compare_folder(cfg, active="fno")
     
@@ -948,8 +952,8 @@ def compare_and_analyze_results(
         minQ, maxQ, minQw, maxQw, minQg, maxQg,
     )
     elapsed_time_secs2 = time.time() - start_time_plots2
-    msg = (f"Reservoir simulation with NVIDIA PhysicsNeMo (FNO)  took: {timedelta(seconds=round(elapsed_time_secs2))} secs (Wall clock time)")
-    print(msg)
+    # msg = (f"Reservoir simulation with NVIDIA PhysicsNeMo (FNO)  took: {timedelta(seconds=round(elapsed_time_secs2))} secs (Wall clock time)")
+    # print(msg)
 
     if "PRESSURE" in output_variables:
         pressure = simout["PRESSURE"]
@@ -978,23 +982,23 @@ def compare_and_analyze_results(
     os.chdir(oldfolder)
     dt = Time_unie
 
-    print("Plotting outputs")
+    # print("Plotting outputs")
     os.chdir(to_absolute_path(folderr1))
     Time_vector = np.zeros(steppi)
     for kk in range(steppi):
-        progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
-        ShowBar(progressBar)
-        time.sleep(1)
+        # progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
+        # ShowBar(progressBar)
+        # time.sleep(1)
         Time_vector[kk] = dt[kk]
-    progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk, steppi - 1)
-    ShowBar(progressBar)
-    time.sleep(1)
+    # progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk, steppi - 1)
+    # ShowBar(progressBar)
+    # time.sleep(1)
 
     # ── 12. CSV writes & second percentile plot (FNO) ────────────────────────────
-    print("Saving prediction in CSV file")
+    # print("Saving prediction in CSV file")
     write_rsm(ouut_fno[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
     write_rsm(out_fcn_true[0,    :, :], Time_vector, "Flow",    well_names, N_pr)
-    print("Plotting well responses and accuracies")
+    # print("Plotting well responses and accuracies")
     # plot_rsm_percentile(ouut_peacemann[0, :, :], out_fcn_true[0, :, :],
                         # Time_vector, well_names, N_pr)
 
@@ -1010,7 +1014,8 @@ def compare_and_analyze_results(
     # ── 13. Three-curve comparison plots (truth / CCR / FNO) for WOPR/WWPR/WGPR ──
     
     Trainmoe  = "BOTH"
-    logger.info("Using FNO and CCR for peacemann model           ")
+    # logger.info("Using FNO and CCR for peacemann model           ")
+    _rep.section("Well model 3 of 4: FNO+CCR (fixed per-well assignment)", head="FNO+CCR")
     #_, folderr, source_directory,_, destination_directory = _select_compare_folder(cfg)
     _, folderr, source_directory, _, destination_directory = _select_compare_folder(cfg, active="fno_ccr")
 
@@ -1041,8 +1046,8 @@ def compare_and_analyze_results(
         minQ, maxQ, minQw, maxQw, minQg, maxQg,
     )
     elapsed_time_secs2 = time.time() - start_time_plots3
-    msg = (f"Reservoir simulation with NVIDIA PhysicsNeMo (FNO + CCR)  took: {timedelta(seconds=round(elapsed_time_secs2))} secs (Wall clock time)")
-    print(msg)
+    # msg = (f"Reservoir simulation with NVIDIA PhysicsNeMo (FNO + CCR)  took: {timedelta(seconds=round(elapsed_time_secs2))} secs (Wall clock time)")
+    # print(msg)
 
     if "PRESSURE" in output_variables:
         pressure = simout["PRESSURE"]
@@ -1074,19 +1079,19 @@ def compare_and_analyze_results(
     os.chdir(to_absolute_path(folderr))
     Time_vector = np.zeros(steppi)
     for kk in range(steppi):
-        progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
-        ShowBar(progressBar)
-        time.sleep(1)
+        # progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
+        # ShowBar(progressBar)
+        # time.sleep(1)
         Time_vector[kk] = dt[kk]
-    progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk, steppi - 1)
-    ShowBar(progressBar)
-    time.sleep(1)
+    # progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk, steppi - 1)
+    # ShowBar(progressBar)
+    # time.sleep(1)
 
     # ── 12. CSV writes & second percentile plot (FNO) ────────────────────────────
-    print("Saving prediction in CSV file")
+    # print("Saving prediction in CSV file")
     write_rsm(ouut_fno_ccr[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
     write_rsm(out_fcn_true[0,    :, :], Time_vector, "Flow",    well_names, N_pr)
-    print("Plotting well responses and accuracies")
+    # print("Plotting well responses and accuracies")
     # plot_rsm_percentile(ouut_peacemann[0, :, :], out_fcn_true[0, :, :],
                         # Time_vector, well_names, N_pr)
 
@@ -1125,7 +1130,8 @@ def compare_and_analyze_results(
                 _src = os.path.join(source_directory, fname)
                 if os.path.exists(_src):
                     shutil.copy(_src, os.path.join(_hdir, fname))
-            logger.info("Using the HYBRID well model (best candidate per quantity)")
+            # logger.info("Using the HYBRID well model (best candidate per quantity)")
+            _rep.section("Well model 4 of 4: HYBRID (best candidate per rate), carried to HM", head="HYBRID")
             _t3 = time.time()
             simout = Forward_model_ensemble(
                 Ne, inn, steppi,
@@ -1145,8 +1151,9 @@ def compare_and_analyze_results(
                 nx, ny, nz,
                 minQ, maxQ, minQw, maxQw, minQg, maxQg,
             )
-            print(f"Reservoir simulation with NVIDIA PhysicsNeMo (HYBRID well model)  took: "
-                  f"{timedelta(seconds=round(time.time() - _t3))} secs (Wall clock time)")
+            # print(f"Reservoir simulation with NVIDIA PhysicsNeMo (HYBRID well model)  took: "
+                  # f"{timedelta(seconds=round(time.time() - _t3))} secs (Wall clock time)")
+            _rep.TIMES["HYBRID"] = (time.time() - _t3, None, None)
             ouut_hyb = simout["ouut_p"]
             os.chdir(_hdir)
             write_rsm(ouut_hyb[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
@@ -1211,27 +1218,36 @@ def compare_and_analyze_results(
                            ("wgpr", FNO_hyb_wgpr, Truedata_wgpr)):
             rmse[_t]["HYBRID"] = compute_rmse(_p, _y)
         avg_scores["HYBRID"] = float(np.mean([rmse[t]["HYBRID"] for t in rmse]))
-        print(f"  HYBRID well model — WOPR {rmse['wopr']['HYBRID']:.4f}  WWPR {rmse['wwpr']['HYBRID']:.4f}  "
-              f"WGPR {rmse['wgpr']['HYBRID']:.4f}  avg {avg_scores['HYBRID']:.4f}")
+        # print(f"  HYBRID well model — WOPR {rmse['wopr']['HYBRID']:.4f}  WWPR {rmse['wwpr']['HYBRID']:.4f}  "
+              # f"WGPR {rmse['wgpr']['HYBRID']:.4f}  avg {avg_scores['HYBRID']:.4f}")
     best       = min(avg_scores, key=avg_scores.get)
     best_avg   = avg_scores[best]
 
-    print("=" * 70)
-    print(f"  WOPR — CCR: {rmse['wopr']['CCR']:.4f}   "
-          f"FNO: {rmse['wopr']['FNO']:.4f}   "
-          f"FNO+CCR: {rmse['wopr']['FNO+CCR']:.4f}")
-    print(f"  WWPR — CCR: {rmse['wwpr']['CCR']:.4f}   "
-          f"FNO: {rmse['wwpr']['FNO']:.4f}   "
-          f"FNO+CCR: {rmse['wwpr']['FNO+CCR']:.4f}")
-    print(f"  WGPR — CCR: {rmse['wgpr']['CCR']:.4f}   "
-          f"FNO: {rmse['wgpr']['FNO']:.4f}   "
-          f"FNO+CCR: {rmse['wgpr']['FNO+CCR']:.4f}")
-    print("-" * 70)
-    print(f"  Avg RMSE — CCR: {avg_ccr:.4f}   "
-          f"FNO: {avg_fno:.4f}   "
-          f"FNO+CCR: {avg_hybrid:.4f}")
-    print(f"  Recommended model : Neural Operator — {best}")
-    print("=" * 70)
+    # print("=" * 70)
+    # print(f"  WOPR — CCR: {rmse['wopr']['CCR']:.4f}   "
+          # f"FNO: {rmse['wopr']['FNO']:.4f}   "
+          # f"FNO+CCR: {rmse['wopr']['FNO+CCR']:.4f}")
+    # print(f"  WWPR — CCR: {rmse['wwpr']['CCR']:.4f}   "
+          # f"FNO: {rmse['wwpr']['FNO']:.4f}   "
+          # f"FNO+CCR: {rmse['wwpr']['FNO+CCR']:.4f}")
+    # print(f"  WGPR — CCR: {rmse['wgpr']['CCR']:.4f}   "
+          # f"FNO: {rmse['wgpr']['FNO']:.4f}   "
+          # f"FNO+CCR: {rmse['wgpr']['FNO+CCR']:.4f}")
+    # print("-" * 70)
+    # print(f"  Avg RMSE — CCR: {avg_ccr:.4f}   "
+          # f"FNO: {avg_fno:.4f}   "
+          # f"FNO+CCR: {avg_hybrid:.4f}")
+    # print(f"  Recommended model : Neural Operator — {best}")
+    # print("=" * 70)
+    # _rep.section("Well-rate RMSE against NVRS-CUDA (lower is better)")
+    # _cols = [c for c in ("CCR", "FNO", "FNO+CCR", "HYBRID") if c in rmse["wopr"]]
+    # _rep.table(["Rate"] + _cols, [[t.upper()] + [float(rmse[t][c]) for c in _cols] for t in ("wopr", "wwpr", "wgpr")]
+    #                + [["Mean"] + [float(avg_scores[c]) for c in _cols]])
+    # print(f"  Lowest mean RMSE: {best}", flush=True)
+    # _rep.summary({"CCR": avg_scores.get("CCR"), "FNO-1D": avg_scores.get("FNO"), "FNO+CCR": avg_scores.get("FNO+CCR"),
+    #               "HYBRID": avg_scores.get("HYBRID", float("nan"))})
+    if "HYBRID" in rmse["wopr"]:
+        _rep.summary({t.upper(): rmse[t]["HYBRID"] for t in ("wopr", "wwpr", "wgpr")})
 
     fig, axes = plt.subplots(1, 3, figsize=(20, 6))
 
