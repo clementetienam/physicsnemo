@@ -89,6 +89,21 @@ from inverse.utils.inverse_config import (
 )
 
 
+def _plot_kk(steppi, steppi_indices):
+    """Report steps whose pressure / saturation maps the HM draws (user 2026-12-12): only the 10 trained
+    steps, not all 247 of the all-steps HM.  NORNE_HM_PLOT_STEPS: 1-based steps ("all" = every step)."""
+    env = os.environ.get("NORNE_HM_PLOT_STEPS", "").strip()
+    if env.lower() == "all":
+        return list(range(steppi))
+    if env:
+        want = [int(x) for x in env.replace(";", ",").split(",") if x.strip()]
+    else:
+        idx = [int(x) for x in np.ravel(steppi_indices)]
+        want = idx if len(idx) < steppi else [1, 20, 26, 49, 94, 110, 147, 195, 225, 247]
+    kk = sorted({w - 1 for w in want if 1 <= w <= steppi})
+    return kk or list(range(steppi))
+
+
 def _is_dist_active():
     """Return True if torch.distributed has been initialised."""
     return torchdist.is_available() and torchdist.is_initialized()
@@ -614,7 +629,8 @@ def process_final_results(
                 injectors, producers, gas_injectors,
                 to_absolute_path(folderrin), oldfolder,
             )
-            for kk in range(steppi)
+            # for kk in range(steppi)
+            for kk in _plot_kk(steppi, steppi_indices)
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
@@ -751,7 +767,8 @@ def process_final_results(
                 injectors, producers, gas_injectors,
                 to_absolute_path(folderrin), oldfolder,
             )
-            for kk in range(steppi)
+            # for kk in range(steppi)
+            for kk in _plot_kk(steppi, steppi_indices)
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
@@ -875,7 +892,8 @@ def process_final_results(
                 injectors, producers, gas_injectors,
                 to_absolute_path(folderrin), oldfolder,
             )
-            for kk in range(steppi)
+            # for kk in range(steppi)
+            for kk in _plot_kk(steppi, steppi_indices)
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
