@@ -248,7 +248,8 @@ def _update(M, G, d_obs, Cd, alpha, rng, taper=None):
 
 
 # METHODS = ("aREKI", "EKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
-METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")  # EKI removed (user 2026-12-12); its code path stays
+# METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
+METHODS = ("aREKI", "ESMDA", "EnRML", "IES", "IES2")  # EKI, EnKF removed (user 2026-12-12); code paths stay
 
 
 def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray], d_obs, Cd_diag,
@@ -432,7 +433,9 @@ def _enkf_one_forward(prior, forward, d_obs, Cd_diag, n_windows, n_times, bounds
         if bounds is not None:
             Mn = np.clip(Mn, bounds[0], bounds[1])
         M, G = Mn, Yn[:, n_m:]
-        res.ensembles.append(M.copy())
+        # res.ensembles.append(M.copy())  (one 360 MB copy per time step on Norne: 200 steps ran the
+        # host out of memory, 2026-12-12); only the latest ensemble is kept
+        res.ensembles[-1:] = [M.copy()] if len(res.ensembles) > 1 else res.ensembles + [M.copy()]
         res.alphas.append(1.0)
         phi = _record(res, G, d_obs, Cd)  # the updated predictions (no forward)
         msg = (f"window {w}: report steps {edges[w]}-{edges[w + 1] - 1}, {sel.sum()} data, mean misfit of the "

@@ -41,7 +41,8 @@ if str(_R) not in sys.path:
     sys.path.insert(0, str(_R))
 
 # ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
-ENSEMBLE_METHODS = ("EnKF", "EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI removed 2026-12-12
+# ENSEMBLE_METHODS = ("EnKF", "EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI removed 2026-12-12
+ENSEMBLE_METHODS = ("EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF removed 2026-12-12
 # rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
 REFINERS = ("L-BFGS",)
 

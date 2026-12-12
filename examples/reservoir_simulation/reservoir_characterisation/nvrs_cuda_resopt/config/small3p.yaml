@@ -164,7 +164,7 @@ history_matching:
     - [IES2, nvrs, vcae]
     - [IES2, nvrs, none]
     - [EnRML, nvrs, vcae]
-    - [EnKF, nvrs, vcae]
+    # - [EnKF, nvrs, vcae]  (EnKF removed 2026-12-12)
     - [DGN, nvrs, vcae]
     - [ADJOINT, nvrs, none]
     # - [RML, surrogate, vcae]  (RML removed 2026-12-12)
