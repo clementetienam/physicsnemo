@@ -194,15 +194,23 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
     e = torch.zeros(k, dtype=torch.float64, requires_grad=True)
     opt = torch.optim.LBFGS([e], lr=1.0, max_iter=int(iters), history_size=10, line_search_fn="strong_wolfe")
     hist, best = [], [np.inf, np.zeros(k)]
+    best_r = [np.inf]
     eye = np.eye(k)
 
     def closure():
         opt.zero_grad()
         en = e.detach().cpu().numpy()
-        f = t.nlp(emb(np.vstack([en, en + h * eye, en - h * eye])))
+        # f = t.nlp(emb(np.vstack([en, en + h * eye, en - h * eye])))
+        # the same -log posterior as t.nlp, with G kept so each evaluation logs its data RMSE
+        X = emb(np.vstack([en, en + h * eye, en - h * eye]))
+        G = t.G(X)
+        f = 0.5 * np.sum(np.atleast_2d(X) ** 2, 1) + 0.5 * np.sum(((G - t.d) / t.sd) ** 2, axis=1)
         hist.append(float(f[0]))
+        _r = float(np.linalg.norm(G[0] - t.d) / t.d.size)
         if f[0] < best[0]:
             best[0], best[1] = float(f[0]), en.copy()
+            best_r[0] = _r
+        log(f"    L-BFGS evaluation {len(hist):2d}: data RMSE {_r:.4f} (best so far {best_r[0]:.4f})")
         e.grad = torch.as_tensor((f[1:k + 1] - f[k + 1:]) / (2 * h), dtype=torch.float64)
         return torch.as_tensor(float(f[0]), dtype=torch.float64)
     opt.step(closure)
