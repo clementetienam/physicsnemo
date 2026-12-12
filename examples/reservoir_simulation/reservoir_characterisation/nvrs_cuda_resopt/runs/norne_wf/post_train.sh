@@ -91,4 +91,7 @@ hm_two_gpu() {
 step run_inverse.py hm_two_gpu
 step placement /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass \
   -File 'G:\NVIDIA\DevTech_work\physicsnemo_src\examples\reservoir_simulation\nvrs_cuda_resopt\runs\norne_wf\placement.ps1'
-echo "== post_train done ($(date)); history match: surrogate/RESULTS/HM_RESULTS/COMPETITION/competition.json, placement: runs/optimise/nvrs_check.json"
+# echo "== post_train done ($(date)); history match: surrogate/RESULTS/HM_RESULTS/COMPETITION/competition.json, placement: runs/optimise/nvrs_check.json"
+# DONE_TAG: a partial run (only HM + placement) ends with another tag, so retrain_after_chain.sh (which waits for
+# "== post_train done") does not start a retrain
+echo "== ${DONE_TAG:-post_train} done ($(date)); history match: surrogate/RESULTS/HM_RESULTS/COMPETITION/competition.json, placement: runs/optimise/nvrs_check.json"
