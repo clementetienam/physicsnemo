@@ -238,6 +238,8 @@ custom:
     DEFAULT: "Yes"                             # enable default inversion framework
     parametrization_options: "No"              # apply domain parametrisation [Yes/No]
     DO_DCT: "Yes"                              # use Discrete Cosine Transform [Yes/No]
+    # Norne surrogate HM parameterisation: DCT or VCAE only (the reduced space of this loop; the
+    # generic HM's "parameterisation" in resopt.yaml / placement.yaml is a different setting)
     Do_param_method: "VCAE"                    # parametrisation: "DCT" | "VCAE"
     DCT: 15                                    # % of DCT coefficients retained (10–50)
     assimilation: "aREKI"               # aREKI, ESMDA, EKI, EnKF, EnRML, IES, IES2, RML or DGN (others alone need competition "No")

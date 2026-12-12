@@ -61,7 +61,7 @@ history_matching:
   # RML, ADJOINT (deterministic, grid), PCN, SMC, or HYBRID (IES2 -> pCN -> SMC -> ADJOINT, each stage
   # started from the previous stage's MAP)
   method: auto
-  # Parameterisation of the field: none, pca, dct, ksvd, kmeans, normal_score, logit,
+  # Generic HM parameterisation (resopt/hm): none, pca, dct, ksvd, kmeans, normal_score, logit,
   # level_set, autoencoder, vcae, gan, wgan, ddim (default vcae)
   parameterisation: vcae
   # Data matched: producers WOPR WWPR WGPR WWCT WGOR, injectors WBHP
