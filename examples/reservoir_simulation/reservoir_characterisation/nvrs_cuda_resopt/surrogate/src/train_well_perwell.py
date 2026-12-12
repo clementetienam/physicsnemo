@@ -38,7 +38,11 @@ import torch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from utils.well_perwell import FEATURES, build, schedule_controls  # noqa: E402
+from utils.well_perwell import FEATURES, GEO_FEATURES, build, grid_context, schedule_controls  # noqa: E402
+
+# NORNE_PERWELL_GEO=1: with the geometry features (distance to the nearest water injector, heights
+# relative to the oil-water and gas-oil contacts)
+USE_GEO = os.environ.get("NORNE_PERWELL_GEO", "0") == "1"  # off: no gain on unseen wells (2026-12-12)
 
 SUR = HERE.parent
 DATA, SIM = SUR / "data", SUR / "simulator_data"
@@ -74,7 +78,8 @@ def load():
     t = np.asarray(d["Time"])[0, :, 0, 0, 0].astype(float)
     del d
     ctrl = schedule_controls(str(SIM / "NORPT_NOKH.SCH"), wells)[si - 1]          # (T, n_pr, 4)
-    X, Yw = build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl, t, Y)
+    ctx = grid_context(SIM) if USE_GEO else None
+    X, Yw = build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl, t, Y, ctx=ctx)
     log(f"per-well rows: X {X.shape}, Y {Yw.shape}, report steps {si.tolist()}, {len(wells)} producers")
     # a NEW well (placement) has no history control: the median rate target of the open producers at
     # each report step, open flag 1 (saved in perwell_choice.json with the time axis)
@@ -190,7 +195,8 @@ def main():
     ysc = np.maximum(Yw[mem < n_tr].reshape(-1, 3).max(0), 1e-6)   # one scale per quantity
     Ys = (Yw / ysc).astype(np.float32)
     in_val = (mem >= n_tr - 10) & (mem < n_tr)           # early stopping: last 10 training members
-    res = {"wells": wells, "report_steps": si.tolist(), "features": list(FEATURES), "y_scale": ysc.tolist(),
+    res = {"wells": wells, "report_steps": si.tolist(), "features": list(FEATURES) + (list(GEO_FEATURES) if USE_GEO else []),
+           "y_scale": ysc.tolist(),
            "held_out_members": [int(n_tr), int(N - 1)], "heldout": {}, "leave_wells_out": {},
            "heldout_R2": {}, "leave_wells_out_R2": {}}
 
@@ -250,7 +256,8 @@ def main():
             torch.save({"state": m.state_dict(), "kind": "lstm" if c == "PW-LSTM" else "fno",
                         "n_features": X.shape[2], "T": X.shape[1]}, OUTM / f"{c.lower().replace('-', '_')}.pt")
     (OUTM / "perwell_choice.json").write_text(json.dumps({"per_quantity": pick, "y_scale": ysc.tolist(),
-                                                          "features": list(FEATURES),
+                                                          "features": list(FEATURES) + (list(GEO_FEATURES) if USE_GEO else []),
+                                                          "geo": USE_GEO,
                                                           **getattr(load, "extra", {})}, indent=1))
     WM.mkdir(parents=True, exist_ok=True)
     (WM / "perwell.json").write_text(json.dumps(res, indent=1))

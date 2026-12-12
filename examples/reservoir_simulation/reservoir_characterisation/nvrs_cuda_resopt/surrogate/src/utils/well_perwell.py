@@ -25,6 +25,12 @@ Features (F = 14), all read at the well's completion cells or from its own sched
    11 qw*      scheduled water-rate target / Q_SCALE
    12 qg*      scheduled gas-rate target / (Q_SCALE x 100)
    13 open     1 if the well is open in that interval, else 0
+Geometry features (GEO_FEATURES, appended when the model was trained with them, F = 17):
+   14 d_inj    horizontal distance (cells) from the well's completions to the nearest water-injector
+               completion / 50 (water arrives sooner at a closer producer)
+   15 h_woc    oil-water contact depth minus the completions' mean depth (m) / 100, the contact of the
+               well's EQUIL region (EQLNUM): positive above the water
+   16 h_goc    completions' mean depth minus the gas-oil contact depth (m) / 100: positive below the gas
 No absolute (i, j) position: the model must not learn a well by where it is.  A new well (well
 placement) is a new row: its completion cells, the surrogate's states there and its rate target.
 """
@@ -34,7 +40,63 @@ import numpy as np
 
 FEATURES = ("p", "So", "Sg", "Sw", "k", "phi", "kh", "n", "depth", "t", "qo_target", "qw_target",
             "qg_target", "open")
+GEO_FEATURES = ("d_inj", "h_woc", "h_goc")
 Q_SCALE = 10000.0
+
+
+def grid_context(sim_dir, water_injector_cells=None):
+    """Cell-centre depth and EQLNUM region (both (nx, ny, nz), Norne order), the oil-water and gas-oil
+    contact depth per EQUIL region, and the water injectors' completion (i, j) cells (0-based) from the
+    deck's schedule unless given.  From FULLNORNE2.EGRID, EQLNUM_0704.prop and owc.dat (EQUIL)."""
+    from pathlib import Path
+    from forward.tpfa_residual import _read_ecl_unformatted, _grdecl_array
+    sim = Path(sim_dir)
+    kw = _read_ecl_unformatted(sim / "FULLNORNE2.EGRID")
+    nx, ny, nz = (int(v) for v in kw["GRIDHEAD"][1:4])
+    zc = kw["ZCORN"].reshape(nz, 2, ny, 2, nx, 2).astype(np.float64)
+    depth = zc.mean(axis=(1, 3, 5)).transpose(2, 1, 0)                      # (nx, ny, nz)
+    eq = _grdecl_array((sim / "EQLNUM_0704.prop").read_text(errors="replace"), "EQLNUM", nx * ny * nz)
+    eqlnum = np.asarray(eq).reshape(nz, ny, nx).transpose(2, 1, 0).astype(int)
+    rows, on = [], False  # EQUIL: one record per region, "datum p WOC pcow GOC ..." then "/" and a note
+    for line in (sim / "owc.dat").read_text(errors="replace").splitlines():  # the deck INCLUDEs it
+        t = line.split("--", 1)[0].strip()
+        if not on:
+            on = t.upper() == "EQUIL"
+            continue
+        if not t:
+            continue
+        if t.startswith("/") or t[0].isalpha():
+            if rows:
+                break
+            on = t.upper() == "EQUIL"  # an EQUIL word elsewhere (a report list): keep looking
+            continue
+        try:
+            rows.append([float(v) for v in t.split("/", 1)[0].split()])
+        except ValueError:
+            rows, on = [], False
+    contacts = {r + 1: (float(row[2]), float(row[4])) for r, row in enumerate(rows)}  # region: (WOC, GOC)
+    if water_injector_cells is None:
+        from utils.opm_utils import read_compdats2
+        from train_rate_proxy import completions
+        _, _, wat = read_compdats2(str(sim / "NORPT_NOKH.SCH"), str(sim / "summaryShort.inc"))
+        comp = completions(str(sim / "NORPT_NOKH.SCH"), [e[-1] for e in wat])
+        water_injector_cells = sorted({(i, j) for rows_ in comp.values() for i, j, _, _ in rows_})
+    return {"depth": depth.astype(np.float32), "eqlnum": eqlnum, "contacts": contacts,
+            "inj_ij": np.asarray(water_injector_cells, float).reshape(-1, 2)}
+
+
+def geo_features(cells, ctx, inj_ij=None):
+    """(d_inj, h_woc, h_goc) of one well (see GEO_FEATURES) from its completion cells (ii, jj, kk)."""
+    ii, jj, kk = cells
+    inj = ctx["inj_ij"] if inj_ij is None else np.asarray(inj_ij, float).reshape(-1, 2)
+    if len(inj):
+        d = np.sqrt((ii[:, None] - inj[None, :, 0]) ** 2 + (jj[:, None] - inj[None, :, 1]) ** 2).min()
+    else:
+        d = 50.0
+    z = float(ctx["depth"][ii, jj, kk].mean())
+    reg = np.bincount(ctx["eqlnum"][ii, jj, kk]).argmax()
+    woc, goc = ctx["contacts"].get(int(reg), ctx["contacts"][min(ctx["contacts"])])
+    return np.array([d / 50.0, (woc - z) / 100.0, (z - goc) / 100.0], np.float32)
 
 
 def _num(s, default=0.0):
@@ -115,10 +177,11 @@ def completion_cells(comp_rows):
     return (np.array([c[0] for c in cells]), np.array([c[1] for c in cells]), np.array([c[2] for c in cells]))
 
 
-def well_rows(P, So, Sg, Sw, K, Phi, cells, ctrl, t, nz):
+def well_rows(P, So, Sg, Sw, K, Phi, cells, ctrl, t, nz, geo=None):
     """Features of ONE well for N members: P, So, Sg, Sw (N, T, nx, ny, nz); K, Phi (N, nx, ny, nz);
     cells (ii, jj, kk); ctrl (T, 4) rate targets and open flag at the T report steps; t (T,) days.
-    Returns (N, T, 14)."""
+    geo: the well's GEO_FEATURES (geo_features), appended as 3 constant columns.
+    Returns (N, T, 14), or (N, T, 17) with geo."""
     ii, jj, kk = cells
     N, T = P.shape[:2]
     loc = lambda a: a[:, :, ii, jj, kk].mean(-1)  # noqa: E731  (N, T)
@@ -132,15 +195,18 @@ def well_rows(P, So, Sg, Sw, K, Phi, cells, ctrl, t, nz):
                           np.broadcast_to(stat[:, None, :], (N, T, 5)),
                           tt[..., None],
                           np.broadcast_to(cs[None], (N, T, 4))], -1)
+    if geo is not None:
+        out = np.concatenate([out, np.broadcast_to(np.asarray(geo, np.float32)[None, None], (N, T, len(geo)))], -1)
     return out.astype(np.float32)
 
 
-def build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl_steps, t, Y=None):
+def build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl_steps, t, Y=None, ctx=None):
     """Every producer as rows: X (N n_pr, T, 14) member-major (row = m * n_pr + w), and Y (N n_pr, T, 3)
     from Y (N, T, 3 n_pr) if given."""
     nz = P.shape[-1]
     n_pr = len(wells)
-    X = np.stack([well_rows(P, So, Sg, Sw, K, Phi, completion_cells(comp[w]), ctrl_steps[:, n], t, nz)
+    X = np.stack([well_rows(P, So, Sg, Sw, K, Phi, completion_cells(comp[w]), ctrl_steps[:, n], t, nz,
+                            geo=None if ctx is None else geo_features(completion_cells(comp[w]), ctx))
                   for n, w in enumerate(wells)], 1)  # (N, n_pr, T, F)
     X = X.reshape(-1, X.shape[2], X.shape[3])
     if Y is None:

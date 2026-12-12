@@ -1292,4 +1292,18 @@ def compare_and_analyze_results(
                 facecolor="white", edgecolor="none")
     plt.clf()
     plt.close()
+    # the same comparison with an R2 row under the RMSE row (replaces the figure above)
+    try:
+        from compare.sequential.misc_operations import rmse_r2_histogram
+        _pp = {"Neural Operator - CCR": {"wopr": CCRhard_wopr, "wwpr": CCRhard_wwpr, "wgpr": CCRhard_wgpr},
+               "Neural Operator - FNO": {"wopr": FNOpred_wopr, "wwpr": FNOpred_wwpr, "wgpr": FNOpred_wgpr},
+               "Neural Operator - FNO+CCR": {"wopr": FNO_ccr_pred_wopr, "wwpr": FNO_ccr_pred_wwpr,
+                                             "wgpr": FNO_ccr_pred_wgpr}}
+        if FNO_hyb_wopr is not None:
+            _pp["HYBRID well model (per quantity)"] = {"wopr": FNO_hyb_wopr, "wwpr": FNO_hyb_wwpr,
+                                                       "wgpr": FNO_hyb_wgpr}
+        rmse_r2_histogram(_pp, {"wopr": Truedata_wopr, "wwpr": Truedata_wwpr, "wgpr": Truedata_wgpr},
+                          "Histogram.png")
+    except Exception as _ex:
+        logger.info(f"R2 row of the well-model comparison not drawn: {type(_ex).__name__}: {_ex}")
     os.chdir(oldfolder)

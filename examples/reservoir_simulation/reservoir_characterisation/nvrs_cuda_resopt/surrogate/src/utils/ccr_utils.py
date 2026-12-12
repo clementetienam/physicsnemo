@@ -1191,7 +1191,9 @@ def Forward_model_ensemble(
         a4 = np.zeros((steppi, 1))
         for k in range(steppi):
             a1[k, 0] = np.mean(presure_use[k, :, :, :])
-            a4[k, 0] = Time_usee[k, :, :, :][0, 0, 0]
+            # a4[k, 0] = Time_usee[k, :, :, :][0, 0, 0]  (Time is t / maxT here: divided twice below)
+            # time in days, as the well models were trained (Get_data_FFNN, then / max_inn_fcn)
+            a4[k, 0] = Time_usee[k, :, :, :][0, 0, 0] * float(np.ravel(maxT)[0])
         inn1 = np.hstack((permxx, a1, a5, a2, a3, a4))   # shape (steppi, n_chan)
 
         # Build each model's input independently. Each uses its own normalization.

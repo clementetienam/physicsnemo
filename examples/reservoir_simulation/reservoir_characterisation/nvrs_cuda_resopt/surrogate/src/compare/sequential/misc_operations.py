@@ -750,13 +750,13 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
 
         # R² annotation box
         ax.annotate(
-            f"$R^2$ = {r2_pct:.1f}%",
+            f"R\u00b2 = {r2_pct:.1f}%",  # plain text: mathtext ignores fontweight
             xy=(0.97, 0.05), xycoords="axes fraction",
             ha="right", va="bottom",
-            fontsize=11, fontweight="bold",
-            color="#1A5276",
-            bbox=dict(boxstyle="round,pad=0.35", facecolor="white",
-                      edgecolor="#AED6F1", linewidth=1.2, alpha=0.90),
+            fontsize=15, fontweight="heavy",
+            color="#0B2E4F",
+            bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
+                      edgecolor="#1A5276", linewidth=2.0, alpha=0.95),
         )
 
         # axes styling
@@ -788,10 +788,11 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
     P10[:, :N_pr].flatten()
     #r2_all   = r2_score(all_true, all_pred) * 100.0
 
-    r2_all = np.mean([
-        r2_score(True_mat[:, k], P10[:, k])
-        for k in range(N_pr)
-    ]) * 100.0
+    # mean of the per-well R2 (kept for reference): a well whose true rate is zero or flat has an
+    # almost-zero variance, its R2 runs to minus millions and swamps the mean
+    # r2_all = np.mean([r2_score(True_mat[:, k], P10[:, k]) for k in range(N_pr)]) * 100.0
+    # overall R2 pooled over every well and report step
+    r2_all = r2_score(np.asarray(True_mat[:, :N_pr]).ravel(), np.asarray(P10[:, :N_pr]).ravel()) * 100.0
     fig.suptitle(
         f"{vc['title']}\n"
         r"Overall $R^2$ = " + f"{r2_all:.1f}%",
@@ -1813,3 +1814,48 @@ def Plot_2D(
     plt.gca().set_xticks([])
     plt.gca().set_yticks([])
     Add_marker2(plt, XX, YY, injectors, producers, gas_injectors)
+
+
+def rmse_r2_histogram(preds, truths, fname="Histogram.png"):
+    """Well-model comparison, two rows: RMSE (top) and R2 in % (bottom) per model for WOPR, WWPR and
+    WGPR.  preds: {model label: {"wopr": (T, N_pr), "wwpr": ..., "wgpr": ...}}, truths: {"wopr": ...}.
+    R2 is pooled over every well and report step (a flat well cannot swamp it).  The best model per
+    quantity has a red edge."""
+    from sklearn.metrics import r2_score
+    tags = ("wopr", "wwpr", "wgpr")
+    titles = ("Oil Production Rate (WOPR)", "Water Production Rate (WWPR)", "Gas Production Rate (WGPR)")
+    names = list(preds)
+    base = ["#2471A3", "#D68910", "#1E8449", "#000000", "#7D3C98", "#A93226"]
+    colors = [("#000000" if "HYBRID" in n else base[i % len(base)]) for i, n in enumerate(names)]
+    rm = {t: [float(np.sqrt(np.mean((np.asarray(preds[n][t]) - np.asarray(truths[t])) ** 2))) for n in names]
+          for t in tags}
+    r2 = {t: [100.0 * r2_score(np.asarray(truths[t]).ravel(), np.asarray(preds[n][t]).ravel()) for n in names]
+          for t in tags}
+    fig, axes = plt.subplots(2, 3, figsize=(21, 11))
+    for c, (t, title) in enumerate(zip(tags, titles)):
+        for r, (vals, lab, best) in enumerate(((rm[t], "RMSE (sm3/day)", int(np.argmin(rm[t]))),
+                                               (r2[t], "R2 (%)", int(np.argmax(r2[t]))))):
+            ax = axes[r, c]
+            bars = ax.bar(range(len(names)), vals, color=colors, width=0.6, edgecolor="white", linewidth=0.8)
+            bars[best].set_edgecolor("red")
+            bars[best].set_linewidth(3)
+            lo = min(0.0, min(vals))
+            hi = max(vals) if max(vals) > 0 else 1.0
+            for b, v in zip(bars, vals):
+                ax.text(b.get_x() + b.get_width() / 2, max(v, 0) + (hi - lo) * 0.02,
+                        f"{v:.1f}" + ("%" if r else ""), ha="center", va="bottom", fontsize=12, fontweight="heavy")
+            ax.set_ylim(lo, (100.0 if r and hi <= 100 else hi) * 1.18)
+            ax.set_xticks([])
+            ax.set_ylabel(lab, fontsize=11, fontweight="bold")
+            ax.set_title(title if r == 0 else f"{title}: R2", fontweight="bold", fontsize=12)
+            ax.spines[["top", "right"]].set_visible(False)
+            ax.grid(axis="y", linestyle="--", linewidth=0.5, alpha=0.5)
+            if c == 2 and r == 0:
+                ax.legend(bars, names, loc="upper right", fontsize=9, title="Model", title_fontsize=10)
+    fig.suptitle("Well models against NVRS-CUDA: RMSE (top) and R2 (bottom); red edge = best per quantity",
+                 fontsize=15, fontweight="bold", y=1.01)
+    plt.tight_layout()
+    plt.savefig(fname, dpi=150, bbox_inches="tight", facecolor="white", edgecolor="none")
+    plt.clf()
+    plt.close()
+    return {"rmse": rm, "r2": r2, "models": names}
