@@ -846,10 +846,13 @@ def _assim_day():
     return days[min(int(na), len(days)) - 1]
 
 
-def _mark_assim(ax, x):
+def _mark_assim(ax, x, words=True):
     """Dashed line at the end of the assimilation window, with "<- assimilated" to its left and
-    "predicted ->" to its right, near the top of the panel."""
+    "predicted ->" to its right, near the top of the panel (words=False: the line alone, for every
+    panel but the first of a well grid)."""
     ax.axvline(x, color="k", ls="--", lw=1.4, zorder=7)
+    if not words:
+        return
     tr = ax.get_xaxis_transform()  # x in data, y in axes fraction
     kw = dict(xycoords=tr, textcoords="offset points", fontsize=11, fontweight="bold", va="bottom",
               annotation_clip=False, zorder=8)
@@ -992,7 +995,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
                    label="True model", zorder=6)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad, words=(k == 0))  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         # six model curves
         for arr, clr, ls, lw, lbl in CURVES:
@@ -1014,8 +1017,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         )
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
-        ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=5)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
+        # ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=5)
+        ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=13, fontweight="bold", labelpad=5)  # panel [0, 0] only
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1029,6 +1033,8 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
                         ncol=2, fontsize=8.5)
         for text in leg.get_texts():
             text.set_fontweight("bold")
+        if k != 0:  # the legend is the same on every panel: panel [0, 0] only
+            leg.remove()
 
     for extra in range(N_pr, nrows * ncols):
         row, col = divmod(extra, ncols)
@@ -1241,7 +1247,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
                    label="True model", zorder=4)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad, words=(k == 0))  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
         ax.plot(timezz, y_pred,
                 color=CLR_PRED, lw=2.2, linestyle="--",
                 label="History matched model", zorder=5)
@@ -1261,8 +1267,9 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
 
         # axes styling
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
+        # ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=16, fontweight="bold", labelpad=6)  # panel [0, 0] only
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1275,6 +1282,8 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
+        if k != 0:  # the legend is the same on every panel: panel [0, 0] only
+            leg.remove()
 
     # hide unused subplots
     for extra in range(N_pr, nrows * ncols):
@@ -1385,11 +1394,12 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
                    label="NVRS-CUDA (truth)", zorder=4)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad, words=(k == 0))  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
+        # ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=16, fontweight="bold", labelpad=6)  # panel [0, 0] only
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1402,6 +1412,8 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
+        if k != 0:  # the legend is the same on every panel: panel [0, 0] only
+            leg.remove()
 
     # hide any unused subplot slots
     for extra in range(N_pr, nrows * ncols):
@@ -1485,11 +1497,12 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
                    label="NVRS-CUDA (truth)", zorder=4)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad, words=(k == 0))  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
+        # ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=16, fontweight="bold", labelpad=6)  # panel [0, 0] only
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1502,6 +1515,8 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
+        if k != 0:  # the legend is the same on every panel: panel [0, 0] only
+            leg.remove()
 
     # hide unused subplots
     for extra in range(N_pr, nrows * ncols):
