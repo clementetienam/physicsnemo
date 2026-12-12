@@ -1004,7 +1004,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper right", frameon=True,
+        leg = ax.legend(loc="best", frameon=True,
                         handlelength=2.0, borderpad=0.6,
                         ncol=2, fontsize=8.5)
         for text in leg.get_texts():
@@ -1014,7 +1014,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold", y=1.01)
+    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold")  # no y: constrained layout keeps it clear of the panel titles
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
     plt.clf()
@@ -1105,7 +1105,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         for i in range(len(model_names))
     ]
     leg2 = ax2.legend(handles=legend_handles,
-                      loc="upper right", frameon=True,
+                      loc="best", frameon=True,
                       fontsize=10, framealpha=0.88,
                       edgecolor="#CCCCCC", title="Models",
                       title_fontsize=10)
@@ -1251,7 +1251,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper right", frameon=True,
+        leg = ax.legend(loc="best", frameon=True,
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
@@ -1378,7 +1378,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper right", frameon=True,
+        leg = ax.legend(loc="best", frameon=True,
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
@@ -1388,7 +1388,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold", y=1.01)
+    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold")  # no y: constrained layout keeps it clear of the panel titles
 
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
@@ -1478,7 +1478,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper right", frameon=True,
+        leg = ax.legend(loc="best", frameon=True,
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
@@ -1488,7 +1488,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold", y=1.01)
+    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold")  # no y: constrained layout keeps it clear of the panel titles
 
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
@@ -1587,7 +1587,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     handles, labels = ax.get_legend_handles_labels()
     by_label = OrderedDict(zip(labels, handles, strict=False))
     leg = ax.legend(by_label.values(), by_label.keys(),
-                    loc="upper right", frameon=True,
+                    loc="best", frameon=True,
                     handlelength=2.0, borderpad=0.65,
                     fontsize=13, framealpha=0.88, edgecolor="#CCCCCC")
     for text in leg.get_texts():
@@ -1664,7 +1664,7 @@ def plot_rsm_inner(
         fig.add_subplot(gs[row, col]).set_visible(False)
 
     if suptitle:
-        fig.suptitle(suptitle, fontsize=24, fontweight="bold", y=1.01)
+        fig.suptitle(suptitle, fontsize=24, fontweight="bold")  # no y: constrained layout keeps it clear of the panel titles
 
     fname = f"{file_name}_{Namesz}.png"
     plt.savefig(fname, bbox_inches="tight", dpi=200,
@@ -2000,7 +2000,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
                 alpha=0.45, color="#AAAAAA", zorder=0)
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper right", frameon=True,
+        leg = ax.legend(loc="best", frameon=True,
                         borderpad=0.65, fontsize=11)
         for t in leg.get_texts():
             t.set_fontweight("bold")
@@ -2063,7 +2063,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     ax3.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
     ax3.spines[["top", "right"]].set_visible(False)
 
-    leg3 = ax3.legend(loc="upper right", frameon=True,
+    leg3 = ax3.legend(loc="best", frameon=True,
                       handlelength=2.4, borderpad=0.65, fontsize=12)
     for t in leg3.get_texts():
         t.set_fontweight("bold")
