@@ -969,8 +969,16 @@ def run_history_matching_loop(
                        folder, here, cfg.custom.FAULT_INCLUDE, cfg.custom.PERMX_INCLUDE, cfg.custom.PORO_INCLUDE)
             os.chdir(here)
             deck = os.path.basename(cfg.custom.DECK)
-            Run_simulator(folder, here,
-                          f"bash {to_absolute_path('../scripts/run_nvrs.sh')} {deck} {os.environ.get('NVRS_GPU', '1')}")
+            # NVRS_PROGRESS: run_nvrs.sh prints the latest report step every 30 s, so the HM log shows the
+            # check moving (NORNE_NVRS_PROGRESS=0 keeps it quiet)
+            os.environ["NVRS_PROGRESS"] = os.environ.get("NORNE_NVRS_PROGRESS", "30")
+            logger.info(f"  NVRS-CUDA check [{tag}] started: 247 report steps, progress every "
+                        f"{os.environ['NVRS_PROGRESS']} s")
+            try:
+                Run_simulator(folder, here,
+                              f"bash {to_absolute_path('../scripts/run_nvrs.sh')} {deck} {os.environ.get('NVRS_GPU', '1')}")
+            finally:
+                os.environ.pop("NVRS_PROGRESS", None)
             os.chdir(folder)
             try:
                 vec = EclBinaryParser(os.path.splitext(deck)[0]).read_vectors()
