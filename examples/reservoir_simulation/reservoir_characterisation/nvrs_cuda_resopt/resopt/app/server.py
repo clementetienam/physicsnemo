@@ -605,8 +605,15 @@ def norne_status():
         "train": _newest(N / "MODELS" / "PINO" / "checkpoints_pressure", "pino_pressure_forward_model.pth"),
         "metrics": _newest(N / "MODELS" / "PINO", "metrics_grid_*.png"),
         "ccr": _newest(N / "ML_MACHINE"),
-        "compare": _newest(N / "RESULTS" / "FORWARD_RESULTS", "**/*.png"),
-        "allsteps": allsteps[-1].stat().st_mtime if allsteps else None,
+        # "compare": _newest(N / "RESULTS" / "FORWARD_RESULTS", "**/*.png"),
+        # "allsteps": allsteps[-1].stat().st_mtime if allsteps else None,
+        # also the training + held-out runs filed by runs/norne_wf/compare_members.sh
+        "compare": max([v for v in (_newest(N / "RESULTS" / "FORWARD_RESULTS", "**/*.png"),
+                                    _newest(N / "RESULTS" / "COMPARE_SAVED", "compare_*/member.json"))
+                        if v] or [None], key=lambda v: v or 0),
+        "allsteps": max([v for v in ((allsteps[-1].stat().st_mtime if allsteps else None),
+                                     _newest(N / "RESULTS" / "COMPARE_SAVED", "allsteps_*/member.json"))
+                         if v] or [None], key=lambda v: v or 0),
         "truedata": _newest(N / "TRUE_MODEL_NVRS" / "FULLNORNE.UNSMRY"),
         "hm": _newest(hm / "COMPETITION" / "competition.json") or _newest(hm / "CHAMPION_RESERVOIR_MODEL"),
         "place": _newest(paths.RUNS / "optimise" / "nvrs_check.json"),
