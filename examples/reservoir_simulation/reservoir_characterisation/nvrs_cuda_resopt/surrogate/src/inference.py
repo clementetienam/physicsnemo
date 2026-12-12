@@ -1361,7 +1361,6 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     # the well models' libraries
     try:
         import xgboost  # noqa: F401
-        import sklearn  # noqa: F401
         from utils.well_open_mask import deck_days, schedule_open
         _dk = to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK)))
         deck_days(_dk)

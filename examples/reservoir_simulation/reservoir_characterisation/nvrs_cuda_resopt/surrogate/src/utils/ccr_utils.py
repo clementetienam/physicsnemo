@@ -36,7 +36,7 @@ from gpytorch.likelihoods import GaussianLikelihood
 from gpytorch.mlls import VariationalELBO
 from gpytorch.variational import CholeskyVariationalDistribution, VariationalStrategy
 from gpytorch.utils.cholesky import psd_safe_cholesky
-from sklearn.cluster import MiniBatchKMeans
+# from sklearn.cluster import MiniBatchKMeans  (only for training a sparse GP: imported there)
 from joblib import Parallel, delayed
 import scipy.io as sio
 from hydra.utils import to_absolute_path
@@ -154,6 +154,7 @@ def fit_Gp(X, y, device, itery, percentage=50.0):
         num_inducing_points = max(
             int(X_np.shape[0] * (percentage / 100)), 1
         )  # Ensure at least one inducing point
+        from sklearn.cluster import MiniBatchKMeans  # training only, not inference
         kmeans = MiniBatchKMeans(
             n_clusters=num_inducing_points, random_state=42, n_init="auto"
         )
