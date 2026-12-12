@@ -4,7 +4,7 @@
 """Redraw the 10-step comparison figures from the saved rates (no surrogate run): the 5x5 WOPR, WWPR and
 WGPR panels of every well head (plot_rsm_percentile: per-well R2, overall R2 pooled over all wells and
 steps) and the well-model comparison Histogram.png (RMSE row and R2 row).  Reads each head's
-PhysicsNeMo.xlsx and Flow.xlsx under surrogate/RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/PINO, or
+PhysicsNeMo.xlsx and NVRS-CUDA.xlsx (Flow.xlsx in older runs) under surrogate/RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/PINO, or
 an ALL_STEPS_<n> folder given as the first argument.  Then rebuilds the GUI page (section_reports.py)."""
 import os
 import subprocess
@@ -42,7 +42,7 @@ for h, lab in HEADS.items():
     if not (d / "PhysicsNeMo.xlsx").exists():
         continue
     t, names, P = read(d / "PhysicsNeMo.xlsx")
-    _, _, Y = read(d / "Flow.xlsx")
+    _, _, Y = read(d / "NVRS-CUDA.xlsx" if (d / "NVRS-CUDA.xlsx").exists() else d / "Flow.xlsx")
     n = P.shape[1] // 3
     wells = names[:n]
     q = {k: (P[:, i * n:(i + 1) * n], Y[:, i * n:(i + 1) * n]) for i, k in enumerate(("WOPR", "WWPR", "WGPR"))}

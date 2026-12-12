@@ -1764,10 +1764,10 @@ def Plot_2D(
         plt.title("water saturation -PhysicsNeMo", fontsize=11, weight="bold")
     elif varii == "water FLOW":
         cbar.set_label("water saturation", fontsize=11)
-        plt.title("water saturation - FLOW", fontsize=11, weight="bold")
+        plt.title("water saturation - NVRS-CUDA", fontsize=11, weight="bold")
     elif varii == "water diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("water saturation - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("water saturation - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
 
     elif varii == "oil PhysicsNeMo":
         cbar.set_label("Oil saturation", fontsize=11)
@@ -1775,11 +1775,11 @@ def Plot_2D(
 
     elif varii == "oil FLOW":
         cbar.set_label("Oil saturation", fontsize=11)
-        plt.title("Oil saturation - Flow", fontsize=11, weight="bold")
+        plt.title("Oil saturation - NVRS-CUDA", fontsize=11, weight="bold")
 
     elif varii == "oil diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("oil saturation - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("oil saturation - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
 
     elif varii == "gas PhysicsNeMo":
         cbar.set_label("Gas saturation", fontsize=11)
@@ -1787,11 +1787,11 @@ def Plot_2D(
 
     elif varii == "gas FLOW":
         cbar.set_label("Gas saturation", fontsize=11)
-        plt.title("Gas saturation -FLOW", fontsize=11, weight="bold")
+        plt.title("Gas saturation -NVRS-CUDA", fontsize=11, weight="bold")
 
     elif varii == "gas diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("gas saturation - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("gas saturation - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
 
     elif varii == "pressure PhysicsNeMo":
         cbar.set_label("pressure", fontsize=11)
@@ -1799,11 +1799,11 @@ def Plot_2D(
 
     elif varii == "pressure FLOW":
         cbar.set_label("pressure", fontsize=11)
-        plt.title("Pressure -FLOW", fontsize=11, weight="bold")
+        plt.title("Pressure -NVRS-CUDA", fontsize=11, weight="bold")
 
     elif varii == "pressure diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("Pressure - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("Pressure - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
 
     elif varii == "porosity":
         cbar.set_label("porosity", fontsize=11)

@@ -310,44 +310,44 @@ def Plot_PhysicsNeMo(
         ax.set_title("water saturation -PhysicsNeMo", fontsize=12, weight="bold")
     elif varii == "water Numerical":
         cbar.set_label("water saturation", fontsize=12)
-        ax.set_title("water saturation - Numerical(Flow)", fontsize=12, weight="bold")
+        ax.set_title("water saturation - NVRS-CUDA", fontsize=12, weight="bold")
     elif varii == "water diff":
         cbar.set_label("unit", fontsize=12)
         ax.set_title(
-            "water saturation - (Numerical(Flow) -PhysicsNeMo))", fontsize=12, weight="bold"
+            "water saturation - (NVRS-CUDA -PhysicsNeMo))", fontsize=12, weight="bold"
         )
     elif varii == "oil PhysicsNeMo":
         cbar.set_label("Oil saturation", fontsize=12)
         ax.set_title("Oil saturation -PhysicsNeMo", fontsize=12, weight="bold")
     elif varii == "oil Numerical":
         cbar.set_label("Oil saturation", fontsize=12)
-        ax.set_title("Oil saturation - Numerical(Flow)", fontsize=12, weight="bold")
+        ax.set_title("Oil saturation - NVRS-CUDA", fontsize=12, weight="bold")
     elif varii == "oil diff":
         cbar.set_label("unit", fontsize=12)
         ax.set_title(
-            "oil saturation - (Numerical(Flow) -PhysicsNeMo))", fontsize=12, weight="bold"
+            "oil saturation - (NVRS-CUDA -PhysicsNeMo))", fontsize=12, weight="bold"
         )
     elif varii == "gas PhysicsNeMo":
         cbar.set_label("Gas saturation", fontsize=12)
         ax.set_title("Gas saturation -PhysicsNeMo", fontsize=12, weight="bold")
     elif varii == "gas Numerical":
         cbar.set_label("Gas saturation", fontsize=12)
-        ax.set_title("Gas saturation - Numerical(Flow)", fontsize=12, weight="bold")
+        ax.set_title("Gas saturation - NVRS-CUDA", fontsize=12, weight="bold")
     elif varii == "gas diff":
         cbar.set_label("unit", fontsize=12)
         ax.set_title(
-            "gas saturation - (Numerical(Flow) -PhysicsNeMo))", fontsize=12, weight="bold"
+            "gas saturation - (NVRS-CUDA -PhysicsNeMo))", fontsize=12, weight="bold"
         )
     elif varii == "pressure PhysicsNeMo":
         cbar.set_label("pressure", fontsize=12)
         ax.set_title("Pressure -PhysicsNeMo", fontsize=12, weight="bold")
     elif varii == "pressure Numerical":
         cbar.set_label("pressure", fontsize=12)
-        ax.set_title("Pressure -Numerical(Flow)", fontsize=12, weight="bold")
+        ax.set_title("Pressure -NVRS-CUDA", fontsize=12, weight="bold")
     elif varii == "pressure diff":
         cbar.set_label("unit", fontsize=12)
         ax.set_title(
-            "Pressure - (Numerical(Flow) -PhysicsNeMo))", fontsize=12, weight="bold"
+            "Pressure - (NVRS-CUDA -PhysicsNeMo))", fontsize=12, weight="bold"
         )
     elif varii == "porosity":
         cbar.set_label("porosity", fontsize=12)

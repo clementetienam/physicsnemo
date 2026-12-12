@@ -549,7 +549,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     start_time_plots1 = time.time()
     Run_simulator(path_out, oldfolder2, string_simulation_command)
     elapsed_time_secs = (time.time() - start_time_plots1) / 2
-    msg = "Reservoir simulation with FLOW  took: {} secs (Wall clock time)".format(timedelta(
+    msg = "Reservoir simulation with NVRS-CUDA took: {} secs (Wall clock time)".format(timedelta(
         seconds=round(elapsed_time_secs)
     ))
     logger.info(msg)

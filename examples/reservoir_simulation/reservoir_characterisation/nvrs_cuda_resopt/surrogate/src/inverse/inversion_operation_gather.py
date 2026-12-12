@@ -160,38 +160,38 @@ def Plot_2D(
         plt.title("water saturation -PhysicsNeMo", fontsize=11, weight="bold")
     elif varii == "water FLOW":
         cbar.set_label("water saturation", fontsize=11)
-        plt.title("water saturation - FLOW", fontsize=11, weight="bold")
+        plt.title("water saturation - NVRS-CUDA", fontsize=11, weight="bold")
     elif varii == "water diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("water saturation - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("water saturation - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
     elif varii == "oil PhysicsNeMo":
         cbar.set_label("Oil saturation", fontsize=11)
         plt.title("Oil saturation -PhysicsNeMo", fontsize=11, weight="bold")
 
     elif varii == "oil FLOW":
         cbar.set_label("Oil saturation", fontsize=11)
-        plt.title("Oil saturation - Flow", fontsize=11, weight="bold")
+        plt.title("Oil saturation - NVRS-CUDA", fontsize=11, weight="bold")
     elif varii == "oil diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("oil saturation - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("oil saturation - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
     elif varii == "gas PhysicsNeMo":
         cbar.set_label("Gas saturation", fontsize=11)
         plt.title("Gas saturation -PhysicsNeMo", fontsize=11, weight="bold")
     elif varii == "gas FLOW":
         cbar.set_label("Gas saturation", fontsize=11)
-        plt.title("Gas saturation -FLOW", fontsize=11, weight="bold")
+        plt.title("Gas saturation -NVRS-CUDA", fontsize=11, weight="bold")
     elif varii == "gas diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("gas saturation - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("gas saturation - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
     elif varii == "pressure PhysicsNeMo":
         cbar.set_label("pressure", fontsize=11)
         plt.title("Pressure -PhysicsNeMo", fontsize=11, weight="bold")
     elif varii == "pressure FLOW":
         cbar.set_label("pressure", fontsize=11)
-        plt.title("Pressure -FLOW", fontsize=11, weight="bold")
+        plt.title("Pressure -NVRS-CUDA", fontsize=11, weight="bold")
     elif varii == "pressure diff":
         cbar.set_label("unit", fontsize=11)
-        plt.title("Pressure - (FLOW -PhysicsNeMo)", fontsize=11, weight="bold")
+        plt.title("Pressure - (NVRS-CUDA -PhysicsNeMo)", fontsize=11, weight="bold")
     elif varii == "porosity":
         cbar.set_label("porosity", fontsize=11)
         plt.title("Porosity Field", fontsize=11, weight="bold")
@@ -1318,7 +1318,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
                         alpha=0.12, color=CLR, label="_nolegend_")
 
         ax.plot(timezz, True_mat[:, k],
-                color=CLR, lw=2.4, label="Numerical (Flow)", zorder=4)
+                color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
@@ -1411,7 +1411,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         ax.fill_between(timezz, 0, True_mat[:, k],
                         alpha=0.12, color=CLR, label="_nolegend_")
         ax.plot(timezz, True_mat[:, k],
-                color=CLR, lw=2.4, label="Numerical (Flow)", zorder=4)
+                color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)

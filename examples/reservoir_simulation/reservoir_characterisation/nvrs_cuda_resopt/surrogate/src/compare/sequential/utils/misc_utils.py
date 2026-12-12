@@ -162,11 +162,11 @@ def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
     """Bar-chart comparing flow simulator vs PhysicsNeMo surrogate execution time."""
     if physicsnemo_time < flow_time:
         slower_time, faster_time = physicsnemo_time, flow_time
-        slower, faster = "Nvidia physicsnemo Surrogate", "flow Reservoir simulator"
+        slower, faster = "Nvidia physicsnemo Surrogate", "NVRS-CUDA reservoir simulator"
         speedup = math.ceil(flow_time / physicsnemo_time)
     else:
         slower_time, faster_time = flow_time, physicsnemo_time
-        slower, faster = "flow Reservoir simulator", "Nvidia physicsnemo Surrogate"
+        slower, faster = "NVRS-CUDA reservoir simulator", "Nvidia physicsnemo Surrogate"
         speedup = math.ceil(physicsnemo_time / flow_time)
 
     # Bars in fixed order so colors stay meaningful
@@ -230,7 +230,7 @@ def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
     # ── axes & title ─────────────────────────────────────────────────────────
     ax.set_ylabel("Time (seconds)", fontsize=14, fontweight="bold", labelpad=10)
     ax.set_title(
-        "Execution Time — PhysicsNeMo Surrogate vs Flow Simulator",
+        "Execution time: PhysicsNeMo surrogate against NVRS-CUDA",
         fontsize=16, fontweight="bold", pad=14,
     )
     ax.set_ylim(0, y_max * 1.30)
@@ -896,7 +896,7 @@ def compare_and_analyze_results(
     # ── 6. CSV writes & first percentile plot (CCR baseline) ────────────────────
     # print("Saving prediction in CSV file")
     write_rsm(ouut_peacemann[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
-    write_rsm(out_fcn_true[0,    :, :], Time_vector, "Flow",    well_names, N_pr)
+    write_rsm(out_fcn_true[0,    :, :], Time_vector, "NVRS-CUDA",    well_names, N_pr)
     CCRhard  = ouut_peacemann[0, :, :]
     Truedata = out_fcn_true[0,    :, :]
     # print("Plotting well responses and accuracies")
@@ -1007,7 +1007,7 @@ def compare_and_analyze_results(
     # ── 12. CSV writes & second percentile plot (FNO) ────────────────────────────
     # print("Saving prediction in CSV file")
     write_rsm(ouut_fno[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
-    write_rsm(out_fcn_true[0,    :, :], Time_vector, "Flow",    well_names, N_pr)
+    write_rsm(out_fcn_true[0,    :, :], Time_vector, "NVRS-CUDA",    well_names, N_pr)
     # print("Plotting well responses and accuracies")
     # plot_rsm_percentile(ouut_peacemann[0, :, :], out_fcn_true[0, :, :],
                         # Time_vector, well_names, N_pr)
@@ -1100,7 +1100,7 @@ def compare_and_analyze_results(
     # ── 12. CSV writes & second percentile plot (FNO) ────────────────────────────
     # print("Saving prediction in CSV file")
     write_rsm(ouut_fno_ccr[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
-    write_rsm(out_fcn_true[0,    :, :], Time_vector, "Flow",    well_names, N_pr)
+    write_rsm(out_fcn_true[0,    :, :], Time_vector, "NVRS-CUDA",    well_names, N_pr)
     # print("Plotting well responses and accuracies")
     # plot_rsm_percentile(ouut_peacemann[0, :, :], out_fcn_true[0, :, :],
                         # Time_vector, well_names, N_pr)
@@ -1167,7 +1167,7 @@ def compare_and_analyze_results(
             ouut_hyb = simout["ouut_p"]
             os.chdir(_hdir)
             write_rsm(ouut_hyb[0, :, :], Time_vector, "PhysicsNeMo", well_names, N_pr)
-            write_rsm(out_fcn_true[0, :, :], Time_vector, "Flow", well_names, N_pr)
+            write_rsm(out_fcn_true[0, :, :], Time_vector, "NVRS-CUDA", well_names, N_pr)
             FNO_hyb_wopr = ouut_hyb[0, :, :N_pr]
             FNO_hyb_wwpr = ouut_hyb[0, :, N_pr:2 * N_pr]
             FNO_hyb_wgpr = ouut_hyb[0, :, 2 * N_pr:3 * N_pr]
