@@ -45,7 +45,7 @@ ENSEMBLE_METHODS = ("EnRML", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF, 
 REFINERS = ("L-BFGS",)
 
 
-def rock_ssim(z, truth, layout, win=7):
+def rock_ssim(z, truth, layout, win=7, parts=False):
     """Mean 3-D SSIM of PERM and PORO in rock vector z against the true fields (synthetic case only),
     on the GPU: both scaled by the truth's range, Gaussian-free box window of win cells, inactive cells
     (truth 0) left out of the mean."""
@@ -55,6 +55,7 @@ def rock_ssim(z, truth, layout, win=7):
     nx, ny, nz = 46, 112, 22
     z = np.asarray(z, float).ravel()
     out, o = [], 0
+    _parts = {}
     for key, n in layout:
         if key in truth and n == nx * ny * nz and np.asarray(truth[key]).size == n:
             t = np.asarray(truth[key], float).ravel()
@@ -73,25 +74,34 @@ def rock_ssim(z, truth, layout, win=7):
             s = ((2 * mu_a * mu_b + c1) * (2 * cab + c2)) / ((mu_a ** 2 + mu_b ** 2 + c1) * (va + vb + c2))
             m = torch.tensor(act.reshape((nx, ny, nz), order="F"), device=dev)[None, None]
             out.append(float(s[m].mean()))
+            _parts[key] = out[-1]
         o += n
-    return float(np.mean(out)) if out else float("nan")
+    # return float(np.mean(out)) if out else float("nan")
+    _mean = float(np.mean(out)) if out else float("nan")
+    return (_mean, _parts) if parts else _mean  # parts: {"PERM": ssim, "PORO": ssim}
 
 
-def rank_rmse_ssim(names, misfit, ssim, what, log=print):
+def rank_rmse_ssim(names, misfit, ssim, what, log=print, parts=None):
     """Order names by rank(data misfit) + rank(-SSIM); ties to the lower misfit.  Logged as a table."""
     names = list(names)
     r1 = {k: i for i, k in enumerate(sorted(names, key=misfit))}
     r2 = {k: i for i, k in enumerate(sorted(names, key=lambda k: -ssim(k)))}
     order = sorted(names, key=lambda k: (r1[k] + r2[k], misfit(k)))
-    log(f"  champion rule rmse+ssim: each {what} ranked on data RMSE and on rock SSIM to the true model")
+    log(f"  champion rule rmse+ssim: each {what} ranked on data RMSE and on rock SSIM to the true model "
+        "(SSIM of PERM to the true PERM and of PORO to the true PORO; ranked on their mean)")
     w = max([len(what)] + [len(str(k)) for k in names])
-    head = f"  | {what:<{w}} | {'data RMSE':>10} | {'SSIM':>7} | {'rank sum':>8} | {'pick':>6} |"
+    # head = f"  | {what:<{w}} | {'data RMSE':>10} | {'SSIM':>7} | {'rank sum':>8} | {'pick':>6} |"
+    head = (f"  | {what:<{w}} | {'data RMSE':>10} | {'SSIM PERM':>9} | {'SSIM PORO':>9} | {'SSIM mean':>9} "
+            f"| {'rank sum':>8} | {'pick':>6} |")
     rule = "  " + "-" * (len(head) - 2)
     log(rule)
     log(head)
     log(rule)
     for k in order:
-        log(f"  | {str(k):<{w}} | {misfit(k):10.4f} | {ssim(k):7.4f} | {r1[k] + r2[k]:8d} | {'<--' if k == order[0] else '':>6} |")
+        _pp = (parts(k) if parts else {}) or {}
+        _f = lambda v: f"{v:9.4f}" if v is not None else f"{'-':>9}"  # noqa: E731
+        log(f"  | {str(k):<{w}} | {misfit(k):10.4f} | {_f(_pp.get('PERM'))} | {_f(_pp.get('PORO'))} | {ssim(k):9.4f} "
+            f"| {r1[k] + r2[k]:8d} | {'<--' if k == order[0] else '':>6} |")
     log(rule)
     return order
 
@@ -213,11 +223,14 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
         _r = float(np.linalg.norm(G[0] - t.d) / t.d.size)
         if f[0] < best[0]:
             best[0], best[1] = float(f[0]), en.copy()
-            best_r[0] = _r
+            # best_r[0] = _r
+        best_r[0] = min(best_r[0], _r)
         # log(f"    L-BFGS evaluation {len(hist):2d}: data RMSE {_r:.4f} (best so far {best_r[0]:.4f})")
         if len(hist) == 1:
             log("  " + _bar)
-            log(f"  | {'evaluation':>12} | {'data RMSE':>12} | {'best so far':>12} | {'time':>8} |")
+            log("  L-BFGS minimises the -log posterior (data misfit + prior penalty), so the step it keeps")
+            log("  is the lowest objective; the lowest data RMSE seen is shown beside it")
+            log(f"  | {'evaluation':>12} | {'data RMSE':>12} | {'lowest RMSE':>12} | {'time':>8} |")
             log("  " + _bar)
         _n = f"{len(hist)}/{int(opt.param_groups[0]['max_eval'])}"  # line search may take more evaluations than iterations
         log(f"  | {_n:>12} | {_r:12.4f} | {best_r[0]:12.4f} | {time.time() - _t[0]:6.1f} s |")
@@ -564,8 +577,9 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     order_m = sorted(ent, key=key)
     if truth is not None:  # synthetic case: data RMSE and rock SSIM to the true model, by summed rank
         for k in ent:
-            ent[k]["ssim"] = rock_ssim(ent[k]["Z"][ent[k]["best"]], truth, layout)
-        order_m = rank_rmse_ssim(order_m, lambda k: key(k)[1], lambda k: ent[k]["ssim"], "method", log)
+            ent[k]["ssim"], ent[k]["ssim_parts"] = rock_ssim(ent[k]["Z"][ent[k]["best"]], truth, layout, parts=True)
+        order_m = rank_rmse_ssim(order_m, lambda k: key(k)[1], lambda k: ent[k]["ssim"], "method", log,
+                                 parts=lambda k: ent[k]["ssim_parts"])
     bob = order_m[0]
     z_bob = ent[bob]["Z"][ent[bob]["best"]]
     rows = [(ent[bob]["rm"][ent[bob]["best"]], bob)]
@@ -610,8 +624,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     _mis = lambda m: cand[m][0] if cand[m][0] is not None else cand[m][1]  # noqa: E731
     champ = min(cand, key=lambda m: (cand[m][0] is None, _mis(m)))
     if truth is not None:
-        _ss = {m: rock_ssim(cand[m][2], truth, layout) for m in cand}
-        champ = rank_rmse_ssim(list(cand), _mis, lambda m: _ss[m], "candidate", log)[0]
+        _ssp = {m: rock_ssim(cand[m][2], truth, layout, parts=True) for m in cand}
+        _ss = {m: _ssp[m][0] for m in cand}
+        champ = rank_rmse_ssim(list(cand), _mis, lambda m: _ss[m], "candidate", log,
+                               parts=lambda m: _ssp[m][1])[0]
     nv_ch, rm_ch, z_ch = cand[champ]
     ph_ch = _cphi[champ]
     log(f"  champion: {champ} (from the {bob} best member): data RMSE NVRS-CUDA "
