@@ -509,6 +509,11 @@ def process_step(
             res += [R2, L2]
             rows.append((lab, "jet", np.where(act, _xyz(tk), np.nan), np.where(act, _xyz(sk), np.nan)))
         # the step's fields beside its frame: frames can be redrawn without the GPU
+        # NORNE_COMPARE_PLOT_STEPS (1-based report steps, e.g. the out-of-time test): maps and field files
+        # only at these steps; R2/L2 are still computed at every step
+        _ps = os.environ.get("NORNE_COMPARE_PLOT_STEPS", "").strip()
+        if _ps and (int(kk) + 1) not in {int(x) for x in _ps.replace(";", ",").split(",") if x.strip()}:
+            return tuple(res)
         np.savez_compressed(os.path.join(fol, "fields_step" + str(int(kk)) + ".npz"), active=act,
                             **{nm + "_" + w: np.asarray(_xyz(a[0, kk]), np.float16)
                                for nm, s_, t_ in (("pressure", pressure, pressure_true), ("water", Swater, Swater_true),

@@ -83,10 +83,36 @@ def main():
     S = {k: np.asarray(M[k], np.float32)[None] for k in ("SOIL", "SGAS", "SWAT")}
     Pn = (np.minimum(P, maxP) / maxP)[None]
     T = min(len(t), P.shape[0])
+    # placement over every report step (user 2026-12-12: 247, not the 10 trained ones). The matched model's
+    # states exist at the trained steps; they are interpolated in time to the deck's report days, as the
+    # surrogate's all-steps mode fills the steps between its anchors. Per-row models (XGBoost) predict at
+    # every step; sequence models (LSTM/FNO, trained on the 10-step sequence) run on the 10 steps and their
+    # rates are interpolated to the report days. NORNE_PLACEMENT_STEPS=10 keeps the old 10-step forward.
+    t10 = t[:T].copy()
+    tA = t10
+    if os.environ.get("NORNE_PLACEMENT_STEPS", "all").strip() != "10":
+        import re as _re
+        _sch = (SUR / "simulator_data" / "NORPT_NOKH.SCH").read_text(errors="ignore")
+        _d = np.asarray([float(x) for x in _re.findall(r"^--\s*([0-9.]+) days from start", _sch, _re.M)], float)
+        _d = _d[(_d >= t10[0] - 1e-9) & (_d <= t10[-1] + 1e-9)]
+        if len(_d) > T:
+            tA = _d
+    def _tinterp(A):  # (1, T, ...) at t10 -> (1, len(tA), ...) at tA, linear in time
+        if len(tA) == T:
+            return A[:, :T]
+        j = np.clip(np.searchsorted(t10, tA, side="right") - 1, 0, T - 2)
+        w = ((tA - t10[j]) / (t10[j + 1] - t10[j])).astype(np.float32)
+        w = w.reshape((1, -1) + (1,) * (A.ndim - 2))
+        return (1 - w) * A[:, j] + w * A[:, j + 1]
+    PnA = _tinterp(Pn[:, :T])
+    SA = {k: _tinterp(v[:, :T]) for k, v in S.items()}
+    ctrlA = np.stack([np.interp(tA, t10, ctrl[:T, c]) for c in range(ctrl.shape[1])], 1)
+    TA = len(tA)
     pick = ", ".join(q + " " + ch["per_quantity"][q] for q in QN)
     _err(f"perwell_service: model {name} (best by R2: {hm['meta'].get('best_by_r2')}), {pick}, "
-         f"{T} report steps, grid {nx}x{ny}x{nz}")
-    print(json.dumps({"ready": True, "model": name, "t_days": t[:T].tolist()}), flush=True)
+         f"{TA} report steps (states at {T} trained steps, interpolated in time), grid {nx}x{ny}x{nz}")
+    # print(json.dumps({"ready": True, "model": name, "t_days": t[:T].tolist()}), flush=True)
+    print(json.dumps({"ready": True, "model": name, "t_days": tA.tolist()}), flush=True)
 
     for line in sys.stdin:
         line = line.strip()
@@ -94,23 +120,28 @@ def main():
             continue
         try:
             wells = json.loads(line)["wells"]
-            X = []
+            X, XA = [], []
             for w in wells:
                 kk = np.arange(int(w["k1"]) - 1, int(w["k2"]))
                 cells = (np.full(len(kk), int(w["i"]) - 1), np.full(len(kk), int(w["j"]) - 1), kk)
                 X.append(well_rows(Pn[:, :T], S["SOIL"][:, :T], S["SGAS"][:, :T], S["SWAT"][:, :T],
                                    K[None], Phi[None], cells, ctrl[:T], t[:T], nz)[0])
+                if TA != T:
+                    XA.append(well_rows(PnA, SA["SOIL"], SA["SGAS"], SA["SWAT"],
+                                        K[None], Phi[None], cells, ctrlA, tA, nz)[0])
             X = np.asarray(X, np.float32)                               # (n_wells, T, 14)
-            out = np.zeros((len(X), T, 3))
+            XA = np.asarray(XA, np.float32) if TA != T else X           # (n_wells, TA, 14)
+            out = np.zeros((len(X), TA, 3))
             for q, qn in enumerate(QN):
                 kind, m = models[ch["per_quantity"][qn]]
-                if kind == "xgb":
-                    p = m[q].predict(X.reshape(-1, X.shape[2])).reshape(len(X), T)
-                else:
+                if kind == "xgb":   # per row: every report step directly
+                    p = m[q].predict(XA.reshape(-1, XA.shape[2])).reshape(len(XA), TA)
+                else:               # sequence model: its 10 trained steps, then interpolated in time
                     with torch.no_grad():
-                        p = m(torch.tensor(X, device=dev)).cpu().numpy()[..., q]
+                        p10 = m(torch.tensor(X, device=dev)).cpu().numpy()[..., q]
+                    p = p10 if TA == T else np.stack([np.interp(tA, t10, r) for r in p10])
                 out[..., q] = np.clip(p, 0, None) * ysc[q]
-            print(json.dumps({"t_days": t[:T].tolist(), "rates": out.tolist()}), flush=True)
+            print(json.dumps({"t_days": tA.tolist(), "rates": out.tolist()}), flush=True)
         except Exception as ex:  # one bad plan must not end the service
             print(json.dumps({"error": f"{type(ex).__name__}: {ex}"}), flush=True)
 

@@ -32,6 +32,9 @@ cd "$R/surrogate/src" || exit 1
 export MPLBACKEND=Agg CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_GPU=1 MLFLOW_ALLOW_FILE_STORE=true \
        RESOPT_NVRS_HOME=/root/nvrs_build NORNE_VAL_FRAC=0.0909091 NORNE_WELL_HEAD_LAYOUT=fixed NORNE_INFER_MEMBER=${MEMBER:-9}
 export NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=258
+# pressure / saturation maps at the 10 trained steps and the 11 steps past day 3312 (21, not 258: RAM);
+# R2/L2 are still computed at every step
+export NORNE_COMPARE_PLOT_STEPS=1,20,26,49,94,110,147,195,225,247,248,249,250,251,252,253,254,255,256,257,258
 C=../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS
 # run 1: as trained, time past day 3312 fed as it is (extrapolation)
 # run 2: the 11 forecast steps shifted back 340 days into the trained time range (NORNE_T_SHIFT_AFTER_DAYS)
