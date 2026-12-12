@@ -24,6 +24,7 @@ CCR (Composite Reservoir Characterisation) ML prediction utilities shared across
 # ---- Standard Library ----
 from utils.array_utils import rate_scale_on_axis  # one scale per rate type
 import os
+import time
 import pickle
 
 # ---- Third-party Libraries ----
@@ -929,6 +930,18 @@ def Forward_model_ensemble(
     if "SGAS" in output_variables:
         modelG = models["gas"].eval()
     modelPe = models["peacemann"].eval()
+    # NORNE_FWD_TIMING=1: wall time of each stage of the forward (synchronised GPU), one line per call
+    _tm_on = os.environ.get("NORNE_FWD_TIMING", "0") == "1"
+    _tm_t = [time.time()]
+    _tm_rows = []
+
+    def _tm(name):
+        if _tm_on:
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            _now = time.time()
+            _tm_rows.append(f"{name} {_now - _tm_t[0]:.2f}")
+            _tm_t[0] = _now
 
     # ── All report steps from the 10 trained ones (NORNE_AR_ANCHORS, 2026-12-12) ─────────────
     # The surrogate predicts only the anchor steps (the trained ones, the same dT as in training);
@@ -1235,6 +1248,7 @@ def Forward_model_ensemble(
     if is_dist:
         torchdist.barrier()
 
+    _tm("states_gpu")
     # ── Convert to numpy & post-process ──────────────────────────────────────
     if "PRESSURE" in output_variables:
         pressure = pressure.detach().cpu().numpy()
@@ -1287,6 +1301,7 @@ def Forward_model_ensemble(
             _FWD_ROWS.append(("3-D fields kept", f"at the {steppi} trained steps (all {_steppi_full} "
                                                  f"would need {_big / 1e9:.0f} GB per {N} members)"))
 
+    _tm("fields_cpu")
     # ── Decide which Peacemann inputs need to be built ───────────────────────
     # "LSTM" (NVRS-CUDA resopt): the LSTM well model on the same inputs as the 1-D FNO
     # "HYBRID": the best well model per quantity (WOPR, WWPR, WGPR) of the 12-way competition
@@ -1385,6 +1400,7 @@ def Forward_model_ensemble(
         else:
             innn_ccr_full = innn_ccr_local
 
+    _tm("well_inputs")
     # ── Peacemann forward (FNO, MoE, or BOTH) ────────────────────────────────
     ouut_fno = None
     ouut_ccr = None
@@ -1447,6 +1463,7 @@ def Forward_model_ensemble(
         ouut_ccr = np.array(Split_Matrix(np.hstack(ies), N))
         ouut_ccr = ouut_ccr * rate_scale_on_axis(max_out_fcn, 2, 3)
         ouut_ccr[ouut_ccr <= 0] = 0
+    _tm("well_model")
     # ── Decide the final ouut_p ───────────────────────────────────────────────
     if Trainmoe in ("FNO", "LSTM"):
         ouut_p = ouut_fno
@@ -1527,4 +1544,7 @@ def Forward_model_ensemble(
         from utils.log_tidy import kv_table
         kv_table(logger, "Surrogate forward", _FWD_ROWS, heading=True, before_iter=True)
         _FWD_ROWS.clear()
+    _tm("fill_sim")
+    if _tm_on:
+        logger.info(f"  forward timing ({N} members, s): " + ", ".join(_tm_rows))
     return resultss

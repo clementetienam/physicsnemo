@@ -1385,6 +1385,11 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         schedule_open(_dk, [w[-1] for w in producers])
     except Exception:
         pass
+    # load the HYBRID well models before the clock starts: the first load reads them over the G: drive
+    # (13.2 s on a cold cache, 3.2 s warm, 12-12); the timer is the forward alone
+    if str(Trainmoe) == "HYBRID":
+        from utils.well_hybrid import get_hybrid as _gh0
+        _gh0(device)
     start_time_plots2 = time.time()
     simout = Forward_model_ensemble(
         Ne,
