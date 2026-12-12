@@ -184,9 +184,10 @@ class WellHybrid:
         """Scaled prediction (N, T, 66) of one candidate."""
         kind, det = SPEC[name]
         if kind == "fno":
-            with torch.no_grad():
-                out = fno_model(torch.tensor(X_states.transpose(0, 2, 1), dtype=torch.float32, device=self.device))
-            return out.cpu().numpy().transpose(0, 2, 1)
+            # with torch.no_grad():
+            #     out = fno_model(torch.tensor(X_states.transpose(0, 2, 1), dtype=torch.float32, device=self.device))
+            # return out.cpu().numpy().transpose(0, 2, 1)
+            return self._fno_seq(X_states, fno_model)
         if kind == "lstm":
             return self._lstm_pred(X_states)
         if kind == "ccr":
@@ -198,6 +199,40 @@ class WellHybrid:
         if kind == "rock_lstm":
             return self._rock_lstm_pred(k, p, f, T)
         return self._ccr(self.rock_rows(k, p, f, T), *det)
+
+    def _fno_run(self, X, fno_model, chunk=64):
+        outs = []
+        with torch.no_grad():
+            for i in range(0, X.shape[0], chunk):
+                xb = torch.tensor(X[i:i + chunk].transpose(0, 2, 1), dtype=torch.float32, device=self.device)
+                outs.append(fno_model(xb).cpu().numpy().transpose(0, 2, 1))
+        return np.concatenate(outs, 0)
+
+    def _fno_seq(self, X_states, fno_model):
+        """The 1-D FNO well head is an operator along the time axis, trained on the sequence of the
+        trained report steps.  NORNE_AR_ANCHORS (the all-steps run) names those steps: the head then
+        always sees that sequence; a step between two anchors takes the place of the next anchor in it
+        (its states, controls and time) and its rates are read at that position."""
+        T = X_states.shape[1]
+        anc = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+        anc = sorted({int(v) for v in anc.split(",") if v.strip()}) if anc else []
+        anc = [a for a in anc if 0 <= a < T]
+        if not anc or len(anc) >= T:
+            return self._fno_run(X_states, fno_model)
+        N, A = X_states.shape[0], len(anc)
+        base = X_states[:, anc]                                     # (N, A, C): the trained sequence
+        out_a = self._fno_run(base, fno_model)                      # (N, A, 66)
+        rest = [t for t in range(T) if t not in set(anc)]
+        pos = [min(int(np.searchsorted(anc, t)), A - 1) for t in rest]  # the anchor slot each step takes
+        Xs = np.repeat(base[None], len(rest), 0)                    # (K, N, A, C)
+        for i, (t, j) in enumerate(zip(rest, pos)):
+            Xs[i, :, j] = X_states[:, t]
+        o = self._fno_run(Xs.reshape(len(rest) * N, A, -1), fno_model).reshape(len(rest), N, A, -1)
+        out = np.zeros((N, T, out_a.shape[-1]), dtype=out_a.dtype)
+        out[:, anc] = out_a
+        for i, (t, j) in enumerate(zip(rest, pos)):
+            out[:, t] = o[i, :, j]
+        return out
 
     def predict(self, X_states, fno_model, rock=None):
         """X_states (N, T, 4 N_pr + 2) scaled well inputs; rock (k, p, f) or None.
