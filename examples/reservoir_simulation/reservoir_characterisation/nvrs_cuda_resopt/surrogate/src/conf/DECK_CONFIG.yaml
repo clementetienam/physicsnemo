@@ -255,7 +255,8 @@ custom:
     competition: "Yes"
     # competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 100}
     # competition_settings: {max_iter: 4, enkf_windows: "all", rml_samples: 10, rml_iters: 4, dgn_samples: 10, dgn_iters: 4, k: 30, lbfgs_iters: 4}  # end-to-end check: 4 everywhere
-    competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 everywhere; champion_rule "rmse" for a field case (no true rock)
+    # competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # "all" = one forward per report step (~200 with the all-steps forward, ~4 h)
+    competition_settings: {max_iter: 6, enkf_windows: 6, rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 everywhere (EnKF: 6 windows); champion_rule "rmse" for a field case (no true rock)
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model
