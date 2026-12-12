@@ -179,11 +179,15 @@ def history_rates(deck, producers):
 
 def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors, logger=None):
     """All-steps run: the rates at the anchor (trained) steps are the well model's; the steps in between
-    are filled per rate, NORNE_RATE_FILL (default "history,linear,history" for oil, water, gas):
+    are filled per rate, NORNE_RATE_FILL (default "history,liquid,history" for oil, water, gas):
       linear   the rate interpolated in time between the anchors,
+      liquid   as history, against the history liquid target ORAT + WRAT (the producers run under
+               RESV control, so the schedule sets the liquid and water's share of it moves slowly;
+               the WRAT target alone is often 0 after breakthrough),
       history  the ratio of the rate to the deck's history target interpolated in time between the
                anchors, times the target at the step (follows the schedule's step-to-step changes)."""
-    modes = [m.strip() for m in os.environ.get("NORNE_RATE_FILL", "history,linear,history").split(",")]
+    # modes = [m.strip() for m in os.environ.get("NORNE_RATE_FILL", "history,linear,history").split(",")]
+    modes = [m.strip() for m in os.environ.get("NORNE_RATE_FILL", "history,liquid,history").split(",")]
     from hydra.utils import to_absolute_path
     deck = to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK)))
     T = np.asarray(Time)
@@ -197,11 +201,12 @@ def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors,
             c = q * n_pr + j
             for m in range(out.shape[0]):
                 ya = out[m, a, c]
-                if modes[q] == "history":
-                    ha = H[a, c]
+                if modes[q] in ("history", "liquid"):
+                    hc = H[:, j] + H[:, n_pr + j] if modes[q] == "liquid" else H[:, c]
+                    ha = hc[a]
                     ok = ha > 1e-6
                     r = (np.interp(days, days[a][ok], ya[ok] / ha[ok]) if ok.any() else np.zeros_like(days))
-                    v = r * H[:, c]
+                    v = r * hc
                 else:
                     v = np.interp(days, days[a], ya)
                 v[a] = ya
@@ -226,6 +231,12 @@ def phase_mask(deck, producers, step_indices):
         return np.concatenate([o, o, o], axis=1).astype(np.float32)  # oil | water | gas blocks
     except Exception:
         return None
+
+
+def deck_days(deck):
+    """End day of every report step of the deck's SCHEDULE."""
+    d = _helpers()
+    return np.array([st.t1 for st in d.schedule_steps(Path(deck))], float)
 
 
 def steps_from_days(deck, days):

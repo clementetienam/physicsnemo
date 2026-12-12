@@ -285,6 +285,17 @@ def main(cfg: DictConfig) -> None:
     max_out_fcn2 = mat["max_out_fcn2"]
     steppi = int(np.asarray(mat["steppi"]).item())
     steppi_indices = mat["steppi_indices"].flatten()
+    # NORNE_HM_ALL_STEPS=1: history match on every report step of the deck (247 for Norne).  The
+    # surrogate runs as in the all-steps comparison: state networks between the trained steps
+    # (NORNE_AR_ANCHORS), states and rates filled in between; the true data at every step.
+    if os.environ.get("NORNE_HM_ALL_STEPS", "0") == "1":
+        from utils.well_open_mask import deck_days
+        _hm_days = deck_days(to_absolute_path(os.path.join(cfg.custom.file_location,
+                                                           os.path.basename(cfg.custom.DECK))))
+        os.environ["NORNE_AR_ANCHORS"] = ",".join(str(int(i) - 1) for i in steppi_indices)
+        os.environ["NORNE_HM_DAYS"] = ",".join(f"{d:g}" for d in _hm_days)
+        steppi = int(len(_hm_days))
+        steppi_indices = np.arange(1, steppi + 1)
     effective = mat["effective"]
     target_min = 0.01
     target_max = 1

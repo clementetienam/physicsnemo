@@ -54,12 +54,15 @@ def main():
     names = [str(x) for x in raw.iloc[1, 1:23]]
     os.chdir(run)
     vec = EclBinaryParser("FULLNORNE").read_vectors()
-    blocks = []
+    blocks, blocks_all = [], []
     for q in ("WOPR", "WWPR", "WGPR"):
         v = vec[q][names]
         a = v.iloc[find_first_numeric_row(v):].to_numpy(copy=True).astype(float)
         # print(f"{q}: {a.shape[0]} summary rows; taking rows {(si - 1).tolist()}")
         n_rows = a.shape[0]
+        a_all = a.copy()
+        a_all[a_all <= 0] = 0
+        blocks_all.append(a_all)
         a = a[si - 1, :]
         a[a <= 0] = 0
         blocks.append(a)
@@ -85,6 +88,14 @@ def main():
     _rep.table(["rate", "non-zero values", "of"],
                [[q, int((b > 1e-4).sum()), int(n)] for q, b in zip(("WOPR", "WWPR", "WGPR"), blocks)])
     print(f"\n  written: simulator_data/{(sd / 'Flow.xlsx').name} (previous copy: {keep.name})")
+    # every report step (HM with NORNE_HM_ALL_STEPS=1): the same layout, one row per report step
+    full = np.hstack(blocks_all)                                  # (n_steps, 66)
+    alls = pd.DataFrame(np.full((2 + full.shape[0], 67), np.nan, dtype=object))
+    alls.iloc[0:2, :] = out.iloc[0:2, :67].to_numpy()
+    alls.iloc[2:, 0] = np.arange(1, full.shape[0] + 1)
+    alls.iloc[2:, 1:67] = full
+    alls.to_excel(sd / "Flow_allsteps.xlsx", header=False, index=False)
+    print(f"  written: simulator_data/Flow_allsteps.xlsx ({full.shape[0]} report steps)")
 
 
 if __name__ == "__main__":

@@ -170,6 +170,8 @@ def Get_Time(nx, ny, nz, steppi, steppi_indices, N):
     np_array2 = np.zeros(Time.shape[1])
     for mm in range(Time.shape[1]):
         np_array2[mm] = Time[0, mm, 0, 0, 0]
+    if os.environ.get("NORNE_HM_DAYS", "").strip():  # HM on every report step: the deck's days
+        np_array2 = np.array([float(v) for v in os.environ["NORNE_HM_DAYS"].split(",")])
     Timee = []
     for _k in range(N):
         check = np.ones((nx, ny, nz), dtype=np.float16)
@@ -185,8 +187,12 @@ def Get_Time(nx, ny, nz, steppi, steppi_indices, N):
 def historydata(timestep, steppi, steppi_indices, N_pr):
     """Load and assemble historical RSM slices by category for a NORNE deck."""
     file_path = "../simulator_data/Flow.xlsx"
+    # every report step (NORNE_HM_ALL_STEPS=1): the true model's rates at all steps, make_true_data.py
+    if os.environ.get("NORNE_HM_ALL_STEPS", "0") == "1":
+        file_path = "../simulator_data/Flow_allsteps.xlsx"
     df = pd.read_excel(file_path, skiprows=1)
-    data_array = df.to_numpy(copy=True)[:10, 1:]
+    # data_array = df.to_numpy(copy=True)[:10, 1:]
+    data_array = df.to_numpy(copy=True)[:int(steppi), 1:]
     WOIL1 = data_array[:, :N_pr]
     WWATER1 = data_array[:, N_pr : 2 * N_pr]
     WGAS1 = data_array[:, 2 * N_pr : 3 * N_pr]
