@@ -143,7 +143,11 @@ def _forward_body(base, title_note, member):
         except Exception as ex:  # the rest of the page still builds
             b += f"<p class='muted'>Rock figure not drawn: {html.escape(str(ex))}</p>"
     heads = [h for h in HEADS if (base / "PINO" / h).is_dir()]
-    dyn = next((_frames(base / "PINO" / h) for h in heads if _frames(base / "PINO" / h)), [])
+    # the hybrid well model (per quantity) is the one carried to HM, placement and inference: show it
+    # alone when it is there (every candidate is on the well-model page)
+    if "PEACEMANN_HYBRID" in heads:
+        heads = ["PEACEMANN_HYBRID"]
+    dyn = next((_frames(base / "PINO" / h) for h in HEADS if _frames(base / "PINO" / h)), [])  # states: any head
     b += "<h2>Pressure and saturations over the report steps</h2>" + (gif(dyn) or "<p class='muted'>No field panels.</p>")
     for i, h in enumerate(heads):
         d = base / "PINO" / h
@@ -163,6 +167,11 @@ def _member(base):
 
 
 def build_compare():
+    # while the 247-step run works, inference.py keeps the 10-step results in FORWARD_RESULTS_held_during_all_steps
+    held = SUR / "RESULTS" / "FORWARD_RESULTS_held_during_all_steps" / "RESULTS" / "COMPARE_RESULTS"
+    CMP = globals()["CMP"]
+    if any((held / "PINO" / h).is_dir() for h in HEADS):  # held exists only while the 247-step run works
+        CMP = held
     if not (CMP / "PINO").is_dir():
         return None
     m = _member(CMP)
