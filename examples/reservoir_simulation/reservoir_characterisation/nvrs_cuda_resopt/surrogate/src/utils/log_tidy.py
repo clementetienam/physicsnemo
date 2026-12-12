@@ -24,7 +24,8 @@ _NOISE = re.compile(r"^(lenwels = |N_pr = |Novel Implementation by )")
 _FIX = {"decorrrlation": "decorrelation", "reccomended": "recommended",
         "localisaion": "localisation", "Covarance": "Covariance"}
 _KEEP = {"PINO", "FNO", "U-FNO", "α-REKI", "REKI", "TRANSOLVER", "PI-TRANSOLVER", "ES-MDA", "EnKF"}
-_seen: dict[str, float] = {}
+_seen: dict = {}
+_last: dict = {}
 _done = []
 
 
@@ -52,11 +53,19 @@ def install():
             m = record.getMessage().strip()
             if _BANNER.match(m) or _NOISE.match(m):
                 return False
-            if len(m) > 30 and not set(m) <= set("-=| "):
-                t = _seen.get(m)
-                if t is not None and record.created - t < 5.0:
+            rule = bool(m) and set(m) <= set("-=")
+            if len(m) > 30 and not rule:
+                # the same sentence from another call within 5 s; the same record reaching a second
+                # handler (file + console) is not a repeat
+                t, rid = _seen.get(m, (None, None))
+                if t is not None and rid != id(record) and record.created - t < 5.0:
                     return False
-                _seen[m] = record.created
+                _seen[m] = (record.created, id(record))
+            # no two dashed rules in a row (a section that printed nothing between them)
+            last = _last.get(id(self))
+            if rule and last == "rule":
+                return False
+            _last[id(self)] = "rule" if rule or _TITLE.match(m) else "text"
         return orig_handle(self, record)
 
     def fmt(self, record):
