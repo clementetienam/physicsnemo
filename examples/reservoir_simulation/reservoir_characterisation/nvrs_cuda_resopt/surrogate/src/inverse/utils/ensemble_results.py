@@ -485,6 +485,11 @@ def process_final_results(
                  # "POSTERIOR_ENSEMBLE_WOPR", Ne, Time_unie1, N_pr, well_names, "WOPR")
         # plot_rsm(predMatrixa[:, :, N_pr:2 * N_pr],  True_mat[:, N_pr:2 * N_pr],
                  # "POSTERIOR_ENSEMBLE_WWPR", Ne, Time_unie1, N_pr, well_names, "WWPR")
+        # oil and water back on (user 2026-12-12: posterior plots of all three rates)
+        plot_rsm(predMatrixa[:, :, :N_pr],          True_mat[:, :N_pr],
+                 "POSTERIOR_ENSEMBLE_WOPR", Ne, Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm(predMatrixa[:, :, N_pr:2 * N_pr],  True_mat[:, N_pr:2 * N_pr],
+                 "POSTERIOR_ENSEMBLE_WWPR", Ne, Time_unie1, N_pr, well_names, "WWPR")
         plot_rsm(predMatrixa[:, :, 2 * N_pr:3 * N_pr], True_mat[:, 2 * N_pr:3 * N_pr],
                  "POSTERIOR_ENSEMBLE_WGPR", Ne, Time_unie1, N_pr, well_names, "WGPR")
         os.chdir(oldfolder)

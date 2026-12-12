@@ -418,6 +418,11 @@ def plot_percentile_models(
                             # True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")
         # plot_rsm_percentile(yzout[:, :, N_pr:2*N_pr],
                             # True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")
+        # oil and water back on (user 2026-12-12: posterior plots of all three rates)
+        plot_rsm_percentile(yzout[:, :, :N_pr],
+                            True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_percentile(yzout[:, :, N_pr:2*N_pr],
+                            True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")
         plot_rsm_percentile(yzout[:, :, 2*N_pr:3*N_pr],
                             True_mat[:, 2*N_pr:3*N_pr], Time_unie1, N_pr, well_names, "WGPR")
         os.chdir(oldfolder)
