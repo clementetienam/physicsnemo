@@ -381,7 +381,7 @@ def run_history_matching_loop(
             outs.append(np.asarray(_to_np(out["ouut_p"])))
             del out, part
             gc.collect()
-        if int(os.environ.get("RANK", "0")) == 0:  # once, not per torchrun rank
+        if int(os.environ.get("RANK", "0")) == 0 and os.environ.get("NORNE_HM_QUIET_FWD") != "1":  # once, not per torchrun rank
             logger.info(f"  surrogate forward: {N_all} members in {N_all // chunk + (N_all % chunk > 0)} chunks, "
                         f"{time.time() - _t0:.1f} s (no NVRS-CUDA)")
         return {"sim": np.hstack(sims), "ouut_p": np.concatenate(outs, axis=0)}

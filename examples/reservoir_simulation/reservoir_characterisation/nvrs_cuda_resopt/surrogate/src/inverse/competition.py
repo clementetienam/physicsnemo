@@ -195,6 +195,10 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
     opt = torch.optim.LBFGS([e], lr=1.0, max_iter=int(iters), history_size=10, line_search_fn="strong_wolfe")
     hist, best = [], [np.inf, np.zeros(k)]
     best_r = [np.inf]
+    import time, os
+    _bar = "-" * 57
+    _t = [time.time()]
+    os.environ["NORNE_HM_QUIET_FWD"] = "1"   # no bare "surrogate forward" lines inside the table
     eye = np.eye(k)
 
     def closure():
@@ -210,10 +214,21 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
         if f[0] < best[0]:
             best[0], best[1] = float(f[0]), en.copy()
             best_r[0] = _r
-        log(f"    L-BFGS evaluation {len(hist):2d}: data RMSE {_r:.4f} (best so far {best_r[0]:.4f})")
+        # log(f"    L-BFGS evaluation {len(hist):2d}: data RMSE {_r:.4f} (best so far {best_r[0]:.4f})")
+        if len(hist) == 1:
+            log("  " + _bar)
+            log(f"  | {'evaluation':>12} | {'data RMSE':>12} | {'best so far':>12} | {'time':>8} |")
+            log("  " + _bar)
+        _n = f"{len(hist)}/{int(opt.param_groups[0]['max_eval'])}"  # line search may take more evaluations than iterations
+        log(f"  | {_n:>12} | {_r:12.4f} | {best_r[0]:12.4f} | {time.time() - _t[0]:6.1f} s |")
+        _t[0] = time.time()
         e.grad = torch.as_tensor((f[1:k + 1] - f[k + 1:]) / (2 * h), dtype=torch.float64)
         return torch.as_tensor(float(f[0]), dtype=torch.float64)
-    opt.step(closure)
+    try:
+        opt.step(closure)
+    finally:
+        os.environ.pop("NORNE_HM_QUIET_FWD", None)
+    log("  " + _bar)
     log(f"    L-BFGS (torch): -log posterior {hist[0]:.5g} -> {best[0]:.5g} in {len(hist)} evaluations")
     return emb(best[1][None])[0], None, hist
 
