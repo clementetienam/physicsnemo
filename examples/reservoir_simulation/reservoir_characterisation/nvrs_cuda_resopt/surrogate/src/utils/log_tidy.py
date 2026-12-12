@@ -143,6 +143,14 @@ def kv_table(logger, title, items, heading=True, before_iter=False):
         if " = " in v:
             v = v.rsplit(" = ", 1)[1].strip()
         rows.append((k, v))
+    # long values wrap onto continuation rows (empty setting cell), so the box stays narrow
+    import textwrap
+    wrapped = []
+    for k, v in rows:
+        parts = textwrap.wrap(v, 52) or [""]
+        wrapped.append((k, parts[0]))
+        wrapped += [("", q) for q in parts[1:]]
+    rows = wrapped
     w0 = max([len("Setting")] + [len(k) for k, _ in rows])
     w1 = max([len("Value")] + [len(v) for _, v in rows])
     rule = "  " + "-" * (w0 + w1 + 7)
