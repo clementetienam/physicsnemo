@@ -57,6 +57,7 @@ def section(title, head=None):
         HEAD["name"] = head
     if _muted():
         return
+    _close_loaded()
     _out()
     _out(LINE)
     _out(f"  {title}")
@@ -69,32 +70,73 @@ def _fmt(v, nd=2):
     return str(v)
 
 
+# def table(headers, rows, nd=2):
+#     """Aligned table: text columns to the left, numbers to the right, a dashed rule under the header."""
+#     if _muted():
+#         return
+#     cells = [[_fmt(v, nd) for v in r] for r in rows]
+#     num = [all(isinstance(r[c], (int, float)) for r in rows) if rows else False for c in range(len(headers))]
+#     w = [max([len(str(h))] + [len(r[c]) for r in cells]) for c, h in enumerate(headers)]
+#     j = lambda s, c: s.rjust(w[c]) if num[c] else s.ljust(w[c])
+#     _out("  " + "   ".join(j(str(h), c) for c, h in enumerate(headers)))
+#     _out("  " + "   ".join("-" * w[c] for c in range(len(headers))))
+#     for r in cells:
+#         _out("  " + "   ".join(j(s, c) for c, s in enumerate(r)))
+
+
+def _box(w):
+    return "  " + "-" * (sum(w) + 3 * len(w) + 1)
+
+
 def table(headers, rows, nd=2):
-    """Aligned table: text columns to the left, numbers to the right, a dashed rule under the header."""
+    """Boxed table: dashed rules above, under the header and at the bottom, solid | between columns;
+    text columns to the left, numbers to the right."""
     if _muted():
         return
+    _close_loaded()
     cells = [[_fmt(v, nd) for v in r] for r in rows]
     num = [all(isinstance(r[c], (int, float)) for r in rows) if rows else False for c in range(len(headers))]
     w = [max([len(str(h))] + [len(r[c]) for r in cells]) for c, h in enumerate(headers)]
-    j = lambda s, c: s.rjust(w[c]) if num[c] else s.ljust(w[c])
-    _out("  " + "   ".join(j(str(h), c) for c, h in enumerate(headers)))
-    _out("  " + "   ".join("-" * w[c] for c in range(len(headers))))
+    j = lambda s, c: s.rjust(w[c]) if num[c] else s.ljust(w[c])  # noqa: E731
+    row = lambda vals: "  | " + " | ".join(j(str(v), c) for c, v in enumerate(vals)) + " |"  # noqa: E731
+    _out(_box(w))
+    _out(row(headers))
+    _out(_box(w))
     for r in cells:
-        _out("  " + "   ".join(j(s, c) for c, s in enumerate(r)))
+        _out(row(r))
+    _out(_box(w))
 
 
 _LOADED = []
 
 
+_LW = (10, 48)
+_OPEN = []
+
+
+def _close_loaded():
+    """Bottom rule of the checkpoint table, once its rows are done."""
+    if _OPEN:
+        _OPEN.clear()
+        _out(_box(_LW))
+
+
 def loaded(path):
-    """One row per trained network loaded: the header with the first one."""
+    """One row per trained network loaded, in a boxed table (header with the first one)."""
     import os
     name = os.path.basename(os.path.dirname(str(path))).replace("checkpoints_", "").replace("_", " ").capitalize() or "-"
-    if not _LOADED:
-        _out("  Network      Checkpoint")
-        _out("  ----------   " + "-" * 60)
+    # if not _LOADED:
+    #     _out("  Network      Checkpoint")
+    #     _out("  ----------   " + "-" * 60)
+    # _LOADED.append(path)
+    # _out(f"  {name:<10}   {path}")
+    if not _OPEN:
+        _out(_box(_LW))
+        _out(f"  | {'Network':<{_LW[0]}} | {'Checkpoint':<{_LW[1]}} |")
+        _out(_box(_LW))
+        _OPEN.append(1)
     _LOADED.append(path)
-    _out(f"  {name:<10}   {path}")
+    _out(f"  | {name:<{_LW[0]}} | {str(path):<{_LW[1]}} |")
 
 
 def timing(surrogate_s, nvrs_s, speedup):
@@ -123,3 +165,7 @@ def summary(rmse=None):
     if t and t[0] is not None:
         _out(f"  Surrogate run time with the {REPORTED} well model: {t[0]:.2f} s")
     _out(LINE)
+
+
+import atexit as _atexit  # noqa: E402
+_atexit.register(_close_loaded)
