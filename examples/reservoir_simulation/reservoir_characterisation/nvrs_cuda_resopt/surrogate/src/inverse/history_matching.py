@@ -955,9 +955,21 @@ def run_history_matching_loop(
             _lw = _lw[:, 0] if _lw.ndim == 2 else _lw.ravel()
             _loc_w = np.concatenate([(_lw if k_ in ("PERM", "PORO") and n_ == _lw.size else np.ones(n_))
                                      for k_, n_ in _comp_layout])
+        # champion rule: "rmse" (a field case: data misfit alone) or "rmse+ssim" (a synthetic case with a
+        # known true rock: data misfit and the structural similarity of PERM / PORO to the truth, by rank)
+        _comp_set = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
+        _comp_truth = None
+        if str(_comp_set.get("champion_rule", "rmse")) == "rmse+ssim":
+            try:
+                from inverse.inversion_operation_misc import read_until_line as _rul
+                _kt = np.asarray(_rul(to_absolute_path("../simulator_data/permx.dat")), float).ravel()
+                _pt = np.asarray(_rul(to_absolute_path("../simulator_data/porosity.dat")), float).ravel()
+                _comp_truth = {"PERM": _kt / float(maxK), "PORO": _pt}  # the HM variables: k / maxK, porosity
+            except Exception as _ex:
+                logger.info(f"  true rock not read ({type(_ex).__name__}: {_ex}); champion by RMSE alone")
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
-            to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w,
+            to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth,
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),

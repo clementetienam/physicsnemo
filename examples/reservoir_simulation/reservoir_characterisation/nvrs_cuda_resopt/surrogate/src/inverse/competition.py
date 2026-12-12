@@ -45,6 +45,137 @@ ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's
 REFINERS = ("L-BFGS",)
 
 
+def rock_ssim(z, truth, layout, win=7):
+    """Mean 3-D SSIM of PERM and PORO in rock vector z against the true fields (synthetic case only),
+    on the GPU: both scaled by the truth's range, Gaussian-free box window of win cells, inactive cells
+    (truth 0) left out of the mean."""
+    import torch
+    import torch.nn.functional as F
+    dev = "cuda"  # GPU only
+    nx, ny, nz = 46, 112, 22
+    z = np.asarray(z, float).ravel()
+    out, o = [], 0
+    for key, n in layout:
+        if key in truth and n == nx * ny * nz and np.asarray(truth[key]).size == n:
+            t = np.asarray(truth[key], float).ravel()
+            act = t != 0
+            lo, hi = t[act].min(), t[act].max()
+            a = torch.tensor(((z[o:o + n] - lo) / max(hi - lo, 1e-12)).reshape((nx, ny, nz), order="F"),
+                             dtype=torch.float32, device=dev)[None, None]
+            b = torch.tensor(((t - lo) / max(hi - lo, 1e-12)).reshape((nx, ny, nz), order="F"),
+                             dtype=torch.float32, device=dev)[None, None]
+            p = win // 2
+            mu_a, mu_b = F.avg_pool3d(a, win, 1, p), F.avg_pool3d(b, win, 1, p)
+            va = F.avg_pool3d(a * a, win, 1, p) - mu_a ** 2
+            vb = F.avg_pool3d(b * b, win, 1, p) - mu_b ** 2
+            cab = F.avg_pool3d(a * b, win, 1, p) - mu_a * mu_b
+            c1, c2 = 0.01 ** 2, 0.03 ** 2
+            s = ((2 * mu_a * mu_b + c1) * (2 * cab + c2)) / ((mu_a ** 2 + mu_b ** 2 + c1) * (va + vb + c2))
+            m = torch.tensor(act.reshape((nx, ny, nz), order="F"), device=dev)[None, None]
+            out.append(float(s[m].mean()))
+        o += n
+    return float(np.mean(out)) if out else float("nan")
+
+
+def rank_rmse_ssim(names, misfit, ssim, what, log=print):
+    """Order names by rank(data misfit) + rank(-SSIM); ties to the lower misfit.  Logged as a table."""
+    names = list(names)
+    r1 = {k: i for i, k in enumerate(sorted(names, key=misfit))}
+    r2 = {k: i for i, k in enumerate(sorted(names, key=lambda k: -ssim(k)))}
+    order = sorted(names, key=lambda k: (r1[k] + r2[k], misfit(k)))
+    log(f"  champion rule rmse+ssim: each {what} ranked on data misfit and on rock SSIM to the true model")
+    w = max([len(what)] + [len(str(k)) for k in names])
+    head = f"  | {what:<{w}} | {'misfit':>10} | {'SSIM':>7} | {'rank sum':>8} | {'pick':>6} |"
+    rule = "  " + "-" * (len(head) - 2)
+    log(rule)
+    log(head)
+    log(rule)
+    for k in order:
+        log(f"  | {str(k):<{w}} | {misfit(k):10.4g} | {ssim(k):7.4f} | {r1[k] + r2[k]:8d} | {'<--' if k == order[0] else '':>6} |")
+    log(rule)
+    return order
+
+
+def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, mean_phi=None):
+    """COMPETITION_RMSE.png: two bar plots of data RMSE (normalised by the data noise,
+    sqrt(2 misfit / n_data)), one bar per method: (1) its best member, (2) its mean model; the prior
+    in grey, the champion's method in red.  CHAMPION_PERM/PORO.png: prior mean, champion, the
+    champion method's posterior mean and spread, 3-D on Norne's corner-point grid (jet).  No true
+    model is used: for a field case there is none."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ent = dict(ent)
+    Zp = ent.pop("_prior_Z", None)  # the prior ensemble (rock figure), not an entrant
+    rm = lambda ph: float(np.sqrt(2.0 * float(ph) / max(nd, 1)))  # noqa: E731
+    names = ["prior"] + list(ent)
+    best = [rm(np.min(ph0))] + [rm(ent[k]["phi"][ent[k]["best"]]) for k in ent]
+    panels = [("Best member of each method", best)]
+    if mean_phi:
+        panels.append(("Mean model of each method", [rm(mean_phi.get(k, np.nan)) for k in names]))
+    col = ["#9e9e9e"] + ["#d62728" if k == bob else "#1f77b4" for k in ent]
+    fig, axs = plt.subplots(1, len(panels), figsize=(9.5 * len(panels), 6.4), constrained_layout=True,
+                            squeeze=False)
+    for ax, (ttl, vals) in zip(axs[0], panels):
+        x = np.arange(len(names))
+        bars = ax.bar(x, vals, color=col, width=0.7)
+        for b_, v_ in zip(bars, vals):
+            ax.text(b_.get_x() + b_.get_width() / 2, v_, f"{v_:.3g}", ha="center", va="bottom", fontsize=12,
+                    fontweight="bold")
+        ax.set_xticks(x)
+        ax.set_xticklabels(names, rotation=30, ha="right", fontsize=14, fontweight="bold")
+        ax.set_ylabel("data RMSE (noise units)", fontsize=15, fontweight="bold")
+        ax.tick_params(axis="y", labelsize=13)
+        ax.set_title(ttl, fontsize=18, fontweight="bold")
+        ax.grid(axis="y", ls=":", alpha=0.5)
+        ax.set_axisbelow(True)
+    axs[0][0].axhline(rm(ph_ch), color="#d62728", ls="--", lw=1.6,
+                      label=f"champion: {champ} from {bob}, {rm(ph_ch):.3g}")
+    axs[0][0].legend(fontsize=13, loc="upper right")
+    fig.suptitle("History-matching competition: data RMSE per method (red: the champion's method)",
+                 fontsize=21, fontweight="bold")
+    fig.savefig(hm_dir / "COMPETITION_RMSE.png", dpi=110)
+    plt.close(fig)
+    log("  figure: COMPETITION_RMSE.png (best-member and mean-model RMSE per method, champion in red)")
+
+    # rock: prior mean | champion | posterior mean | posterior std, for PERM and PORO
+    sl, o = {}, 0
+    for key, n in layout:
+        sl[key] = slice(o, o + n)
+        o += n
+    if not ({"PERM", "PORO"} & set(sl)):
+        return
+    viz = Path(__file__).resolve().parents[3] / "runs" / "norne_wf" / "viz"
+    sys.path.insert(0, str(viz))
+    import norne3d
+    nx, ny, nz = 46, 112, 22
+    act = None
+    try:
+        with gzip.open(Path(__file__).resolve().parents[2] / "data" / "static.pkl.gz", "rb") as f:
+            act = np.asarray(pickle.load(f)["ensemble"])[:, 0] != 0
+    except Exception:
+        pass
+    Zb = np.asarray(ent[bob]["Z"], float)
+    for key, unit in (("PERM", "k / maxK"), ("PORO", "porosity")):
+        if key not in sl or sl[key].stop - sl[key].start != nx * ny * nz:
+            continue
+        fields = []
+        prior_mean = Zp[:, sl[key]].mean(0) if Zp is not None else None
+        for lab, v in (("Prior mean", prior_mean), ("Champion", np.asarray(z_ch, float).ravel()[sl[key]]),
+                       (f"Posterior mean ({bob})", Zb[:, sl[key]].mean(0)),
+                       (f"Posterior std ({bob})", Zb[:, sl[key]].std(0))):
+            if v is None:
+                continue
+            v = np.array(v, float)
+            if act is not None and act.size == v.size:
+                v[~act] = np.nan
+            fields.append((f"{key} {lab}", "jet", v.reshape((nx, ny, nz), order="F")))
+        norne3d.rock_panel(str(hm_dir / f"CHAMPION_{key}.png"), f"{key} ({unit}): prior, champion, posterior",
+                           fields)
+        log(f"  figure: CHAMPION_{key}.png (prior mean, champion, posterior mean and spread, 3-D)")
+
+
 def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
     """torch.optim.LBFGS (strong Wolfe) on the k leading subspace coordinates of the target's
     -log posterior; the gradient by central differences, all 2k+1 runs in one forward batch."""
@@ -75,7 +206,7 @@ MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the 
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
-                    log=print, write=True, nvrs=None, loc_w=None):
+                    log=print, write=True, nvrs=None, loc_w=None, truth=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -122,6 +253,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     log(f"  competition: prior best misfit {ph0.min():.5g}, mean {ph0.mean():.5g} ({len(prior)} members, "
         f"{d.size} data, {prior.shape[1]} parameters)")
     ent = {}
+    _prior_keep = np.asarray(prior, float)  # for the rock figure (prior mean); not an entrant
 
     def enter(name, Z, secs):
         Z = clip(Z)
@@ -248,6 +380,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         v["nvrs"] = check(v["Z"][v["best"]], k)
     key = lambda k: (ent[k]["nvrs"] is None, ent[k]["nvrs"] if ent[k]["nvrs"] is not None else ent[k]["phi"][ent[k]["best"]])  # noqa: E731
     order_m = sorted(ent, key=key)
+    if truth is not None:  # synthetic case: data RMSE and rock SSIM to the true model, by summed rank
+        for k in ent:
+            ent[k]["ssim"] = rock_ssim(ent[k]["Z"][ent[k]["best"]], truth, layout)
+        order_m = rank_rmse_ssim(order_m, lambda k: key(k)[1], lambda k: ent[k]["ssim"], "method", log)
     bob = order_m[0]
     z_bob = ent[bob]["Z"][ent[bob]["best"]]
     rows = [(ent[bob]["phi"][ent[bob]["best"]], bob)]
@@ -280,11 +416,21 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         ref[m]["nvrs"] = check(ref[m]["z"][None], m)
     cand = {m: (ref[m]["nvrs"], ref[m]["phi"], ref[m]["z"]) for m in ref}
     cand["best of the best"] = (ent[bob]["nvrs"], rows[0][0], z_bob)
-    champ = min(cand, key=lambda m: (cand[m][0] is None, cand[m][0] if cand[m][0] is not None else cand[m][1]))
+    # champ = min(cand, key=lambda m: (cand[m][0] is None, cand[m][0] if cand[m][0] is not None else cand[m][1]))
+    _mis = lambda m: cand[m][0] if cand[m][0] is not None else cand[m][1]  # noqa: E731
+    champ = min(cand, key=lambda m: (cand[m][0] is None, _mis(m)))
+    if truth is not None:
+        _ss = {m: rock_ssim(cand[m][2], truth, layout) for m in cand}
+        champ = rank_rmse_ssim(list(cand), _mis, lambda m: _ss[m], "candidate", log)[0]
     nv_ch, ph_ch, z_ch = cand[champ]
     log(f"  champion: {champ} (from the {bob} best member): NVRS misfit {nv_ch}, surrogate {ph_ch:.5g}; "
         f"{n_nvrs[0]} NVRS-CUDA runs, {time.time() - t0:.0f} s in all")
 
+    # each method's mean model (and the prior's), one batched surrogate forward on every rank
+    _mn = ["prior"] + list(ent)
+    _phm = phi(fwd(np.vstack([np.asarray(prior, float).mean(0)] + [np.asarray(ent[k]["Z"], float).mean(0)
+                                                                   for k in ent])))
+    mean_phi = dict(zip(_mn, map(float, _phm)))
     summary = dict(prior=dict(best=float(ph0.min()), mean=float(ph0.mean())), nvrs_runs=n_nvrs[0],
                    methods={k: dict(best_member=v["best"], best=float(v["phi"][v["best"]]), nvrs=v["nvrs"],
                                     mean=float(v["phi"].mean()), s=v["s"]) for k, v in ent.items()},
@@ -294,6 +440,11 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                    champion=dict(method=champ, misfit=float(ph_ch), nvrs=nv_ch))
     if write:
         (out / "competition.json").write_text(json.dumps(summary, indent=1))
+        try:  # figures for the HM page: RMSE per method and the champion's rock (no truth: a field case has none)
+            _figures(Path(hm_dir), ph0, {**ent, "_prior_Z": _prior_keep}, champ, bob, float(ph_ch), z_ch, layout,
+                     int(np.asarray(d).size), log, mean_phi=mean_phi)
+        except Exception as _ex:  # a figure never stops the history match
+            log(f"  competition figures skipped: {type(_ex).__name__}: {_ex}")
         model, o = {}, 0
         for key, n in layout:
             model[key] = z_ch[o:o + n].reshape(-1, 1)
