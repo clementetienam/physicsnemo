@@ -84,3 +84,30 @@ def install():
 
     logging.Handler.handle = handle
     logging.Formatter.format = fmt
+
+
+def kv_table(logger, title, items):
+    """A boxed two-column table (setting | value) through the logger, rank 0 only.  Keys and values
+    lose the old "x = " / "=:" decorations ("Covariance localisation = Yes" -> "Yes")."""
+    if os.environ.get("RANK", "0") != "0":
+        return
+    rows = []
+    for k, v in items:
+        k = re.sub(r"\s*[=:]+\s*$", "", str(k)).strip()
+        v = str(v).strip()
+        if " = " in v:
+            v = v.rsplit(" = ", 1)[1].strip()
+        rows.append((k, v))
+    w0 = max([len("Setting")] + [len(k) for k, _ in rows])
+    w1 = max([len("Value")] + [len(v) for _, v in rows])
+    rule = "  " + "-" * (w0 + w1 + 7)
+    say = logger.info if logger is not None else print
+    say("-" * 78)          # the title as a section heading
+    say(f"  {title.upper()}")
+    say("-" * 78)
+    say(rule)
+    say(f"  | {'Setting':<{w0}} | {'Value':<{w1}} |")
+    say(rule)
+    for k, v in rows:
+        say(f"  | {k:<{w0}} | {v:<{w1}} |")
+    say(rule)

@@ -254,6 +254,7 @@ def get_hybrid(device):
     global _HYBRID
     if _HYBRID is None:
         _HYBRID = WellHybrid(device)
-        if int(os.environ.get("RANK", "0")) == 0:  # once, not per torchrun rank
-            print(f"  HYBRID well model per quantity: {_HYBRID.describe()}", flush=True)
+        # if int(os.environ.get("RANK", "0")) == 0:  # once, not per torchrun rank
+        #     print(f"  HYBRID well model per quantity: {_HYBRID.describe()}", flush=True)
+        # (now a row of the "Surrogate forward" table, ccr_utils)
     return _HYBRID

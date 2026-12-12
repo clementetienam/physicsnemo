@@ -1188,11 +1188,13 @@ def generate_ensemble(
 
     TEMPLATEFILE["Ensemble size"] = Ne
     if dist.rank == 0:
-        logger.info("-" * 78)
-        logger.info("  History matching operational conditions")
-        logger.info("-" * 78)
-        for key, value in TEMPLATEFILE.items():
-            logger.info(f"{key}: {value}")
+        # logger.info("-" * 78)
+        # logger.info("  History matching operational conditions")
+        # logger.info("-" * 78)
+        # for key, value in TEMPLATEFILE.items():
+        #     logger.info(f"{key}: {value}")
+        from utils.log_tidy import kv_table
+        kv_table(logger, "History matching operational conditions", TEMPLATEFILE.items())
 
     yaml_filename = to_absolute_path(
         "../RESULTS/HM_RESULTS/History_Matching_Template_file.yaml"

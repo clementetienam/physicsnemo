@@ -215,9 +215,11 @@ def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors,
                 v[a] = ya
                 out[m, :, c] = np.clip(v, 0.0, None)
     # once per run on rank 0 (HM calls this for every chunk of members)
-    if logger is not None and "fill" not in _SAID_FILL and os.environ.get("RANK", "0") == "0":
-        _SAID_FILL.add("fill")
-        logger.info(f"  rates between the trained steps: oil {modes[0]}, water {modes[1]}, gas {modes[2]}")
+    global LAST_FILL_MODES
+    LAST_FILL_MODES = tuple(modes)  # shown in the "Surrogate forward" table (ccr_utils)
+    # if logger is not None and "fill" not in _SAID_FILL and os.environ.get("RANK", "0") == "0":
+    #     _SAID_FILL.add("fill")
+    #     logger.info(f"  rates between the trained steps: oil {modes[0]}, water {modes[1]}, gas {modes[2]}")
     return out
 
 

@@ -695,6 +695,7 @@ def run_transolver(x, model):
 
 _DYNA_IDX = {}
 _SAID = set()
+_FWD_ROWS = []
 
 
 def _say_once(key):
@@ -947,9 +948,11 @@ def Forward_model_ensemble(
         agas, awater = np.asarray(agas)[_anc], np.asarray(awater)[_anc]
         aoil, aqq = np.asarray(aoil)[_anc], np.asarray(aqq)[_anc]
         steppi = len(_anc)
-        if logger is not None and _say_once("compact"):
-            logger.info(f"  surrogate on the {steppi} trained report steps; the well inputs are "
-                        f"interpolated in time to all {_steppi_full}")
+        if _say_once("compact"):
+            # logger.info(f"  surrogate on the {steppi} trained report steps; the well inputs are "
+            #             f"interpolated in time to all {_steppi_full}")
+            _FWD_ROWS.append(("state networks", f"the {steppi} trained report steps"))
+            _FWD_ROWS.append(("well inputs", f"interpolated in time to all {_steppi_full} report steps"))
 
     _IW = {}
 
@@ -1278,9 +1281,11 @@ def Forward_model_ensemble(
                 if _k in resultss:
                     _a = resultss[_k]
                     resultss[_k] = np.stack([_to_all_steps(_a[m]) for m in range(_a.shape[0])]).astype(np.float32)
-        elif logger is not None and _say_once("fields"):
-            logger.info(f"  {N} members: the 3-D fields are kept at the {steppi} trained steps "
-                        f"(all {_steppi_full} would need {_big / 1e9:.0f} GB); rates at all {_steppi_full}")
+        elif _say_once("fields"):
+            # logger.info(f"  {N} members: the 3-D fields are kept at the {steppi} trained steps "
+            #             f"(all {_steppi_full} would need {_big / 1e9:.0f} GB); rates at all {_steppi_full}")
+            _FWD_ROWS.append(("3-D fields kept", f"at the {steppi} trained steps (all {_steppi_full} "
+                                                 f"would need {_big / 1e9:.0f} GB per {N} members)"))
 
     # ── Decide which Peacemann inputs need to be built ───────────────────────
     # "LSTM" (NVRS-CUDA resopt): the LSTM well model on the same inputs as the 1-D FNO
@@ -1508,4 +1513,18 @@ def Forward_model_ensemble(
 
     resultss["sim"]    = sim
     resultss["ouut_p"] = ouut_p
+    if _FWD_ROWS and _say_once("fwd_table"):  # the method, once per run (not per chunk of members)
+        try:
+            from utils.well_hybrid import get_hybrid as _gh
+            _FWD_ROWS.append(("well model", f"HYBRID: {_gh(device).describe()}"))
+        except Exception:
+            pass
+        from utils import well_open_mask as _wom
+        if getattr(_wom, "LAST_FILL_MODES", None):
+            m_ = _wom.LAST_FILL_MODES
+            _FWD_ROWS.append(("rates between steps", f"oil {m_[0]}, water {m_[1]}, gas {m_[2]}"))
+        _FWD_ROWS.append(("rates", f"every report step ({ouut_p.shape[1]})"))
+        from utils.log_tidy import kv_table
+        kv_table(logger, "Surrogate forward", _FWD_ROWS)
+        _FWD_ROWS.clear()
     return resultss
