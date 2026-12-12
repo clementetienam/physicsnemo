@@ -74,6 +74,9 @@ def install():
             m = record.getMessage().strip()
             if _BANNER.match(m) or _NOISE.match(m):
                 return False
+            if not m:  # an empty line only ends a stack of titles; nothing is printed
+                _last[id(self)] = "text"
+                return True
             # "Iteration k of n" is held back until the next line: a table logged with before_iter
             # (the surrogate forward set-up) is printed above it as its own section
             if _ITER.match(m):
@@ -95,7 +98,7 @@ def install():
             rule = bool(m) and set(m) <= set("-=")
             # a section rule starts in column 0; a table's own box rules are indented and are text
             full_rule = rule and len(m) >= 70 and raw[:1] in "-="
-            if len(m) > 30 and not rule:
+            if len(m) > 30 and not set(m) <= set("\u2550\u2500") and not rule:
                 # the same sentence from another call within 5 s; the same record reaching a second
                 # handler (file + console) is not a repeat
                 t, rid = _seen.get(m, (None, None))
@@ -127,6 +130,16 @@ def install():
                 _state["iter"] = False
                 return f"  {_title(t.group(1))}"
             m = m.replace("=" * 78, _RULE)
+            if m.strip() and set(m.strip()) == {"\u2550"}:
+                # a method's double-line heading: closes an open iteration (solid line first), never indented
+                was = _state["iter"]
+                _state["iter"] = False
+                _state["strong"] = not _state.get("dbl_open", False)  # the title follows the first line only
+                _state["dbl_open"] = not _state.get("dbl_open", False)
+                return ("\u2500" * 78 + "\n\n" if was else "") + "\u2550" * 78
+            if _state.get("strong") and m.strip():
+                _state["strong"] = False  # the heading's title line: not indented either
+                return "  " + m.strip().replace("Α-REKI", "α-REKI")
             it = _ITER.match(m.strip())
             if it:  # "Iteration 1/4", then that iteration's lines indented until the next full rule
                 _state["iter"] = True
@@ -136,7 +149,8 @@ def install():
             if m[:1] in "-=" and set(m.strip()) <= set("-=") and len(m.strip()) >= 70:
                 was = _state["iter"]
                 _state["iter"] = False  # a full rule closes the iteration: solid, like its top
-                return "\u2500" * 78 if was else _RULE
+                # an iteration closes with a solid line; the next section then opens with its own rule
+                return ("\u2500" * 78 + "\n\n" + _RULE) if was else _RULE
             if not m or m[0] in " -|":
                 out = m
             else:
@@ -150,7 +164,7 @@ def install():
     logging.Formatter.format = fmt
 
 
-def kv_table(logger, title, items, heading=True, before_iter=False):
+def kv_table(logger, title, items, heading=True, before_iter=False, strong=False):
     """A boxed two-column table (setting | value) through the logger, rank 0 only.  Keys and values
     lose the old "x = " / "=:" decorations ("Covariance localisation = Yes" -> "Yes")."""
     if os.environ.get("RANK", "0") != "0":
@@ -182,9 +196,15 @@ def kv_table(logger, title, items, heading=True, before_iter=False):
         say = logger.info
     if heading:  # a section of its own: the title in capitals between full rules
         say("")  # ends a stack of banner titles above, so the rule below is kept
-        say("-" * 78)
-        say(f"  {title.upper()}")
-        say("-" * 78)
+        if strong:  # a method's own heading: double lines, so it stands out from the sections
+            say("")
+            say("\u2550" * 78)
+            say(f"  {title.upper()}")
+            say("\u2550" * 78)
+        else:
+            say("-" * 78)
+            say(f"  {title.upper()}")
+            say("-" * 78)
     else:        # inside a section (an iteration): the title above the box, no full rules
         say(f"  {title}")
     say(rule)

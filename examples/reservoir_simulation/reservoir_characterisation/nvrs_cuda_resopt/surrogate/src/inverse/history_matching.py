@@ -317,13 +317,18 @@ def run_history_matching_loop(
 
     if dist.rank == 0:
         # logger.info("=" * 64)
-        logger.info("-" * 78)
+        # logger.info("-" * 78)
         method_label = ("Adaptive Regularised Ensemble Kalman Inversion (α-REKI)"
                         if use_areki else
                         "Ensemble Smoother Multiple Data Assimilation (ES-MDA)")
-        logger.info(f"  {method_label}")
+        # logger.info(f"  {method_label}")
         # logger.info("=" * 64)
-        logger.info("-" * 78)
+        # logger.info("-" * 78)
+        # the main run's method, headed like every competition entrant (double lines, uppercase)
+        logger.info("")
+        logger.info("\u2550" * 78)
+        logger.info(f"  MAIN RUN: {method_label.upper()} NOW RUNNING")
+        logger.info("\u2550" * 78)
 
     # ── fixed α for ES-MDA ────────────────────────────────────────────────────
     n_iterations = Termm
@@ -431,6 +436,8 @@ def run_history_matching_loop(
     # ─────────────────────────────────────────────────────────────────────────
     # shared single-iteration body
     # ─────────────────────────────────────────────────────────────────────────
+    _PRIOR_PLOTTED = []  # the prior plots are drawn by the first loop only
+
     def _run_one_iteration(iteration_count, iteration_converged,
                            ensemble, ensemblep, ensemblef,
                            tinumeanprior, tinubestprior,
@@ -496,7 +503,9 @@ def run_history_matching_loop(
         predMatrix   = simout["ouut_p"]
 
         # ── prior plots (iteration 0, rank 0 only) ───────────────────────────
-        if iteration_count == 0 and dist.rank == 0:
+        # once per run: a competition entrant restarting from the same prior does not redraw it
+        if iteration_count == 0 and dist.rank == 0 and not _PRIOR_PLOTTED:
+            _PRIOR_PLOTTED.append(1)
             os.chdir(to_absolute_path("../RESULTS/HM_RESULTS"))
             plot_rsm(predMatrix[:, :, :N_pr],
                      True_mat[:, :N_pr],
@@ -927,8 +936,15 @@ def run_history_matching_loop(
 
         _norne_post = {("aREKI" if use_areki else "ESMDA"): _post}
         if dist.rank == 0:
-            logger.info("  competition: ES-MDA from the same prior, as the Norne loop runs it"
-                        if use_areki else "  competition: aREKI from the same prior, as the Norne loop runs it")
+            # logger.info("  competition: ES-MDA from the same prior, as the Norne loop runs it"
+            #             if use_areki else "  competition: aREKI from the same prior, as the Norne loop runs it")
+            from utils.log_tidy import kv_table as _kv
+            _nm = ("ES-MDA (Ensemble Smoother with Multiple Data Assimilation)" if use_areki
+                   else "α-REKI (Adaptive Regularised Ensemble Kalman Inversion)")
+            _kv(logger, "Competition entrant: " + _nm.split(" (")[0] + " now running", [
+                ("Method", _nm), ("Starts from", "the same prior as the main run"),
+                ("Loop", "the Norne loop (same localisation, data and forward)"),
+                ("Forward", "surrogate only (no NVRS-CUDA)")], strong=True)
         _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
         _cd = np.asarray(_to_np(CDd), float)
         _cd = np.diag(_cd) if _cd.ndim == 2 else _cd.ravel()

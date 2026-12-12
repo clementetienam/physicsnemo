@@ -109,7 +109,9 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         out.mkdir(parents=True, exist_ok=True)
 
     def save(name, Z, ph):
-        if write:
+        # only the champion is saved (CHAMPION_RESERVOIR_MODEL + POSTERIOR_ENSEMBLE below); each
+        # entrant's ensemble is kept in memory for the ranking, not written (NORNE_HM_SAVE_ENTRANTS=1 to write)
+        if write and os.environ.get("NORNE_HM_SAVE_ENTRANTS", "0") == "1":
             np.savez_compressed(out / f"{name}_ensemble.npz", Z=np.asarray(Z, np.float32),
                                 phi=np.asarray(ph, float), layout=np.array(json.dumps(layout)))
 
@@ -130,12 +132,24 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         log(f"  [{name}] best member {j}: misfit {ph[j]:.5g}, ensemble mean misfit {ph.mean():.5g} ({secs:.0f} s)")
 
     def _head(title, rows):
-        """One section per entrant: its method and settings (same forward and data for all)."""
-        log("-" * 78)
-        log(f"  Entrant: {title}")
-        log("-" * 78)
+        """One section per entrant: its method and settings (same forward and data for all), as a
+        boxed table under an uppercase title so the reader sees which entrant is running."""
+        # log("-" * 78)
+        # log(f"  Entrant: {title}")
+        # log("-" * 78)
+        # for k_, v_ in rows:
+        #     log(f"  {k_:<26}{v_}")
+        rows = [(str(k_), str(v_)) for k_, v_ in rows]
+        w0 = max([7] + [len(k_) for k_, _ in rows]); w1 = max([5] + [len(v_) for _, v_ in rows])
+        rule = "  " + "-" * (w0 + w1 + 7)
+        log("")
+        log("\u2550" * 78)
+        log(f"  COMPETITION ENTRANT: {title.upper()} NOW RUNNING")
+        log("\u2550" * 78)
+        log(rule); log(f"  | {'Setting':<{w0}} | {'Value':<{w1}} |"); log(rule)
         for k_, v_ in rows:
-            log(f"  {k_:<26}{v_}")
+            log(f"  | {k_:<{w0}} | {v_:<{w1}} |")
+        log(rule)
 
     _nd = int(np.asarray(d).size)
     _loc_txt = "on (Gaspari-Cohn)" if loc_w is not None else "off"
@@ -255,7 +269,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             z = clip(t.z(x))[0]
             ph = float(phi(fwd(z[None]))[0])
             ref[m] = dict(z=z, phi=ph, s=round(time.time() - t1, 1), n_forward=t.n_fwd - n0, nvrs=None)
-            if write:
+            if write and os.environ.get("NORNE_HM_SAVE_ENTRANTS", "0") == "1":  # champion only by default
                 np.savez_compressed(out / f"refine_{m.replace('-', '')}.npz", z=z.astype(np.float32),
                                     sample=np.zeros(0) if S is None else clip(t.z(S)).astype(np.float32),
                                     history=np.asarray(h, float))
