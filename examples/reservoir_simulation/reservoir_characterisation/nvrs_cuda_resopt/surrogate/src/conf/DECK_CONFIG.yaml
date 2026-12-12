@@ -258,7 +258,8 @@ custom:
     # competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # "all" = one forward per report step (~200 with the all-steps forward, ~4 h)
     # competition_settings: {max_iter: 6, enkf_windows: 6, rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}
     # EnKF is not iterative: one forward, then one update of u = [m, S] per report step ("all": 200 steps)
-    competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
+    # run_rml "No": RML left out of the competition (about 80 forwards, ~1.7 h on Norne); DGN kept
+    competition_settings: {max_iter: 6, enkf_windows: "all", run_rml: "No", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model

@@ -376,7 +376,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             log(f"  [{m}] failed: {type(ex).__name__}: {ex}")
     sub = Subspace(prior)
     t1 = time.time()
-    _run_rml = only is None or only == "RML"
+    # _run_rml = only is None or only == "RML"
+    # RML (per-sample L-BFGS, ~80 padded forwards on Norne) is off in the competition unless
+    # competition_settings.run_rml is "Yes"; chosen alone (assimilation: RML) it still runs
+    _run_rml = (only is None and str(cfg.get("run_rml", "No")) == "Yes") or only == "RML"
     _run_dgn = only is None or only == "DGN"
     if _run_rml:
         _head("RML (Randomised Maximum Likelihood, Gauss-Newton per sample)", [
