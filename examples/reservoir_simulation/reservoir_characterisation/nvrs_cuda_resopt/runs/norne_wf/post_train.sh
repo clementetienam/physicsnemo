@@ -44,6 +44,13 @@ export NORNE_VAL_FRAC=${NORNE_VAL_FRAC:-0.0909091}   # members 100-109 of 110 he
 # Only training reads them; inference builds what each head's arch.json records.
 export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-UFNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-UFNO}
 export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
+# the 1-D FNO well head is loaded in the layout it was trained in (per-well or the old fixed 22-column
+# head): read from the saved checkpoint, so inference, the well competition and the HM build the same head
+WH=$R/surrogate/MODELS/PINO/checkpoints_peacemann/pino_peacemann_forward_model.pth
+if [[ -z "${NORNE_WELL_HEAD_LAYOUT:-}" && -f "$WH" ]]; then
+  export NORNE_WELL_HEAD_LAYOUT=$(python -c "import torch,sys; sd=torch.load(sys.argv[1], map_location='cuda'); print('perwell' if any(k.split('module.')[-1].startswith('inner.') for k in sd) else 'fixed')" "$WH" 2>/dev/null | tail -1)
+  echo "== well head layout from the checkpoint: $NORNE_WELL_HEAD_LAYOUT"
+fi
 OV="custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No custom.file_response=no custom.reset_models=No custom.model_Distributed=2"
 step() {  # name, command...
   local n=$1; shift

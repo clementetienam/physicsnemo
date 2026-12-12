@@ -361,6 +361,15 @@ def create_fno_model(
     """
     if dimension not in [1, 2, 3]:
         raise ValueError(f"Invalid dimension: {dimension}. Must be 1, 2 or 3.")
+    # the 1-D well head goes through utils.model_utils.create_fno_model, which builds the per-well
+    # head (one FNO shared by every well, DECK_CONFIG custom.well_head_layout) when it applies
+    if dimension == 1:
+        from utils.model_utils import create_fno_model as _cfm, PerWellFNO as _PW
+        _m = _cfm(input_dim, steppi, output_shape, device, decoder_layers=decoder_layers,
+                  decoder_layer_size=decoder_layer_size, latent_channels=latent_channels,
+                  num_fno_layers=num_fno_layers, padding=padding, num_fno_modes=num_fno_modes, dimension=1)
+        if isinstance(_m, _PW):
+            return _m
     return FNOModel(
         input_dim=input_dim,
         steppi=steppi,
