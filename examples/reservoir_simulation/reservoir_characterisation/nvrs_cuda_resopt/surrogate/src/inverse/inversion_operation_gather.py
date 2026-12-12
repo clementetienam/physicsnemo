@@ -836,6 +836,16 @@ def Getporosity_ensemble(ini_ensemble, machine_map, N_ens):
     return np.hstack(ini_ensemble)
 
 
+def _assim_day():
+    """Day of the last assimilated report step (NORNE_HM_ASSIM_STEPS with NORNE_HM_DAYS), or None."""
+    na = os.environ.get("NORNE_HM_ASSIM_STEPS", "").strip()
+    dd = os.environ.get("NORNE_HM_DAYS", "").strip()
+    if not na or not dd:
+        return None
+    days = [float(v) for v in dd.split(",")]
+    return days[min(int(na), len(days)) - 1]
+
+
 def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2"):
     """Per-well box text. R² divides by the spread of the truth, so for a well that is almost
     shut (truth spread under 5 % of the largest rate of any well) it explodes on a few bbl/day:
@@ -959,6 +969,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         # the true data as red dots (the ensemble lines stay as they are)
         ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
                    label="True model", zorder=6)
+        _ad = _assim_day()
+        if _ad is not None:  # end of the assimilated data: forecast to the right
+            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         # six model curves
         for arr, clr, ls, lw, lbl in CURVES:
@@ -1204,6 +1217,9 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         # the true data as red dots (the ensemble lines stay as they are)
         ax.scatter(timezz, y_true, s=14, color="#d62728", edgecolors="none",
                    label="True model", zorder=4)
+        _ad = _assim_day()
+        if _ad is not None:  # end of the assimilated data: forecast to the right
+            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
         ax.plot(timezz, y_pred,
                 color=CLR_PRED, lw=2.2, linestyle="--",
                 label="History matched model", zorder=5)
@@ -1344,6 +1360,9 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         # the true data as red dots (the ensemble lines stay as they are)
         ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
                    label="NVRS-CUDA (truth)", zorder=4)
+        _ad = _assim_day()
+        if _ad is not None:  # end of the assimilated data: forecast to the right
+            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
@@ -1440,6 +1459,9 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         # the true data as red dots (the ensemble lines stay as they are)
         ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
                    label="NVRS-CUDA (truth)", zorder=4)
+        _ad = _assim_day()
+        if _ad is not None:  # end of the assimilated data: forecast to the right
+            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
@@ -1535,6 +1557,9 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     # the true data as red dots (the ensemble lines stay as they are)
     ax.scatter(timezz, true_data, s=14, color="#d62728", edgecolors="none",
                label="True model", zorder=4)
+    _ad = _assim_day()
+    if _ad is not None:  # end of the assimilated data: forecast to the right
+        ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
     # optional vertical line
     if vline_x is not None:

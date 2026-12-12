@@ -200,7 +200,15 @@ def historydata(timestep, steppi, steppi_indices, N_pr):
     new = np.hstack([WOIL1, WWATER1, WGAS1]).astype(float)
     # the assimilated data: WOPR, WWPR and WGPR of every producer (was WGPR alone), (steppi, 3 N_pr)
     # in F order, as utils/ccr_utils.py builds the surrogate's "sim"
-    DATA2 = new.reshape(-1, 1, order="F")
+    # DATA2 = new.reshape(-1, 1, order="F")
+    # NORNE_HM_ASSIM_STEPS=n: only the first n report steps are assimilated (D); the later ones are
+    # zero here, so the data mask (zero points removed) drops them from D in every method.  The
+    # full truth (new) stays for the plots, where steps n+1.. are the forecast.
+    _na = os.environ.get("NORNE_HM_ASSIM_STEPS", "").strip()
+    assim = new.copy()
+    if _na and int(_na) < assim.shape[0]:
+        assim[int(_na):] = 0.0
+    DATA2 = assim.reshape(-1, 1, order="F")
     return DATA, DATA2, new
 
 
