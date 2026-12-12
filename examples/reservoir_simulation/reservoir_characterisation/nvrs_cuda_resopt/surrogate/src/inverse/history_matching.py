@@ -155,6 +155,11 @@ def compute_rowwise_scaling(True_data: np.ndarray) -> np.ndarray:
 
 def get_keep_mask(data, threshold=1e-4, reshape_fortran=True):
     """Return boolean mask: True = keep (value > threshold)."""
+    # floor on the true rate (user 2026-12-12): start-up / shut-in trickles below 1 sm3/day (0.0075 at
+    # E-3AH step 97) are blown up x1000 by the row scaling and swamped the misfit; dropped from D for the
+    # assimilation and the NVRS-CUDA checks alike. NORNE_HM_MIN_RATE=1e-4 restores the old cut-off
+    import os as _os
+    threshold = max(float(threshold), float(_os.environ.get("NORNE_HM_MIN_RATE", "1.0")))
     is_torch = isinstance(data, torch.Tensor)
 
     if is_torch:
