@@ -954,8 +954,11 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
                         alpha=0.14, color="#AED6F1", label="_nolegend_")
 
         # truth (thick, topmost)
-        ax.plot(timezz, True_mat[:, k],
-                color=CLR_TRUE, lw=2.8, label="True model", zorder=6)
+        # ax.plot(timezz, True_mat[:, k],
+        # color=CLR_TRUE, lw=2.8, label="True model", zorder=6)
+        # the true data as red dots (the ensemble lines stay as they are)
+        ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
+                   label="True model", zorder=6)
 
         # six model curves
         for arr, clr, ls, lw, lbl in CURVES:
@@ -1196,8 +1199,11 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
                         alpha=0.15, color=CLR_FILL, label="_nolegend_")
 
         # curves
-        ax.plot(timezz, y_true,
-                color=CLR_TRUE, lw=2.4, label="True model", zorder=4)
+        # ax.plot(timezz, y_true,
+        # color=CLR_TRUE, lw=2.4, label="True model", zorder=4)
+        # the true data as red dots (the ensemble lines stay as they are)
+        ax.scatter(timezz, y_true, s=14, color="#d62728", edgecolors="none",
+                   label="True model", zorder=4)
         ax.plot(timezz, y_pred,
                 color=CLR_PRED, lw=2.2, linestyle="--",
                 label="History matched model", zorder=5)
@@ -1333,8 +1339,11 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         # ax.fill_between(timezz, 0, True_mat[:, k],
         #                 alpha=0.12, color=CLR, label="_nolegend_")   # shading under the truth removed
 
-        ax.plot(timezz, True_mat[:, k],
-                color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
+        # ax.plot(timezz, True_mat[:, k],
+        # color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
+        # the true data as red dots (the ensemble lines stay as they are)
+        ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
+                   label="NVRS-CUDA (truth)", zorder=4)
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
@@ -1426,8 +1435,11 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
 
         # ax.fill_between(timezz, 0, True_mat[:, k],
         #                 alpha=0.12, color=CLR, label="_nolegend_")   # shading under the truth removed
-        ax.plot(timezz, True_mat[:, k],
-                color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
+        # ax.plot(timezz, True_mat[:, k],
+        # color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
+        # the true data as red dots (the ensemble lines stay as they are)
+        ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
+                   label="NVRS-CUDA (truth)", zorder=4)
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
@@ -1518,8 +1530,11 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
                     alpha=0.18, color=CLR_ENS, label="_nolegend_", zorder=1)
 
     # truth curve
-    ax.plot(timezz, true_data,
-            color=CLR_TRUE, lw=2.6, label="True model", zorder=4)
+    # ax.plot(timezz, true_data,
+    # color=CLR_TRUE, lw=2.6, label="True model", zorder=4)
+    # the true data as red dots (the ensemble lines stay as they are)
+    ax.scatter(timezz, true_data, s=14, color="#d62728", edgecolors="none",
+               label="True model", zorder=4)
 
     # optional vertical line
     if vline_x is not None:
