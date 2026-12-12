@@ -242,7 +242,7 @@ custom:
     # generic HM's "parameterisation" in resopt.yaml / placement.yaml is a different setting)
     Do_param_method: "VCAE"                    # parametrisation: "DCT" | "VCAE"
     DCT: 15                                    # % of DCT coefficients retained (10–50)
-    assimilation: "aREKI"               # aREKI, ESMDA, EnRML, IES, IES2 or DGN (others alone need competition "No")
+    assimilation: "aREKI"               # aREKI, ESMDA, EnRML, IES2 or DGN (others alone need competition "No")
     # History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs
     # them, plus EKI, EnKF, EnRML, IES, IES2, RML and DGN, all from the same prior (Ensemble_size, at most
     # 200 members, 6 iterations) and data (WOPR, WWPR, WGPR, zeros removed, Norne's row scaling and Cd);

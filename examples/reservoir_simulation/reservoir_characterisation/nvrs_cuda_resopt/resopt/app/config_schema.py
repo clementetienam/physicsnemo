@@ -82,11 +82,12 @@ CHOICES_BY_PATH = {
     #                                   "ADJOINT", "DDPM-DSI"],
     # EKI and RML removed (user 2026-12-12)
     # EnKF removed too (user 2026-12-12)
-    "history_matching.assimilation": ["aREKI", "ESMDA", "EnRML", "IES", "IES2", "DGN",
+    # IES removed too (user 2026-12-12)
+    "history_matching.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2", "DGN",
                                       "ADJOINT", "DDPM-DSI"],
     # Norne: any of the nine alone (competition "No"), or the main loop of the competition (aREKI / ESMDA)
     # "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "RML", "DGN"],
-    "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EnRML", "IES", "IES2", "DGN"],
+    "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2", "DGN"],
     "custom.geostats.type_geo": [1, 2, 3],
     "custom.geostats.mps.training_image": ["channels", "checkerboard", "strebelle", "lines", "bangladesh", "stones", "maze", "file"],
     "custom.geostats.mps.method": ["mps_snesim_tree", "mps_snesim_list", "mps_genesim"],

@@ -317,7 +317,8 @@ def run_history_matching_loop(
     # name is an error (it used to run ES-MDA without saying so)
     # _METHODS = ("aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "RML", "DGN")
     # _METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2", "DGN")  # EKI, RML removed 2026-12-12
-    _METHODS = ("aREKI", "ESMDA", "EnRML", "IES", "IES2", "DGN")  # EKI, RML, EnKF removed 2026-12-12
+    # _METHODS = ("aREKI", "ESMDA", "EnRML", "IES", "IES2", "DGN")  # EKI, RML, EnKF removed 2026-12-12
+    _METHODS = ("aREKI", "ESMDA", "EnRML", "IES2", "DGN")  # EKI, RML, EnKF, IES removed 2026-12-12
     if assimilation not in _METHODS:
         raise ValueError(f"INVERSE_PROBLEM.assimilation = '{assimilation}' is not known; use one of "
                          + ", ".join(_METHODS))

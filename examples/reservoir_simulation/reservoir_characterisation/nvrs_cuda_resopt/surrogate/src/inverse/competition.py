@@ -7,7 +7,7 @@
    its well model) and the same data (WOPR, WWPR, WGPR; zero points removed; Norne's row scaling
    and Cd):
        aREKI and ES-MDA exactly as the Norne code runs them (inverse/history_matching.py loop),
-       and on top EKI, EnKF, EnRML, IES, IES2 (resopt.hm.ensemble), RML and DGN (resopt.hm.refine, from
+       and on top EnRML, IES2 (resopt.hm.ensemble) and DGN (resopt.hm.refine, from
        the prior mean).
    Parameters are the rock as aREKI updates it (PERM, PORO, FAULT), no new parameterisation.
    Every ensemble iteration and refiner step runs on the surrogate: NVRS-CUDA is never inside a loop.
@@ -42,7 +42,8 @@ if str(_R) not in sys.path:
 
 # ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
 # ENSEMBLE_METHODS = ("EnKF", "EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI removed 2026-12-12
-ENSEMBLE_METHODS = ("EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF removed 2026-12-12
+# ENSEMBLE_METHODS = ("EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF removed 2026-12-12
+ENSEMBLE_METHODS = ("EnRML", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF, IES removed 2026-12-12
 # rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
 REFINERS = ("L-BFGS",)
 

@@ -249,7 +249,8 @@ def _update(M, G, d_obs, Cd, alpha, rng, taper=None):
 
 # METHODS = ("aREKI", "EKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
 # METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
-METHODS = ("aREKI", "ESMDA", "EnRML", "IES", "IES2")  # EKI, EnKF removed (user 2026-12-12); code paths stay
+# METHODS = ("aREKI", "ESMDA", "EnRML", "IES", "IES2")
+METHODS = ("aREKI", "ESMDA", "EnRML", "IES2")  # EKI, EnKF, IES removed (user 2026-12-12); code paths stay
 
 
 def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray], d_obs, Cd_diag,
@@ -290,7 +291,8 @@ def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray]
                      one_forward=enkf_one_forward)
     if m == "ENRML":
         return _enrml(prior, forward, d_obs, Cd_diag, max_iter, bounds, seed, callback, infl=infl, post=post, pert=pert_unit)
-    if m == "IES":
+    if m == "IES":  # IES dropped as a method (user 2026-12-12); its code below is kept, never reached
+        raise ValueError(f"IES is no longer a method: one of {', '.join(METHODS)}")
         return _ies(prior, forward, d_obs, Cd_diag, max_iter, step, bounds, seed, callback, post=post, pert=pert_unit)
     if m == "IES2":
         return _ies2(prior, forward, d_obs, Cd_diag, bounds, seed, callback, post=post, pert_unit=pert_unit, **(ies2 or {}))

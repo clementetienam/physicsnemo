@@ -160,7 +160,7 @@ history_matching:
     - [aREKI, nvrs, vcae]
     - [ESMDA, nvrs, none]
     - [ESMDA, nvrs, vcae]
-    - [IES, nvrs, vcae]
+    # - [IES, nvrs, vcae]  (IES removed 2026-12-12)
     - [IES2, nvrs, vcae]
     - [IES2, nvrs, none]
     - [EnRML, nvrs, vcae]
