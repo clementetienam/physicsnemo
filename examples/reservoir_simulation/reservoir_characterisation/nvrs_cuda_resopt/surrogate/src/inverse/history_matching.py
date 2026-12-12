@@ -611,11 +611,40 @@ def run_history_matching_loop(
                 chok  = chok_t.reshape(())
                 alpha = alpha_t.reshape(())
             alpha_big.append(alpha.item())
-        else:
+        elif os.environ.get("NORNE_ESMDA_ALPHA", "geometric") == "fixed":
             # ES-MDA — fixed α, identical on every rank by construction
             alpha = torch.tensor(float(alpha_fixed), device=device)
             chok  = torch.tensor(1.0 / alpha_fixed,  device=device)
             alpha_big.append(alpha_fixed)            
+        else:
+            # ES-MDA, geometric α (default, 12-12): α = n at every step took near-full steps on Norne,
+            # whose prior misfit is ~1e9 times the data noise, and the nonlinear surrogate overshot
+            # (best member 16.6 -> 60.7).  The first α is aREKI's, from the misfit (max of the two
+            # bounds, every rank computes the same from the same data); then α_k = α_1 r^k with r < 1
+            # so that the sum of 1/α_k over the n steps is 1, as ES-MDA requires.  When the misfit
+            # already allows α_1 <= n, α = n at every step as before.  NORNE_ESMDA_ALPHA=fixed: old rule.
+            n_ = int(alpha_fixed)
+            key_ = _CUR_LOOP[0]
+            if iteration_count == 0 or key_ not in _ESMDA_SCHED:
+                a1 = float(1.0 / torch.clamp(torch.max(leftt, rightt), min=1e-30).item())
+                if not np.isfinite(a1) or a1 <= n_:
+                    sched = [float(n_)] * n_
+                else:
+                    f_ = lambda r: sum(1.0 / (a1 * r ** i) for i in range(n_)) - 1.0  # noqa: E731
+                    lo_, hi_ = 1e-12, 1.0
+                    for _ in range(200):
+                        mid = 0.5 * (lo_ + hi_)
+                        lo_, hi_ = (mid, hi_) if f_(mid) > 0 else (lo_, mid)
+                    sched = [a1 * hi_ ** i for i in range(n_)]
+                _ESMDA_SCHED[key_] = sched
+                if dist.rank == 0:
+                    logger.info("  ES-MDA α schedule (geometric, Σ 1/α = 1): "
+                                + ", ".join(f"{a_:.4g}" for a_ in sched))
+            sched = _ESMDA_SCHED[key_]
+            a_k = sched[min(int(iteration_count), len(sched) - 1)]
+            alpha = torch.tensor(float(a_k), device=device)
+            chok  = torch.tensor(1.0 / a_k, device=device)
+            alpha_big.append(a_k)
                                    
 
         if dist.rank == 0:
@@ -800,6 +829,7 @@ def run_history_matching_loop(
     _PRIOR_SIM = []    # (prior forward (N, n_d), its data) from the main loop's first iteration
     _BEST_IT = {}      # per Norne loop ("main", "aREKI", "ESMDA"): its best forwarded ensemble so far
     _CUR_LOOP = ["main"]
+    _ESMDA_SCHED = {}  # per loop: ES-MDA's geometric α schedule, set at its first iteration
     _comp_out = None   # the competition's (champion, champion method's posterior, summary)
     _champ_idx = None  # index of the champion's entry in the best / mean lists (chm)
 
