@@ -56,7 +56,10 @@ def install():
             m = record.getMessage().strip()
             if _BANNER.match(m) or _NOISE.match(m):
                 return False
+            raw = record.getMessage().rstrip("\n")
             rule = bool(m) and set(m) <= set("-=")
+            # a section rule starts in column 0; a table's own box rules are indented and are text
+            full_rule = rule and len(m) >= 70 and raw[:1] in "-="
             if len(m) > 30 and not rule:
                 # the same sentence from another call within 5 s; the same record reaching a second
                 # handler (file + console) is not a repeat
@@ -67,13 +70,14 @@ def install():
             # no two dashed rules in a row (a section that printed nothing between them); the rule
             # under "Iteration k of n" is dropped: the iteration's lines are indented below it
             last = _last.get(id(self))
-            full_rule = rule and len(m) >= 70
-            if full_rule and last in ("rule", "iter"):
-                return False
+            if full_rule and last in ("rule", "iter", "title"):
+                return False  # old banner titles stack under one rule, no rule between them
             if _ITER.match(m):
                 _last[id(self)] = "iter"
+            elif _TITLE.match(m):
+                _last[id(self)] = "title"
             else:
-                _last[id(self)] = "rule" if full_rule or _TITLE.match(m) else "text"
+                _last[id(self)] = "rule" if full_rule else "text"
         return orig_handle(self, record)
 
     def fmt(self, record):
@@ -82,15 +86,16 @@ def install():
             for a, b in _FIX.items():
                 m = m.replace(a, b)
             t = _TITLE.match(m.strip())
-            if t:
+            if t:  # an old banner: a plain title line, no rules around it
                 _state["iter"] = False
-                return f"{_RULE}\n  {_title(t.group(1))}\n{_RULE}"
+                return f"  {_title(t.group(1))}"
             m = m.replace("=" * 78, _RULE)
             it = _ITER.match(m.strip())
             if it:  # "Iteration 1/4", then that iteration's lines indented until the next full rule
                 _state["iter"] = True
-                return f"  Iteration {it.group(1)}/{it.group(2)}"
-            if m.strip() and set(m.strip()) <= set("-=") and len(m.strip()) >= 70:
+                k, n = int(it.group(1)), int(it.group(2))
+                return f"  Iteration {k}/{n}  -  {100 * k // max(n, 1)} % complete"
+            if m[:1] in "-=" and set(m.strip()) <= set("-=") and len(m.strip()) >= 70:
                 _state["iter"] = False  # a full rule closes the iteration
                 return _RULE
             if not m or m[0] in " -|":
@@ -123,6 +128,7 @@ def kv_table(logger, title, items, heading=True):
     rule = "  " + "-" * (w0 + w1 + 7)
     say = logger.info if logger is not None else print
     if heading:  # a section of its own: the title in capitals between full rules
+        say("")  # ends a stack of banner titles above, so the rule below is kept
         say("-" * 78)
         say(f"  {title.upper()}")
         say("-" * 78)

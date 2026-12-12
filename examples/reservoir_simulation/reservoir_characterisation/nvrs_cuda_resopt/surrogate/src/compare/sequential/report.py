@@ -110,7 +110,7 @@ def table(headers, rows, nd=2):
 _LOADED = []
 
 
-_LW = (10, 48)
+_LW = (10, 58)
 _OPEN = []
 
 
@@ -119,6 +119,9 @@ def _close_loaded():
     if _OPEN:
         _OPEN.clear()
         _out(_box(_LW))
+
+
+_SRC = __import__("os").path.abspath(__import__("os").path.join(__import__("os").path.dirname(__file__), "..", ".."))
 
 
 def loaded(path):
@@ -131,14 +134,16 @@ def loaded(path):
     # _LOADED.append(path)
     # _out(f"  {name:<10}   {path}")
     if not _OPEN:
-        _out(f"  working directory: {os.getcwd()}")  # the paths below are relative to it
+        # _out(f"  working directory: {os.getcwd()}")  (that is MODELS/PINO by then: the loader chdirs)
+        _out(f"  working directory: {_SRC}")  # where the run starts (surrogate/src); paths below are relative to it
         _out(_box(_LW))
         _out(f"  | {'Network':<{_LW[0]}} | {'Checkpoint':<{_LW[1]}} |")
         _out(_box(_LW))
         _OPEN.append(1)
     _LOADED.append(path)
     # full = os.path.abspath(str(path))  (too long: the working directory is shown above instead)
-    _out(f"  | {name:<{_LW[0]}} | {str(path):<{_LW[1]}} |")
+    rel = os.path.relpath(os.path.abspath(str(path)), _SRC)
+    _out(f"  | {name:<{_LW[0]}} | {rel:<{_LW[1]}} |")
 
 
 def timing(surrogate_s, nvrs_s, speedup):
