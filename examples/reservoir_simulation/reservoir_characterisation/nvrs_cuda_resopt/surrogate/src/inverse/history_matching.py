@@ -1046,7 +1046,11 @@ def _rmse_table(logger, prev_mean, prev_best, cur_mean, cur_best, best_mean, bes
     logger.info("  " + "-" * 14 + " " + " ".join("-" * w for w in (12, 12, 10, 12)))
     logger.info(f"  {'ensemble mean':14s} {f(prev_mean)} {f(cur_mean)} {ch(cur_mean, prev_mean)} {f(best_mean)}")
     logger.info(f"  {'best member':14s} {f(prev_best)} {f(cur_best)} {ch(cur_best, prev_best)} {f(best_best)}")
-    logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
+    # logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
+    if prev_mean is None:  # first iteration: the prior is the starting ensemble, kept as the best so far
+        logger.info("  ensemble saved: the prior, the starting point for the next iterations")
+    else:
+        logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
 
 
 def _log_rmse_change(tinuke, tinukebest, prev_mean, prev_best, dist, logger):
