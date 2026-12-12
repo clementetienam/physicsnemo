@@ -1063,9 +1063,13 @@ def _rmse_table(logger, prev_mean, prev_best, cur_mean, cur_best, best_mean, bes
     logger.info(_rule)
     # logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
     if prev_mean is None:  # first iteration: the prior is the starting ensemble, kept as the best so far
-        logger.info("  ensemble saved: the prior, the starting point for the next iterations")
+        # logger.info("  ensemble saved: the prior, the starting point for the next iterations")
+        logger.info("  best so far saved: the prior (the only ensemble scored yet); the updated ensemble "
+                    "goes into the next iteration and is scored there")
     else:
-        logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
+        # logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
+        logger.info("  best so far saved: " + ("yes, this ensemble improved the mean" if saved
+                                               else "no, kept the earlier best (the update still goes on)"))
 
 
 def _log_rmse_change(tinuke, tinukebest, prev_mean, prev_best, dist, logger):
