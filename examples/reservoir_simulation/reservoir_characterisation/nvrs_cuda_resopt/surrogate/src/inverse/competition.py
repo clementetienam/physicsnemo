@@ -321,13 +321,30 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         t1 = time.time()
         _head(f"{m} ({_FULL.get(m, m)})", [
             ("data assimilation method", m),
-            ("iterations", (f"one update per assimilation window ({cfg.get('enkf_windows', 'all')})"
+            ("iterations", (f"1 forward, then {cfg.get('enkf_windows', 'all')} window updates of u = [m, S]"
                             if m == "EnKF" else int(cfg.get("max_iter", 10)))),
             ("ensemble size", len(prior)),
             ("data points in D", _nd),
             ("localisation", _loc_txt),
             ("forward", "surrogate (all report steps)"),
         ])
+        _tk = [time.time(), 0]
+
+        def _it_time(k, msg, *_a, _m=m):
+            # one line per iteration (EnKF: per window; IES2: per trial step and its start): its time,
+            # forward + update; counted here, as IES2 calls back more than once per outer iteration
+            now = time.time()
+            if "terminating" in str(msg):  # a stop message, no forward behind it
+                return
+            if str(msg).startswith("iES2 start"):
+                log(f"    {_m} start (prior forward): {now - _tk[0]:.0f} s")
+            else:
+                _tk[1] += 1
+                _w = "window" if _m == "EnKF" else ("step" if _m == "IES2" else "iteration")
+                _what = ("update only, no forward" if (_m == "EnKF" and _tk[1] > 1) else
+                         "the one surrogate forward + update" if _m == "EnKF" else "surrogate forward + update")
+                log(f"    {_m} {_w} {_tk[1]}: {now - _tk[0]:.0f} s ({_what})")
+            _tk[0] = now
         try:
             if m == "EnKF":
                 # one assimilation window per report step (rule 2026-12-11: EnKF assimilates every
@@ -336,10 +353,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                 nw = cfg.get("enkf_windows", "all")
                 nw = len(np.unique(ts)) if str(nw).lower() == "all" else int(nw)
                 r = history_match(prior, lambda Z: fwd(Z)[:, order], d[order], Cd[order], method=m,
-                                  n_assim=nw, n_times=ts, bounds=(lo, hi), seed=0, **_loc_kw(m))
+                                  n_assim=nw, n_times=ts, bounds=(lo, hi), seed=0, callback=_it_time,
+                                  enkf_one_forward=True, **_loc_kw(m))  # one forward, windows in a roll
             else:
+                # IES2 runs its own outer/inner loop (iES.m): capped at max_iter trial steps (forwards)
+                _x = {"ies2": {"max_steps": int(cfg.get("max_iter", 10))}} if m == "IES2" else {}
                 r = history_match(prior, fwd, d, Cd, method=m, max_iter=int(cfg.get("max_iter", 10)),
-                                  bounds=(lo, hi), seed=0, **_loc_kw(m))
+                                  bounds=(lo, hi), seed=0, callback=_it_time, **_x, **_loc_kw(m))
             for line in r.log[-3:]:
                 log(f"    {m}: {line}")
             enter(m, r.ensembles[-1], time.time() - t1)

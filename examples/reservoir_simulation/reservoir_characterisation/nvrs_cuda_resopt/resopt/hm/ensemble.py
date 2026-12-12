@@ -254,7 +254,8 @@ def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray]
                   method="aREKI", n_assim=4, max_iter=20, rho=0.9, taper=None,
                   bounds: tuple[np.ndarray, np.ndarray] | None = None, seed=0,
                   callback=None, n_times=None, step=0.6, inflation=("rtps", 0.5),
-                  kalman="norne", loc_weights=None, ies2=None, post=None, pert_unit=None) -> HMResult:
+                  kalman="norne", loc_weights=None, ies2=None, post=None, pert_unit=None,
+                  enkf_one_forward=False) -> HMResult:
     """``forward(M) -> G`` maps an (N, n_m) ensemble to (N, n_d) predictions (batched,
     so it can fan out over GPUs).  Returns the ensemble at every iteration.
 
@@ -282,7 +283,8 @@ def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray]
     m = method.upper()
     infl = inflation or ("none", 0)
     if m == "ENKF":
-        return _enkf(prior, forward, d_obs, Cd_diag, n_assim, n_times, taper, bounds, seed, callback, infl, post)
+        return _enkf(prior, forward, d_obs, Cd_diag, n_assim, n_times, taper, bounds, seed, callback, infl, post,
+                     one_forward=enkf_one_forward)
     if m == "ENRML":
         return _enrml(prior, forward, d_obs, Cd_diag, max_iter, bounds, seed, callback, infl=infl, post=post, pert=pert_unit)
     if m == "IES":
@@ -366,7 +368,13 @@ def _record(res, G, d_obs, Cd):
 
 
 def _enkf(prior, forward, d_obs, Cd_diag, n_windows, n_times, taper, bounds, seed, callback, infl=("none", 0),
-          post=lambda Mn, Mo: Mn):
+          post=lambda Mn, Mo: Mn, one_forward=False):
+    """EnKF over assimilation windows of report steps.  one_forward: the augmented-state EnKF, one
+    forward of the prior, then each window updates the parameters and the predicted data together,
+    y = [m, g] (the later windows' predictions come from the update, not a new forward)."""
+    if one_forward:
+        return _enkf_one_forward(prior, forward, d_obs, Cd_diag, n_windows, n_times, bounds, seed, callback,
+                                 infl, post)
     rng = np.random.default_rng(seed)
     d_obs, Cd = np.asarray(d_obs, float), np.asarray(Cd_diag, float)
     nd = d_obs.size
@@ -393,6 +401,44 @@ def _enkf(prior, forward, d_obs, Cd_diag, n_windows, n_times, taper, bounds, see
         if callback:
             callback(w, msg, M, G)
     _record(res, forward(M), d_obs, Cd)
+    return res
+
+
+def _enkf_one_forward(prior, forward, d_obs, Cd_diag, n_windows, n_times, bounds, seed, callback,
+                      infl=("none", 0), post=lambda Mn, Mo: Mn):
+    """Augmented-state EnKF: G = g(M) once; for each window w the Kalman update of y = [M, G] on
+    that window's data d_w (gain from cov(y, g_w)), so M and every later prediction move together.
+    The localisation / bounds (post, clip) act on M only; the predictions are not re-simulated."""
+    rng = np.random.default_rng(seed)
+    d_obs, Cd = np.asarray(d_obs, float), np.asarray(Cd_diag, float)
+    nd = d_obs.size
+    M = np.array(prior, float)
+    n_m = M.shape[1]
+    res = HMResult([M.copy()], [], [], [], [])
+    if n_times is not None and np.ndim(n_times) == 1 and np.size(n_times) == nd:
+        t_of = np.unique(np.asarray(n_times), return_inverse=True)[1]
+    else:
+        t_of = np.arange(nd) % n_times if n_times else np.arange(nd)
+    T = int(t_of.max()) + 1
+    edges = np.linspace(0, T, max(1, min(n_windows, T)) + 1).astype(int)
+    G = np.asarray(forward(M), float)  # the only forward
+    phi = _record(res, G, d_obs, Cd)
+    for w in range(len(edges) - 1):
+        sel = (t_of >= edges[w]) & (t_of < edges[w + 1])
+        Y = np.hstack([M, G])
+        Yn = _update(Y, G[:, sel], d_obs[sel], Cd[sel], 1.0, rng, None)
+        Mn = post(inflate(Yn[:, :n_m], M, *infl), M)
+        if bounds is not None:
+            Mn = np.clip(Mn, bounds[0], bounds[1])
+        M, G = Mn, Yn[:, n_m:]
+        res.ensembles.append(M.copy())
+        res.alphas.append(1.0)
+        phi = _record(res, G, d_obs, Cd)  # the updated predictions (no forward)
+        msg = (f"window {w}: report steps {edges[w]}-{edges[w + 1] - 1}, {sel.sum()} data, mean misfit of the "
+               f"updated predictions={phi.mean():.4g}")
+        res.log.append(msg)
+        if callback:
+            callback(w, msg, M, G)
     return res
 
 
@@ -482,7 +528,7 @@ def _ies(prior, forward, d_obs, Cd_diag, max_iter, gamma, bounds, seed, callback
 
 def _ies2(prior, forward, d_obs, Cd_diag, bounds, seed, callback, pert_unit=None, beta=0.0, max_outer=20, max_inner=5,
           init_lambda=1.0, lambda_reduction=0.9, lambda_increment=2.0, tsvd_cut=0.99, min_rn_change=1.0,
-          post=lambda Mn, Mo: Mn):
+          post=lambda Mn, Mo: Mn, max_steps=None):
     """iES version 2: the iterative ensemble smoother of Luo, Stordal, Lorentzen & Naevdal (2015,
     SPE J., SPE-176023-PA) in the Levenberg-Marquardt form of Chen & Oliver (2013), following
     X. Luo's reference iES.m (github.com/lanhill/Iterative-Ensemble-Smoother):
@@ -523,7 +569,11 @@ def _ies2(prior, forward, d_obs, Cd_diag, bounds, seed, callback, pert_unit=None
     it = 0
     if callback:
         callback(0, f"iES2 start: obj={obj:.5g}  objStd={obj_std:.5g}  objThreshold={threshold:.5g}", X, Gn[:N] * sd)
-    while it < max_outer and obj > threshold:
+    # max_steps: a cap on the trial steps (each one forward of the ensemble), accepted or rejected,
+    # so iES2 costs the same number of forwards as the other entrants (None: no cap, as iES.m)
+    n_steps = 0
+    _room = lambda: max_steps is None or n_steps < int(max_steps)  # noqa: E731
+    while it < max_outer and obj > threshold and _room():
         dM = Xa[:N] - Xa[N]  # (N, n_m)
         dD = Gn[:N] - Gn[N]  # (N, n_d)
         U, w, Vt = _svd(dD.T)  # dD^T = U diag(w) Vt
@@ -532,7 +582,8 @@ def _ies2(prior, forward, d_obs, Cd_diag, bounds, seed, callback, pert_unit=None
         U, w, Vt = U[:, :p], w[:p], Vt[:p]
         small_change = False
         inner = 1
-        while inner < max_inner:
+        while inner < max_inner and _room():
+            n_steps += 1
             a = lam * np.sum(w ** 2) / p
             # rows: (g_j - d_j)^T U diag(w/(w^2+a)) Vt dM  ==  (K (g_j - d_j))^T
             step = _mm(_mm(Gn[:N] - pert, U) * (w / (w ** 2 + a)), Vt, dM)

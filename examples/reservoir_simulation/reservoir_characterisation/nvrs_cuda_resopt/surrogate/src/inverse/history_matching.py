@@ -467,7 +467,8 @@ def run_history_matching_loop(
         """
         if torch.cuda.is_available():
             torch.cuda.synchronize()  
-            
+        _t_it = time.time()  # this iteration's time (forward + update), logged at its end
+
         nonlocal use_k, use_p, use_f, locmat
 
         if dist.rank == 0 and os.environ.get("NORNE_MEMTRACE") == "1":  # memory per iteration (diagnostic)
@@ -757,6 +758,8 @@ def run_history_matching_loop(
             else:
                 ensemblef = np.clip(ensemblef, 0, 1)
 
+        if dist.rank == 0:
+            logger.info(f"  iteration time: {time.time() - _t_it:.0f} s (surrogate forward + update)")
         return dict(
             ensemble=ensemble, ensemblep=ensemblep, ensemblef=ensemblef,
             tinumeanprior=tinumeanprior, tinubestprior=tinubestprior,
@@ -780,6 +783,7 @@ def run_history_matching_loop(
     _comp_out = None   # the competition's (champion, champion method's posterior, summary)
     _champ_idx = None  # index of the champion's entry in the best / mean lists (chm)
 
+    _t_main = time.time()  # the main loop's total time, logged at its end as the competition logs its entrants
     if solo:
         pass  # the method runs in inverse/competition.py below, alone
     elif use_areki:
@@ -838,6 +842,9 @@ def run_history_matching_loop(
 
         if dist.rank == 0:
             logger.info("  [OK] ES-MDA: all iterations complete")
+    if not solo and dist.rank == 0:
+        logger.info(f"  {'aREKI' if use_areki else 'ES-MDA'} total: {iteration_count} iterations, "
+                    f"{time.time() - _t_main:.0f} s (surrogate forwards + updates)")
 
     # ── history-matching competition: aREKI against EKI, EnKF, EnRML, IES, IES2 and RML from the
     # same prior; the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion goes to
@@ -935,6 +942,7 @@ def run_history_matching_loop(
             ek, ep, ef = (np.array(x_, copy=True) if isinstance(x_, np.ndarray) else x_ for x_ in (ek, ep, ef))
             st = dict(tinumeanprior=None, tinubestprior=None, best_cost_mean=None, best_cost_best=None, cc_ini=None)
             conv, it = 0.0, 0
+            _t_nm = time.time()
             while True:
                 if areki_mode and (conv >= 1.0 or it >= Termm):
                     break
@@ -949,6 +957,9 @@ def run_history_matching_loop(
                 conv += (r_["chok"].item() if torch.is_tensor(r_["chok"]) else float(r_["chok"])) if areki_mode \
                     else 1.0 / n_iterations
                 it += 1
+            if dist.rank == 0:
+                logger.info(f"  {'aREKI' if areki_mode else 'ES-MDA'} total: {it} iterations, "
+                            f"{time.time() - _t_nm:.0f} s (surrogate forwards + updates)")
             use_k, use_p, use_f = keep[:3]
             del alpha_big[keep[3]:]
             for l_, n_ in zip(_lists, _lens):  # the main run's cost history and best/mean models stay its own
