@@ -1109,6 +1109,7 @@ async function loadSection(el, quiet){
   const name = el.dataset.section;
   if (!quiet) el.innerHTML = `<span class="muted">Building the ${esc(name)} report...</span>`;
   let r; try { r = await api(`/api/norne/section/${name}`); } catch(e){ if (!quiet) el.innerHTML = `<span class="muted">Report not available: ${esc(String(e))}</span>`; return; }
+  if (r.running) { if (el.dataset.built !== "running") { el.innerHTML = `<span class="muted">A new run is working on this section. Its page appears here when the run finishes; the earlier page is hidden so it is not mistaken for the new results.</span>`; el.dataset.built = "running"; } return; }
   if (!r.path) { if (!quiet || el.dataset.built) { el.innerHTML = `<span class="muted">Nothing yet: the report appears here when the step has run.</span>`; el.dataset.built = ""; } return; }
   if (quiet && el.dataset.built === String(r.built)) return;  // unchanged: keep the page (and its scroll)
   el.dataset.built = String(r.built);

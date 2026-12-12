@@ -501,7 +501,10 @@ def process_step(
             look = (sk * m)[:, :, ::-1]
             lookf = (tk * m)[:, :, ::-1]
             # R2, L2 = compute_metrics(look.ravel(), lookf.ravel())  (prediction taken as truth)
-            R2, L2 = compute_metrics(lookf.ravel(), look.ravel())  # (NVRS truth, surrogate)
+            # R2, L2 = compute_metrics(lookf.ravel(), look.ravel())  (on the "effective" mask: another
+            #          cell order and not 0/1, so a scrambled, reweighted subset; gas -1800 at day 8)
+            # scored on Norne's active cells (ACTNUM), the cells drawn and saved in fields_step*.npz
+            R2, L2 = compute_metrics(np.asarray(_xyz(tk), float)[act], np.asarray(_xyz(sk), float)[act])
             acc[kk, 0], acc[kk, 1] = R2, L2
             res += [R2, L2]
             rows.append((lab, "jet", np.where(act, _xyz(tk), np.nan), np.where(act, _xyz(sk), np.nan)))

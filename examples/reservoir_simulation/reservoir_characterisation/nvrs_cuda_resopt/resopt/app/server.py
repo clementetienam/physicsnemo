@@ -408,11 +408,20 @@ def _section_sources(name: str) -> list[Path]:
     raise HTTPException(404, f"unknown section {name}")
 
 
+def _inference_running():
+    """Sections whose inference.py run is working now, in the chain, by hand or from this page:
+    "compare" for the 10-step run, "allsteps" for the 247-step one (norne_ps.sh, polled by _ext_poll)."""
+    return set(_EXT.get("steps") or []) & {"compare", "allsteps"}
+
+
 @app.get("/api/norne/section/{name}")
 def norne_section(name: str):
-    """The section's one HTML page, rebuilt first if its results are newer."""
-    src = _section_sources(name)
+    """The section's one HTML page, rebuilt first if its results are newer.  While a run that rebuilds
+    the page works, the earlier page is not served: it would be taken for the new results."""
     out = paths.ROOT / "runs" / "norne_wf" / "reports" / f"{name}.html"
+    if name in ("compare", "allsteps") and name in _inference_running():
+        return {"path": None, "running": True}
+    src = _section_sources(name)
     if not src:
         return {"path": None}
     newest = max(f.stat().st_mtime for f in src)
@@ -652,13 +661,14 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
         f = logs[-1] if logs else wf / "norne110.log"
     else:
         f = wf / "norne110.log"
-    if step == "compare" and f.exists():
+    if step in ("compare", "allsteps") and f.exists():
         # an inference rerun outside the chain (runs/norne_wf/inference_*.log) newer than the chain's
         # own compare section: show that one, it wrote the figures on the page
         import datetime as _dt
-        man = sorted(wf.glob("inference_*.log"), key=lambda g: g.stat().st_mtime)
+        man = sorted((g for g in wf.glob("inference_*.log") if ("allsteps" in g.name) == (step == "allsteps")),
+                     key=lambda g: g.stat().st_mtime)
         if man:
-            k = f.read_bytes().rfind(b"== inference.py exit")
+            k = f.read_bytes().rfind(_EXT_MARK[step][1].encode())
             t_chain = 0.0
             if k >= 0:
                 ln = f.read_bytes()[k:k + 200].split(b"\n")[0].decode(errors="replace")
