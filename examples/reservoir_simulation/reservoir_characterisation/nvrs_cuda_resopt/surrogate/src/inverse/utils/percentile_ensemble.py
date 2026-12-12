@@ -136,6 +136,51 @@ def setup_logging() -> logging.Logger:
 logger = setup_logging()
 
 
+def _rock_corner_point(ensembleout, X_data1, nx, ny, nz, act, oldfolder):
+    """True | prior mean | P10 | P50 | P90 | best | mean, for PERM (mD) and PORO, on the corner-point grid."""
+    import sys as _sys
+    import scipy.io as _sio
+    from pathlib import Path as _P
+    from inverse.inversion_operation_misc import read_until_line as _rul
+    viz = _P(to_absolute_path("../../runs/norne_wf/viz"))
+    _sys.path.insert(0, str(viz))
+    import norne3d
+    maxK = float(np.ravel(_sio.loadmat(to_absolute_path("../data/conversions.mat"))["maxK"])[0])
+    a = np.asarray(act, float).reshape(-1, order="F") if np.ndim(act) == 3 else np.asarray(act, float).ravel()
+    n = nx * ny * nz
+    truth = {"PERM": to_absolute_path("../simulator_data/permx.dat"),
+             "PORO": to_absolute_path("../simulator_data/porosity.dat")}
+    out = _P(to_absolute_path("../RESULTS/HM_RESULTS/PERCENTILE"))
+    out.mkdir(parents=True, exist_ok=True)
+    for key, unit in (("PERM", "mD"), ("PORO", "porosity")):
+        if key not in ensembleout:
+            continue
+        E = np.asarray(ensembleout[key], float)          # columns: P10, P50, P90, best, mean, prior mean
+        cols = [E[:, j] for j in range(E.shape[1])]
+        labs = ["P10", "P50", "P90", "Best", "Mean", "Prior mean"][:len(cols)]
+        fields = []
+        try:
+            fields.append(("True", np.asarray(_rul(truth[key]), float).ravel()))
+        except Exception:
+            pass
+        order = ["Prior mean", "P10", "P50", "P90", "Best", "Mean"]
+        dd = dict(zip(labs, cols))
+        fields += [(k, dd[k]) for k in order if k in dd]
+        ff = []
+        for lab, v in fields:
+            v = np.array(v, float).ravel()[:n]
+            if key == "PERM" and lab != "True" and np.nanmax(v) <= 1.0 + 1e-6:
+                v = v * maxK                                  # HM variable k / maxK -> mD
+            v[a[:n] == 0] = np.nan
+            ff.append((lab, "jet", v.reshape((nx, ny, nz), order="F")))
+        norne3d.rock_grid(str(out / f"Reservoir_models_{key}.png"),
+                          f"{key} ({unit}): true, prior and history-matched models", ff, ncols=4)
+        _sp = out.parent / f"Reservoir_models_{key}.png"   # also on the HM page (it embeds HM_RESULTS/*.png)
+        import shutil as _sh
+        _sh.copyfile(out / f"Reservoir_models_{key}.png", _sp)
+        print(f"  figure: Reservoir_models_{key}.png (corner-point, {len(ff)} panels)", flush=True)
+
+
 def plot_percentile_models(
     cfg, dist, device, oldfolder: str,
     input_variables: list, output_variables: list,
@@ -398,6 +443,14 @@ def plot_percentile_models(
             compress=3,
         )
 
+        # PERM and PORO maps on Norne's corner-point grid (jet, wells, elev 30 / azim 45, shared colour
+        # range): true, prior mean, P10, P50, P90, best, mean -> PERCENTILE/Reservoir_models_PERM.png,
+        # Reservoir_models_PORO.png (2026-12-12; the old voxel figure below needs NORNE_OLD_ROCK_FIG=1)
+        try:
+            _rock_corner_point(ensembleout, X_data1, nx, ny, nz, active_cells_ensemble, oldfolder)
+        except Exception as _ex:  # a figure never stops the history match
+            print(f"  corner-point rock maps skipped: {type(_ex).__name__}: {_ex}", flush=True)
+    if dist.rank == 0 and os.environ.get("NORNE_OLD_ROCK_FIG", "0") == "1":
         f_3 = plt.figure(figsize=(20, 20), dpi=200)
         look = ((np.reshape(True_K, (nx, ny, nz), "F")) * active_cells_ensemble)[:, :, ::-1]
         ax1 = f_3.add_subplot(3, 3, 1, projection="3d")

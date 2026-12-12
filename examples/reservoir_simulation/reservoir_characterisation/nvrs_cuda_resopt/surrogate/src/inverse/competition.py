@@ -503,7 +503,11 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         try:
             g = np.asarray(nvrs(clip(z)[0], tag), float).ravel()
             v = float(phi(g[None])[0])
-            log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: misfit {v:.5g} ({time.time() - t1:.0f} s)")
+            # log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: misfit {v:.5g} ({time.time() - t1:.0f} s)")
+            # the data RMSE of the tables (||g - d|| / n) next to the raw misfit
+            _rn = float(np.linalg.norm(g - np.asarray(d).ravel()) / np.asarray(d).size)
+            log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: data RMSE {_rn:.4f}, misfit {v:.5g} "
+                f"({time.time() - t1:.0f} s)")
             return v
         except Exception as ex:
             log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}] failed: {type(ex).__name__}: {ex}")
