@@ -38,7 +38,8 @@ def main():
     _rep.section("True data: NVRS-CUDA run of the true Norne model")
     if os.environ.get("NORNE_TRUE_REUSE", "0") == "1" and (run / "FULLNORNE.UNSMRY").exists():
         # print(f"true Norne model: reusing the NVRS-CUDA run in {run}, report steps {si.tolist()}")
-        print(f"  reusing the NVRS-CUDA run in {run.name}")
+        # print(f"  reusing the NVRS-CUDA run in {run.name}")
+        _rep.table(["item", "value"], [["NVRS-CUDA run", "reused (already there)"], ["run folder", run.name]])
     else:
         if run.exists():
             shutil.rmtree(run)
@@ -47,7 +48,9 @@ def main():
         t0 = time.time()
         r = subprocess.run(["bash", str(SUR / "scripts" / "run_nvrs.sh"), "FULLNORNE.DATA", gpu], cwd=run)
         # print(f"NVRS-CUDA, true Norne model: exit {r.returncode}, {time.time() - t0:.0f} s")
-        print(f"  NVRS-CUDA: exit {r.returncode}, {time.time() - t0:.0f} s")
+        # print(f"  NVRS-CUDA: exit {r.returncode}, {time.time() - t0:.0f} s")
+        _rep.table(["item", "value"], [["NVRS-CUDA run", "new"], ["run folder", run.name],
+                                       ["exit code", str(r.returncode)], ["time", f"{time.time() - t0:.0f} s"]])
         if r.returncode != 0:
             sys.exit(r.returncode)
     raw = pd.read_excel(sd / "Flow.xlsx", header=None)          # the layout historydata() reads
@@ -83,13 +86,17 @@ def main():
     #       f"WGPR {(blocks[2] > 1e-4).sum()} of 220 each; wrote {sd / 'Flow.xlsx'} (old kept as {keep.name})")
     # print(f"  {len(si)} of {n_rows} report steps taken, the trained ones")
     _rep.section("Truth for the 10-step comparison (Flow.xlsx): the trained report steps")
-    print(f"  {len(si)} of {n_rows} report steps, the ones the surrogate was trained on\n")
+    # print(f"  {len(si)} of {n_rows} report steps, the ones the surrogate was trained on\n")
+    _rep.table(["item", "value"], [
+        ["report steps", f"{len(si)} of {n_rows} (the ones the surrogate was trained on)"],
+        ["written", f"simulator_data/{(sd / 'Flow.xlsx').name}"],
+        ["previous copy", keep.name],
+    ])
     _rep.table(["report step", "day"], [[int(k), float(d)] for k, d in zip(si, days)], nd=0)
     n = blocks[0].size
-    print()
     _rep.table(["rate", "non-zero values", "of"],
                [[q, int((b > 1e-4).sum()), int(n)] for q, b in zip(("WOPR", "WWPR", "WGPR"), blocks)])
-    print(f"\n  written: simulator_data/{(sd / 'Flow.xlsx').name} (previous copy: {keep.name})")
+    # print(f"\n  written: simulator_data/{(sd / 'Flow.xlsx').name} (previous copy: {keep.name})")
     # every report step (HM with NORNE_HM_ALL_STEPS=1): the same layout, one row per report step
     full = np.hstack(blocks_all)                                  # (n_steps, 66)
     alls = pd.DataFrame(np.full((2 + full.shape[0], 67), np.nan, dtype=object))
@@ -106,11 +113,12 @@ def main():
         ["assimilated (in D)", f"steps 1 to {_na}"],
         ["forecast only", (f"steps {_na + 1} to {full.shape[0]}" if _na < full.shape[0] else "none")],
         ["used by the HM", ("yes, NORNE_HM_ALL_STEPS=1" if os.environ.get("NORNE_HM_ALL_STEPS") == "1" else "no, the 10-step file is")],
+        ["written", "simulator_data/Flow_allsteps.xlsx"],
     ])
     _rep.table(["rate", "non-zero values", "of"],
                [[q, int((full[:, k * 22:(k + 1) * 22] > 1e-4).sum()), int(full.shape[0] * 22)]
                 for k, q in enumerate(("WOPR", "WWPR", "WGPR"))])
-    print(f"\n  written: simulator_data/Flow_allsteps.xlsx ({full.shape[0]} report steps)")
+    # print(f"\n  written: simulator_data/Flow_allsteps.xlsx ({full.shape[0]} report steps)")
     print("-" * 78)
 
 
