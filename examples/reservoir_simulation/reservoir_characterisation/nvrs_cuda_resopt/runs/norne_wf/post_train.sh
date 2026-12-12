@@ -35,6 +35,16 @@ fi
 exec >> "$L" 2>&1
 SKIP=" ${SKIP:-} "
 skip() { [[ "$SKIP" == *" $1 "* ]]; }
+# every rerun starts with a clean GUI panel for each step it will run (nothing deleted: clear_logs.sh)
+_clr=""
+skip plot_metrics_run.py || _clr="$_clr metrics"
+skip moe_ccr.py          || _clr="$_clr ccr"
+skip inference.py        || _clr="$_clr compare"
+skip all_steps           || _clr="$_clr allsteps"
+skip make_true_data.py   || _clr="$_clr truedata"
+skip run_inverse.py      || _clr="$_clr hm"
+skip placement           || _clr="$_clr place"
+[[ -n "$_clr" ]] && bash clear_logs.sh $_clr
 source /root/physicsnemo_venv/bin/activate
 export MPLBACKEND=Agg  # no Tk: it aborts inference at exit from a worker thread
 export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_GPU=1 MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1
