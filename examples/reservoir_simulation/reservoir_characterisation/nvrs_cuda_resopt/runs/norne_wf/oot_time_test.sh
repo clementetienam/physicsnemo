@@ -29,7 +29,19 @@ open(p, "w", newline="").write(s[:i] + add + nl + "END" + nl)
 print("schedule extended:", len(dates), "steps to 4 NOV 2007 (day 3650)")
 PY
 cd "$R/surrogate/src" || exit 1
+export MPLBACKEND=Agg CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_GPU=1 MLFLOW_ALLOW_FILE_STORE=true \
+       RESOPT_NVRS_HOME=/root/nvrs_build NORNE_VAL_FRAC=0.0909091 NORNE_WELL_HEAD_LAYOUT=fixed NORNE_INFER_MEMBER=${MEMBER:-9}
 export NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=258
-python inference.py custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No \
-  custom.file_response=no custom.reset_models=No custom.model_Distributed=2 \
-  custom.file_location=../simulator_data_oot custom.DECK=../simulator_data_oot/FULLNORNE.DATA
+C=../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS
+# run 1: as trained, time past day 3312 fed as it is (extrapolation)
+# run 2: the 11 forecast steps shifted back 340 days into the trained time range (NORNE_T_SHIFT_AFTER_DAYS)
+for mode in no_shift shift340; do
+  if [[ $mode == shift340 ]]; then export NORNE_T_SHIFT_DAYS=340 NORNE_T_SHIFT_AFTER_DAYS=3312; else unset NORNE_T_SHIFT_DAYS NORNE_T_SHIFT_AFTER_DAYS; fi
+  echo "== out-of-time stress test, $mode ($(date))"
+  python inference.py custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No \
+    custom.file_response=no custom.reset_models=No custom.model_Distributed=2 \
+    custom.file_location=../simulator_data_oot custom.DECK=../simulator_data_oot/FULLNORNE.DATA
+  echo "== $mode exit $?"
+  for d in $C/*/ALL_STEPS_258; do [[ -d $d ]] && rm -rf "${d}_OOT_$mode" && mv "$d" "${d}_OOT_$mode"; done
+done
+ls -d $C/*/ALL_STEPS_258_OOT_* 2>/dev/null

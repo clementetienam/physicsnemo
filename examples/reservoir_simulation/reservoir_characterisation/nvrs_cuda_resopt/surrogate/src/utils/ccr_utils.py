@@ -1119,10 +1119,15 @@ def Forward_model_ensemble(
         # rest unchanged.  If the rates barely change, the networks do not lean on absolute time and a
         # forecast past day 3312 can step with time shifted back into the trained range.
         _tshift = float(os.environ.get("NORNE_T_SHIFT_DAYS", "0") or 0) / float(np.ravel(maxT)[0])
+        _tafter = float(os.environ.get("NORNE_T_SHIFT_AFTER_DAYS", "0") or 0) / float(np.ravel(maxT)[0])
         for t in _ar_steps:
             dt_in = _ar_dt[t] * torch.ones_like(perm_sample, device=device)
             # t_in  = t_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
-            t_in  = torch.clamp(t_full[0, t, 0, 0, 0] - _tshift, min=0.0) * torch.ones_like(perm_sample, device=device)
+            # t_in  = torch.clamp(t_full[0, t, 0, 0, 0] - _tshift, min=0.0) * torch.ones_like(perm_sample, device=device)
+            # NORNE_T_SHIFT_AFTER_DAYS (out-of-time test): the shift only for steps past that day (3312, the
+            # last trained day), so the forecast steps sit back inside the trained time range; earlier steps as trained
+            _sh = _tshift if (_tafter <= 0 or float(t_full[0, t, 0, 0, 0]) > _tafter) else 0.0
+            t_in  = torch.clamp(t_full[0, t, 0, 0, 0] - _sh, min=0.0) * torch.ones_like(perm_sample, device=device)
             temp = {
                 "perm":  perm_sample, "poro":  poro_sample,
                 "pini":  pbefore,     "sini":  swbefore,
