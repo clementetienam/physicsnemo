@@ -315,7 +315,8 @@ def run_history_matching_loop(
     assimilation = str(cfg.custom.INVERSE_PROBLEM.assimilation)
     # every method the HM knows: the Norne loop (aREKI, ESMDA) and the competition entrants; an unknown
     # name is an error (it used to run ES-MDA without saying so)
-    _METHODS = ("aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "RML", "DGN")
+    # _METHODS = ("aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "RML", "DGN")
+    _METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2", "DGN")  # EKI, RML removed 2026-12-12
     if assimilation not in _METHODS:
         raise ValueError(f"INVERSE_PROBLEM.assimilation = '{assimilation}' is not known; use one of "
                          + ", ".join(_METHODS))

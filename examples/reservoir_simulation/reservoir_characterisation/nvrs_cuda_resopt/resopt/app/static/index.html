@@ -328,7 +328,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 
   <!-- ============================================================ 6 history matching -->
   <section id="hm">
-    <p class="intro"><b>History matching.</b> The observed production is matched by changing the rock: ensemble methods (aREKI, ES-MDA, EKI, EnKF, EnRML, IES, IES2, RML) and gradient methods (L-BFGS on the surrogate, NVRS adjoints). On Norne the surrogate runs inside the loops and NVRS-CUDA only checks the best results (at most 11 runs).</p>
+    <p class="intro"><b>History matching.</b> The observed production is matched by changing the rock: ensemble methods (aREKI, ES-MDA, EnKF, EnRML, IES, IES2) and gradient methods (L-BFGS on the surrogate, NVRS adjoints). On Norne the surrogate runs inside the loops and NVRS-CUDA only checks the best results (at most 11 runs).</p>
     <div class="nset" data-nset></div>
     <div class="two">
       <div>
@@ -341,7 +341,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
     <div class="card"><h3>Norne history-matching settings</h3><p><span class="mono">competition: Yes</span> runs every method and picks the champion; <span class="mono">No</span> runs the one method in <span class="mono">assimilation</span>.</p>
       <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="norne">Save changes</button></div><div id="cfg_hm_norne"></div></div>
     <div class="card stage"><h3>Any other deck</h3>
-      <p>History matching on the case in the Workflow tab. <span class="mono">assimilation</span> picks the method: ensemble (aREKI, ESMDA, EKI, EnKF, EnRML, IES, IES2), gradient (DGN, RML: L-BFGS-B per member, ADJOINT: the surrogate's adjoint with L-BFGS-B) or DDPM-DSI. <i>NVRS adjoint</i> uses the simulator's own adjoint gradients with L-BFGS-B (experimental).</p>
+      <p>History matching on the case in the Workflow tab. <span class="mono">assimilation</span> picks the method: ensemble (aREKI, ESMDA, EnKF, EnRML, IES, IES2), gradient (DGN, ADJOINT: the surrogate's adjoint with L-BFGS-B) or DDPM-DSI. <i>NVRS adjoint</i> uses the simulator's own adjoint gradients with L-BFGS-B (experimental).</p>
       <div class="row" style="margin-bottom:8px"><button class="btn" data-stage="hm">Run history matching</button><button class="btn ghost" data-stage="nvrs-hm">Run NVRS adjoint HM</button><button class="btn sm ghost" data-save="resopt">Save changes</button></div>
       <div id="cfg_hm_any"></div></div>
   </section>

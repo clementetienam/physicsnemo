@@ -40,7 +40,8 @@ _R = Path(__file__).resolve().parents[3]          # nvrs_cuda_resopt
 if str(_R) not in sys.path:
     sys.path.insert(0, str(_R))
 
-ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
+# ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
+ENSEMBLE_METHODS = ("EnKF", "EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI removed 2026-12-12
 # rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
 REFINERS = ("L-BFGS",)
 
@@ -202,7 +203,7 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
     return emb(best[1][None])[0], None, hist
 
 
-MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the L-BFGS result
+MAX_NVRS = 10   # the entrants' best members (6 ensemble methods, DGN) + the L-BFGS result, at most 10
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
@@ -406,8 +407,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             continue
         # EKI is aREKI with α = 1 (no adaptive step): off in the competition unless
         # competition_settings.run_eki is "Yes" (user 2026-12-12); chosen alone it still runs
-        if m == "EKI" and only is None and str(cfg.get("run_eki", "No")) != "Yes":
-            continue
+        # if m == "EKI" and only is None and str(cfg.get("run_eki", "No")) != "Yes":
+        #     continue
         t1 = time.time()
         _head(f"{m} ({_FULL.get(m, m)})", [
             ("data assimilation method", m),
@@ -471,7 +472,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # _run_rml = only is None or only == "RML"
     # RML (per-sample L-BFGS, ~80 padded forwards on Norne) is off in the competition unless
     # competition_settings.run_rml is "Yes"; chosen alone (assimilation: RML) it still runs
-    _run_rml = (only is None and str(cfg.get("run_rml", "No")) == "Yes") or only == "RML"
+    # _run_rml = (only is None and str(cfg.get("run_rml", "No")) == "Yes") or only == "RML"
+    _run_rml = False  # RML removed everywhere (user 2026-12-12); its code stays below, never run
     _run_dgn = only is None or only == "DGN"
     if _run_rml:
         _head("RML (Randomised Maximum Likelihood, Gauss-Newton per sample)", [

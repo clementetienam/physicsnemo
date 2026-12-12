@@ -247,7 +247,8 @@ def _update(M, G, d_obs, Cd, alpha, rng, taper=None):
     return M + _mm(K, W).T
 
 
-METHODS = ("aREKI", "EKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
+# METHODS = ("aREKI", "EKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
+METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")  # EKI removed (user 2026-12-12); its code path stays
 
 
 def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray], d_obs, Cd_diag,

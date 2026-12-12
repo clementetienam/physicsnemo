@@ -242,7 +242,7 @@ custom:
     # generic HM's "parameterisation" in resopt.yaml / placement.yaml is a different setting)
     Do_param_method: "VCAE"                    # parametrisation: "DCT" | "VCAE"
     DCT: 15                                    # % of DCT coefficients retained (10–50)
-    assimilation: "aREKI"               # aREKI, ESMDA, EKI, EnKF, EnRML, IES, IES2, RML or DGN (others alone need competition "No")
+    assimilation: "aREKI"               # aREKI, ESMDA, EnKF, EnRML, IES, IES2 or DGN (others alone need competition "No")
     # History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs
     # them, plus EKI, EnKF, EnRML, IES, IES2, RML and DGN, all from the same prior (Ensemble_size, at most
     # 200 members, 6 iterations) and data (WOPR, WWPR, WGPR, zeros removed, Norne's row scaling and Cd);
@@ -260,7 +260,8 @@ custom:
     # EnKF is not iterative: one forward, then one update of u = [m, S] per report step ("all": 200 steps)
     # run_rml "No": RML left out of the competition (about 80 forwards, ~1.7 h on Norne); DGN kept
     # competition_settings: {max_iter: 6, enkf_windows: "all", run_rml: "No", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
-    competition_settings: {max_iter: 6, enkf_windows: "all", run_rml: "No", run_eki: "No", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
+    # competition_settings: {max_iter: 6, enkf_windows: "all", run_rml: "No", run_eki: "No", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
+    competition_settings: {max_iter: 6, enkf_windows: "all", dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model

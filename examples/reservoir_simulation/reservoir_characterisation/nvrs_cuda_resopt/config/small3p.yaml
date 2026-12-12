@@ -167,13 +167,13 @@ history_matching:
     - [EnKF, nvrs, vcae]
     - [DGN, nvrs, vcae]
     - [ADJOINT, nvrs, none]
-    - [RML, surrogate, vcae]
+    # - [RML, surrogate, vcae]  (RML removed 2026-12-12)
     - [ADJOINT, surrogate, none]
     - [IES2, surrogate, vcae]
     - [PCN, surrogate, vcae]
     - [SMC, surrogate, vcae]
     - [HYBRID, surrogate, vcae]
-    - [RML, surrogate, none]
+    # - [RML, surrogate, none]  (RML removed 2026-12-12)
     - [aREKI, surrogate, vcae]
   # aREKI / ES-MDA update: norne (Norne's Get_Kalman_Gain_EKI / _ESMDA, rows scaled with Norne's
   # compute_rowwise_scaling, perturbations drawn once) or resopt (ensemble-subspace SVD)
