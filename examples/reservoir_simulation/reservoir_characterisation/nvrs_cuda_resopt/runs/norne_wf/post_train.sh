@@ -76,7 +76,7 @@ cd "$R/surrogate/src"
 # rank per GPU (the forward is sharded member-wise; NVRS-CUDA checks on rank 0, GPU 1 = Ada).
 # NORNE_HM_GPUS=1 runs it on the Ada alone.  If the two-GPU run fails it is run again on the Ada.
 hm_two_gpu() {
-  ( export CUDA_VISIBLE_DEVICES=${NORNE_HM_GPUS:-0,1} NCCL_CUMEM_ENABLE=0 NCCL_P2P_DISABLE=1 NCCL_SHM_DISABLE=1 \
+  ( export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} CUDA_VISIBLE_DEVICES=${NORNE_HM_GPUS:-0,1} NCCL_CUMEM_ENABLE=0 NCCL_P2P_DISABLE=1 NCCL_SHM_DISABLE=1 \
            NVRS_GPU=1 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_ASYNC_ERROR_HANDLING=1
     n=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
     echo "== run_inverse.py on GPU(s) $CUDA_VISIBLE_DEVICES ($n rank(s))"

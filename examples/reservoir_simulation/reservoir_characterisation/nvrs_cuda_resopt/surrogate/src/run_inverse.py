@@ -801,11 +801,17 @@ def main(cfg: DictConfig) -> None:
 
 
 if __name__ == "__main__":
-    try:
-        avail_code = is_available()
-        setup_logging().info(
-            "GPU Available with CUDA" if avail_code == 0 else "No GPU Available"
-        )
-    except Exception:
-        setup_logging().info("No GPU Available")
+    # try:
+    #     avail_code = is_available()
+    #     setup_logging().info(
+    #         "GPU Available with CUDA" if avail_code == 0 else "No GPU Available"
+    #     )
+    # except Exception:
+    #     setup_logging().info("No GPU Available")
+    # is_available() is True when nvidia-smi answers: the test above was inverted.  Rank 0 only.
+    if os.environ.get("RANK", "0") == "0":
+        try:
+            setup_logging().info("  GPU available with CUDA" if is_available() else "  No GPU available")
+        except Exception:
+            setup_logging().info("  No GPU available")
     main()

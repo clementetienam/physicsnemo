@@ -967,6 +967,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         # ax.plot(timezz, True_mat[:, k],
         # color=CLR_TRUE, lw=2.8, label="True model", zorder=6)
         # the true data as red dots (the ensemble lines stay as they are)
+        ax.plot(timezz, True_mat[:, k], color="#d62728", lw=0.9, alpha=0.7, zorder=3)  # guides the eye through the dots
         ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
                    label="True model", zorder=6)
         _ad = _assim_day()
@@ -1215,6 +1216,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         # ax.plot(timezz, y_true,
         # color=CLR_TRUE, lw=2.4, label="True model", zorder=4)
         # the true data as red dots (the ensemble lines stay as they are)
+        ax.plot(timezz, y_true, color="#d62728", lw=0.9, alpha=0.7, zorder=3)  # guides the eye through the dots
         ax.scatter(timezz, y_true, s=14, color="#d62728", edgecolors="none",
                    label="True model", zorder=4)
         _ad = _assim_day()
@@ -1358,6 +1360,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         # ax.plot(timezz, True_mat[:, k],
         # color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
         # the true data as red dots (the ensemble lines stay as they are)
+        ax.plot(timezz, True_mat[:, k], color="#d62728", lw=0.9, alpha=0.7, zorder=3)  # guides the eye through the dots
         ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
                    label="NVRS-CUDA (truth)", zorder=4)
         _ad = _assim_day()
@@ -1457,6 +1460,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         # ax.plot(timezz, True_mat[:, k],
         # color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
         # the true data as red dots (the ensemble lines stay as they are)
+        ax.plot(timezz, True_mat[:, k], color="#d62728", lw=0.9, alpha=0.7, zorder=3)  # guides the eye through the dots
         ax.scatter(timezz, True_mat[:, k], s=14, color="#d62728", edgecolors="none",
                    label="NVRS-CUDA (truth)", zorder=4)
         _ad = _assim_day()
@@ -1555,6 +1559,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     # ax.plot(timezz, true_data,
     # color=CLR_TRUE, lw=2.6, label="True model", zorder=4)
     # the true data as red dots (the ensemble lines stay as they are)
+    ax.plot(timezz, true_data, color="#d62728", lw=0.9, alpha=0.7, zorder=3)  # guides the eye through the dots
     ax.scatter(timezz, true_data, s=14, color="#d62728", edgecolors="none",
                label="True model", zorder=4)
     _ad = _assim_day()

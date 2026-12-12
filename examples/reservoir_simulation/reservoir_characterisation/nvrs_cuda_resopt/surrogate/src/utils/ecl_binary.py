@@ -956,7 +956,8 @@ class EclBinaryParser:
         logger.debug("ZIPS")
         logger.debug("-------")
         for i in zip(keywords, wgnames, nums, units, strict=False):
-            logger.warning(i)
+            # logger.warning(i)
+            logger.debug(i)  # a listing of the summary file, not a warning
         new_nums = []
         for keyword, num in zip(keywords, nums, strict=False):
             if (keyword.startswith(("C", "B"))) and num > 0:

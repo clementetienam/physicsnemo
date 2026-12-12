@@ -81,7 +81,9 @@ def main():
     # print(f"report steps {si.tolist()} = days {np.round(days, 1).tolist()}")
     # print(f"non-zero: WOPR {(blocks[0] > 1e-4).sum()}, WWPR {(blocks[1] > 1e-4).sum()}, "
     #       f"WGPR {(blocks[2] > 1e-4).sum()} of 220 each; wrote {sd / 'Flow.xlsx'} (old kept as {keep.name})")
-    print(f"  {len(si)} of {n_rows} report steps taken, the trained ones")
+    # print(f"  {len(si)} of {n_rows} report steps taken, the trained ones")
+    _rep.section("Truth for the 10-step comparison (Flow.xlsx): the trained report steps")
+    print(f"  {len(si)} of {n_rows} report steps, the ones the surrogate was trained on\n")
     _rep.table(["report step", "day"], [[int(k), float(d)] for k, d in zip(si, days)], nd=0)
     n = blocks[0].size
     print()
@@ -95,7 +97,21 @@ def main():
     alls.iloc[2:, 0] = np.arange(1, full.shape[0] + 1)
     alls.iloc[2:, 1:67] = full
     alls.to_excel(sd / "Flow_allsteps.xlsx", header=False, index=False)
-    print(f"  written: simulator_data/Flow_allsteps.xlsx ({full.shape[0]} report steps)")
+    # print(f"  written: simulator_data/Flow_allsteps.xlsx ({full.shape[0]} report steps)")
+    _na = os.environ.get("NORNE_HM_ASSIM_STEPS", "").strip()
+    _na = min(int(_na), full.shape[0]) if _na else full.shape[0]
+    _rep.section("Truth for history matching (Flow_allsteps.xlsx): every report step")
+    _rep.table(["item", "value"], [
+        ["report steps", f"{full.shape[0]}"],
+        ["assimilated (in D)", f"steps 1 to {_na}"],
+        ["forecast only", (f"steps {_na + 1} to {full.shape[0]}" if _na < full.shape[0] else "none")],
+        ["used by the HM", ("yes, NORNE_HM_ALL_STEPS=1" if os.environ.get("NORNE_HM_ALL_STEPS") == "1" else "no, the 10-step file is")],
+    ])
+    _rep.table(["rate", "non-zero values", "of"],
+               [[q, int((full[:, k * 22:(k + 1) * 22] > 1e-4).sum()), int(full.shape[0] * 22)]
+                for k, q in enumerate(("WOPR", "WWPR", "WGPR"))])
+    print(f"\n  written: simulator_data/Flow_allsteps.xlsx ({full.shape[0]} report steps)")
+    print("-" * 78)
 
 
 if __name__ == "__main__":
