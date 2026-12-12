@@ -68,11 +68,18 @@ CHOICES = {
     "optimise_forward": ["proxy", "surrogate", "nvrs"],
     "target": ["locations", "rates", "both"],
     "competition": ["Yes", "No"],
+    # the field parameterisations of resopt/hm/param.py (make()), vcae the default
+    "parameterisation": ["vcae", "none", "pca", "dct", "ksvd", "kmeans", "normal_score", "logit", "level_set",
+                         "autoencoder", "gan", "wgan", "ddim"],
 }
 # Where the same key has a different choice set in one place (dotted path -> options).
 CHOICES_BY_PATH = {
-    "history_matching.assimilation": ["aREKI", "ESMDA", "EnKF", "EnRML", "IES", "DGN", "RML", "ADJOINT", "DDPM-DSI"],
-    "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA"],
+    # "history_matching.assimilation": ["aREKI", "ESMDA", "EnKF", "EnRML", "IES", "DGN", "RML", "ADJOINT", "DDPM-DSI"],
+    # "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA"],
+    "history_matching.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "DGN", "RML",
+                                      "ADJOINT", "DDPM-DSI"],
+    # Norne: any of the nine alone (competition "No"), or the main loop of the competition (aREKI / ESMDA)
+    "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "RML", "DGN"],
     "custom.geostats.type_geo": [1, 2, 3],
     "custom.geostats.mps.training_image": ["channels", "checkerboard", "strebelle", "lines", "bangladesh", "stones", "maze", "file"],
     "custom.geostats.mps.method": ["mps_snesim_tree", "mps_snesim_list", "mps_genesim"],

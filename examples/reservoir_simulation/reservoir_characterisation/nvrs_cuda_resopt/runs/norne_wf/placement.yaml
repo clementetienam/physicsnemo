@@ -220,7 +220,7 @@ ar_surrogate:
   ranks: 1
 
 history_matching:
-  # Inversion method: aREKI (default), ESMDA, EnKF, EnRML, IES, DGN, RML, ADJOINT or DDPM-DSI
+  # Inversion method: aREKI (default), ESMDA, EKI, EnKF, EnRML, IES, IES2, DGN, RML, ADJOINT or DDPM-DSI
   assimilation: aREKI
   # Parameterisation of the field: vcae (default), none, pca, dct, ksvd, kmeans, normal_score,
   # logit, level_set, autoencoder, gan, wgan, ddim
