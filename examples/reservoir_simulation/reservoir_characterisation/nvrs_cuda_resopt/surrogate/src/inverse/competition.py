@@ -404,6 +404,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     for m in ENSEMBLE_METHODS:
         if only is not None and m != only:
             continue
+        # EKI is aREKI with α = 1 (no adaptive step): off in the competition unless
+        # competition_settings.run_eki is "Yes" (user 2026-12-12); chosen alone it still runs
+        if m == "EKI" and only is None and str(cfg.get("run_eki", "No")) != "Yes":
+            continue
         t1 = time.time()
         _head(f"{m} ({_FULL.get(m, m)})", [
             ("data assimilation method", m),
