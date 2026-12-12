@@ -357,6 +357,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # prior_G: the prior's forward from the main loop (same members, same data), not run again
     _G0 = fwd(prior) if prior_G is None else np.asarray(prior_G, float)
     ph0 = phi(_G0)
+    _R0 = rmse(_G0)  # the prior's data RMSE per member (the HM page shows RMSE, not misfit)
     save("prior", prior, ph0)
     # log(f"  competition: prior best misfit {ph0.min():.5g}, mean {ph0.mean():.5g} ({len(prior)} members, "
     #     f"{d.size} data, {prior.shape[1]} parameters)")
@@ -645,7 +646,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                    best_of_best=dict(method=bob, rmse=float(rows[0][0]), nvrs_rmse=ent[bob]["nvrs"]),
                    refiners={k: dict(misfit=v["phi"], nvrs=v["nvrs"], s=v["s"], n_forward=v["n_forward"])
                              for k, v in ref.items()},
-                   champion=dict(method=champ, misfit=float(ph_ch), nvrs=nv_ch))
+                   champion=dict(method=champ, misfit=float(ph_ch), nvrs=nv_ch),
+                   # data RMSE ||g - d|| / n everywhere (NVRS-CUDA values above are RMSE already)
+                   rmse=dict(prior=dict(best=float(_R0.min()), mean=float(_R0.mean())),
+                             methods={k: dict(best=float(v["rm"][v["best"]]), mean=float(np.mean(v["rm"])),
+                                              nvrs=v["nvrs"]) for k, v in ent.items()},
+                             refiners={k: dict(surrogate=v["rm"], nvrs=v["nvrs"]) for k, v in ref.items()},
+                             champion=dict(method=champ, surrogate=float(rm_ch), nvrs=nv_ch)))
     if write:
         (out / "competition.json").write_text(json.dumps(summary, indent=1))
         try:  # figures for the HM page: RMSE per method and the champion's rock (no truth: a field case has none)

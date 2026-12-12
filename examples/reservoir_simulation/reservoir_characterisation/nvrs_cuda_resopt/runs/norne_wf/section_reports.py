@@ -318,10 +318,68 @@ def build_train():
     return write("train", page("Norne surrogate: training", b or "<p class='muted'>No training run yet.</p>"))
 
 
+def num_s(v):
+    return "-" if v is None else f"{float(v):.0f}"
+
+
+def _hm_rmse_from_log():
+    """For a competition.json written before it carried RMSE: the data RMSE read back from the HM log
+    (prior and posterior tables, the NVRS-CUDA check lines, the champion line)."""
+    import re
+    lg = Path(__file__).resolve().parent / "norne110.log"
+    if not lg.exists():
+        return None
+    t = lg.read_text(errors="ignore")
+    i = t.rfind("== run_inverse.py start")
+    t = t[i:] if i >= 0 else t
+    def table(title):
+        j = t.rfind(title)
+        if j < 0:
+            return None, None
+        seg = t[j:j + 1500]
+        bm = re.search(r"best member\s*\|\s*([0-9.]+)", seg)
+        em = re.search(r"ensemble mean\s*\|\s*([0-9.]+)", seg)
+        return (float(bm.group(1)) if bm else None), (float(em.group(1)) if em else None)
+    nv = {m.group(1): float(m.group(2)) for m in re.finditer(r"NVRS-CUDA run \d+/\d+ \[([^\]]+)\]: data RMSE ([0-9.]+)", t)}
+    if not nv:
+        return None
+    pb, pm = table("Data rmse: shared prior")
+    ab, am = table("Data rmse: areki posterior")
+    if ab is None:  # the per-iteration table: the row marked BEST is the ensemble that entered
+        bm = re.findall(r"\|\s*[^|]+\|\s*([0-9.]+)\s*\|\s*([0-9.]+)\s*\|\s*BEST\s*\|", t)
+        if bm:
+            am, ab = float(bm[-1][0]), float(bm[-1][1])
+    ev = [float(x) for x in re.findall(r"\|\s+\d+/\d+ \|\s+([0-9.]+) \|", t)]
+    cm = re.search(r"champion: (.+?) \(from", t)
+    champ = cm.group(1) if cm else min(nv, key=nv.get)
+    ref = {k: dict(surrogate=(min(ev) if ev else None), nvrs=v) for k, v in nv.items() if k == "L-BFGS"}
+    meth = {k: dict(best=ab, mean=am, nvrs=v) for k, v in nv.items() if k != "L-BFGS"}
+    return dict(prior=dict(best=pb, mean=pm), methods=meth, refiners=ref,
+                champion=dict(method=champ, surrogate=(ref.get(champ) or meth.get(champ) or {}).get("surrogate",
+                              (meth.get(champ) or {}).get("best")), nvrs=nv.get(champ if champ != "best of the best" else "aREKI")))
+
+
 def build_hm():
     f = HM / "COMPETITION" / "competition.json"
     b = ""
-    if f.exists():
+    if f.exists() and (json.loads(f.read_text()).get("rmse") or _hm_rmse_from_log()):
+        # data RMSE ||g - d|| / n, the unit of every HM table (user 2026-12-12: no raw misfit on the page)
+        c = json.loads(f.read_text())
+        r = c.get("rmse") or _hm_rmse_from_log()
+        n4 = lambda v: "-" if v is None else f"{v:.4f}"  # noqa: E731
+        ch = r["champion"]
+        b += (f"<p class='note'>Champion: <b>{html.escape(ch['method'])}</b>, data RMSE in NVRS-CUDA {n4(ch['nvrs'])}, "
+              f"on the surrogate {n4(ch.get('surrogate'))}. Best of the best: {html.escape(c['best_of_best']['method'])}. "
+              f"NVRS-CUDA runs: {c['nvrs_runs']}. Prior data RMSE: best member {n4(r['prior']['best'])}, "
+              f"ensemble mean {n4(r['prior']['mean'])}.</p>")
+        b += ("<table><tr><th>Method</th><th>Best member, data RMSE (surrogate)</th><th>Members' mean data RMSE</th>"
+              "<th>Best member, data RMSE (NVRS-CUDA)</th><th>Time, s</th></tr>"
+              + "".join(f"<tr><td>{html.escape(k)}</td><td>{n4(v['best'])}</td><td>{n4(v['mean'])}</td><td>{n4(v['nvrs'])}</td>"
+                        f"<td>{num_s(c['methods'].get(k, {}).get('s'))}</td></tr>" for k, v in r["methods"].items())
+              + "".join(f"<tr><td>{html.escape(k)} (refiner)</td><td>{n4(v.get('surrogate'))}</td><td></td><td>{n4(v['nvrs'])}</td>"
+                        f"<td>{num_s((c.get('refiners') or {}).get(k, {}).get('s'))}</td></tr>"
+                        for k, v in (r.get("refiners") or {}).items()) + "</table>")
+    elif f.exists():
         c = json.loads(f.read_text())
         num = lambda v: "-" if v is None else f"{v:.5g}"  # noqa: E731
         b += (f"<p class='note'>Champion: <b>{html.escape(c['champion']['method'])}</b>, NVRS misfit {num(c['champion']['nvrs'])}, "
