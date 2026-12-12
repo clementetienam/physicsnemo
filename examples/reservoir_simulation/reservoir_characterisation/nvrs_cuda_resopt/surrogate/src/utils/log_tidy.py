@@ -50,6 +50,23 @@ def install():
     orig_handle = logging.Handler.handle
     orig_format = logging.Formatter.format
 
+    _pend: dict = {}  # per handler: a section rule waiting for the next line
+
+    def _is_rule(rec):
+        r = rec.getMessage().rstrip("\n")
+        return r[:1] in "-=" and len(r.strip()) >= 70 and set(r.strip()) <= set("-=")
+
+    def emit(self, rec):
+        """Section rules wait for the next line: before an "Iteration k of n" line they are dropped
+        (that line brings its own solid rules)."""
+        if rec.levelno <= logging.INFO and _is_rule(rec):
+            _pend.setdefault(id(self), rec)
+            return True
+        p = _pend.pop(id(self), None)
+        if p is not None and not _ITER.match(rec.getMessage().strip()):
+            orig_handle(self, p)
+        return orig_handle(self, rec)
+
     def handle(self, record):
         if record.levelno <= logging.INFO:
             if not rank0:
@@ -71,7 +88,7 @@ def install():
                 else:
                     held = _held.pop(id(self))
                     _last[id(self)] = "iter"
-                    orig_handle(self, held)
+                    emit(self, held)
             if getattr(record, "before_iter", False):
                 _state["iter"] = False
             raw = record.getMessage().rstrip("\n")
@@ -98,7 +115,7 @@ def install():
                 _last[id(self)] = "title"
             else:
                 _last[id(self)] = "rule" if full_rule else "text"
-        return orig_handle(self, record)
+        return emit(self, record)
 
     def fmt(self, record):
         if record.levelno <= logging.INFO:
@@ -114,10 +131,12 @@ def install():
             if it:  # "Iteration 1/4", then that iteration's lines indented until the next full rule
                 _state["iter"] = True
                 k, n = int(it.group(1)), int(it.group(2))
-                return f"  Iteration {k}/{n}  -  {100 * k // max(n, 1)} % complete"
+                solid = "\u2500" * 78
+                return f"{solid}\n  Iteration {k}/{n}  -  {100 * k // max(n, 1)} % complete\n{solid}"
             if m[:1] in "-=" and set(m.strip()) <= set("-=") and len(m.strip()) >= 70:
-                _state["iter"] = False  # a full rule closes the iteration
-                return _RULE
+                was = _state["iter"]
+                _state["iter"] = False  # a full rule closes the iteration: solid, like its top
+                return "\u2500" * 78 if was else _RULE
             if not m or m[0] in " -|":
                 out = m
             else:
