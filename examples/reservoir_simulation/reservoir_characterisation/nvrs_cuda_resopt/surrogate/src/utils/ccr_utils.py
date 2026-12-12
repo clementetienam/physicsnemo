@@ -1321,6 +1321,13 @@ def Forward_model_ensemble(
     # sim = np.hstack(sim)
     
 
+    # ── Open/shut flag per producer and step (deck SCHEDULE): a well that is shut or not yet
+    #    drilled produces nothing in the simulator, so its predicted oil, water and gas are zero
+    #    there.  Same in compare and HM (both call this function).  NORNE_WELL_OPEN_MASK=0: off.
+    from utils.well_open_mask import apply_open_mask
+    ouut_p, _open = apply_open_mask(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg)
+    resultss["well_open"] = _open  # (steps, 3 * N_pr) 1 open / 0 shut, or None
+
     # ── Build sim ────────────────────────────────────────────────────────────
     sim = []
     for zz in range(ouut_p.shape[0]):
