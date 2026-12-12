@@ -152,8 +152,8 @@ def _forward_body(base, title_note, member):
     for i, h in enumerate(heads):
         d = base / "PINO" / h
         b += (f"<details {'open' if i == 0 else ''}><summary>{HEAD_NAME[h]}: accuracy and well rates</summary>"
-              f"{img(d / 'R2L2.png')}<div class='g3'>{img(d / 'WOPR.png', 'WOPR')}{img(d / 'WWPR.png', 'WWPR')}"
-              f"{img(d / 'WGPR.png', 'WGPR')}</div>{img(d / 'Compare_time.png', 'run time', 800)}</details>")
+              f"{img(d / 'R2L2.png')}{img(d / 'WOPR.png', 'WOPR', 1800)}{img(d / 'WWPR.png', 'WWPR', 1800)}"
+              f"{img(d / 'WGPR.png', 'WGPR', 1800)}{img(d / 'Compare_time.png', 'run time', 800)}</details>")
     if (base / "Histogram.png").exists():
         b += "<h2>Well-model comparison</h2>" + img(base / "Histogram.png", width=1000)
     return b
