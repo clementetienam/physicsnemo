@@ -1078,6 +1078,18 @@ def _log_rmse_change(tinuke, tinukebest, prev_mean, prev_best, dist, logger):
             logger.info(f"  RMSE {label} — no change")
 
 
+def plot_localisation_3d(look_xyz, path):
+    """look_xyz: (nx, ny, nz) localisation weight, NaN where inactive -> one 3-D corner-point figure."""
+    import sys as _sys
+    _viz = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                        "runs", "norne_wf", "viz"))
+    if _viz not in _sys.path:
+        _sys.path.insert(0, _viz)
+    import norne3d
+    return norne3d.rock_panel(path, "Covariance localisation (Gaspari-Cohn weight)",
+                              [("Localisation weight", "jet", np.asarray(look_xyz, float))])
+
+
 def _build_localisation_rank_aware(nx, ny, nz, Ne,
                                    gas_injectors, producers, injectors,
                                    effec, dist, oldfolder, device):
@@ -1114,6 +1126,12 @@ def _build_localisation_rank_aware(nx, ny, nz, Ne,
         plt.savefig("../RESULTS/HM_RESULTS/Localisation_matrix.png")
         plt.clf()
         plt.close()
+        # the same weights as a 3-D field on Norne's corner-point grid (the renderer of the compare
+        # pages: elev 30, azim 45, jet, well heads), inactive cells left out
+        try:
+            plot_localisation_3d(look, "../RESULTS/HM_RESULTS/Localisation_matrix_3d.png")
+        except Exception as _ex:  # a figure must never stop the history matching
+            print(f"  localisation 3-D figure skipped: {type(_ex).__name__}: {_ex}", flush=True)
 
     return locmat_np
 
