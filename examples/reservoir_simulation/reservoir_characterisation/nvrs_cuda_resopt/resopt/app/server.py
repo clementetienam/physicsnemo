@@ -685,6 +685,12 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
                 return {"file": str(man[-1]), "lines": lines[-int(n):]}
     if not f.exists():
         return {"file": str(f), "lines": []}
+    if step in _EXT_MARK and f.name == "norne110.log":
+        # a step restarted or stopped by hand gets "== log cleared: <step> (date)" in the chain log
+        # (runs/norne_wf/clear_logs.sh): nothing of the earlier run is shown after it
+        data = f.read_bytes()
+        if data.rfind(f"== log cleared: {step} ".encode()) > data.rfind(_EXT_MARK[step][0].encode()):
+            return {"file": str(f), "lines": []}
     if section and step in _EXT_MARK and step != "label":
         # a finished step: its own section of the chain log, the newest one (start marker to exit marker)
         a, b = _EXT_MARK[step]
