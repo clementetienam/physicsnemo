@@ -68,6 +68,8 @@ CHOICES = {
     "optimise_forward": ["proxy", "surrogate", "nvrs"],
     "target": ["locations", "rates", "both"],
     "competition": ["Yes", "No"],
+    # HM competition: champion by data RMSE alone (field case) or RMSE + rock SSIM to a known true model
+    "champion_rule": ["rmse+ssim", "rmse"],
     # the field parameterisations of resopt/hm/param.py (make()), vcae the default
     "parameterisation": ["vcae", "none", "pca", "dct", "ksvd", "kmeans", "normal_score", "logit", "level_set",
                          "autoencoder", "gan", "wgan", "ddim"],
