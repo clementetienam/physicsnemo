@@ -325,6 +325,7 @@ def run_training_loop(
             total_lossot = 0
             total_lossgt = 0
             total_losspet = 0
+            total_nw = 0.0
             d3, d4, d6, d7 = 0, 0, 0, 0
             for data, datape in zip(labelled_loader_train, labelled_loader_trainp, strict=False):
                 if "PRESSURE" in output_variables:
@@ -395,6 +396,7 @@ def run_training_loop(
                     total_lossgt += training_step_metrics.get("gas_loss", 0.0)
                     optimizer_gas.step()
                 total_losspet += training_step_metrics.get("peacemann_loss", 0.0)
+                total_nw += training_step_metrics.get("near_well_loss", 0.0)
                 optimizer_peacemann.step()
                 num_batchest += 1
                 if cfg.custom.fno_type == "PINO":
@@ -478,6 +480,9 @@ def run_training_loop(
                     log_data["training_data_gas_loss"] = gas_loss
                 log_data["training_loss"] = loss_train
                 log_data["training_data_peacemann_loss"] = peacemann_loss
+                if "near_well_loss" in training_step_metrics:
+                    log_data["near-well loss"] = total_nw / max(num_batchest, 1)
+                    mlflow.log_metric("training_near_well_loss", total_nw / max(num_batchest, 1), step=epoch)
                 # model updates clipped this epoch (out of all), and non-finite gradients zeroed
                 log_data["grad steps clipped"] = float(_clip_count[0])
                 log_data["grad steps non-finite"] = float(_clip_count[1])

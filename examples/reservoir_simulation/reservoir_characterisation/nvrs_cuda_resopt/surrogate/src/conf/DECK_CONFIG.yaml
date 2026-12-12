@@ -407,6 +407,8 @@ custom:
   model_type: "FNO"            # backbone: "FNO" | "TRANSOLVER"
   state_model: "UFNO"          # state heads (pressure, water, oil, gas): "FNO" | "UFNO" (U-FNO)
   well_head_layout: "perwell"   # 1-D FNO well head: "perwell" (one FNO shared by all wells, any number of wells) | "fixed" (old 4 N_pr + 2 head)
+  near_well_rings: 2            # near-well state loss: completion cells + this many rings around them (-1 = off)
+  near_well_weight: 1.0         # its weight (1 - R2 of p, Sw, So, Sg on those cells, per head)
   fno_type: "FNO"              # variant : "FNO" (data-driven) | "PINO" (physics-informed)
 
   # ── Autoregressive training ────────────────────────────────────────────────

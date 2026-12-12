@@ -189,6 +189,57 @@ def initialize_environment() -> tuple[bool, logging.Logger]:
     warnings.filterwarnings("ignore")
     return gpu_available, logger
 
+_NW_CACHE = {}
+
+
+def near_well_settings(cfg):
+    """Near-well loss (as resopt/generic_ar --near-well): DECK_CONFIG custom.near_well_rings (-1 = off)
+    and custom.near_well_weight; NORNE_NEAR_WELL_RINGS / NORNE_NEAR_WELL_WEIGHT override them."""
+    rings = int(os.environ.get("NORNE_NEAR_WELL_RINGS", getattr(cfg.custom, "near_well_rings", -1)))
+    w = float(os.environ.get("NORNE_NEAR_WELL_WEIGHT", getattr(cfg.custom, "near_well_weight", 1.0)))
+    return rings, w
+
+
+def near_well_mask(neededM, rings):
+    """1 on every well's completion cells (producers: prod_mask; injectors: Q, Qw or Qg > 0 at any
+    report step) and `rings` rings of cells around them in the same layer, active cells only.
+    Shape (1, 1, nz, nx, ny), as the state targets."""
+    pm = neededM.get("prod_mask") if hasattr(neededM, "get") else None
+    key = (id(pm), id(neededM.get("actnum")), rings)
+    if key not in _NW_CACHE:
+        act = (neededM["actnum"] > 0.5).float()
+        wm = torch.zeros_like(act) if pm is None else (pm > 0.5).float().to(act.device)
+        for k in ("Q", "Qw", "Qg"):
+            if k in neededM:
+                wm = torch.maximum(wm, (neededM[k] > 0).any(dim=1, keepdim=True).float())
+        if rings > 0:
+            wm = torch.nn.functional.max_pool3d(wm, kernel_size=(1, 2 * rings + 1, 2 * rings + 1),
+                                                stride=1, padding=(0, rings, rings))
+        wm = wm * act
+        _NW_CACHE[key] = wm
+        logger = logging.getLogger(__name__)
+        logger.info(f"near-well loss: pressure, Sw, So, Sg on {int(wm.sum())} cells (completions + {rings} ring(s))")
+    return _NW_CACHE[key]
+
+
+def near_well_loss(predictions, target_chunks, nwm, w):
+    """Squared error on the near-well cells relative to the targets' spread there (1 - R2 on those
+    cells, pooled over the batch), per state head, summed and times w.  The spread is floored at
+    0.01 (in scaled units) so a flat field there (no gas yet) does not blow the term up."""
+    tot = 0.0
+    n = nwm.sum().clamp(min=1.0)
+    for pk, tk, sub in (("pressure", "pressure", "pressure"), ("water", "saturation", "water_sat"),
+                        ("oil", "oil", "oil_sat"), ("gas", "gas", "gas_sat")):
+        if pk not in predictions or tk not in target_chunks:
+            continue
+        y, yh = target_chunks[tk][sub], predictions[pk]
+        nb = n * y.shape[0] * y.shape[1]
+        ym = (y * nwm).sum() / nb
+        var = (((y - ym) ** 2) * nwm).sum() / nb
+        tot = tot + (((yh - y) ** 2) * nwm).sum() / nb / var.clamp(min=1e-4)
+    return w * tot
+
+
 def training_step(
     model,
     inputin,
@@ -305,6 +356,9 @@ def training_step(
         for var in ["pressure", "water", "oil", "gas", "peacemann"]
     }
     metrics_accumulator["peacemanned"] = 0.0
+    _nw_rings, _nw_w = near_well_settings(cfg)
+    if _nw_rings >= 0:
+        metrics_accumulator["near_well_loss"] = 0.0
 
     if cfg.custom.fno_type == "PINO":
         pino_metrics = {
@@ -465,6 +519,12 @@ def training_step(
                     step_loss = step_loss + gas_loss
                     metrics_accumulator["gas_loss"] += gas_loss.item()
                     LW.observe("gas_sat", gas_loss.item())
+
+                # --------- near-well loss (completions + rings) ----------
+                if _nw_rings >= 0:
+                    l_nw = near_well_loss(predictions, target_chunks, near_well_mask(neededM, _nw_rings), _nw_w)
+                    step_loss = step_loss + l_nw
+                    metrics_accumulator["near_well_loss"] += l_nw.item()
 
                 # --------- PINO physics loss ----------
                 prof("physics")
@@ -649,6 +709,11 @@ def training_step(
                     step_loss = step_loss + gas_loss
                     metrics_accumulator["gas_loss"] += gas_loss.item()
                     LW.observe("gas_sat", gas_loss.item())
+
+                if _nw_rings >= 0:
+                    l_nw = near_well_loss(predictions, target_chunks, near_well_mask(neededM, _nw_rings), _nw_w)
+                    step_loss = step_loss + l_nw
+                    metrics_accumulator["near_well_loss"] += l_nw.item()
 
                 # PINO physics loss
                 if (
