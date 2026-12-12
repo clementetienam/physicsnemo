@@ -853,7 +853,7 @@ def build(cfg_path="config/small3p.yaml"):
                   "posterior (&minus;log posterior = &frac12;|&xi;|&sup2; + &Phi;, &xi; the prior-ensemble subspace "
                   "coordinates). The searches move the 30 leading subspace directions; the samplers all of them. "
                   "Coverage: P10&ndash;P90 of the method's own sample on the held-back history (samplers, GA, PSO, "
-                  "RML, DGN).</p>"]
+                  "RML).</p>"]
         allrows = []
         for x in refd:
             R = json.loads((x["dir"] / "refine.json").read_text())["rows"]

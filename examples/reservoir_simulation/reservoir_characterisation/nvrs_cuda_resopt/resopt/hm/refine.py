@@ -28,7 +28,7 @@ xi ~ N(0, I_r) under the prior):
     -log posterior(xi) = 1/2 |xi|^2 + Phi(xi),   Phi = 1/2 |(g(z(xi)) - d) / sigma|^2
 
 so the start is reproduced exactly (a level-set member is not in the prior span) and the prior
-term is the ensemble's own.  The searches (L-BFGS, GA, PSO, RML, DGN) move xi in its ``k``
+term is the ensemble's own.  The searches (L-BFGS, GA, PSO, RML) move xi in its ``k``
 leading directions (the subspace is ordered by the prior's singular values); the samplers
 (pCN-MCMC, SMC) move all r.
 
@@ -40,16 +40,13 @@ leading directions (the subspace is ordered by the prior's singular values); the
   rml    randomised maximum likelihood (Oliver 1996; Kitanidis 1995): n samples, each minimising
          1/2 |xi - xi_j|^2 + 1/2 |(g - d_j)/sigma|^2 with a prior draw xi_j and perturbed data d_j
          by L-BFGS-B from the start -- a posterior sample per objective
-  dgn    distributed Gauss-Newton with trust regions (Gao, Vink, Chen et al. 2017, SPE J.): the
-         same RML objectives solved together, each Gauss-Newton step's sensitivity fitted by
-         least squares to the forward runs of all points visited so far (no adjoint)
   pcn    preconditioned Crank-Nicolson MCMC (Cotter et al. 2013), chains started at xi_s, the
          step size adapted to an acceptance of 0.25 during burn-in
   smc    tempered sequential Monte Carlo from q = N(xi_s, cov of the matched ensemble) to the
          posterior (resopt.hm.sampling.smc)
 
 Each method returns its best point (highest posterior density visited) and, for the samplers and
-RML/DGN, its sample, so a spread can be scored as well.
+RML, its sample, so a spread can be scored as well.
 """
 
 from __future__ import annotations
@@ -59,13 +56,13 @@ import time
 import numpy as np
 from scipy.optimize import minimize
 
-METHODS = ("lbfgs", "ga", "pso", "rml", "dgn", "pcn", "smc")
+METHODS = ("lbfgs", "ga", "pso", "rml", "pcn", "smc")
 
 
 class Target:
     """The posterior on the displacement coordinates.  ``phi_batch(Z (P, n_z)) -> (P,)`` data
     misfit of parameter vectors; ``forward_batch(Z) -> G (P, n_d)`` predictions on the assimilated
-    data (RML / DGN need the vector)."""
+    data (RML needs the vector)."""
 
     def __init__(self, sub, z_start, forward_batch, d, sd):
         self.sub, self.zs = sub, np.asarray(z_start, float)
@@ -203,23 +200,6 @@ def rml(t, k=30, n=10, iters=25, h=0.05, seed=1, log=print):
     return X[int(np.argmin(f))], X, [float(v) for v in np.sort(f)]
 
 
-def dgn(t, k=30, n=10, iters=12, radius=1.0, seed=1, log=print):
-    """Gao et al. (2017) distributed Gauss-Newton on the same n RML objectives as ``rml``
-    (resopt.hm.surrogate_hm.dgn), in the k leading coordinates."""
-    from resopt.hm.surrogate_hm import dgn as _dgn
-    emb = _embed(t, k)
-    Xstar, Dstar = _rml_targets(t, n, seed)
-    rng = np.random.default_rng(seed + 7)
-    E0 = 0.3 * rng.standard_normal((n, k))  # starts scattered round the start member
-    E0[0] = 0.0
-    E, _G, hist, nf = _dgn(lambda E: t.G(emb(E)), E0, Xstar[:, :k] - t.xs[:k], Dstar, t.sd ** 2, iters=int(iters),
-                           radius=float(radius))
-    X = emb(E)
-    f = t.nlp(X)
-    log(f"    DGN (Gao et al. 2017): {n} objectives, {nf} forward runs, -log posterior best {f.min():.5g}")
-    return X[int(np.argmin(f))], X, hist
-
-
 def pcn_(t, chains=20, steps=40, beta=0.2, log=print):
     from resopt.hm.sampling import pcn
     r = pcn(lambda Xi: t.phi(Xi), np.repeat(t.xs[None], int(chains), 0), n_steps=int(steps), beta=float(beta))
@@ -252,8 +232,6 @@ def refine(t, methods, ens_xi=None, cfg=None, log=print):
             x, S, h = pso(t, k, int(cfg.get("pop", 40)), int(cfg.get("gens", 30)), float(cfg.get("box", 2.0)), log=log)
         elif m_ == "rml":
             x, S, h = rml(t, k, int(cfg.get("rml_samples", 10)), int(cfg.get("rml_iters", 25)), log=log)
-        elif m_ == "dgn":
-            x, S, h = dgn(t, k, int(cfg.get("rml_samples", 10)), int(cfg.get("dgn_iters", 12)), log=log)
         elif m_ == "pcn":
             x, S, h = pcn_(t, int(cfg.get("pcn_chains", 20)), int(cfg.get("pcn_steps", 40)), log=log)
         elif m_ == "smc":

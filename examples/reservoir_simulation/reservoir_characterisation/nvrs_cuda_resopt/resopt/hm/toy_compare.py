@@ -30,7 +30,7 @@ Problem
 
 Methods (the resopt code itself)
   ensemble, in the VCAE latent space:  EKI, aREKI, ES-MDA, IES (Evensen 2019), IES2 (Luo 2015),
-                                        EnRML, DGN
+                                        EnRML
   sampling, prior-ensemble subspace of the latent space:  pCN-MCMC, SMC
   gradient, grid space (ln k in every cell):  RML (perturbed data, prior term from the ensemble
                                               std), ADJOINT (deterministic, TV + discrepancy)
@@ -53,7 +53,6 @@ from resopt.hm.ensemble import history_match
 from resopt.hm.gradient import deterministic_adjoint
 from resopt.hm.param import make
 from resopt.hm.sampling import Subspace, pcn, smc
-from resopt.hm.surrogate_hm import dgn
 
 N_GRID = 24
 WELL_IJ = [(i, j) for j in (3, 9, 14, 20) for i in (3, 9, 14, 20)]
@@ -189,15 +188,6 @@ def run_case(seed=7, members=40, infl=0.5, out=None, methods=None, tag=""):
         record(name, P.decode(Z), G, res.misfit_mean, t0, r0, map_in_subspace(Z, G), "ensemble")
 
     rng = np.random.default_rng(0)
-    if want("DGN"):
-        t0, r0 = time.time(), fwd.runs
-        mu, s_ = Z0.mean(0), Z0.std(0) + 1e-9
-        Dst = d + rng.standard_normal((len(Z0), nd)) * sd
-        Xs, Gs, hist, _ = dgn(lambda X: fz(mu + X * s_), (Z0 - mu) / s_, (Z0 - mu) / s_, Dst, Cd, iters=12)
-        Z = mu + Xs * s_
-        G = fz(Z)
-        record("DGN", P.decode(Z), G, hist, t0, r0, map_in_subspace(Z, G), "ensemble")
-
     # sampling alone, from the prior
     phi_xi = lambda Xi: phi_of(fz(sub.z(Xi)))  # noqa: E731
     xi0 = sub.coords(Z0)
@@ -471,7 +461,7 @@ figcaption{{color:var(--mute);font-size:13px}}
 <h1>History matching on a channel toy: every method</h1>
 <p class="mute">24 x 24 ln k field, 2-3 sinuous sand channels (ln k ~ 5) in shale (ln k ~ 1): a non-Gaussian, bimodal prior.
 Forward model: steady single-phase Darcy flow, 16 wells each pulsed in turn, pressure read at all 16 (256 nonlinear data, 2 % noise).
-The resopt code itself: ensemble methods (EKI, aREKI, ES-MDA, IES2, EnRML, DGN) and the samplers (pCN, SMC) in the VCAE latent space;
+The resopt code itself: ensemble methods (EKI, aREKI, ES-MDA, IES2, EnRML) and the samplers (pCN, SMC) in the VCAE latent space;
 RML and ADJOINT (deterministic, total variation + discrepancy principle) on ln k in every cell; HYBRID = IES2 -> pCN -> SMC -> ADJOINT, each stage
 started from the previous stage's MAP. MAP: the member of highest posterior density (RML: lowest data misfit).</p>
 {multi}

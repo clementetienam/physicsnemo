@@ -773,8 +773,7 @@ def st_hm(a):
 
     lo, hi = np.log(1.0), np.log(20000.0)  # permeability bounds, mD (Norne minn/maxx)
     if method.upper() in ("ADJOINT", "RML") and sur is None and method.upper() == "RML":
-        method = "DGN"  # RML on NVRS: the same N objectives, solved derivative-free by DGN
-        print("  RML with NVRS-CUDA: each member's RML objective is solved by distributed Gauss-Newton")
+        raise ValueError("RML needs the surrogate's gradient: not available on NVRS-CUDA")
     if method.upper() == "RML":  # randomised maximum likelihood, one adjoint-driven L-BFGS-B per member
         from scipy.optimize import minimize
         n_rml = min(int(c.get("rml_members", 10)), len(M) - 1)
@@ -812,21 +811,6 @@ def st_hm(a):
                      options={"maxiter": int(c.get("max_iter", 20))})
         np.savez_compressed(out / "posterior_ADJOINT.npz", logperm=r.x[None].astype(np.float32), misfit=hist)
         print(f"  objective {hist[0]:.4g} -> {r.fun:.4g} in {r.nit} L-BFGS-B iterations ({len(hist)} gradients)")
-        return 0
-    if method.upper() == "DGN" or method == "DGN":  # distributed Gauss-Newton in the ensemble-PCA subspace (Gao et al. 2017)
-        from resopt.hm.surrogate_hm import dgn
-        Mp = M[1:]
-        mu = Mp.mean(0)
-        U, s, Vt = np.linalg.svd((Mp - mu) / np.sqrt(len(Mp) - 1), full_matrices=False)
-        B = (s[:, None] * Vt)  # rows: principal directions scaled by their sd; m = mu + z @ B, z ~ N(0, I)
-        Z0 = np.linalg.lstsq(B.T, (Mp - mu).T, rcond=None)[0].T
-        rng = np.random.default_rng(0)
-        Dstar = d_true + rng.standard_normal((len(Z0), d_true.size)) * np.sqrt(Cd)
-        fz = lambda Z: forward(np.clip(mu + Z @ B, lo, hi))  # noqa: E731
-        Z, G, hist, nf = dgn(fz, Z0, Z0.copy(), Dstar, Cd, iters=int(c.get("max_iter", 12)))
-        np.savez_compressed(out / "posterior_DGN.npz", logperm=np.clip(mu + Z @ B, lo, hi).astype(np.float32),
-                            misfit_mean=hist)
-        print(f"  DGN: mean objective {hist[0]:.4g} -> {hist[-1]:.4g}; {nf} forward runs")
         return 0
     n_times = len(lay.times)
     res = history_match(M[1:], forward, d_true, Cd, method=c["assimilation"], n_assim=c["n_assim"],

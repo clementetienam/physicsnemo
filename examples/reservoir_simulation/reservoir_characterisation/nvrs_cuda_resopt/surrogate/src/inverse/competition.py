@@ -7,7 +7,7 @@
    its well model) and the same data (WOPR, WWPR, WGPR; zero points removed; Norne's row scaling
    and Cd):
        aREKI and ES-MDA exactly as the Norne code runs them (inverse/history_matching.py loop),
-       and on top EnRML, IES2 (resopt.hm.ensemble) and DGN (resopt.hm.refine, from
+       and on top EnRML and IES2 (resopt.hm.ensemble) (resopt.hm.refine, from
        the prior mean).
    Parameters are the rock as aREKI updates it (PERM, PORO, FAULT), no new parameterisation.
    Every ensemble iteration and refiner step runs on the surrogate: NVRS-CUDA is never inside a loop.
@@ -210,7 +210,7 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
     return emb(best[1][None])[0], None, hist
 
 
-MAX_NVRS = 10   # the entrants' best members (6 ensemble methods, DGN) + the L-BFGS result, at most 10
+MAX_NVRS = 10   # the entrants' best members + the L-BFGS result, at most 10
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
@@ -234,7 +234,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             f"parameters damped")
     else:
         _loc_kw = lambda m: {}  # noqa: E731
-    from resopt.hm.refine import Target, rml, dgn
+    from resopt.hm.refine import Target, rml
     from resopt.hm.sampling import Subspace
 
     cfg = dict(cfg or {})
@@ -250,9 +250,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     def fwd(Z):
         Zc = clip(Z)
         G = forward(Zc)
-        # if _cur[0] is not None and Zc.shape[0] == np.atleast_2d(prior).shape[0]:
-        # DGN evaluates its n samples (not the 200-member ensemble) each iteration: tracked the same way
-        if _cur[0] is not None and (Zc.shape[0] == np.atleast_2d(prior).shape[0] or _cur[0] == "DGN"):
+        if _cur[0] is not None and Zc.shape[0] == np.atleast_2d(prior).shape[0]:
             try:
                 R_ = np.linalg.norm(np.atleast_2d(G) - d[None, :], axis=1) / d.size
                 r_, m_ = float(np.min(R_)), float(np.mean(R_))
@@ -276,7 +274,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         f = lambda v: f"{float(v):12.4f}" if v is not None else f"{'-':>12s}"  # noqa: E731
         ch = lambda c, p: f"{'prior':>10s}" if p is None else f"{float(c) - float(p):+10.4f}"  # noqa: E731
         # _mx = 1 if name == "EnKF" else int(cfg.get("max_iter", 10))
-        _mx = int(cfg.get("dgn_iters", 6)) + 1 if name == "DGN" else int(cfg.get("max_iter", 10))  # DGN: + its final scoring forward
+        _mx = int(cfg.get("max_iter", 10))
         log("\u2500" * 78)
         log(f"  {name} forward {k} of up to {_mx + 1}")
         log("\u2500" * 78)
@@ -483,7 +481,6 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # competition_settings.run_rml is "Yes"; chosen alone (assimilation: RML) it still runs
     # _run_rml = (only is None and str(cfg.get("run_rml", "No")) == "Yes") or only == "RML"
     _run_rml = False  # RML removed everywhere (user 2026-12-12); its code stays below, never run
-    _run_dgn = only is None or only == "DGN"
     if _run_rml:
         _head("RML (Randomised Maximum Likelihood, Gauss-Newton per sample)", [
             ("samples", int(cfg.get("rml_samples", 10))), ("iterations", int(cfg.get("rml_iters", 6))),
@@ -496,22 +493,6 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             enter("RML", t.z(S), time.time() - t1)
         except Exception as ex:
             log(f"  [RML] failed: {type(ex).__name__}: {ex}")
-    if _run_dgn:
-        t1 = time.time()
-        _head("DGN (Distributed Gauss-Newton, Gao et al. 2017)", [
-            ("samples", int(cfg.get("dgn_samples", 10))), ("iterations", int(cfg.get("dgn_iters", 6))),
-            ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
-            ("forward", "surrogate (all report steps)")])
-        try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
-            t = Target(sub, prior.mean(0), fwd, d, sd)
-            _cur[0] = "DGN"  # per-iteration table like ES-MDA (fwd), running best entered by enter()
-            _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
-                          iters=int(cfg.get("dgn_iters", 6)), log=log)
-            enter("DGN", t.z(S), time.time() - t1)
-        except Exception as ex:
-            _cur[0] = None
-            log(f"  [DGN] failed: {type(ex).__name__}: {ex}")
-
     n_nvrs = [0]
 
     def _check_local(z, tag):

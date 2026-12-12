@@ -77,16 +77,16 @@ CHOICES = {
 # Where the same key has a different choice set in one place (dotted path -> options).
 CHOICES_BY_PATH = {
     # "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA"],
-    # "history_matching.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES2", "DGN", "RML",
+    # "history_matching.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES2", "RML",
     #                                   "ADJOINT", "DDPM-DSI"],
     # EKI and RML removed (user 2026-12-12)
     # EnKF removed too (user 2026-12-12)
     # IES removed too (user 2026-12-12)
-    "history_matching.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2", "DGN",
+    "history_matching.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2",
                                       "ADJOINT", "DDPM-DSI"],
     # Norne: any of the nine alone (competition "No"), or the main loop of the competition (aREKI / ESMDA)
-    # "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES2", "RML", "DGN"],
-    "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2", "DGN"],
+    # "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES2", "RML"],
+    "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2"],
     "custom.geostats.type_geo": [1, 2, 3],
     "custom.geostats.mps.training_image": ["channels", "checkerboard", "strebelle", "lines", "bangladesh", "stones", "maze", "file"],
     "custom.geostats.mps.method": ["mps_snesim_tree", "mps_snesim_list", "mps_genesim"],

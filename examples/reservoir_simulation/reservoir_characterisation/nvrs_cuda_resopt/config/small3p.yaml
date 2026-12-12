@@ -57,7 +57,7 @@ history_matching:
   # Forward model: nvrs (NVRS-CUDA) or surrogate (the autoregressive surrogate)
   forward: nvrs
   # Method: auto (by forward model: nvrs -> ADJOINT alone, surrogate -> HYBRID), IES2 (iES version 2,
-  # Luo 2015; the default ensemble method), aREKI, EKI, ESMDA, EnKF, EnRML, IES (Evensen 2019), DGN,
+  # Luo 2015; the default ensemble method), aREKI, EKI, ESMDA, EnKF, EnRML, IES2,
   # RML, ADJOINT (deterministic, grid), PCN, SMC, or HYBRID (IES2 -> pCN -> SMC -> ADJOINT, each stage
   # started from the previous stage's MAP)
   method: auto
@@ -164,7 +164,6 @@ history_matching:
     - [IES2, nvrs, none]
     - [EnRML, nvrs, vcae]
     # - [EnKF, nvrs, vcae]  (EnKF removed 2026-12-12)
-    - [DGN, nvrs, vcae]
     - [ADJOINT, nvrs, none]
     # - [RML, surrogate, vcae]  (RML removed 2026-12-12)
     - [ADJOINT, surrogate, none]

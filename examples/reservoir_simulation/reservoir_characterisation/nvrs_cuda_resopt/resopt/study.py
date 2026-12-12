@@ -31,7 +31,7 @@ On a case with a known truth (resopt.cases.synthetic) the study is a closed loop
   surrogate  the autoregressive surrogate trained on those runs (only if a forward model
              below asks for it and none exists, or retrain is set)
   hm         history matching on the data up to assimilate_until; every method
-             (aREKI ESMDA EnKF EnRML IES DGN RML ADJOINT) on the chosen forward (NVRS or
+             (aREKI ESMDA EnRML IES2 RML ADJOINT) on the chosen forward (NVRS or
              surrogate) in the chosen parameterisation (resopt.hm.param); the matched
              ensemble is then checked against the history it did not see
              (assimilate_until .. history_end)
@@ -998,16 +998,6 @@ class Study:
             if cache.get("Z") is None or np.shape(cache["Z"]) != np.shape(Zp) or not np.allclose(cache["Z"], Zp):
                 fwd_full(Zp)
             Gp = cache["G"]
-        elif meth in ("DGN", "RML") and sur is None:
-            from resopt.hm.surrogate_hm import dgn
-            mu, sd = Z0.mean(0), Z0.std(0) + 1e-9
-            rng = np.random.default_rng(0)
-            Dst = d[A] + rng.standard_normal((len(Z0), A.sum())) * np.sqrt(Cd[A])
-            Xs, Gs, hist, nf = dgn(lambda X: fwd_full(mu + X * sd)[:, A], (Z0 - mu) / sd, (Z0 - mu) / sd, Dst, Cd[A],
-                                   iters=int(h.get("max_iter", 8)))
-            Zp = mu + Xs * sd
-            fwd_full(Zp)
-            Gp = cache["G"]
         elif meth == "ADJOINT" and sur is None:
             # deterministic, on the grid, the gradient from NVRS-CUDA's own discrete adjoint
             # (per-cell ln k, producer well data; resopt.hm.nvrs_adjoint.CellAdjoint)
@@ -1041,7 +1031,7 @@ class Study:
             poro_match = Pp
             P = make("none", self.dims, self.lo, self.hi)
             cache["Z"], cache["G"] = Zp, Gp
-        elif meth in ("RML", "ADJOINT", "DGN", "LBFGS"):
+        elif meth in ("RML", "ADJOINT", "LBFGS"):
             if sur is None:
                 raise ValueError(f"{meth} on NVRS-CUDA: only ADJOINT has NVRS's own gradient; RML runs on the surrogate")
             if meth == "ADJOINT":
@@ -1071,13 +1061,13 @@ class Study:
 
     def _refine(self, tag, param, sur, M0, d, Cd, A, F, lay, h):
         """The MAP and the best-fitting member of a matched ensemble, each taken further by L-BFGS,
-        GA, PSO, RML, DGN (Gao et al. 2017), pCN-MCMC and SMC (resopt.hm.refine) on the same
+        GA, PSO, RML, pCN-MCMC and SMC (resopt.hm.refine) on the same
         surrogate forward and posterior; a level-set member keeps its own porosity, a DCT / VCAE
         one the porosity fit.  Writes <tag>/refine.json and <tag>/refine_fields.npz."""
         from resopt.hm.refine import Target, refine
         from resopt.hm.sampling import Subspace
         rc = dict(h.get("refine") or {})
-        methods = [str(m).lower() for m in rc.get("methods", ["lbfgs", "ga", "pso", "rml", "dgn", "pcn", "smc"])]
+        methods = [str(m).lower() for m in rc.get("methods", ["lbfgs", "ga", "pso", "rml", "pcn", "smc"])]
         z = np.load(self.out / tag / "posterior.npz")
         Mp = np.asarray(z["logk"], float)
         starts = {"MAP": int(z["map_idx"]), "best": int(z["best_idx"])}

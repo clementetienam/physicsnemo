@@ -16,7 +16,7 @@
 #
 # Author: Clement Etienam
 
-"""History matching through the autoregressive surrogate: alpha-REKI vs adjoint-RML vs DGN.
+"""History matching through the autoregressive surrogate: alpha-REKI vs adjoint-RML.
 
     python -m resopt.hm.surrogate_hm --model runs/norne_ar/new.pt --truth 99 --gpu 1
 
@@ -43,10 +43,6 @@ Adjoint-RML  randomised maximum likelihood (Oliver, He & Reynolds 1996; Kitanidi
              x_j = argmin 1/2||C_d^{-1/2}(G(x) - d*_j)||^2 + 1/2||x - x*_j||^2,
              d*_j ~ N(d, C_d), x*_j ~ N(0, I); L-BFGS with exact surrogate-adjoint gradients,
              all samples in one batch (the objective is separable)
-DGN          Distributed Gauss-Newton (Gao et al. 2017): the same RML objectives advanced in
-             parallel by Gauss-Newton trust-region steps, each with a sensitivity matrix from a
-             least-squares linear fit to its nearest previously simulated points (no
-             derivatives of the forward map); every simulation joins the shared training set.
 """
 
 from __future__ import annotations
@@ -80,55 +76,14 @@ def fault_map(static: np.ndarray):
     return fid, E
 
 
-def dgn(forward_np, X0, Xstar, Dstar, Cd, iters=12, radius=1.0, k_near=None):
-    """Distributed Gauss-Newton with trust regions for N RML objectives (Gao et al. 2017)."""
-    N, n = X0.shape
-    isd = 1 / np.sqrt(Cd)
-    X, G = X0.copy(), forward_np(X0)
-    TX, TG = [X.copy()], [G.copy()]
-    obj = lambda x, g, j: 0.5 * np.sum(((g - Dstar[j]) * isd) ** 2) + 0.5 * np.sum((x - Xstar[j]) ** 2)  # noqa: E731
-    f = np.array([obj(X[j], G[j], j) for j in range(N)])
-    R = np.full(N, radius)
-    hist, nfwd = [float(f.mean())], N
-    k_near = k_near or min(3 * n, 400)
-    for _ in range(iters):
-        AX, AG = np.concatenate(TX), np.concatenate(TG)
-        steps = np.zeros_like(X)
-        for j in range(N):
-            dist = np.linalg.norm(AX - X[j], axis=1)
-            nb = np.argsort(dist)[1:k_near + 1]
-            dX, dG = AX[nb] - X[j], AG[nb] - G[j]
-            Sj = np.linalg.lstsq(dX, dG, rcond=1e-6)[0].T  # (n_d, n) linear-interpolation sensitivity
-            A = (Sj * isd[:, None] ** 2).T @ Sj + np.eye(n)
-            gr = (Sj * isd[:, None] ** 2).T @ (G[j] - Dstar[j]) + (X[j] - Xstar[j])
-            s = -np.linalg.solve(A, gr)
-            nrm = np.linalg.norm(s)
-            steps[j] = s if nrm <= R[j] else s * (R[j] / nrm)
-        Xn = X + steps
-        Gn = forward_np(Xn)
-        nfwd += N
-        TX.append(Xn.copy())
-        TG.append(Gn.copy())
-        for j in range(N):
-            fn = obj(Xn[j], Gn[j], j)
-            if fn < f[j]:
-                X[j], G[j], f[j] = Xn[j], Gn[j], fn
-                R[j] = min(R[j] * 2.0, 10.0)
-            else:
-                R[j] = max(R[j] * 0.5, 1e-3)
-        hist.append(float(f.mean()))
-    return X, G, hist, nfwd
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=str(ROOT / "runs" / "norne_ar" / "new.pt"))
     ap.add_argument("--truth", type=int, default=99)
     ap.add_argument("--rank", type=int, default=30)
     ap.add_argument("--ne", type=int, default=100, help="alpha-REKI ensemble size")
-    ap.add_argument("--ns", type=int, default=20, help="RML samples (adjoint and DGN)")
+    ap.add_argument("--ns", type=int, default=20, help="RML samples (adjoint)")
     ap.add_argument("--lbfgs-iters", type=int, default=40)
-    ap.add_argument("--dgn-iters", type=int, default=12)
     ap.add_argument("--n-err", type=int, default=20, help="held-out realisations used to measure surrogate error")
     ap.add_argument("--gpu", type=int, default=0)
     ap.add_argument("--chunk", type=int, default=20)
@@ -300,7 +255,7 @@ def main(argv=None):
     report("aREKI", hm.ensembles[-1], {"iterations": len(hm.alphas), "forward_evals": n_eval["forward"],
                                       "wall_s": time.time() - t0, "alphas": hm.alphas, "misfit_history": hm.misfit_mean})
 
-    # ---------------- RML targets shared by adjoint and DGN
+    # ---------------- RML targets (adjoint)
     Dstar = d_obs[None] + np.sqrt(Cd)[None] * rng.standard_normal((a.ns, d_obs.size))
     Xstar = rng.standard_normal((a.ns, r + nf))
 
@@ -325,12 +280,6 @@ def main(argv=None):
     opt.step(closure)
     report("adjoint_RML", Z.detach().cpu().numpy(), {"forward_evals": n_eval["forward"], "adjoint_evals": n_eval["backward"],
                                                      "wall_s": time.time() - t0, "objective_history": hist})
-
-    # ---------------- DGN
-    n_eval["forward"] = 0
-    t0 = time.time()
-    Xd, _, dh, nf_ = dgn(forward_np, Xstar.copy(), Xstar, Dstar, Cd, iters=a.dgn_iters)
-    report("DGN", Xd, {"forward_evals": nf_, "iterations": a.dgn_iters, "wall_s": time.time() - t0, "objective_history": dh})
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

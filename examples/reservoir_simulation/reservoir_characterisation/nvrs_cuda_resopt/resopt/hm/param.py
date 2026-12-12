@@ -18,7 +18,7 @@
 
 """Parameterisations of non-Gaussian rock fields for history matching.
 
-An ensemble method (aREKI, ES-MDA, EnKF, EnRML, IES) or DGN updates a latent vector z;
+An ensemble method (aREKI, ES-MDA, EnRML, IES2) updates a latent vector z;
 the forward model sees the field decode(z).  Kalman-type updates are linear and
 Gaussian, so a channelised field updated directly loses its channels; updating a
 latent space that the decoder maps back onto the prior's geology keeps them.  This
