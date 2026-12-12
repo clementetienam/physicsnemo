@@ -129,7 +129,7 @@ class RateProxyFNO1d(nn.Module):
         from utils.model_utils import create_fno_model
         self.fno = create_fno_model(n_in, T, 1, dev, num_fno_modes=32, latent_channels=64,
                                     decoder_layer_size=64, padding=54, num_fno_layers=5,
-                                    decoder_layers=4, dimension=1)
+                                    decoder_layers=4, dimension=1, perwell=False)
         self.n_in, self.T = n_in, T
         self.out = nn.Conv1d(1, 3, 1)
 

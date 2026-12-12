@@ -370,6 +370,7 @@ def create_fno_model(
     num_fno_layers=4,
     padding=8,
     num_fno_modes=16,
+    perwell=True,               # False: never the per-well well head (other 1-D FNOs)
 ):
     """
     Create a Fourier Neural Operator (FNO) with a Sym-equivalent
@@ -417,7 +418,7 @@ def create_fno_model(
     # The 1-D well head (input 4 N_pr + 2 channels, output n_q N_pr): built per well, one FNO
     # shared by every well, so any number of wells (new wells in placement) goes through it.
     # DECK_CONFIG custom.well_head_layout: "perwell" (default) | "fixed" (the old 22-column head).
-    if dimension == 1 and well_head_layout() == "perwell" and input_dim > 2 and (input_dim - 2) % 4 == 0:
+    if dimension == 1 and perwell and well_head_layout() == "perwell" and input_dim > 2 and (input_dim - 2) % 4 == 0:
         n_pr = (input_dim - 2) // 4
         if steppi % n_pr == 0:
             return PerWellFNO(steppi // n_pr, output_shape, device, decoder_layers=decoder_layers,
