@@ -894,7 +894,7 @@ def run_history_matching_loop(
             for k_, n_ in _comp_layout:
                 parts[k_] = np.asarray(z[o:o + n_], float).reshape(-1, 1)
                 o += n_
-            kk = parts["PERM"] * (float(maxK) if parts["PERM"].max() <= 1.0 + 1e-6 else 1.0)  # deck in mD
+            kk = parts["PERM"] * (float(np.asarray(maxK).ravel()[0]) if parts["PERM"].max() <= 1.0 + 1e-6 else 1.0)  # deck in mD
             here = os.getcwd()
             copy_files(cfg.custom.file_location, folder)
             save_files(kk.astype(np.float32), parts["PORO"].astype(np.float32), parts["FAULT"].astype(np.float32),
@@ -985,7 +985,7 @@ def run_history_matching_loop(
                 from inverse.inversion_operation_misc import read_until_line as _rul
                 _kt = np.asarray(_rul(to_absolute_path("../simulator_data/permx.dat")), float).ravel()
                 _pt = np.asarray(_rul(to_absolute_path("../simulator_data/porosity.dat")), float).ravel()
-                _comp_truth = {"PERM": _kt / float(maxK), "PORO": _pt}  # the HM variables: k / maxK, porosity
+                _comp_truth = {"PERM": _kt / float(np.asarray(maxK).ravel()[0]), "PORO": _pt}  # the HM variables: k / maxK, porosity
             except Exception as _ex:
                 logger.info(f"  true rock not read ({type(_ex).__name__}: {_ex}); champion by RMSE alone")
         _comp_out = run_competition(
