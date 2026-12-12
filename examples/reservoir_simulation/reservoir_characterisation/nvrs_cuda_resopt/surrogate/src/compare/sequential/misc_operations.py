@@ -670,6 +670,17 @@ def Add_marker(plt, XX, YY, locc):
             )
 
 
+def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2"):
+    """Per-well box text. R² divides by the spread of the truth, so for a well that is almost
+    shut (truth spread under 5 % of the largest rate of any well) it explodes on a few bbl/day:
+    such wells show their mean absolute error instead. The pooled overall R² is unchanged."""
+    import numpy as _np
+    yt = _np.asarray(y_true, float); yp = _np.asarray(y_pred, float)
+    if scale > 0 and _np.ptp(yt) < 0.05 * scale:
+        return f"near-shut, MAE = {_np.mean(_np.abs(yp - yt)):,.1f}"
+    return f"{prefix} = {r2_pct:.1f}%"
+
+
 def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
     """
     Plot surrogate vs numerical well responses with R² accuracy.
@@ -744,13 +755,14 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
 
         # curves
         ax.plot(timezz, y_true, color=CLR_TRUE, lw=2.2,
-                label="Numerical (truth)", zorder=4)
+                label="NVRS-CUDA (truth)", zorder=4)
         ax.plot(timezz, y_pred, color=CLR_PRED, lw=2.2,
                 linestyle="--", label="PhysicsNeMo (surrogate)", zorder=5)
 
         # R² annotation box
         ax.annotate(
-            f"R\u00b2 = {r2_pct:.1f}%",  # plain text: mathtext ignores fontweight
+            # f"R\u00b2 = {r2_pct:.1f}%",  # plain text: mathtext ignores fontweight
+            _well_label(y_true, y_pred, r2_pct, float(np.nanmax(np.abs(True_mat)))),
             xy=(0.97, 0.05), xycoords="axes fraction",
             ha="right", va="bottom",
             fontsize=15, fontweight="heavy",

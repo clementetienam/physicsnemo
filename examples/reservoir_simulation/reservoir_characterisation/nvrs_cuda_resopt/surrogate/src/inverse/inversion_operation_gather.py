@@ -836,6 +836,17 @@ def Getporosity_ensemble(ini_ensemble, machine_map, N_ens):
     return np.hstack(ini_ensemble)
 
 
+def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2"):
+    """Per-well box text. R² divides by the spread of the truth, so for a well that is almost
+    shut (truth spread under 5 % of the largest rate of any well) it explodes on a few bbl/day:
+    such wells show their mean absolute error instead. The pooled overall R² is unchanged."""
+    import numpy as _np
+    yt = _np.asarray(y_true, float); yp = _np.asarray(y_pred, float)
+    if scale > 0 and _np.ptp(yt) < 0.05 * scale:
+        return f"near-shut, MAE = {_np.mean(_np.abs(yp - yt)):,.1f}"
+    return f"{prefix} = {r2_pct:.1f}%"
+
+
 def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     """
     Plot P10/P50/P90/aREKI-best/aREKI-MAP/Base curves vs truth for one variable.
@@ -954,7 +965,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         # R² annotation for best model (arekibest)
         r2_best = r2(True_mat[:, k], arekibest[:, k])* 100.0
         ax.annotate(
-            f"aREKI best R\u00b2 = {r2_best:.1f}%",  # plain text, bold and large
+            # f"aREKI best R\u00b2 = {r2_best:.1f}%",  # plain text, bold and large
+            _well_label(True_mat[:, k], arekibest[:, k], r2_best, float(np.nanmax(np.abs(True_mat))),
+                        prefix="aREKI best R\u00b2"),
             xy=(0.97, 0.05), xycoords="axes fraction",
             ha="right", va="bottom", fontsize=14, fontweight="heavy",
             color="#0B2E4F",
@@ -1190,7 +1203,8 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
 
         # R² annotation
         ax.annotate(
-            f"R\u00b2 = {r2_val:.1f}%",  # plain text, bold and large as the comparison pages
+            # f"R\u00b2 = {r2_val:.1f}%",  # plain text, bold and large as the comparison pages
+            _well_label(y_true, y_pred, r2_val, float(np.nanmax(np.abs(True_mat)))),
             xy=(0.97, 0.05), xycoords="axes fraction",
             ha="right", va="bottom",
             fontsize=15, fontweight="heavy",

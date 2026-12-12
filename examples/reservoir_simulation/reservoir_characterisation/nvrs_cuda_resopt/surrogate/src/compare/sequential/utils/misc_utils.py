@@ -163,11 +163,13 @@ def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
     if physicsnemo_time < flow_time:
         slower_time, faster_time = physicsnemo_time, flow_time
         slower, faster = "Nvidia physicsnemo Surrogate", "NVRS-CUDA reservoir simulator"
-        speedup = math.ceil(flow_time / physicsnemo_time)
+        # speedup = math.ceil(flow_time / physicsnemo_time)  (rounded up: 10.1 showed as 11)
+        speedup = round(flow_time / physicsnemo_time, 1)
     else:
         slower_time, faster_time = flow_time, physicsnemo_time
         slower, faster = "NVRS-CUDA reservoir simulator", "Nvidia physicsnemo Surrogate"
-        speedup = math.ceil(physicsnemo_time / flow_time)
+        # speedup = math.ceil(physicsnemo_time / flow_time)
+        speedup = round(physicsnemo_time / flow_time, 1)
 
     # Bars in fixed order so colors stay meaningful
     tasks  = ["NVRS-CUDA", "PhysicsNeMo"]
