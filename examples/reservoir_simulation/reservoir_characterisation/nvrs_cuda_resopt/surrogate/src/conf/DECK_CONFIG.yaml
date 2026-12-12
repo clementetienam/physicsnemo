@@ -249,7 +249,8 @@ custom:
     # ensemble is saved. NVRS-CUDA never runs inside the loops: one run per method's best member (9) and
     # one for the L-BFGS result, so at most 10; the best of the best and the champion are chosen on those.
     competition: "Yes"
-    competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 100}
+    # competition_settings: {max_iter: 6, enkf_windows: "all", rml_samples: 10, rml_iters: 6, dgn_samples: 10, dgn_iters: 6, k: 30, lbfgs_iters: 100}
+    competition_settings: {max_iter: 4, enkf_windows: "all", rml_samples: 10, rml_iters: 4, dgn_samples: 10, dgn_iters: 4, k: 30, lbfgs_iters: 4}  # end-to-end check: 4 everywhere
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model
@@ -264,7 +265,7 @@ custom:
     # ── Ensemble & iteration controls ────────────────────────────────────────
     Ensemble_size: 200                         # number of ensemble realisations (200 for the HM)
     Recommend_alpha: "Yes"                     # use recommended inflation factor
-    iteration_count: 6                         # max outer iterations (aREKI cap, ES-MDA steps)
+    iteration_count: 4                         # max outer iterations (aREKI cap, ES-MDA steps)
     Noise_level: 25.0                          # measurement-noise level [%]
 
 

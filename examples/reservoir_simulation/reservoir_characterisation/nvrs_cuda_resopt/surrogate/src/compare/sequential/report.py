@@ -39,6 +39,9 @@ def quiet():
 
 
 def _out(s=""):
+    import os
+    if os.environ.get("RANK", "0") != "0":  # torchrun: one copy of every table, from rank 0
+        return
     print(s, flush=True)
     sys.stdout.flush()
 
