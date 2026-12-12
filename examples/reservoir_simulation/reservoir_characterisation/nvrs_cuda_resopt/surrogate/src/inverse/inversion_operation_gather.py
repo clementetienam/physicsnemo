@@ -846,6 +846,19 @@ def _assim_day():
     return days[min(int(na), len(days)) - 1]
 
 
+def _mark_assim(ax, x):
+    """Dashed line at the end of the assimilation window, with "<- assimilated" to its left and
+    "predicted ->" to its right, near the top of the panel."""
+    ax.axvline(x, color="k", ls="--", lw=1.4, zorder=7)
+    tr = ax.get_xaxis_transform()  # x in data, y in axes fraction
+    kw = dict(xycoords=tr, textcoords="offset points", fontsize=11, fontweight="bold", va="bottom",
+              annotation_clip=False, zorder=8)
+    # just above the panel, either side of the line: "<- assimilated | predicted ->"
+    ax.annotate("\u2190 assimilated", xy=(x, 1.0), xytext=(-4, 2), ha="right", **kw)
+    ax.annotate("predicted \u2192", xy=(x, 1.0), xytext=(4, 2), ha="left", **kw)
+    # the panel title is drawn afterwards with a larger pad (24) so it sits above these two labels
+
+
 def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2"):
     """Per-well box text. R² divides by the spread of the truth, so for a well that is almost
     shut (truth spread under 5 % of the largest rate of any well) it explodes on a few bbl/day:
@@ -972,7 +985,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
                    label="True model", zorder=6)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         # six model curves
         for arr, clr, ls, lw, lbl in CURVES:
@@ -995,7 +1008,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=5)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1004,7 +1017,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="best", frameon=True,
+        leg = ax.legend(loc="upper left", frameon=True,
                         handlelength=2.0, borderpad=0.6,
                         ncol=2, fontsize=8.5)
         for text in leg.get_texts():
@@ -1105,7 +1118,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         for i in range(len(model_names))
     ]
     leg2 = ax2.legend(handles=legend_handles,
-                      loc="best", frameon=True,
+                      loc="upper left", frameon=True,
                       fontsize=10, framealpha=0.88,
                       edgecolor="#CCCCCC", title="Models",
                       title_fontsize=10)
@@ -1221,7 +1234,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
                    label="True model", zorder=4)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
         ax.plot(timezz, y_pred,
                 color=CLR_PRED, lw=2.2, linestyle="--",
                 label="History matched model", zorder=5)
@@ -1242,7 +1255,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         # axes styling
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1251,7 +1264,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="best", frameon=True,
+        leg = ax.legend(loc="upper left", frameon=True,
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
@@ -1365,11 +1378,11 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
                    label="NVRS-CUDA (truth)", zorder=4)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1378,7 +1391,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="best", frameon=True,
+        leg = ax.legend(loc="upper left", frameon=True,
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
@@ -1465,11 +1478,11 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
                    label="NVRS-CUDA (truth)", zorder=4)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
-            ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+            _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1478,7 +1491,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="best", frameon=True,
+        leg = ax.legend(loc="upper left", frameon=True,
                         handlelength=2.0, borderpad=0.65)
         for text in leg.get_texts():
             text.set_fontweight("bold")
@@ -1564,7 +1577,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
                label="True model", zorder=4)
     _ad = _assim_day()
     if _ad is not None:  # end of the assimilated data: forecast to the right
-        ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
+        _mark_assim(ax, _ad)  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
     # optional vertical line
     if vline_x is not None:
@@ -1574,7 +1587,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     # axes styling
     ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=5)
     ax.set_ylabel(ylabel,         fontsize=16, fontweight="bold", labelpad=5)
-    ax.set_title(title,           fontsize=19, fontweight="bold", pad=8)
+    ax.set_title(title,           fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0)
     ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1587,7 +1600,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     handles, labels = ax.get_legend_handles_labels()
     by_label = OrderedDict(zip(labels, handles, strict=False))
     leg = ax.legend(by_label.values(), by_label.keys(),
-                    loc="best", frameon=True,
+                    loc="upper left", frameon=True,
                     handlelength=2.0, borderpad=0.65,
                     fontsize=13, framealpha=0.88, edgecolor="#CCCCCC")
     for text in leg.get_texts():
@@ -2000,7 +2013,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
                 alpha=0.45, color="#AAAAAA", zorder=0)
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="best", frameon=True,
+        leg = ax.legend(loc="upper left", frameon=True,
                         borderpad=0.65, fontsize=11)
         for t in leg.get_texts():
             t.set_fontweight("bold")
@@ -2063,7 +2076,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     ax3.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
     ax3.spines[["top", "right"]].set_visible(False)
 
-    leg3 = ax3.legend(loc="best", frameon=True,
+    leg3 = ax3.legend(loc="upper left", frameon=True,
                       handlelength=2.4, borderpad=0.65, fontsize=12)
     for t in leg3.get_texts():
         t.set_fontweight("bold")
