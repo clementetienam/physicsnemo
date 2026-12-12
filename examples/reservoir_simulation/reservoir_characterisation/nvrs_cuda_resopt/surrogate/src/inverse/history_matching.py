@@ -1122,7 +1122,10 @@ def run_history_matching_loop(
                 from inverse.inversion_operation_misc import read_until_line as _rul
                 _kt = np.asarray(_rul(to_absolute_path("../simulator_data/permx.dat")), float).ravel()
                 _pt = np.asarray(_rul(to_absolute_path("../simulator_data/porosity.dat")), float).ravel()
-                _comp_truth = {"PERM": _kt / float(np.asarray(maxK).ravel()[0]), "PORO": _pt}  # the HM variables: k / maxK, porosity
+                # _comp_truth = {"PERM": _kt / float(np.asarray(maxK).ravel()[0]), "PORO": _pt}  # the HM variables: k / maxK, porosity
+                # the competition's rock vectors carry PERM in mD (the champion figure showed 0-3000 against a
+                # 0-0.6 truth, and SSIM compared mD to k/maxK): the truth in mD too (2026-12-12)
+                _comp_truth = {"PERM": _kt, "PORO": _pt}
             except Exception as _ex:
                 logger.info(f"  true rock not read ({type(_ex).__name__}: {_ex}); champion by RMSE alone")
         # the prior was already run at the main loop's iteration 1: reuse it when its data match

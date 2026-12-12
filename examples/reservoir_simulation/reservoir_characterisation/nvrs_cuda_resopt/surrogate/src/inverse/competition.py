@@ -167,7 +167,8 @@ def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, m
     except Exception:
         pass
     Zb = np.asarray(ent[bob]["Z"], float)
-    for key, unit in (("PERM", "k / maxK"), ("PORO", "porosity")):
+    # for key, unit in (("PERM", "k / maxK"), ("PORO", "porosity")):
+    for key, unit in (("PERM", "mD"), ("PORO", "porosity")):
         if key not in sl or sl[key].stop - sl[key].start != nx * ny * nz:
             continue
         fields = []
@@ -187,9 +188,18 @@ def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, m
             if act is not None and act.size == v.size:
                 v[~act] = np.nan
             fields.append((f"{key} {lab}", "jet", v.reshape((nx, ny, nz), order="F")))
-        norne3d.rock_panel(str(hm_dir / f"CHAMPION_{key}.png"),
-                           f"{key} ({unit}): true, champion, posterior, prior" if _tv is not None
-                           else f"{key} ({unit}): prior, champion, posterior", fields)
+        # norne3d.rock_panel(str(hm_dir / f"CHAMPION_{key}.png"),
+        #                    f"{key} ({unit}): true, champion, posterior, prior" if _tv is not None
+        #                    else f"{key} ({unit}): prior, champion, posterior", fields)
+        # 2 x 2, large labels, one shared jet scale for the values; the spread (other units) on its own
+        _vals = [f_ for f_ in fields if "std" not in f_[0]]
+        _std = [f_ for f_ in fields if "std" in f_[0]]
+        norne3d.rock_grid(str(hm_dir / f"CHAMPION_{key}.png"),
+                          f"{key} ({unit}): true, champion, posterior mean, prior mean" if _tv is not None
+                          else f"{key} ({unit}): champion, posterior mean, prior mean", _vals, ncols=2, shared=True)
+        if _std:
+            norne3d.rock_grid(str(hm_dir / f"CHAMPION_{key}_STD.png"), f"{key} ({unit}): posterior spread ({bob})",
+                              _std, ncols=1, shared=True)
         log(f"  figure: CHAMPION_{key}.png ({'true, ' if _tv is not None else ''}champion, posterior mean, "
             f"prior mean and posterior spread, 3-D corner-point)")
 
