@@ -327,8 +327,14 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         _cur[0] = None
         _lz = (_bt.get(name) or {}).get("lastZ")
         _same = _lz is not None and np.shape(_lz) == np.shape(Z) and np.array_equal(_lz, Z)
+        _nb = (norne_best or {}).get(name) or {}
+        _nfz = _nb.get("finalZ")
+        _nsame = _nfz is not None and np.shape(_nfz) == np.shape(Z) and np.array_equal(clip(_nfz), Z)
         # the method's last forward was this ensemble already: no second surrogate run
-        _G = np.asarray(_bt[name]["lastG"]) if _same else forward(Z)
+        # _G = np.asarray(_bt[name]["lastG"]) if _same else forward(Z)
+        _G = (np.asarray(_bt[name]["lastG"]) if _same else
+              np.asarray(_nb["finalG"]) if _nsame else forward(Z))
+        _same = _same or _nsame
         # the best ensemble the method produced (its forwards above, or the Norne loop's iterations)
         b_ = _bt.get(name) or (norne_best or {}).get(name)
         _note = None
@@ -338,7 +344,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         _rows = list((b_ or {}).get("hist", []))
         if not _same:  # (when it is the method's last forward, that row is already in the history)
             _rows += [("after last update", float(np.mean(_Rl)), float(np.min(_Rl)))]
-        if len(_rows) > 1:
+        if len(_rows) > 1 and not _nb.get("printed"):  # (the Norne loops print theirs at their end)
             _ib = int(np.argmin([r[2] for r in _rows]))
             log("")
             log(f"  {name}: every iteration against the ensemble after the last update (data RMSE)")

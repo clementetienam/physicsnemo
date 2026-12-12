@@ -988,6 +988,39 @@ def run_history_matching_loop(
             return np.hstack([_to_np(v_).T for k_, v_ in (("PERM", ek), ("PORO", ep), ("FAULT", ef))
                               if k_ in input_variables]).astype(np.float64)
 
+        def _final_check(key, label, Zp):
+            """The ensemble after the loop's last update has not been forwarded yet: one more forward
+            now, then a table of every iteration against it (data RMSE), the best marked.  The best
+            of them is the loop's posterior in the competition (its forward reused there)."""
+            Zp = np.asarray(Zp, np.float64)
+            Gp = _comp_forward(Zp)
+            b_ = _BEST_IT.get(key)
+            if b_ is None:
+                return
+            Rp = np.linalg.norm(Gp - b_["d"][None, :], axis=1) / b_["d"].size
+            b_["hist"] = list(b_.get("hist", [])) + [("after last update", float(Rp.mean()), float(Rp.min()))]
+            b_["finalZ"], b_["finalG"] = Zp, Gp
+            if float(Rp.min()) < b_["rmse"]:
+                b_.update(rmse=float(Rp.min()), Z=Zp, G=Gp)
+            if dist.rank == 0:
+                rows = b_["hist"]
+                ib = int(np.argmin([r_[2] for r_ in rows]))
+                logger.info("")
+                logger.info(f"  {label}: one more forward, the ensemble after the last update, against every "
+                            "iteration (data RMSE)")
+                rule = "  " + "-" * 62
+                logger.info(rule)
+                logger.info(f"  | {'ensemble':<20s} | {'mean':>12s} | {'best member':>12s} | {'':<6s} |")
+                logger.info(rule)
+                for i_, (lab, mm, bb) in enumerate(rows):
+                    lab = lab if isinstance(lab, str) else ("start (prior)" if lab == 0 else f"after update {lab}")
+                    logger.info(f"  | {lab:<20s} | {mm:12.4f} | {bb:12.4f} | {'BEST' if i_ == ib else '':<6s} |")
+                logger.info(rule)
+                logger.info(f"  {label} enters the competition with its BEST ensemble")
+            b_["printed"] = True
+
+        if not solo:
+            _final_check("main", "aREKI" if use_areki else "ES-MDA", _post)
         _norne_post = {("aREKI" if use_areki else "ESMDA"): _post}
         if solo:
             _norne_post = {}
@@ -1003,6 +1036,8 @@ def run_history_matching_loop(
                 ("Forward", "surrogate only (no NVRS-CUDA)")], strong=True)
         if not solo:
             _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
+            _final_check("ESMDA" if use_areki else "aREKI", "ES-MDA" if use_areki else "aREKI",
+                         _norne_post["ESMDA" if use_areki else "aREKI"])
         if dist.rank == 0:  # the set-up of the other entrants is its own section, not part of the last loop
             logger.info("")
             logger.info("\u2550" * 78)
