@@ -129,11 +129,33 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         ent[name] = dict(Z=Z, phi=ph, best=j, s=round(secs, 1))
         log(f"  [{name}] best member {j}: misfit {ph[j]:.5g}, ensemble mean misfit {ph.mean():.5g} ({secs:.0f} s)")
 
+    def _head(title, rows):
+        """One section per entrant: its method and settings (same forward and data for all)."""
+        log("-" * 78)
+        log(f"  Entrant: {title}")
+        log("-" * 78)
+        for k_, v_ in rows:
+            log(f"  {k_:<26}{v_}")
+
+    _nd = int(np.asarray(d).size)
+    _loc_txt = "on (Gaspari-Cohn)" if loc_w is not None else "off"
     for name, Z in norne_posteriors.items():
         enter(name, Z, 0.0)
     order = np.argsort(np.asarray(t_idx), kind="stable")  # EnKF: data in report-step order
+    _FULL = {"EKI": "Ensemble Kalman Inversion", "EnKF": "Ensemble Kalman Filter",
+             "EnRML": "Ensemble Randomised Maximum Likelihood", "IES": "Iterative Ensemble Smoother",
+             "IES2": "Iterative Ensemble Smoother (variant 2)"}
     for m in ENSEMBLE_METHODS:
         t1 = time.time()
+        _head(f"{m} ({_FULL.get(m, m)})", [
+            ("data assimilation method", m),
+            ("iterations", (f"one update per assimilation window ({cfg.get('enkf_windows', 'all')})"
+                            if m == "EnKF" else int(cfg.get("max_iter", 10)))),
+            ("ensemble size", len(prior)),
+            ("data points in D", _nd),
+            ("localisation", _loc_txt),
+            ("forward", "surrogate (all report steps)"),
+        ])
         try:
             if m == "EnKF":
                 # one assimilation window per report step (rule 2026-12-11: EnKF assimilates every
@@ -153,6 +175,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             log(f"  [{m}] failed: {type(ex).__name__}: {ex}")
     sub = Subspace(prior)
     t1 = time.time()
+    _head("RML (Randomised Maximum Likelihood, Gauss-Newton per sample)", [
+        ("samples", int(cfg.get("rml_samples", 10))), ("iterations", int(cfg.get("rml_iters", 6))),
+        ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
+        ("forward", "surrogate (all report steps)")])
     try:
         t = Target(sub, prior.mean(0), fwd, d, sd)
         _, S, _ = rml(t, k=int(cfg.get("k", 30)), n=int(cfg.get("rml_samples", 10)),
@@ -161,6 +187,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     except Exception as ex:
         log(f"  [RML] failed: {type(ex).__name__}: {ex}")
     t1 = time.time()
+    _head("DGN (Distributed Gauss-Newton, Gao et al. 2017)", [
+        ("samples", int(cfg.get("dgn_samples", 10))), ("iterations", int(cfg.get("dgn_iters", 6))),
+        ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
+        ("forward", "surrogate (all report steps)")])
     try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
         t = Target(sub, prior.mean(0), fwd, d, sd)
         _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
