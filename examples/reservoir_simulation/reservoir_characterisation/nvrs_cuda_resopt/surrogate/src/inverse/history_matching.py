@@ -773,6 +773,8 @@ def run_history_matching_loop(
     # ── run the loop (unchanged) ──────────────────────────────────────────────
     tinumeanprior = tinubestprior = best_cost_mean = best_cost_best = None
     cc_ini = None
+    _comp_out = None   # the competition's (champion, champion method's posterior, summary)
+    _champ_idx = None  # index of the champion's entry in the best / mean lists (chm)
 
     if solo:
         pass  # the method runs in inverse/competition.py below, alone
@@ -1029,36 +1031,42 @@ def run_history_matching_loop(
         except Exception as _ex:  # the rock-only champion from competition.py stands
             logger.info(f"  champion states not saved: {type(_ex).__name__}: {_ex}")
 
-    if solo:
-        # the method's posterior takes the place of the Norne loop's result: final ensembles, costs and
-        # the best / mean member lists that BEST / MEAN / the percentiles are built from
-        _Zs = np.asarray(_comp_out[1], float)                     # (N, n_m)
-        _sm = _comp_out[2]["methods"].get(assimilation, {})
+    if _comp_out is not None:
+        # every posterior output comes from the champion: the final ensemble (posterior plots,
+        # percentiles) is the champion method's posterior, BEST is the champion itself and MEAN the
+        # mean of that posterior; appended to the best / mean lists and picked by chm below
+        _Zs = np.asarray(_comp_out[1], float)                     # (N, n_m), the champion's method
+        _zc = np.asarray(_comp_out[0], float).ravel()             # the champion (possibly refined)
         _o = 0
         for _k, _n in _comp_layout:
             _blk = _Zs[:, _o:_o + _n].T                           # (n, N), as the loop keeps them
-            _bi = int(_sm.get("best_member", 0))
+            _cb = _zc[_o:_o + _n].reshape(-1, 1)
             if _k == "PERM":
                 ensemble = _blk
-                ensemble_bestK.append(_blk[:, _bi].reshape(-1, 1))
+                ensemble_bestK.append(_cb)
                 ensemble_meanK.append(_blk.mean(1).reshape(-1, 1))
             elif _k == "PORO":
                 ensemblep = _blk
-                ensemble_bestP.append(_blk[:, _bi].reshape(-1, 1))
+                ensemble_bestP.append(_cb)
                 ensemble_meanP.append(_blk.mean(1).reshape(-1, 1))
             elif _k == "FAULT":
                 ensemblef = _blk
-                ensemble_bestf.append(_blk[:, _bi].reshape(-1, 1))
+                ensemble_bestf.append(_cb)
                 ensemble_meanf.append(_blk.mean(1).reshape(-1, 1))
             _o += _n
-        _nd = max(int(np.asarray(_d).size), 1)
-        tinumeanprior = float(np.sqrt(2.0 * float(_sm.get("mean", 0.0)) / _nd))
-        tinubestprior = float(np.sqrt(2.0 * float(_sm.get("best", 0.0)) / _nd))
-        mean_cost.append(tinumeanprior)
-        best_cost.append(tinubestprior)
-        iteration_count, iteration_converged = 1, 1.0
+        _champ_idx = len(ensemble_meanK) - 1 if ensemble_meanK else len(ensemble_meanP) - 1
+        _summ = _comp_out[2]
+        if solo:  # no Norne loop ran: its costs are the method's own (data RMSE in noise units)
+            _sm = _summ["methods"].get(assimilation, {})
+            _nd = max(int(np.asarray(_d).size), 1)
+            tinumeanprior = float(np.sqrt(2.0 * float(_sm.get("mean", 0.0)) / _nd))
+            tinubestprior = float(np.sqrt(2.0 * float(_sm.get("best", 0.0)) / _nd))
+            mean_cost.append(tinumeanprior)
+            best_cost.append(tinubestprior)
+            iteration_count, iteration_converged = 1, 1.0
         if dist.rank == 0:
-            logger.info(f"  {assimilation} alone: its posterior and best member go on (no Norne loop, no refiner)")
+            logger.info(f"  posterior outputs (plots, BEST, MEAN, percentiles) from the champion: "
+                        f"{_summ['champion']['method']} of {_summ['best_of_best']['method']}")
 
     # ── α evolution plot (rank 0 only) ───────────────────────────────────────
     if dist.rank == 0:
@@ -1090,6 +1098,8 @@ def run_history_matching_loop(
     mean_cost.append(tinumeanprior)
     best_cost.append(tinubestprior)
     chm = int(np.argmin(np.vstack(mean_cost)))
+    if _champ_idx is not None:  # the champion's entry, not the main run's lowest cost
+        chm = _champ_idx
 
     return (
         use_k,
