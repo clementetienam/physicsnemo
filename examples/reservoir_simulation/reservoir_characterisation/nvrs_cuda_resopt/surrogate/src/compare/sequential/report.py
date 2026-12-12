@@ -110,7 +110,7 @@ def table(headers, rows, nd=2):
 _LOADED = []
 
 
-_LW = (10, 48)
+_LW = (10, 118)
 _OPEN = []
 
 
@@ -136,7 +136,8 @@ def loaded(path):
         _out(_box(_LW))
         _OPEN.append(1)
     _LOADED.append(path)
-    _out(f"  | {name:<{_LW[0]}} | {str(path):<{_LW[1]}} |")
+    full = os.path.abspath(str(path))  # the full path, not ./checkpoints_*
+    _out(f"  | {name:<{_LW[0]}} | {full:<{_LW[1]}} |")
 
 
 def timing(surrogate_s, nvrs_s, speedup):

@@ -256,7 +256,20 @@ def main(cfg: DictConfig) -> None:
             "Default configuration selected for inverse modelling, sit back and relax....."
         )
     TEMPLATEFILE = {}
-    TEMPLATEFILE["Surrogate model"] = "PINO" if cfg.custom.fno_type == "PINO" else "FNO"
+    # TEMPLATEFILE["Surrogate model"] = "PINO" if cfg.custom.fno_type == "PINO" else "FNO"
+    # what was trained: each state head's arch.json (FNO or U-FNO), physics-informed when PINO
+    try:
+        import json as _js
+        _arch = {}
+        for _h, _lab in (("pressure", "pressure"), ("saturation", "water"), ("oil", "oil"), ("gas", "gas")):
+            _f = to_absolute_path(os.path.join("../MODELS/PINO", f"checkpoints_{_h}", "arch.json"))
+            _m = _js.load(open(_f)).get("model", "FNO") if os.path.exists(_f) else "FNO"
+            _arch.setdefault("U-FNO" if str(_m).upper() == "UFNO" else "FNO", []).append(_lab)
+        _pi = "physics-informed " if cfg.custom.fno_type == "PINO" else ""
+        TEMPLATEFILE["Surrogate model"] = ("; ".join(f"{_pi}{k} ({', '.join(v)})" for k, v in _arch.items())
+                                           + "; well model: HYBRID per rate (Well models tab)")
+    except Exception:
+        TEMPLATEFILE["Surrogate model"] = "PINO" if cfg.custom.fno_type == "PINO" else "FNO"
 
     # ── Load conversion data ─────────────────────────────────────────────────
     exper = sio.loadmat(to_absolute_path("../data/exper.mat"))
