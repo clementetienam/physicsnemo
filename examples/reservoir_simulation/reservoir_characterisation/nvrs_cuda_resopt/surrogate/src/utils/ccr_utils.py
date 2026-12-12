@@ -373,7 +373,9 @@ def _load_pickle(path):
 
 def _load_booster(path):
     b = xgb.Booster({"nthread": 4})
-    b.load_model(path)
+    # b.load_model(path)  (a .bin name holding UBJSON: XGBoost warns on every load, in every thread)
+    with open(path, "rb") as fh:
+        b.load_model(bytearray(fh.read()))  # same model, format read from the bytes
     if torch.cuda.is_available():  # GPU only: gates and experts predict on the GPU
         b.set_param({"device": "cuda"})
     return b

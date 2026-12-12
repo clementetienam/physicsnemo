@@ -793,11 +793,11 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
     # r2_all = np.mean([r2_score(True_mat[:, k], P10[:, k]) for k in range(N_pr)]) * 100.0
     # overall R2 pooled over every well and report step
     r2_all = r2_score(np.asarray(True_mat[:, :N_pr]).ravel(), np.asarray(P10[:, :N_pr]).ravel()) * 100.0
-    fig.suptitle(
-        f"{vc['title']}\n"
-        r"Overall $R^2$ = " + f"{r2_all:.1f}%",
-        fontsize=15, fontweight="bold", y=1.01,
-    )
+    # fig.suptitle(f"{vc['title']}\n" r"Overall $R^2$ = " + f"{r2_all:.1f}%", fontsize=15,
+    #              fontweight="bold", y=1.01)  (a fixed y under constrained_layout: drawn over the panels)
+    # the layout places the title above the panels; plain text so the R2 line is bold and large
+    fig.suptitle(f"{vc['title']}\nOverall R\u00b2 = {r2_all:.1f} %", fontsize=22, fontweight="bold",
+                 color="#0B2E4F", linespacing=1.5)
 
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")

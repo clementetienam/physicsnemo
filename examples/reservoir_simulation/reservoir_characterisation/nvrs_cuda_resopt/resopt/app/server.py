@@ -389,9 +389,14 @@ def _section_sources(name: str) -> list[Path]:
     cmp = N / "RESULTS" / "FORWARD_RESULTS" / "RESULTS" / "COMPARE_RESULTS"
     if name == "train":
         return list((N / "MODELS" / "PINO").glob("metrics_grid_*.png")) + list((N / "src" / "mlruns").glob("*/*/metrics/training_loss"))
+    saved = N / "RESULTS" / "COMPARE_SAVED"  # compare_members.sh: training and held-out member runs
     if name == "compare":
+        if list(saved.glob("compare_*/member.json")):
+            return list(saved.glob("compare_*/member.json")) + list(saved.glob("compare_*/PINO/PEACEMANN_HYBRID/*.png"))
         return [f for f in cmp.glob("PINO/PEACEMANN_*/*.png")] + list(cmp.glob("member.json"))
     if name == "allsteps":
+        if list(saved.glob("allsteps_*/member.json")):
+            return list(saved.glob("allsteps_*/member.json")) + list(saved.glob("allsteps_*/PINO/**/R2L2.png"))
         return list(cmp.glob("PINO/ALL_STEPS_*/RESULTS/COMPARE_RESULTS/**/R2L2.png"))
     if name == "ccr":  # the 12-way well-model competition (moe_ccr.py -> hybrid_well_select.py)
         wm = N.parent / "runs" / "norne_wf" / "well_models_110"

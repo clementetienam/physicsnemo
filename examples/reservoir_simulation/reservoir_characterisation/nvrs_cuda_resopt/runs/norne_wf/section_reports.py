@@ -68,8 +68,12 @@ def _jpeg(path, width=1400):
 def img(path, cap=None, width=1400):
     if not path or not Path(path).exists():
         return ""
-    c = f"<p class='muted' style='text-align:center'>{html.escape(cap)}</p>" if cap else ""
-    return f"<img src='{_jpeg(path, width)}'>{c}"
+    # c = f"<p class='muted' style='text-align:center'>{html.escape(cap)}</p>" if cap else ""
+    # return f"<img src='{_jpeg(path, width)}'>{c}"  (caption under the image read as the next one's title)
+    # caption as a heading above its own image, image and caption kept together
+    c = (f"<h3 style='margin:22px 0 6px;border-bottom:1px solid #ccc;padding-bottom:4px'>{html.escape(cap)}</h3>"
+         if cap else "")
+    return f"<figure style='margin:0'>{c}<img src='{_jpeg(path, width)}'></figure>"
 
 
 def gif(frames, width=900, max_frames=60, ms=450):
@@ -138,8 +142,10 @@ def _forward_body(base, title_note, member):
     b = f"<p class='note'>{title_note}</p>"
     if member is not None:
         try:
-            rk = _rock(member, base.parent.parent.name if "ALL_STEPS" in str(base) else "compare")
-            b += f"<h2>Rock of training member {member}</h2><div class='g2'>{img(rk[0], width=900)}{img(rk[1], width=900)}</div>"
+            rk = _rock(member, (base.parent.parent.name if "ALL_STEPS" in str(base) else "compare") + f"_m{member}")
+            # b += f"<h2>Rock of training member {member}</h2>..."
+            b += (f"<h2>Rock of {_member_set(base)} member {member}</h2>"
+                  f"<div class='g2'>{img(rk[0], width=900)}{img(rk[1], width=900)}</div>")
         except Exception as ex:  # the rest of the page still builds
             b += f"<p class='muted'>Rock figure not drawn: {html.escape(str(ex))}</p>"
     heads = [h for h in HEADS if (base / "PINO" / h).is_dir()]
@@ -152,11 +158,40 @@ def _forward_body(base, title_note, member):
     for i, h in enumerate(heads):
         d = base / "PINO" / h
         b += (f"<details {'open' if i == 0 else ''}><summary>{HEAD_NAME[h]}: accuracy and well rates</summary>"
-              f"{img(d / 'R2L2.png')}{img(d / 'WOPR.png', 'WOPR', 1800)}{img(d / 'WWPR.png', 'WWPR', 1800)}"
-              f"{img(d / 'WGPR.png', 'WGPR', 1800)}{img(d / 'Compare_time.png', 'run time', 800)}</details>")
+              f"{img(d / 'R2L2.png', 'Pressure and saturation accuracy per report step')}"
+              f"{img(d / 'WOPR.png', 'WOPR: oil production rate per well', 1800)}"
+              f"{img(d / 'WWPR.png', 'WWPR: water production rate per well', 1800)}"
+              f"{img(d / 'WGPR.png', 'WGPR: gas production rate per well', 1800)}"
+              f"{img(d / 'Compare_time.png', 'Run time: surrogate against NVRS-CUDA', 800)}</details>")
     if (base / "Histogram.png").exists():
         b += "<h2>Well-model comparison</h2>" + img(base / "Histogram.png", width=1000)
     return b
+
+
+SAVED = SUR / "RESULTS" / "COMPARE_SAVED"   # runs/norne_wf/compare_members.sh: one folder per run
+SET_NAME = {"train": "training", "test": "held-out"}
+
+
+def _member_set(base):
+    f = base / "member.json"
+    if f.exists():
+        return json.loads(f.read_text()).get("set", "training")
+    return "training"
+
+
+def _saved_page(kind, title, note_of):
+    """compare_members.sh runs: the training member first, then the held-out member, one page."""
+    parts = []
+    for st in ("train", "test"):
+        base = SAVED / f"{kind}_{st}"
+        if not (base / "PINO").is_dir():
+            continue
+        m = _member(base)
+        parts.append(f"<h1 style='margin-top:28px;border-top:2px solid #333;padding-top:12px'>"
+                     f"{SET_NAME[st].capitalize()} member {m}</h1>" + _forward_body(base, note_of(SET_NAME[st], m), m))
+    if not parts:
+        return None
+    return write(kind, page(title, "".join(parts)))
 
 
 def _member(base):
@@ -167,6 +202,10 @@ def _member(base):
 
 
 def build_compare():
+    if (SAVED / "compare_train").is_dir() or (SAVED / "compare_test").is_dir():
+        return _saved_page("compare", "Norne surrogate: 10-step comparison", lambda st, m: (
+            f"The surrogate against NVRS-CUDA on the 10 report steps used in training, {st} member {m}"
+            + (" (seen in training)." if st == "training" else " (never seen in training).")))
     # while the 247-step run works, inference.py keeps the 10-step results in FORWARD_RESULTS_held_during_all_steps
     held = SUR / "RESULTS" / "FORWARD_RESULTS_held_during_all_steps" / "RESULTS" / "COMPARE_RESULTS"
     CMP = globals()["CMP"]
@@ -181,6 +220,10 @@ def build_compare():
 
 
 def build_allsteps():
+    if (SAVED / "allsteps_train").is_dir() or (SAVED / "allsteps_test").is_dir():
+        return _saved_page("allsteps", "Norne surrogate: all-steps stress test", lambda st, m: (
+            f"The surrogate rolled out autoregressively over all 247 simulator report steps from the initial "
+            f"state, against NVRS-CUDA, {st} member {m}. Training used 10 of these steps; the rest were never seen."))
     runs = sorted(glob.glob(str(CMP / "PINO" / "ALL_STEPS_*" / "RESULTS" / "COMPARE_RESULTS")),
                   key=os.path.getmtime)
     if not runs:

@@ -465,12 +465,14 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     _n_val = int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * cfg.custom.ntrain))
     index = int(os.environ.get("NORNE_INFER_MEMBER", random.randint(0, cfg.custom.ntrain - _n_val - 1)))
     os.environ["NORNE_INIT_MEMBER"] = str(index)
-    logger.info(f"Inference on training member {index}")
+    # logger.info(f"Inference on training member {index}")
+    _set = "held-out" if index >= cfg.custom.ntrain - _n_val else "training"
+    logger.info(f"Inference on {_set} member {index}")
     try:  # the member, for the section report (runs/norne_wf/section_reports.py draws its rock)
         _mdir = to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS")
         os.makedirs(_mdir, exist_ok=True)
         with open(os.path.join(_mdir, "member.json"), "w") as _fh:
-            json.dump({"member": index, "time": time.strftime("%Y-%m-%d %H:%M:%S")}, _fh)
+            json.dump({"member": index, "set": _set, "time": time.strftime("%Y-%m-%d %H:%M:%S")}, _fh)
     except OSError as _ex:
         logger.info(f"member.json not written: {_ex}")
     perm_use = perm_ensemble[:, index].reshape(-1, 1)

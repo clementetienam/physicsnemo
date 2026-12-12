@@ -1225,11 +1225,10 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
     # mean_r2 = float(np.mean(r2_vals))  (mean of per-well R2: one flat well sends it to -1e9 %)
     # pooled over all wells and steps, as the comparison pages
     mean_r2 = float(r2(np.asarray(True_mat[:, :N_pr]).ravel(), np.asarray(P10[:, :N_pr]).ravel()) * 100.0)
-    fig.suptitle(
-        f"{vc['suptitle']}\n"
-        r"Overall $R^2$ = " + f"{mean_r2:.1f}%",
-        fontsize=15, fontweight="bold", y=1.01,
-    )
+    # fig.suptitle(f"{vc['suptitle']}\n" r"Overall $R^2$ = " + f"{mean_r2:.1f}%", fontsize=15,
+    #              fontweight="bold", y=1.01)  (fixed y under constrained_layout: drawn over the panels)
+    fig.suptitle(f"{vc['suptitle']}\nOverall R\u00b2 = {mean_r2:.1f} %", fontsize=22, fontweight="bold",
+                 color="#0B2E4F", linespacing=1.5)
 
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
