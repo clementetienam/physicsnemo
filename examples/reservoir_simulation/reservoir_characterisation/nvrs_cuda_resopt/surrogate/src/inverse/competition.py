@@ -246,22 +246,43 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             np.savez_compressed(out / f"{name}_ensemble.npz", Z=np.asarray(Z, np.float32),
                                 phi=np.asarray(ph, float), layout=np.array(json.dumps(layout)))
 
+    # the Data RMSE of the iteration tables (compute_data_mismatch): ||g - d|| / n per member;
+    # the raw misfit phi (noise-weighted sum of squares) still drives the methods and the ranking
+    rmse = lambda G: np.linalg.norm(np.atleast_2d(G) - d.ravel(), axis=1) / d.size  # noqa: E731
+
+    def _score_table(title, R, j, note):
+        w = 78
+        log("  " + "-" * w)
+        log(f"  | {title:<{w - 4}} |")
+        log("  " + "-" * w)
+        for k_, v_ in (("best member", f"{R[j]:.4f}  (member {j})"), ("ensemble mean", f"{R.mean():.4f}"),
+                       ("note", note)):
+            log(f"  | {k_:<14s} | {v_:<{w - 21}} |")
+        log("  " + "-" * w)
+
     prior = np.asarray(prior, float)
     t0 = time.time()
-    ph0 = phi(fwd(prior))
+    _G0 = fwd(prior)
+    ph0 = phi(_G0)
     save("prior", prior, ph0)
-    log(f"  competition: prior best misfit {ph0.min():.5g}, mean {ph0.mean():.5g} ({len(prior)} members, "
-        f"{d.size} data, {prior.shape[1]} parameters)")
+    # log(f"  competition: prior best misfit {ph0.min():.5g}, mean {ph0.mean():.5g} ({len(prior)} members, "
+    #     f"{d.size} data, {prior.shape[1]} parameters)")
+    _R0 = rmse(_G0)
+    _score_table("Data RMSE: shared prior of all entrants", _R0, int(np.argmin(_R0)),
+                 f"{len(prior)} members, {d.size} data, {prior.shape[1]} parameters")
     ent = {}
     _prior_keep = np.asarray(prior, float)  # for the rock figure (prior mean); not an entrant
 
     def enter(name, Z, secs):
         Z = clip(Z)
-        ph = phi(fwd(Z))
+        _G = fwd(Z)
+        ph = phi(_G)
         save(name, Z, ph)
         j = int(np.argmin(ph))
         ent[name] = dict(Z=Z, phi=ph, best=j, s=round(secs, 1))
-        log(f"  [{name}] best member {j}: misfit {ph[j]:.5g}, ensemble mean misfit {ph.mean():.5g} ({secs:.0f} s)")
+        # log(f"  [{name}] best member {j}: misfit {ph[j]:.5g}, ensemble mean misfit {ph.mean():.5g} ({secs:.0f} s)")
+        _score_table(f"Data RMSE: {name} posterior", rmse(_G), j,
+                     "taken from the run above (no re-run)" if secs < 1 else f"run took {secs:.0f} s")
 
     def _head(title, rows):
         """One section per entrant: its method and settings (same forward and data for all), as a
