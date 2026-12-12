@@ -2023,6 +2023,12 @@ def well_competition(here: Path) -> int:
         steps.append(("LSTM well model (states)", [str(here / "train_well_lstm.py"), "--gp", "1"], here))
     if not (models / "RATE_PROXY" / "rate_proxy_lstm.pt").exists():
         steps.append(("LSTM well model (rock)", [str(here / "train_rate_proxy.py"), "--backbone", "lstm", "--gp", "1"], here))
+    # the held-out closed-loop rollout of the trained surrogate (eval110.sh: train.py NORNE_EVAL_ONLY)
+    # feeds compare_well_models.py; norne110.sh moves the old well_models_110 aside before training,
+    # so it is written again here when missing
+    (wf / "well_models_110").mkdir(parents=True, exist_ok=True)
+    if not (wf / "well_models_110" / "eval110_rollout_heldout_fields.npz").exists():
+        steps.append(("held-out surrogate rollout (eval110.sh)", ["bash", str(wf / "eval110.sh")], wf))
     steps += [("held-out scores of every well model", [str(wf / "compare_well_models.py")], wf),
               ("per-quantity hybrid", [str(wf / "hybrid_well_select.py")], wf)]
     # per-well layout (utils/well_perwell.py): models shared by all wells, so a new well can be
@@ -2032,7 +2038,9 @@ def well_competition(here: Path) -> int:
     steps.append(("well-model page", [str(wf / "section_reports.py"), "ccr"], wf))
     for label, cmd, cwd in steps:
         print(f"== well competition: {label} ({datetime.datetime.now():%H:%M:%S})", flush=True)
-        rc = subprocess.call([sys.executable, *cmd], cwd=cwd)
+        rc = subprocess.call(cmd if cmd[0] == "bash" else [sys.executable, *cmd], cwd=cwd)
+        if cmd[0] == "bash" and not (wf / "well_models_110" / "eval110_rollout_heldout_fields.npz").exists():
+            rc = rc or 1  # eval110.sh ends with an echo, so its exit code says nothing
         if rc and label.startswith("per-well"):  # the 22-producer chain does not depend on it
             print(f"== well competition: {label} failed ({rc}); going on without it", flush=True)
         elif rc:
