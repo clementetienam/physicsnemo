@@ -500,7 +500,8 @@ def process_step(
             m = 1.0 if lab == "Oil saturation" else active_mask  # the flat panels score oil unmasked
             look = (sk * m)[:, :, ::-1]
             lookf = (tk * m)[:, :, ::-1]
-            R2, L2 = compute_metrics(look.ravel(), lookf.ravel())
+            # R2, L2 = compute_metrics(look.ravel(), lookf.ravel())  (prediction taken as truth)
+            R2, L2 = compute_metrics(lookf.ravel(), look.ravel())  # (NVRS truth, surrogate)
             acc[kk, 0], acc[kk, 1] = R2, L2
             res += [R2, L2]
             rows.append((lab, "jet", np.where(act, _xyz(tk), np.nan), np.where(act, _xyz(sk), np.nan)))
@@ -568,7 +569,8 @@ def process_step(
         producers,
         gas_injectors,
     )
-    R2p, L2p = compute_metrics(look.ravel(), lookf.ravel())
+    # R2p, L2p = compute_metrics(look.ravel(), lookf.ravel())  (prediction taken as truth)
+    R2p, L2p = compute_metrics(lookf.ravel(), look.ravel())  # (NVRS truth, surrogate)
     Accuracy_presure[kk, 0] = R2p
     Accuracy_presure[kk, 1] = L2p
 
@@ -620,7 +622,8 @@ def process_step(
         producers,
         gas_injectors,
     )
-    R2w, L2w = compute_metrics(look.ravel(), lookf.ravel())
+    # R2w, L2w = compute_metrics(look.ravel(), lookf.ravel())  (prediction taken as truth)
+    R2w, L2w = compute_metrics(lookf.ravel(), look.ravel())  # (NVRS truth, surrogate)
     Accuracy_water[kk, 0] = R2w
     Accuracy_water[kk, 1] = L2w
 
@@ -674,7 +677,8 @@ def process_step(
         producers,
         gas_injectors,
     )
-    R2o, L2o = compute_metrics(look.ravel(), lookf.ravel())
+    # R2o, L2o = compute_metrics(look.ravel(), lookf.ravel())  (prediction taken as truth)
+    R2o, L2o = compute_metrics(lookf.ravel(), look.ravel())  # (NVRS truth, surrogate)
     Accuracy_oil[kk, 0] = R2o
     Accuracy_oil[kk, 1] = L2o
     look = ((Sgas[0, kk, :, :, :]) * active_mask)[:, :, ::-1]
@@ -725,7 +729,8 @@ def process_step(
         producers,
         gas_injectors,
     )
-    R2g, L2g = compute_metrics(look.ravel(), lookf.ravel())
+    # R2g, L2g = compute_metrics(look.ravel(), lookf.ravel())  (prediction taken as truth)
+    R2g, L2g = compute_metrics(lookf.ravel(), look.ravel())  # (NVRS truth, surrogate)
     Accuracy_gas[kk, 0] = R2g
     Accuracy_gas[kk, 1] = L2g
     plt.tight_layout(rect=[0, 0, 1, 0.95])

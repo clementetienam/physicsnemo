@@ -652,6 +652,27 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
         f = logs[-1] if logs else wf / "norne110.log"
     else:
         f = wf / "norne110.log"
+    if step == "compare" and f.exists():
+        # an inference rerun outside the chain (runs/norne_wf/inference_*.log) newer than the chain's
+        # own compare section: show that one, it wrote the figures on the page
+        import datetime as _dt
+        man = sorted(wf.glob("inference_*.log"), key=lambda g: g.stat().st_mtime)
+        if man:
+            k = f.read_bytes().rfind(b"== inference.py exit")
+            t_chain = 0.0
+            if k >= 0:
+                ln = f.read_bytes()[k:k + 200].split(b"\n")[0].decode(errors="replace")
+                try:
+                    t_chain = _dt.datetime.strptime(ln[ln.index("(") + 1:ln.rindex(")")].replace(" GMT", ""),
+                                                    "%a %b %d %H:%M:%S %Y").replace(tzinfo=_dt.timezone.utc).timestamp()
+                except ValueError:
+                    t_chain = 0.0
+            if man[-1].stat().st_mtime > t_chain:
+                with open(man[-1], "rb") as fh:
+                    fh.seek(0, 2); size = fh.tell(); fh.seek(max(0, size - 200_000))
+                    txt = fh.read().decode(errors="replace")
+                lines = _undouble([x.split("\r")[-1] for x in txt.splitlines()][-3 * int(n):])
+                return {"file": str(man[-1]), "lines": lines[-int(n):]}
     if not f.exists():
         return {"file": str(f), "lines": []}
     if section and step in _EXT_MARK and step != "label":

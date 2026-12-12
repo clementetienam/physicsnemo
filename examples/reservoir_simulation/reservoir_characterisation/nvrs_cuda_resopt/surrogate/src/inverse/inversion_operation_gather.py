@@ -954,12 +954,12 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         # R² annotation for best model (arekibest)
         r2_best = r2(True_mat[:, k], arekibest[:, k])* 100.0
         ax.annotate(
-            f"aREKI best $R^2$ = {r2_best:.1f}%",
+            f"aREKI best R\u00b2 = {r2_best:.1f}%",  # plain text, bold and large
             xy=(0.97, 0.05), xycoords="axes fraction",
-            ha="right", va="bottom", fontsize=9, fontweight="bold",
-            color="#1A5276",
-            bbox=dict(boxstyle="round,pad=0.38", facecolor="white",
-                      edgecolor="#AED6F1", linewidth=1.2, alpha=0.92),
+            ha="right", va="bottom", fontsize=14, fontweight="heavy",
+            color="#0B2E4F",
+            bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
+                      edgecolor="#1A5276", linewidth=2, alpha=0.95),
         )
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
@@ -1190,13 +1190,13 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
 
         # R² annotation
         ax.annotate(
-            f"$R^2$ = {r2_val:.1f}%",
+            f"R\u00b2 = {r2_val:.1f}%",  # plain text, bold and large as the comparison pages
             xy=(0.97, 0.05), xycoords="axes fraction",
             ha="right", va="bottom",
-            fontsize=11, fontweight="bold",
-            color="#1A5276",
-            bbox=dict(boxstyle="round,pad=0.38", facecolor="white",
-                      edgecolor="#AED6F1", linewidth=1.2, alpha=0.92),
+            fontsize=15, fontweight="heavy",
+            color="#0B2E4F",
+            bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
+                      edgecolor="#1A5276", linewidth=2, alpha=0.95),
         )
 
         # axes styling
@@ -1222,10 +1222,12 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         fig.add_subplot(gs[row, col]).set_visible(False)
 
     # ── global title with mean R² ─────────────────────────────────────────────
-    mean_r2 = float(np.mean(r2_vals))
+    # mean_r2 = float(np.mean(r2_vals))  (mean of per-well R2: one flat well sends it to -1e9 %)
+    # pooled over all wells and steps, as the comparison pages
+    mean_r2 = float(r2(np.asarray(True_mat[:, :N_pr]).ravel(), np.asarray(P10[:, :N_pr]).ravel()) * 100.0)
     fig.suptitle(
         f"{vc['suptitle']}\n"
-        r"Mean $R^2$ = " + f"{mean_r2:.1f}%",
+        r"Overall $R^2$ = " + f"{mean_r2:.1f}%",
         fontsize=15, fontweight="bold", y=1.01,
     )
 
@@ -1233,7 +1235,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
                 facecolor="white", edgecolor="none")
     plt.clf()
     plt.close()
-    print(f"  Saved {vc['fname']}  |  Mean R² = {mean_r2:.2f}%")
+    print(f"  Saved {vc['fname']}  |  Overall R² = {mean_r2:.2f}%")
 
 
 def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
