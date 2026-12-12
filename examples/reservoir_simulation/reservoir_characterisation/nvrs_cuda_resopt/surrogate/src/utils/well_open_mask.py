@@ -99,7 +99,8 @@ def schedule_open(deck, producers):
     status = np.zeros(len(P), bool)          # OPEN
     hist = np.zeros(len(P), bool)            # under WCONHIST
     hrate = np.ones((len(P), 3))             # last history ORAT, WRAT, GRAT (1 = unknown/non-zero)
-    rows, rows_ph = [], []
+    hval = np.zeros((len(P), 3))             # the history ORAT, WRAT, GRAT values themselves
+    rows, rows_ph, rows_hv = [], [], []
 
     def match(name):
         return [j for j, w in enumerate(P) if fnmatch.fnmatch(w.upper(), name.upper())]
@@ -127,6 +128,7 @@ def schedule_open(deck, producers):
                         if kw == "WCONHIST":
                             q = [_num(x) if x != "" else 0.0 for x in (tok[3:6] + ["", "", ""])[:3]]
                             hrate[j] = [0.0 if (np.isnan(v) or v == 0) else 1.0 for v in q]
+                            hval[j] = [0.0 if np.isnan(v) else v for v in q]
                         else:
                             hrate[j] = 1.0
             continue
@@ -153,6 +155,8 @@ def schedule_open(deck, producers):
                 rows.append(op.copy())
                 ph = op[:, None] & ~(hist[:, None] & (hrate == 0))
                 rows_ph.append(np.concatenate([ph[:, 0], ph[:, 1], ph[:, 2]]))
+                hv = hval * op[:, None]
+                rows_hv.append(np.concatenate([hv[:, 0], hv[:, 1], hv[:, 2]]))
                 t += L
             continue
         if kw == "END":
@@ -160,6 +164,50 @@ def schedule_open(deck, producers):
         i += 1
     out = (np.array(rows, bool), np.array(rows_ph, bool))
     _CACHE[key] = out
+    _HIST[key] = np.array(rows_hv, float)
+    return out
+
+
+_HIST = {}
+
+
+def history_rates(deck, producers):
+    """(n_report_steps, 3 * n_producers) WCONHIST ORAT | WRAT | GRAT in force at each step (0 shut)."""
+    schedule_open(deck, producers)
+    return _HIST[(str(Path(deck).resolve()), tuple(producers))]
+
+
+def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors, logger=None):
+    """All-steps run: the rates at the anchor (trained) steps are the well model's; the steps in between
+    are filled per rate, NORNE_RATE_FILL (default "history,linear,history" for oil, water, gas):
+      linear   the rate interpolated in time between the anchors,
+      history  the ratio of the rate to the deck's history target interpolated in time between the
+               anchors, times the target at the step (follows the schedule's step-to-step changes)."""
+    modes = [m.strip() for m in os.environ.get("NORNE_RATE_FILL", "history,linear,history").split(",")]
+    from hydra.utils import to_absolute_path
+    deck = to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK)))
+    T = np.asarray(Time)
+    days = T[0].reshape(T.shape[1], -1)[:, 0] * float(np.ravel(maxT)[0])
+    n_pr = len(producer_names)
+    H = history_rates(deck, producer_names)[steps_from_days(deck, days) - 1]   # (steps, 3 n_pr)
+    a = np.asarray(sorted(anchors), int)
+    out = np.array(ouut_p, float, copy=True)
+    for q in range(3):
+        for j in range(n_pr):
+            c = q * n_pr + j
+            for m in range(out.shape[0]):
+                ya = out[m, a, c]
+                if modes[q] == "history":
+                    ha = H[a, c]
+                    ok = ha > 1e-6
+                    r = (np.interp(days, days[a][ok], ya[ok] / ha[ok]) if ok.any() else np.zeros_like(days))
+                    v = r * H[:, c]
+                else:
+                    v = np.interp(days, days[a], ya)
+                v[a] = ya
+                out[m, :, c] = np.clip(v, 0.0, None)
+    if logger is not None:
+        logger.info(f"  rates between the trained steps: oil {modes[0]}, water {modes[1]}, gas {modes[2]}")
     return out
 
 

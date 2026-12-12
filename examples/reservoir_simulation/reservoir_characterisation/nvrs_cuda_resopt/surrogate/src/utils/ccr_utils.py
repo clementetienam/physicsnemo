@@ -1372,6 +1372,11 @@ def Forward_model_ensemble(
     #    drilled produces nothing in the simulator, so its predicted oil, water and gas are zero
     #    there.  Same in compare and HM (both call this function).  NORNE_WELL_OPEN_MASK=0: off.
     from utils.well_open_mask import apply_open_mask
+    # all-steps run (NORNE_AR_ANCHORS): rates between the trained steps from the anchors, per rate
+    if _anchored and os.environ.get("NORNE_RATE_FILL", "") != "off":
+        from utils.well_open_mask import fill_rates_between_anchors
+        ouut_p = fill_rates_between_anchors(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg,
+                                            _ar_steps, logger)
     ouut_p, _open = apply_open_mask(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg)
     resultss["well_open"] = _open  # (steps, 3 * N_pr) 1 open / 0 shut, or None
 
