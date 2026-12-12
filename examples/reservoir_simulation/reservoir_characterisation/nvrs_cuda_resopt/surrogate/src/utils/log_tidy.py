@@ -29,6 +29,7 @@ _FIX = {"decorrrlation": "decorrelation", "reccomended": "recommended",
 _KEEP = {"PINO", "FNO", "U-FNO", "α-REKI", "REKI", "TRANSOLVER", "PI-TRANSOLVER", "ES-MDA", "EnKF"}
 _seen: dict = {}
 _last: dict = {}
+_held: dict = {}  # per handler: the "Iteration k of n" record, held so a table marked before_iter goes above it
 _done = []
 
 
@@ -56,6 +57,23 @@ def install():
             m = record.getMessage().strip()
             if _BANNER.match(m) or _NOISE.match(m):
                 return False
+            # "Iteration k of n" is held back until the next line: a table logged with before_iter
+            # (the surrogate forward set-up) is printed above it as its own section
+            if _ITER.match(m):
+                _held[id(self)] = record
+                _last[id(self)] = "iter"
+                return True
+            if id(self) in _held:
+                if getattr(record, "before_iter", False):
+                    _last[id(self)] = _last.get(("pre", id(self)), "text")
+                elif bool(m) and set(m) <= set("-=") and record.getMessage()[:1] in "-=" and len(m) >= 70:
+                    return False      # the rule under the held iteration line
+                else:
+                    held = _held.pop(id(self))
+                    _last[id(self)] = "iter"
+                    orig_handle(self, held)
+            if getattr(record, "before_iter", False):
+                _state["iter"] = False
             raw = record.getMessage().rstrip("\n")
             rule = bool(m) and set(m) <= set("-=")
             # a section rule starts in column 0; a table's own box rules are indented and are text
@@ -72,6 +90,8 @@ def install():
             last = _last.get(id(self))
             if full_rule and last in ("rule", "iter", "title"):
                 return False  # old banner titles stack under one rule, no rule between them
+            if getattr(record, "before_iter", False):
+                _last[("pre", id(self))] = "rule" if full_rule else "text"
             if _ITER.match(m):
                 _last[id(self)] = "iter"
             elif _TITLE.match(m):
@@ -111,7 +131,7 @@ def install():
     logging.Formatter.format = fmt
 
 
-def kv_table(logger, title, items, heading=True):
+def kv_table(logger, title, items, heading=True, before_iter=False):
     """A boxed two-column table (setting | value) through the logger, rank 0 only.  Keys and values
     lose the old "x = " / "=:" decorations ("Covariance localisation = Yes" -> "Yes")."""
     if os.environ.get("RANK", "0") != "0":
@@ -126,7 +146,13 @@ def kv_table(logger, title, items, heading=True):
     w0 = max([len("Setting")] + [len(k) for k, _ in rows])
     w1 = max([len("Value")] + [len(v) for _, v in rows])
     rule = "  " + "-" * (w0 + w1 + 7)
-    say = logger.info if logger is not None else print
+    if logger is None:
+        say = print
+    elif before_iter:  # printed above a pending "Iteration k of n" line, as its own section
+        def say(t):
+            logger.info(t, extra={"before_iter": True})
+    else:
+        say = logger.info
     if heading:  # a section of its own: the title in capitals between full rules
         say("")  # ends a stack of banner titles above, so the rule below is kept
         say("-" * 78)
@@ -140,3 +166,5 @@ def kv_table(logger, title, items, heading=True):
     for k, v in rows:
         say(f"  | {k:<{w0}} | {v:<{w1}} |")
     say(rule)
+    if before_iter:
+        say("-" * 78)

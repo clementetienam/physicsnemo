@@ -854,8 +854,15 @@ def _mark_assim(ax, x):
     kw = dict(xycoords=tr, textcoords="offset points", fontsize=11, fontweight="bold", va="bottom",
               annotation_clip=False, zorder=8)
     # just above the panel, either side of the line: "<- assimilated | predicted ->"
-    ax.annotate("\u2190 assimilated", xy=(x, 1.0), xytext=(-4, 2), ha="right", **kw)
-    ax.annotate("predicted \u2192", xy=(x, 1.0), xytext=(4, 2), ha="left", **kw)
+    # ax.annotate("\u2190 assimilated", xy=(x, 1.0), xytext=(-4, 2), ha="right", **kw)
+    # ax.annotate("predicted \u2192", xy=(x, 1.0), xytext=(4, 2), ha="left", **kw)
+    # long drawn arrows from the line outwards, the word above each: <----- assimilated | predicted ----->
+    for sgn, word in ((-1, "assimilated"), (1, "predicted")):
+        # the arrow runs from the line (xy) out to 75 pt; "<|-" puts the head at the outer end
+        ax.annotate("", xy=(x, 1.03), xytext=(75 * sgn, 0), xycoords=tr, textcoords="offset points",
+                    annotation_clip=False,
+                    arrowprops=dict(arrowstyle="<|-", color="k", lw=1.6, shrinkA=0, shrinkB=0))
+        ax.annotate(word, xy=(x, 1.03), xytext=(39 * sgn, 3), ha="center", **kw)
     # the panel title is drawn afterwards with a larger pad (24) so it sits above these two labels
 
 
@@ -1008,7 +1015,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=5)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1255,7 +1262,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         # axes styling
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1382,7 +1389,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
 
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1482,7 +1489,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
 
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1587,7 +1594,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     # axes styling
     ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=5)
     ax.set_ylabel(ylabel,         fontsize=16, fontweight="bold", labelpad=5)
-    ax.set_title(title,           fontsize=19, fontweight="bold", pad=(24 if _assim_day() is not None else 8))
+    ax.set_title(title,           fontsize=19, fontweight="bold", pad=(30 if _assim_day() is not None else 8))
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0)
     ax.xaxis.set_major_locator(MaxNLocator(6))

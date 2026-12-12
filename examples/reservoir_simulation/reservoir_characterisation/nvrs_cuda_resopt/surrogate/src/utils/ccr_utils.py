@@ -1525,6 +1525,6 @@ def Forward_model_ensemble(
             _FWD_ROWS.append(("rates between steps", f"oil {m_[0]}, water {m_[1]}, gas {m_[2]}"))
         _FWD_ROWS.append(("rates", f"every report step ({ouut_p.shape[1]})"))
         from utils.log_tidy import kv_table
-        kv_table(logger, "Surrogate forward", _FWD_ROWS, heading=False)
+        kv_table(logger, "Surrogate forward", _FWD_ROWS, heading=True, before_iter=True)
         _FWD_ROWS.clear()
     return resultss
