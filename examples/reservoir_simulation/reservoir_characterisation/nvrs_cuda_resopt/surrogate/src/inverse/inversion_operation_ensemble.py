@@ -192,7 +192,9 @@ def compute_data_mismatch(sim_data, measurement):
     is_torch = isinstance(sim_data, torch.Tensor)
     if not is_torch:
         sim_data = np.asarray(sim_data)
-        measurement = np.asarray(measurement)
+        # measurement = np.asarray(measurement)
+        # (n,) against a (n, 1) column broadcast to (n, n): the posterior RMSE came out ~1000x too big
+        measurement = np.asarray(measurement).reshape(-1, 1)
         reshape_fn = np.reshape
         sqrt_fn = np.sqrt
         sum_fn = np.sum

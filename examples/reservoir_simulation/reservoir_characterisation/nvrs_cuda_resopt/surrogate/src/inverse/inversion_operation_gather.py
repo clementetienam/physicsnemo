@@ -1972,6 +1972,8 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     best_cost : list/array     best ensemble cost per iteration
     oldfolder : str            working directory to return to after saving
     """
+    # the caller passes (prior, posterior) as (E12, E11): name them so, panel 1 = prior, panel 2 = posterior
+    E11, E12 = np.asarray(E12, float).ravel(), np.asarray(E11, float).ravel()
     N         = int(to_numpy(N))
     E11       = to_numpy(E11).reshape(N)
     E12       = to_numpy(E12).reshape(N)
@@ -2008,7 +2010,8 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     })
 
     fig = plt.figure(figsize=(18, 14), constrained_layout=True)
-    gs  = gridspec.GridSpec(2, 2, figure=fig, hspace=0.45, wspace=0.35)
+    # gs  = gridspec.GridSpec(2, 2, figure=fig, hspace=0.45, wspace=0.35)
+    gs  = gridspec.GridSpec(2, 2, figure=fig)  # spacing from constrained_layout
 
     # ── helper: bar + scatter panel — independent y-axis per panel ───────────
     def bar_panel(ax, values, color, title):
@@ -2046,13 +2049,21 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
 
     # ── Panel 1: initial RMSE ─────────────────────────────────────────────────
     ax1 = fig.add_subplot(gs[0, 0])
+    # bar_panel(ax1, E11, CLR_INIT,
+    #           "Initial cost function  (pre-assimilation)")
     bar_panel(ax1, E11, CLR_INIT,
-              "Initial cost function  (pre-assimilation)")
+              "Prior ensemble (blue): data RMSE of each member")
 
     # ── Panel 2: final RMSE ───────────────────────────────────────────────────
     ax2 = fig.add_subplot(gs[0, 1])
+    # bar_panel(ax2, E12, CLR_FINAL,
+    #           "Final cost function  (post-assimilation)")
     bar_panel(ax2, E12, CLR_FINAL,
-              "Final cost function  (post-assimilation)")
+              "Posterior ensemble (green): data RMSE of each member")
+    # same y range on both, so the two panels compare by eye
+    _ytop = max(float(np.max(E11)), float(np.max(E12))) * 1.15
+    ax1.set_ylim(0, _ytop)
+    ax2.set_ylim(0, _ytop)
 
     # improvement annotation
     mean_init  = np.mean(E11)
@@ -2061,8 +2072,10 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     sign       = "↓" if pct_improv > 0 else "↑"
     ax2.annotate(
         f"{sign} {abs(pct_improv):.1f}% mean {'improvement' if pct_improv > 0 else 'degradation'}",
-        xy=(0.50, 0.97), xycoords="axes fraction",
-        ha="center", va="top",
+        # xy=(0.50, 0.97), xycoords="axes fraction",
+        # ha="center", va="top",
+        xy=(0.98, 0.97), xycoords="axes fraction",
+        ha="right", va="top",
         fontsize=11, fontweight="bold",
         color=CLR_IMPROV if pct_improv > 0 else "#8E44AD",
         bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
@@ -2109,13 +2122,12 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
 
     # ── super title ───────────────────────────────────────────────────────────
     sign_label = "reduction" if pct_improv > 0 else "increase"
+    # fig.suptitle(..., y=1.02): with constrained_layout a fixed y put it over the panel titles
     fig.suptitle(
-        f"Ensemble history matching: cost function summary\n"
-        f"N = {N} realisations  |  "
-        f"Initial mean RMSE = {mean_init:.4f}  →  "
-        f"Final mean RMSE = {mean_final:.4f}  |  "
-        f"{abs(pct_improv):.1f}% {sign_label}",
-        fontsize=14, fontweight="bold", y=1.02,
+        f"History matching: data RMSE per member, prior vs posterior  ({N} members)\n"
+        f"prior mean {mean_init:.4f}  →  posterior mean {mean_final:.4f}  "
+        f"({abs(pct_improv):.1f}% {sign_label})",
+        fontsize=15, fontweight="bold",
     )
 
     # ── save ──────────────────────────────────────────────────────────────────

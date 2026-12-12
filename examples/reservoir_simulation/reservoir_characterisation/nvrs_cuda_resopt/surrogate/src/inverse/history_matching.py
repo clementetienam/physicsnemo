@@ -1268,7 +1268,11 @@ def run_history_matching_loop(
         ensemblep,
         ensemblef,
         chm,
-        cc_ini,
+        # cc_ini,
+        # the prior's per-member data RMSE from its forward with today's data (mask, scaling), the same
+        # measure as the posterior panel; the loop's cc_ini could come from a different data set
+        (np.linalg.norm(_PRIOR_SIM[0][0] - _PRIOR_SIM[0][1][None, :], axis=1) / _PRIOR_SIM[0][1].size).reshape(-1, 1)
+        if _PRIOR_SIM else cc_ini,
         ensemble_dict,
         base_k,
         base_p,
