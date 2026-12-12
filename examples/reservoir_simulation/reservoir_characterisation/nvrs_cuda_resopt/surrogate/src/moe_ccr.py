@@ -499,7 +499,8 @@ def run_model(inn, ouut, i, training_master, oldfolder, nclus):
     # model=xgb.XGBClassifier(n_estimators=4000,
     #                         objective='multi:softmax',
     #                         num_class= nclus)
-    model = xgb.XGBClassifier(n_estimators=20)
+    # model = xgb.XGBClassifier(n_estimators=20)
+    model = xgb.XGBClassifier(n_estimators=20, tree_method="hist", device="cuda")  # GPU only
     model.fit(inn, ouut)
     filename = f"Classifier_{i}.bin"
     os.chdir(training_master)
@@ -653,9 +654,11 @@ def fit_machine(a0, b0):
     xgboost.XGBRegressor
         Fitted regressor instance.
     """
-    model = xgb.XGBRegressor(
-        n_estimators=20, objective="reg:squarederror", learning_rate=0.1
-    )
+    # model = xgb.XGBRegressor(
+    #     n_estimators=20, objective="reg:squarederror", learning_rate=0.1
+    # )
+    model = xgb.XGBRegressor(n_estimators=20, objective="reg:squarederror", learning_rate=0.1,
+                             tree_method="hist", device="cuda")  # GPU only
     model.fit(a0, b0)
     return model
 
@@ -1080,6 +1083,7 @@ def CCR_Machine(
                     reg_lambda=1.0,        # L2 regularization
                     early_stopping_rounds=30,
                     tree_method="hist",
+                    device="cuda",         # GPU only (was CPU: no device set)
                     objective="reg:squarederror",
                 )
                 model.fit(a_tr, b_tr, eval_set=[(a_va, b_va)], verbose=False)
@@ -1089,6 +1093,7 @@ def CCR_Machine(
                     n_estimators=100, max_depth=3, learning_rate=0.05,
                     reg_alpha=0.5, reg_lambda=2.0,
                     objective="reg:squarederror",
+                    tree_method="hist", device="cuda",  # GPU only
                 )
                 model.fit(a0, b0.ravel())
 

@@ -403,6 +403,22 @@ def _ccr_gate(loaded_model, inputtest, nclusters, experts):
     return P
 
 
+def _load_sgp(path, device):
+    checkpoint = torch.load(path, map_location=device)
+    ind = checkpoint["variational_strategy.inducing_points"]
+    n_ind, input_dim = ind.shape
+    likelihood = GaussianLikelihood().to(device)
+    model = SparseGPModel(
+        torch.zeros(1, input_dim, device=device),
+        torch.zeros(1, device=device),
+        likelihood,
+        torch.zeros(n_ind, input_dim, device=device),
+    ).to(device)
+    model.load_state_dict(checkpoint, strict=False)
+    model.eval()
+    return model
+
+
 def _ccr_expert(ii, i, a00, numcols, training_master, oldfolder, deg, experts, device):
     """Prediction (m, 1) of expert i of machine ii on the scaled inputs a00 (m, numcols)."""
     a00 = np.reshape(a00, (-1, numcols), "F")
@@ -424,21 +440,14 @@ def _ccr_expert(ii, i, a00, numcols, training_master, oldfolder, deg, experts, d
         # experts are by construction (a near-dry well's tiny range otherwise amplifies GP noise)
         return np.clip(np.reshape(np.concatenate(out), (-1, 1)), 0.0, 1.0)
     if experts == 2:  # sparse variational GP expert
-        os.chdir(training_master)
-        checkpoint = torch.load(f"Regressor_Machine_{ii}_Cluster_{i}.pth", map_location=device)
-        os.chdir(oldfolder)
-        ind = checkpoint["variational_strategy.inducing_points"]
-        n_ind, input_dim = ind.shape
+        # os.chdir(training_master)
+        # checkpoint = torch.load(f"Regressor_Machine_{ii}_Cluster_{i}.pth", map_location=device)
+        # os.chdir(oldfolder)
+        # ... model rebuilt from the checkpoint on every call
+        # loaded once and kept on the GPU (absolute path: no chdir, which raced across the threads)
+        model = _cached(os.path.join(training_master, f"Regressor_Machine_{ii}_Cluster_{i}.pth"),
+                        lambda q: _load_sgp(q, device))
         x = torch.tensor(a00, dtype=torch.float32, device=device)
-        likelihood = GaussianLikelihood().to(device)
-        model = SparseGPModel(
-            torch.zeros(1, input_dim, device=device),
-            torch.zeros(1, device=device),
-            likelihood,
-            torch.zeros(n_ind, input_dim, device=device),
-        ).to(device)
-        model.load_state_dict(checkpoint, strict=False)
-        model.eval()
         out = []
         with torch.no_grad(), gpytorch.settings.fast_pred_var():
             for b in range(0, x.shape[0], 4096):
