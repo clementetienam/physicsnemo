@@ -770,6 +770,24 @@ def main(cfg: DictConfig) -> None:
         flow=flow,
     )
     os.chdir(oldfolder)
+    _ip = cfg.custom.INVERSE_PROBLEM
+    _meth = str(_ip.get("assimilation", "aREKI"))
+    _meth_txt = "ES-MDA" if _meth.upper() == "ESMDA" else "α-REKI"
+    if dist.rank == 0 and str(_ip.get("competition", "Yes")) != "Yes":
+        # one method alone (competition: "No", e.g. assimilation: "ESMDA"): its best member is the model
+        # the rest of the pipeline takes (placement, the deck export, the GUI), saved as the champion
+        try:
+            import shutil as _sh
+            _hm = to_absolute_path("../RESULTS/HM_RESULTS")
+            _src = os.path.join(_hm, "BEST_RESERVOIR_MODEL", "BEST_RESERVOIR_MODEL.pkl.gz")
+            _dst = os.path.join(_hm, "CHAMPION_RESERVOIR_MODEL")
+            if os.path.exists(_src):
+                os.makedirs(_dst, exist_ok=True)
+                _sh.copy2(_src, os.path.join(_dst, "CHAMPION_RESERVOIR_MODEL.pkl.gz"))
+                logger.info(f"  no competition: the {_meth_txt} best member is the champion "
+                            "(CHAMPION_RESERVOIR_MODEL), the pipeline moves on with it")
+        except Exception as _ex:
+            logger.info(f"  champion not written: {type(_ex).__name__}: {_ex}")
     if dist.rank == 0:  # every matched model in one dict: HM_RESULTS/HM_MODELS.joblib
         try:
             from inverse.utils.hm_models_joblib import build as _build_hm_models
@@ -779,7 +797,8 @@ def main(cfg: DictConfig) -> None:
             logger.info(f"HM_MODELS.joblib not written: {type(_ex).__name__}: {_ex}")
     if dist.rank == 0:
         logger.info("-" * 78)
-        logger.info("  α-REKI finished")
+        # logger.info("  α-REKI finished")
+        logger.info(f"  {_meth_txt} finished")
         logger.info("-" * 78)
     elapsed_time_secs = time.time() - start_time
     comment = "Adaptive Regularised Ensemble Kalman Inversion"
