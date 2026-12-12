@@ -903,9 +903,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     # ── per-variable config ───────────────────────────────────────────────────
     # FIX: WWPR was saving to WOPR.png — corrected
     vcfg = {
-        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",     "suptitle": r"Oil Production Rate — $Q_{oil}$",       "fname": "WOPR.png", "fname2": "HISTOGRAM_WOPR.png"},
-        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",   "suptitle": r"Water Production Rate — $Q_{water}$",   "fname": "WWPR.png", "fname2": "HISTOGRAM_WWPR.png"},   # FIX
-        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",     "suptitle": r"Gas Production Rate — $Q_{gas}$",       "fname": "WGPR.png", "fname2": "HISTOGRAM_WGPR.png"},
+        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",     "suptitle": r"Oil Production Rate: $Q_{oil}$",       "fname": "WOPR.png", "fname2": "HISTOGRAM_WOPR.png"},
+        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",   "suptitle": r"Water Production Rate: $Q_{water}$",   "fname": "WWPR.png", "fname2": "HISTOGRAM_WWPR.png"},   # FIX
+        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",     "suptitle": r"Gas Production Rate: $Q_{gas}$",       "fname": "WGPR.png", "fname2": "HISTOGRAM_WGPR.png"},
     }
 
     if ope_f not in vcfg:
@@ -973,6 +973,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
             color="#0B2E4F",
             bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
                       edgecolor="#1A5276", linewidth=2, alpha=0.95),
+            zorder=10,  # box drawn over the curves
         )
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
@@ -1014,7 +1015,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     ccbase  = rmse(base,      True_data)
 
     logger.info("=" * 58)
-    logger.info(f"  RMSE — {ope_f}")
+    logger.info(f"  RMSE: {ope_f}")
     logger.info("-" * 58)
     logger.info(f"  P10            : {cc10:.6f}")
     logger.info(f"  P50            : {cc50:.6f}")
@@ -1070,7 +1071,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     ax2.set_xlabel("Reservoir model",    fontsize=14, fontweight="bold", labelpad=8)
     ax2.set_ylabel("RMSE",               fontsize=14, fontweight="bold", labelpad=8)
     ax2.set_title(
-        f"RMSE comparison — {ope_f}\nBest: {best_model}  (RMSE = {values[best_idx]:.5f})",
+        f"RMSE comparison: {ope_f}\nBest: {best_model}  (RMSE = {values[best_idx]:.5f})",
         fontsize=15, fontweight="bold", pad=12,
     )
     ax2.set_ylim(0, y_max * 1.30)
@@ -1146,17 +1147,17 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
     vcfg = {
         "WOPR":      {
             "ylabel":   r"$Q_{oil}\ (bbl/day)$",
-            "suptitle": r"Oil Production Rate — $Q_{oil}$",
+            "suptitle": r"Oil Production Rate: $Q_{oil}$",
             "fname":    "WOPR_MODEL.png",
         },
         "WWPR":      {
             "ylabel":   r"$Q_{water}\ (bbl/day)$",
-            "suptitle": r"Water Production Rate — $Q_{water}$",
+            "suptitle": r"Water Production Rate: $Q_{water}$",
             "fname":    "WWPR_MODEL.png",
         },
         "WGPR":      {
             "ylabel":   r"$Q_{gas}\ (scf/day)$",
-            "suptitle": r"Gas Production Rate — $Q_{gas}$",
+            "suptitle": r"Gas Production Rate: $Q_{gas}$",
             "fname":    "WGPR_MODEL.png",
         },
 
@@ -1211,6 +1212,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
             color="#0B2E4F",
             bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
                       edgecolor="#1A5276", linewidth=2, alpha=0.95),
+            zorder=10,  # box drawn over the curves
         )
 
         # axes styling
@@ -1294,17 +1296,17 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
     vcfg = {
         "WOPR":      {
             "ylabel":   r"$Q_{oil}\ (bbl/day)$",
-            "suptitle": r"Oil Production Rate — $Q_{oil}$",
+            "suptitle": r"Oil Production Rate: $Q_{oil}$",
             "fname":    "WOPR_HISTORY.png",
         },
         "WWPR":      {
             "ylabel":   r"$Q_{water}\ (bbl/day)$",
-            "suptitle": r"Water Production Rate — $Q_{water}$",
+            "suptitle": r"Water Production Rate: $Q_{water}$",
             "fname":    "WWPR_HISTORY.png",
         },
         "WGPR":      {
             "ylabel":   r"$Q_{gas}\ (scf/day)$",
-            "suptitle": r"Gas Production Rate — $Q_{gas}$",
+            "suptitle": r"Gas Production Rate: $Q_{gas}$",
             "fname":    "WGPR_HISTORY.png",
         },
 
@@ -1405,9 +1407,9 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
     # ── config per variable ───────────────────────────────────────────────────
     # FIX: WWPR was saving to WOPR_SINGLE.png — corrected fname
     vcfg = {
-        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",      "suptitle": r"Oil Production Rate — $Q_{oil}$",        "fname": "WOPR_SINGLE.png"},
-        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",    "suptitle": r"Water Production Rate — $Q_{water}$",    "fname": "WWPR_SINGLE.png"},
-        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",      "suptitle": r"Gas Production Rate — $Q_{gas}$",        "fname": "WGPR_SINGLE.png"},
+        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",      "suptitle": r"Oil Production Rate: $Q_{oil}$",        "fname": "WOPR_SINGLE.png"},
+        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",    "suptitle": r"Water Production Rate: $Q_{water}$",    "fname": "WWPR_SINGLE.png"},
+        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",      "suptitle": r"Gas Production Rate: $Q_{gas}$",        "fname": "WGPR_SINGLE.png"},
     }
     #vc = vcfg.get(ope_f, vcfg["WWCT_CUM"])
     vc = vcfg[ope_f]
@@ -1652,17 +1654,17 @@ def plot_rsm(predMatrix, True_mat, Namesz, Ne, timezz, N_pr, well_names, ope_f,
         "WOPR":      {
             "ylabels":  [r"$Q_{oil}\ (bbl/day)$"]       * N_pr,
             "fname":    "WOPR_OIL",
-            "suptitle": r"Oil Production Rate — $Q_{oil}$",
+            "suptitle": r"Oil Production Rate: $Q_{oil}$",
         },
         "WWPR":      {
             "ylabels":  [r"$Q_{water}\ (bbl/day)$"]     * N_pr,
             "fname":    "WWPR_WATER",
-            "suptitle": r"Water Production Rate — $Q_{water}$",
+            "suptitle": r"Water Production Rate: $Q_{water}$",
         },
         "WGPR":      {
             "ylabels":  [r"$Q_{gas}\ (scf/day)$"]     * N_pr,
             "fname":    "WGPR_WATER",
-            "suptitle": r"Gas Production Rate — $Q_{gas}$",
+            "suptitle": r"Gas Production Rate: $Q_{gas}$",
         },
     }
 
@@ -1981,6 +1983,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
         color=CLR_IMPROV if pct_improv > 0 else "#8E44AD",
         bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
                   edgecolor=CLR_IMPROV, linewidth=1.2, alpha=0.92),
+        zorder=10,  # box drawn over the curves
     )
 
     # ── Panel 3: cost evolution ───────────────────────────────────────────────
@@ -2023,7 +2026,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     # ── super title ───────────────────────────────────────────────────────────
     sign_label = "reduction" if pct_improv > 0 else "increase"
     fig.suptitle(
-        f"Ensemble History Matching — Cost Function Summary\n"
+        f"Ensemble history matching: cost function summary\n"
         f"N = {N} realisations  |  "
         f"Initial mean RMSE = {mean_init:.4f}  →  "
         f"Final mean RMSE = {mean_final:.4f}  |  "

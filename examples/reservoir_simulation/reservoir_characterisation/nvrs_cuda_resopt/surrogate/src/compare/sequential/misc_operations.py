@@ -725,9 +725,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
 
     # ── config per variable ───────────────────────────────────────────────────
     cfg = {
-        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",         "title": r"Oil Production Rate — $Q_{oil}$",         "fname": "WOPR.png"},
-        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",       "title": r"Water Production Rate — $Q_{water}$",     "fname": "WWPR.png"},
-        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",         "title": r"Gas Production Rate — $Q_{gas}$",         "fname": "WGPR.png"},
+        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",         "title": r"Oil Production Rate: $Q_{oil}$",         "fname": "WOPR.png"},
+        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",       "title": r"Water Production Rate: $Q_{water}$",     "fname": "WWPR.png"},
+        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",         "title": r"Gas Production Rate: $Q_{gas}$",         "fname": "WGPR.png"},
     }
     if ope_f not in cfg:
         raise ValueError(
@@ -769,6 +769,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
             color="#0B2E4F",
             bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
                       edgecolor="#1A5276", linewidth=2.0, alpha=0.95),
+            zorder=10,  # box drawn over the curves
         )
 
         # axes styling
