@@ -199,6 +199,14 @@ def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors,
     H = history_rates(deck, producer_names)[steps_from_days(deck, days) - 1]   # (steps, 3 n_pr)
     a = np.asarray(sorted(anchors), int)
     out = np.array(ouut_p, float, copy=True)
+    v1 = os.environ.get("NORNE_RATE_FILL_V", "2") == "1"   # 1: the first fill, numpy loops (kept as a fallback)
+    if not v1:
+        # v2, on the GPU in one pass: per well and phase a (steps x anchors) weight matrix from the deck
+        # alone (built once, cached), then every member at once.  Oil and gas: production periods,
+        # trusted anchors, ratio cap, borrowed ratios (_fill_weights); water: the first fill's liquid rule.
+        cap = float(os.environ.get("NORNE_RATE_RATIO_CAP", "3"))       # NVRS rate / target p99: 3 (gas) to 14
+        frac = float(os.environ.get("NORNE_RATE_ANCHOR_FRAC", "0.05"))
+        return _fill_gpu(out, H, days, a, modes, n_pr, cap, frac, deck)
     for q in range(3):
         for j in range(n_pr):
             c = q * n_pr + j
@@ -221,6 +229,80 @@ def fill_rates_between_anchors(ouut_p, Time, maxT, producer_names, cfg, anchors,
     #     _SAID_FILL.add("fill")
     #     logger.info(f"  rates between the trained steps: oil {modes[0]}, water {modes[1]}, gas {modes[2]}")
     return out
+
+
+def _fill_weights(hc, days, a, periods=True, frac=0.05):
+    """Linear weights W (steps, anchors) and offset c (steps,) so that the rate / target ratio at every
+    step is W @ r + c, r the ratio at the anchors a (0-based); the rate is then ratio * target.
+    periods=False: the first fill (every anchor with a target, across the whole schedule, flat beyond).
+    periods=True: per production period (steps with target > 0), the anchors inside it whose target is at
+    least frac of the period's peak; a period with none borrows the well's other anchors, or follows the
+    target (c = 1) when the well has none."""
+    a = np.asarray(a, int)
+    T, K = len(days), len(a)
+    W, c = np.zeros((T, K)), np.zeros(T)
+    okk = np.flatnonzero(hc[a] > 1e-6)                           # anchor columns with a target
+
+    def interp(rows, cols):
+        x = days[rows]
+        for k in cols:
+            e = np.zeros(len(cols))
+            e[list(cols).index(k)] = 1.0
+            W[rows, k] = np.interp(x, days[a[cols]], e)          # np.interp's weights, flat beyond
+
+    if not periods:
+        if okk.size:
+            interp(np.arange(T), okk)
+        return W, c
+    pos = hc > 1e-6
+    e = np.flatnonzero(np.diff(np.r_[0, pos.astype(int), 0]))
+    for s0, s1 in zip(e[::2], e[1::2]):
+        seg = np.arange(s0, s1)
+        kk = [k for k in okk if s0 <= a[k] < s1 and hc[a[k]] >= frac * hc[seg].max()]
+        if kk:
+            interp(seg, np.asarray(kk))
+        elif okk.size:
+            interp(seg, okk)
+        else:
+            c[seg] = 1.0
+    return W, c
+
+
+_W_CACHE = {}
+
+
+def _fill_gpu(Y, H, days, a, modes, n_pr, cap, frac, deck):
+    """Y (members, steps, 3 n_pr) with the well model's rates at the anchors -> every step, on the GPU."""
+    import torch
+    dev = torch.device("cuda", torch.cuda.current_device())
+    key = (deck, tuple(a), tuple(modes), len(days), cap, frac)
+    if key not in _W_CACHE:
+        Ws, cs, hs, caps = [], [], [], []
+        for q in range(3):
+            for j in range(n_pr):
+                col = q * n_pr + j
+                hc = H[:, j] + H[:, n_pr + j] if modes[q] == "liquid" else H[:, col]
+                if modes[q] in ("history", "liquid"):
+                    W, c = _fill_weights(hc, days, a, periods=(modes[q] == "history"), frac=frac)
+                else:                                              # linear: the rate itself, no target
+                    W, c = _fill_weights(np.ones_like(hc), days, a, periods=False)
+                    hc = np.ones_like(hc)
+                Ws.append(W); cs.append(c); hs.append(hc)
+                caps.append(cap if modes[q] == "history" else np.inf)
+        _W_CACHE[key] = tuple(torch.as_tensor(np.stack(x), dtype=torch.float64, device=dev)
+                              for x in (Ws, cs, hs, caps))
+    W, c, h, cp = _W_CACHE[key]                                    # (C,T,K) (C,T) (C,T) (C,)
+    Yt = torch.as_tensor(np.asarray(Y, float), dtype=torch.float64, device=dev)   # (M, T, C)
+    ia = torch.as_tensor(np.asarray(a, int), device=dev)
+    ha = h[:, ia]                                                  # (C, K) target at the anchors
+    R = torch.where(ha > 1e-6, Yt[:, ia, :].permute(0, 2, 1) / ha.clamp_min(1e-6), torch.zeros_like(ha))
+    R = torch.minimum(R.clamp_min(0.0), cp[None, :, None].expand_as(R))          # (M, C, K)
+    V = (torch.einsum("ctk,mck->mct", W, R) + c[None]) * h[None]   # (M, C, T)
+    V = V.permute(0, 2, 1).contiguous()
+    V[:, ia, :] = Yt[:, ia, :]                                     # the anchors keep the well model's rates
+    global LAST_FILL_MODES
+    LAST_FILL_MODES = tuple(modes)
+    return V.clamp_min(0.0).cpu().numpy()
 
 
 def phase_mask(deck, producers, step_indices):
