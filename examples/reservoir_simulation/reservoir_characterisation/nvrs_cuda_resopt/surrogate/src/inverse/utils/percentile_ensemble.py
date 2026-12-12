@@ -324,9 +324,9 @@ def plot_percentile_models(
     aqq = flow.aqq
 
     if dist.rank == 0:
-        print("****************************************************************")
-        print("          PLOT P10,P50,P90 RESERVOIR UQ MODELS                   ")
-        print("****************************************************************")
+        print("-" * 78)
+        print("  P10, P50 and P90 reservoir models")
+        print("-" * 78)
 
     # Recreate PERCENTILE dir on rank 0, barrier so others wait
     _recreate_dir("../RESULTS/HM_RESULTS/PERCENTILE", dist)

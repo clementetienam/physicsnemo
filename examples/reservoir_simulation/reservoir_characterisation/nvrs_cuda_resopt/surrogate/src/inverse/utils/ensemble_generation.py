@@ -666,7 +666,7 @@ method for learning discontinuous functions.Foundations of Data Science,\n\
                 "(2): Clement Etienam, Kody Law, Sara Wade. Ultra-fast Deep Mixtures of\n\
 Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             )
-            logger.info("-----------------------------------------------------------------------")
+            logger.info("-" * 78)
         pred_type = 1
     else:
         pred_type = 1
@@ -1044,9 +1044,9 @@ def generate_ensemble(
     _safe_seed(cfg, dist)
 
     if dist.rank == 0:
-        logger.info("****************************************************************")
-        logger.info("                     Generating ensemble                        ")
-        logger.info("****************************************************************")
+        logger.info("-" * 78)
+        logger.info("  Generating the ensemble")
+        logger.info("-" * 78)
 
     if Ne == int(cfg.custom.ntrain):
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
@@ -1169,9 +1169,9 @@ def generate_ensemble(
 
     TEMPLATEFILE["Ensemble size"] = Ne
     if dist.rank == 0:
-        logger.info("----------------------------------------------------------------------")
-        logger.info("              History Matching Operational conditions                 ")
-        logger.info("----------------------------------------------------------------------")
+        logger.info("-" * 78)
+        logger.info("  History matching operational conditions")
+        logger.info("-" * 78)
         for key, value in TEMPLATEFILE.items():
             logger.info(f"{key}: {value}")
 
@@ -1185,12 +1185,9 @@ def generate_ensemble(
 
     start_time = time.time()
     if dist.rank == 0:
-        print("----------------------------------------------------------------------")
-        print(
-            "----------------Starting the History matching with - ",
-            str(Ne) + " Ensemble members  ",
-        )
-        print("****************************************************************")
+        print("-" * 78)
+        print(f"  Starting the history matching with {Ne} ensemble members")
+        print("-" * 78)
     os.chdir(oldfolder)
 
     ensemble = ini_ensemble

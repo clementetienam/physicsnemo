@@ -372,7 +372,7 @@ def Localisation(c, nx, ny, nz, N, gas_injectors, producers, injectors):
         gas_injectors, set_well_locations(producers, set_well_locations(injectors, A))
     )
 
-    logger.info("      Calculate the Euclidean distance function to the 22 producer wells")
+    logger.debug("      Calculate the Euclidean distance function to the 22 producer wells")
     lf = np.reshape(A, (nx, ny, nz), "F")
     young = np.zeros((int(nx * ny * nz / nz), nz))
     for j in range(nz):
@@ -387,7 +387,7 @@ def Localisation(c, nx, ny, nz, N, gas_injectors, producers, injectors):
     z = np.abs(sdfbig).flatten()                          # (nx*ny*nz,)
     r = z / float(c)                                       # normalised distance
 
-    logger.info("      Computing the Gaspari-Cohn coefficient")
+    logger.debug("      Computing the Gaspari-Cohn coefficient")
 
     # Vectorised Gaspari-Cohn — three regimes
     c0 = np.zeros_like(r)
@@ -497,7 +497,7 @@ def Get_Kalman_Gain_EKI(
             else Sig[indices[0].item()]
         )
         if dist.rank == 0:
-            logger.info(f"Using computed tolerance from singular values: {tol.item()}")
+            logger.debug(f"Using computed tolerance from singular values: {tol.item()}")
     else:
         if dist.rank == 0:
             logger.info("using default tolerance")

@@ -754,9 +754,9 @@ def main(cfg: DictConfig) -> None:
         except Exception as _ex:
             logger.info(f"HM_MODELS.joblib not written: {type(_ex).__name__}: {_ex}")
     if dist.rank == 0:
-        logger.info("****************************************************************")
-        logger.info("              SECTION ADAPTIVE REKI (α-REKI) ENDED              ")
-        logger.info("****************************************************************")
+        logger.info("-" * 78)
+        logger.info("  α-REKI finished")
+        logger.info("-" * 78)
     elapsed_time_secs = time.time() - start_time
     comment = "Adaptive Regularised Ensemble Kalman Inversion"
     comment2 = "PINO-CCR" if Trainmoe == "MoE" else "PINO-FNO"
@@ -774,9 +774,9 @@ def main(cfg: DictConfig) -> None:
     TEMPLATEFILE["Ensemble size = "] = Ne
     TEMPLATEFILE["Execution in secs = "] = timedelta(seconds=round(elapsed_time_secs))
     if dist.rank == 0:
-        logger.info("****************************************************************")
-        logger.info("        HISTORY MATCHING OPERATIONAL CONDITIONS                 ")
-        logger.info("****************************************************************")
+        logger.info("-" * 78)
+        logger.info("  History matching operational conditions")
+        logger.info("-" * 78)
         for key, value in TEMPLATEFILE.items():
             logger.info(f"{key}: {value}")
     yaml_filename = to_absolute_path(
@@ -786,9 +786,7 @@ def main(cfg: DictConfig) -> None:
         with open(yaml_filename, "w") as yaml_file:
             yaml.dump(TEMPLATEFILE, yaml_file)
     if dist.rank == 0:
-        logger.info(
-            "-------------------PROGRAM EXECUTED-------------------------------------"
-        )
+        logger.info("  History matching finished")
 
 
 if __name__ == "__main__":

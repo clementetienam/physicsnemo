@@ -357,8 +357,9 @@ def run_history_matching_loop(
             outs.append(np.asarray(_to_np(out["ouut_p"])))
             del out, part
             gc.collect()
-        logger.info(f"  surrogate forward: {N_all} members in {N_all // chunk + (N_all % chunk > 0)} chunks, "
-                    f"{time.time() - _t0:.1f} s (no NVRS-CUDA)")
+        if int(os.environ.get("RANK", "0")) == 0:  # once, not per torchrun rank
+            logger.info(f"  surrogate forward: {N_all} members in {N_all // chunk + (N_all % chunk > 0)} chunks, "
+                        f"{time.time() - _t0:.1f} s (no NVRS-CUDA)")
         return {"sim": np.hstack(sims), "ouut_p": np.concatenate(outs, axis=0)}
 
     def _forward_chunk(ensemblepy, N_chunk, Time):
@@ -931,9 +932,16 @@ def run_history_matching_loop(
         _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
         _cd = np.asarray(_to_np(CDd), float)
         _cd = np.diag(_cd) if _cd.ndim == 2 else _cd.ravel()
+        # the same localisation as the Norne loop (locmat, per cell) for the other ensemble entrants
+        _loc_w = None
+        if Do_parametrisation == "No" and do_localisation == "Yes" and locmat is not None:
+            _lw = np.asarray(_to_np(locmat), float)
+            _lw = _lw[:, 0] if _lw.ndim == 2 else _lw.ravel()
+            _loc_w = np.concatenate([(_lw if k_ in ("PERM", "PORO") and n_ == _lw.size else np.ones(n_))
+                                     for k_, n_ in _comp_layout])
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
-            to_absolute_path("../RESULTS/HM_RESULTS"),
+            to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w,
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),

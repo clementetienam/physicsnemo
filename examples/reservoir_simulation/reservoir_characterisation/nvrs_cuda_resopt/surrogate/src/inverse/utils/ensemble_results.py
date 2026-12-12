@@ -523,9 +523,9 @@ def process_final_results(
     # ── ADAPT_REKI section ───────────────────────────────────────────────────
     _recreate_dir("../RESULTS/HM_RESULTS/ADAPT_REKI", dist)
     if dist.rank == 0:
-        logger.info("**********************************************************************")
-        logger.info("                   ANALYSIS FOR MLE RESERVOIR_MODEL                    ")
-        logger.info("***********************************************************************")
+        logger.info("-" * 78)
+        logger.info("  Analysis of the MLE reservoir model")
+        logger.info("-" * 78)
 
     # MLE forward pass (collective)
     ensemblepy = ensemble_pytorch(
@@ -666,9 +666,9 @@ def process_final_results(
 
     # ── BEST_RESERVOIR_MODEL section ─────────────────────────────────────────
     if dist.rank == 0:
-        logger.info("**********************************************************************")
-        logger.info("                ANALYSIS FOR BEST_RESERVOIR_MODEL                      ")
-        logger.info("***********************************************************************")
+        logger.info("-" * 78)
+        logger.info("  Analysis of the best reservoir model")
+        logger.info("-" * 78)
     _recreate_dir("../RESULTS/HM_RESULTS/BEST_RESERVOIR_MODEL", dist)
 
     ensemblepy = ensemble_pytorch(
@@ -790,9 +790,9 @@ def process_final_results(
 
     # ── MEAN_RESERVOIR_MODEL section ─────────────────────────────────────────
     if dist.rank == 0:
-        logger.info("**********************************************************************")
-        logger.info("              ANALYSIS FOR MEAN_RESERVOIR_MODEL                       ")
-        logger.info("**********************************************************************")
+        logger.info("-" * 78)
+        logger.info("  Analysis of the mean reservoir model")
+        logger.info("-" * 78)
     _recreate_dir("../RESULTS/HM_RESULTS/MEAN_RESERVOIR_MODEL", dist)
 
     ensemblepy = ensemble_pytorch(

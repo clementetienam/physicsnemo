@@ -1330,8 +1330,8 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         ax = fig.add_subplot(gs[row, col])
 
         # area fill under curve for visual weight
-        ax.fill_between(timezz, 0, True_mat[:, k],
-                        alpha=0.12, color=CLR, label="_nolegend_")
+        # ax.fill_between(timezz, 0, True_mat[:, k],
+        #                 alpha=0.12, color=CLR, label="_nolegend_")   # shading under the truth removed
 
         ax.plot(timezz, True_mat[:, k],
                 color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
@@ -1424,8 +1424,8 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(k, ncols)
         ax = fig.add_subplot(gs[row, col])
 
-        ax.fill_between(timezz, 0, True_mat[:, k],
-                        alpha=0.12, color=CLR, label="_nolegend_")
+        # ax.fill_between(timezz, 0, True_mat[:, k],
+        #                 alpha=0.12, color=CLR, label="_nolegend_")   # shading under the truth removed
         ax.plot(timezz, True_mat[:, k],
                 color=CLR, lw=2.4, label="NVRS-CUDA (truth)", zorder=4)
 

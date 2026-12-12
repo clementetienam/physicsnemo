@@ -954,6 +954,38 @@ def Forward_model_ensemble(
         "fault", "Q", "Qg", "Qw", "dt", "t",
     ]
 
+    _anch = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+    _ar_steps = sorted({int(v) for v in _anch.split(",") if v.strip()}) if _anch else list(range(steppi))
+    _ar_steps = [t for t in _ar_steps if 0 <= t < steppi] or list(range(steppi))
+    _t_days = np.asarray(Timeafter)[0, :, 0, 0, 0].astype(np.float64)
+    _ar_dt, _tp = {}, 0.0
+    for t in _ar_steps:  # dT of each jump, from the previous anchor (0 before the first)
+        _ar_dt[t] = torch.tensor(max(_t_days[t] - _tp, 1e-6) / float(np.asarray(maxT, dtype=np.float64).ravel()[0]), device=device, dtype=torch.float32)
+        _tp = _t_days[t]
+    _anchored = len(_ar_steps) < steppi
+    if _anchored and logger is not None:
+        logger.info(f"  state networks step between {len(_ar_steps)} anchor report steps "
+                    f"(dT {np.diff(np.r_[0.0, _t_days[_ar_steps]]).min():.0f} to "
+                    f"{np.diff(np.r_[0.0, _t_days[_ar_steps]]).max():.0f} days); the other "
+                    f"{steppi - len(_ar_steps)} steps are interpolated in time")
+
+    def _fill_between_anchors(arr, init):
+        """arr (n, steppi, ...) holds the anchors; fill the rest linearly in time (init at day 0)."""
+        if not _anchored:
+            return arr
+        ta = np.r_[0.0, _t_days[_ar_steps]]
+        for t in range(steppi):
+            if t in _ar_dt:
+                continue
+            j = int(np.searchsorted(ta, _t_days[t], side="right"))
+            j = min(max(j, 1), len(ta) - 1)
+            t0, t1 = ta[j - 1], ta[j]
+            w = float(np.clip((_t_days[t] - t0) / max(t1 - t0, 1e-9), 0.0, 1.0))
+            a0 = init if j == 1 else arr[:, _ar_steps[j - 2]]
+            a1 = arr[:, _ar_steps[j - 1]]
+            arr[:, t] = (1.0 - w) * a0 + w * a1
+        return arr
+
     # ── Autoregressive forwarding, NORNE_INFER_BATCH members per FNO call ─────
     # Members are independent, so a chunk of B of this rank's members goes through each
     # head in one call (B x fewer kernel launches; the FNO is batch-wise, so the result is
@@ -974,8 +1006,14 @@ def Forward_model_ensemble(
         sgbefore = x_true["sgini"][glob]
         sobefore = x_true["soini"][glob]
 
-        for t in range(steppi):
-            dt_in = dt_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
+        # for t in range(steppi):
+        #     dt_in = dt_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
+        #     t_in  = t_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
+        # NORNE_AR_ANCHORS (set by inference.py in the all-steps run): the state networks step only
+        # between these report steps (the trained ones, so the same dT as in training); the states at
+        # the other steps are interpolated in time afterwards (_fill_between_anchors below).
+        for t in _ar_steps:
+            dt_in = _ar_dt[t] * torch.ones_like(perm_sample, device=device)
             t_in  = t_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
             temp = {
                 "perm":  perm_sample, "poro":  poro_sample,
@@ -1059,6 +1097,15 @@ def Forward_model_ensemble(
         )
         pick_fno = _HYBRID_SOURCE_MASK.reshape(1, 1, -1).astype(bool)
         return np.where(pick_fno, ouut_fno, ouut_ccr)
+
+    if _anchored:  # the report steps between anchors, per member, from the initial state at day 0
+        _ini = {"PRESSURE": "pini", "SWAT": "sini", "SOIL": "soini", "SGAS": "sgini"}
+        _loc_arr = {"PRESSURE": "pressure_local", "SWAT": "swater_local",
+                    "SOIL": "soil_local", "SGAS": "sgas_local"}
+        for _k, _nm in _loc_arr.items():
+            if _k in output_variables and _nm in locals():
+                _init = x_true[_ini[_k]][list(indices_local)][:, 0]
+                _fill_between_anchors(locals()[_nm], _init)
 
     # ── All-gather strided slices back into full (N, ...) arrays ─────────────
     def _gather_strided(local_t, full_N):

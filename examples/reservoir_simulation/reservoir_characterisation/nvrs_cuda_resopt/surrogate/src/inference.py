@@ -472,6 +472,13 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         steppi = _deck_report_steps(cfg, logger)  # from the deck's SCHEDULE; NORNE_ALL_STEPS_N overrides
         steppi_indices = np.arange(1, steppi + 1)
         logger.info(f"All-steps stress test: {steppi} report steps (training used steps {list(map(int, train_steppi_indices))})")
+        # the state networks jump between the trained report steps (the dT they were trained on) and
+        # the steps in between are interpolated in time; NORNE_AR_JUMP=0 steps through every report step
+        if os.environ.get("NORNE_AR_JUMP", "1") != "0":
+            _pos = [int(i) - 1 for i in train_steppi_indices if 1 <= int(i) <= steppi]
+            os.environ["NORNE_AR_ANCHORS"] = ",".join(map(str, _pos))
+        else:
+            os.environ.pop("NORNE_AR_ANCHORS", None)
     effective = mat["effective"]
     target_min = 0.01
     target_max = 1

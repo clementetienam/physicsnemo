@@ -20,7 +20,9 @@ OV="custom.fno_type=PINO custom.ntrain=110 custom.interest=No custom.enter=No cu
 CR="$SUR/RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS"
 SAVED="$SUR/RESULTS/COMPARE_SAVED"
 mkdir -p "$SAVED" "$WF/stale_logs"
-bash "$WF/clear_logs.sh" compare allsteps
+# ONLY=allsteps runs just the every-report-step comparison (the trained-step pages stay as they are)
+# bash "$WF/clear_logs.sh" compare allsteps
+if [ "${ONLY:-}" = allsteps ]; then bash "$WF/clear_logs.sh" allsteps; else bash "$WF/clear_logs.sh" compare allsteps; fi
 
 file_run() {  # $1 = compare|allsteps, $2 = train|test : copy the run's results into SAVED
   local dst="$SAVED/$1_$2"
@@ -37,6 +39,7 @@ file_run() {  # $1 = compare|allsteps, $2 = train|test : copy the run's results 
 
 cd "$SUR/src"
 for st in train test; do
+  [ "${ONLY:-}" = allsteps ] && continue
   m=$TRAIN_MEMBER; [ "$st" = test ] && m=$TEST_MEMBER
   echo "== 10-step comparison, $st member $m ($(date))"
   NORNE_INFER_MEMBER=$m python inference.py $OV > "$WF/inference_compare_$st.log" 2>&1; echo "   exit $?"
@@ -48,5 +51,6 @@ for st in train test; do
   NORNE_INFER_MEMBER=$m NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-} python inference.py $OV > "$WF/inference_allsteps_$st.log" 2>&1; echo "   exit $?"
   file_run allsteps $st
 done
-cd "$WF" && python section_reports.py compare | tail -1 && python section_reports.py allsteps | tail -1
+# cd "$WF" && python section_reports.py compare | tail -1 && python section_reports.py allsteps | tail -1
+cd "$WF" && { [ "${ONLY:-}" = allsteps ] || python section_reports.py compare | tail -1; } && python section_reports.py allsteps | tail -1
 echo "== compare_members done ($(date))"

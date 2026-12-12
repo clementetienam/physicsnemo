@@ -75,7 +75,7 @@ MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the 
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
-                    log=print, write=True, nvrs=None):
+                    log=print, write=True, nvrs=None, loc_w=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -83,6 +83,17 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     from one NVRS-CUDA run of rock vector z (None: rank on the surrogate).  Returns (champion z, best-of-best
     method's ensemble, summary dict)."""
     from resopt.hm.ensemble import history_match
+    # Norne's covariance localisation (loc_w: (n_m,) per-parameter weight, Gaspari-Cohn on the distance
+    # of each cell to the wells for PERM and PORO, 1 for the fault multipliers): the update of every
+    # ensemble entrant is multiplied by it, as aREKI does (upd * locmat).  EKI takes it in Norne's gain.
+    if loc_w is not None:
+        _w = np.asarray(loc_w, float).ravel()[None, :]
+        _loc_post = lambda Mn, Mo: Mo + (Mn - Mo) * _w  # noqa: E731
+        _loc_kw = lambda m: ({"loc_weights": _w[0]} if m == "EKI" else {"post": _loc_post})  # noqa: E731
+        log(f"  localisation on the ensemble entrants: Gaspari-Cohn, {int((_w < 1).sum())} of {_w.size} "
+            f"parameters damped")
+    else:
+        _loc_kw = lambda m: {}  # noqa: E731
     from resopt.hm.refine import Target, rml, dgn
     from resopt.hm.sampling import Subspace
 
@@ -131,10 +142,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                 nw = cfg.get("enkf_windows", "all")
                 nw = len(np.unique(ts)) if str(nw).lower() == "all" else int(nw)
                 r = history_match(prior, lambda Z: fwd(Z)[:, order], d[order], Cd[order], method=m,
-                                  n_assim=nw, n_times=ts, bounds=(lo, hi), seed=0)
+                                  n_assim=nw, n_times=ts, bounds=(lo, hi), seed=0, **_loc_kw(m))
             else:
                 r = history_match(prior, fwd, d, Cd, method=m, max_iter=int(cfg.get("max_iter", 10)),
-                                  bounds=(lo, hi), seed=0)
+                                  bounds=(lo, hi), seed=0, **_loc_kw(m))
             for line in r.log[-3:]:
                 log(f"    {m}: {line}")
             enter(m, r.ensembles[-1], time.time() - t1)

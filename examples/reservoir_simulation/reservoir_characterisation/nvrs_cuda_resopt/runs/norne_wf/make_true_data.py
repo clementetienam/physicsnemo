@@ -26,6 +26,7 @@ SUR = Path(__file__).resolve().parents[2] / "surrogate"
 sys.path.insert(0, str(SUR / "src"))
 from utils.array_utils import find_first_numeric_row  # noqa: E402
 from utils.ecl_binary import EclBinaryParser  # noqa: E402
+from compare.sequential import report as _rep  # noqa: E402  shared log style
 
 
 def main():
@@ -34,8 +35,10 @@ def main():
     si = np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["steppi_indices"]).astype(int)
     # NORNE_TRUE_REUSE=1: the true-model NVRS run is already there (all 247 report steps); read it
     # again at the trained report steps instead of running NVRS-CUDA again
+    _rep.section("True data: NVRS-CUDA run of the true Norne model")
     if os.environ.get("NORNE_TRUE_REUSE", "0") == "1" and (run / "FULLNORNE.UNSMRY").exists():
-        print(f"true Norne model: reusing the NVRS-CUDA run in {run}, report steps {si.tolist()}")
+        # print(f"true Norne model: reusing the NVRS-CUDA run in {run}, report steps {si.tolist()}")
+        print(f"  reusing the NVRS-CUDA run in {run.name}")
     else:
         if run.exists():
             shutil.rmtree(run)
@@ -43,7 +46,8 @@ def main():
         gpu = os.environ.get("NVRS_GPU", "1")
         t0 = time.time()
         r = subprocess.run(["bash", str(SUR / "scripts" / "run_nvrs.sh"), "FULLNORNE.DATA", gpu], cwd=run)
-        print(f"NVRS-CUDA, true Norne model: exit {r.returncode}, {time.time() - t0:.0f} s")
+        # print(f"NVRS-CUDA, true Norne model: exit {r.returncode}, {time.time() - t0:.0f} s")
+        print(f"  NVRS-CUDA: exit {r.returncode}, {time.time() - t0:.0f} s")
         if r.returncode != 0:
             sys.exit(r.returncode)
     raw = pd.read_excel(sd / "Flow.xlsx", header=None)          # the layout historydata() reads
@@ -54,7 +58,8 @@ def main():
     for q in ("WOPR", "WWPR", "WGPR"):
         v = vec[q][names]
         a = v.iloc[find_first_numeric_row(v):].to_numpy(copy=True).astype(float)
-        print(f"{q}: {a.shape[0]} summary rows; taking rows {(si - 1).tolist()}")
+        # print(f"{q}: {a.shape[0]} summary rows; taking rows {(si - 1).tolist()}")
+        n_rows = a.shape[0]
         a = a[si - 1, :]
         a[a <= 0] = 0
         blocks.append(a)
@@ -70,9 +75,16 @@ def main():
     keep = sd / f"Flow_before_{time.strftime('%Y%m%d_%H%M')}.xlsx"
     shutil.copy2(sd / "Flow.xlsx", keep)
     out.to_excel(sd / "Flow.xlsx", header=False, index=False)
-    print(f"report steps {si.tolist()} = days {np.round(days, 1).tolist()}")
-    print(f"non-zero: WOPR {(blocks[0] > 1e-4).sum()}, WWPR {(blocks[1] > 1e-4).sum()}, "
-          f"WGPR {(blocks[2] > 1e-4).sum()} of 220 each; wrote {sd / 'Flow.xlsx'} (old kept as {keep.name})")
+    # print(f"report steps {si.tolist()} = days {np.round(days, 1).tolist()}")
+    # print(f"non-zero: WOPR {(blocks[0] > 1e-4).sum()}, WWPR {(blocks[1] > 1e-4).sum()}, "
+    #       f"WGPR {(blocks[2] > 1e-4).sum()} of 220 each; wrote {sd / 'Flow.xlsx'} (old kept as {keep.name})")
+    print(f"  {len(si)} of {n_rows} report steps taken, the trained ones")
+    _rep.table(["report step", "day"], [[int(k), float(d)] for k, d in zip(si, days)], nd=0)
+    n = blocks[0].size
+    print()
+    _rep.table(["rate", "non-zero values", "of"],
+               [[q, int((b > 1e-4).sum()), int(n)] for q, b in zip(("WOPR", "WWPR", "WGPR"), blocks)])
+    print(f"\n  written: simulator_data/{(sd / 'Flow.xlsx').name} (previous copy: {keep.name})")
 
 
 if __name__ == "__main__":
