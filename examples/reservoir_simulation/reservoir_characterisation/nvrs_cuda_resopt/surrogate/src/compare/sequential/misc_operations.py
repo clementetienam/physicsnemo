@@ -774,8 +774,11 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
 
         # axes styling
         ax.set_xlabel("Time  (days)", fontsize=12, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=12, fontweight="bold", labelpad=6)
-        ax.set_title(columns[k],      fontsize=13, fontweight="bold", pad=8)
+        # ax.set_ylabel(vc["ylabel"],   fontsize=12, fontweight="bold", labelpad=6)
+        # ax.set_title(columns[k],      fontsize=13, fontweight="bold", pad=8)
+        if col == 0:  # the quantity once per row
+            ax.set_ylabel(vc["ylabel"], fontsize=15, fontweight="bold", labelpad=6)
+        ax.set_title(columns[k], fontsize=24, fontweight="heavy", pad=10, color="#0B2E4F")  # well name, legible
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -784,10 +787,16 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper right", frameon=True,
-                        handlelength=2.0, borderpad=0.6)
-        for text in leg.get_texts():
-            text.set_fontweight("bold")
+        ax.tick_params(labelsize=13)
+        # leg = ax.legend(loc="upper right", frameon=True,
+        #                 handlelength=2.0, borderpad=0.6)
+        # for text in leg.get_texts():
+        #     text.set_fontweight("bold")
+        if k == 0:  # NVRS-CUDA / PhysicsNeMo legend on panel [0,0] only
+            leg = ax.legend(loc="upper left", frameon=True, fontsize=15,
+                            handlelength=2.4, borderpad=0.6)
+            for text in leg.get_texts():
+                text.set_fontweight("bold")
 
     # hide any unused subplots
     total_axes = nrows * ncols

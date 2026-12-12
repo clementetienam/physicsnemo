@@ -193,6 +193,21 @@ def _deck_report_steps(cfg, logger=None):
 # The normal 10-step results in RESULTS/FORWARD_RESULTS are kept: they are moved aside for
 # the run and put back afterwards, with this run filed under
 # COMPARE_RESULTS/<model>/ALL_STEPS_<n> and summarised in index.html there.
+def _rename_dir(src, dst, tries=30, wait=2.0):
+    """Rename a results folder, never copy it.  shutil.move copies file by file when the rename fails
+    (a Windows lock on the G: drive under WSL): 23 GB of old all-steps runs took hours that way.
+    Retry the rename for a minute, then stop with a clear error; the data stays where it was."""
+    for _ in range(tries):
+        try:
+            os.rename(src, dst)
+            return
+        except OSError as e:
+            err = e
+            time.sleep(wait)
+    raise RuntimeError(f"could not rename {src} -> {dst} ({err}); close whatever holds a file in it "
+                       "(Explorer, an open image) and rerun.  Nothing was copied or lost.")
+
+
 def _all_steps_file_away(fr, hold, sub, n, logger):
     """Put the all-steps results under hold/RESULTS/COMPARE_RESULTS/<sub>/ALL_STEPS_<n>
     and move the held 10-step results back to fr.  Runs at exit, also after a failure."""
@@ -204,8 +219,10 @@ def _all_steps_file_away(fr, hold, sub, n, logger):
     if os.path.exists(dest):
         dest = dest + "_" + time.strftime("%Y%m%d_%H%M%S")
     if os.path.isdir(fr):
-        shutil.move(fr, dest)
-    shutil.move(hold, fr)
+        # shutil.move(fr, dest)
+        _rename_dir(fr, dest)
+    # shutil.move(hold, fr)
+    _rename_dir(hold, fr)
     logger.info(f"All-steps results filed under {os.path.join(fr, 'RESULTS', 'COMPARE_RESULTS', sub, os.path.basename(dest))}")
 
 
@@ -318,7 +335,8 @@ def main(cfg: DictConfig) -> None:
         if os.path.exists(_fr_hold):
             raise RuntimeError(f"{_fr_hold} exists from an earlier all-steps run: put it back as {_fr} first")
         if os.path.exists(_fr):
-            shutil.move(_fr, _fr_hold)
+            # shutil.move(_fr, _fr_hold)
+            _rename_dir(_fr, _fr_hold)
         _sub = ("PINO" if cfg.custom.fno_type == "PINO" else "FNO") if cfg.custom.model_type == "FNO" else (
             "PI-TRANSOLVER" if cfg.custom.fno_type == "PINO" else "TRANSOLVER")
         atexit.register(_all_steps_file_away, _fr, _fr_hold, _sub,
