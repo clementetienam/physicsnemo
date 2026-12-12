@@ -426,8 +426,8 @@ def _enkf_one_forward(prior, forward, d_obs, Cd_diag, n_windows, n_times, bounds
     for w in range(len(edges) - 1):
         sel = (t_of >= edges[w]) & (t_of < edges[w + 1])
         Y = np.hstack([M, G])
-        Yn = _update(Y, G[:, sel], d_obs[sel], Cd[sel], 1.0, rng, None)
-        Mn = post(inflate(Yn[:, :n_m], M, *infl), M)
+        Yn = inflate(_update(Y, G[:, sel], d_obs[sel], Cd[sel], 1.0, rng, None), Y, *infl)  # on all of u
+        Mn = post(Yn[:, :n_m], M)
         if bounds is not None:
             Mn = np.clip(Mn, bounds[0], bounds[1])
         M, G = Mn, Yn[:, n_m:]

@@ -321,7 +321,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         t1 = time.time()
         _head(f"{m} ({_FULL.get(m, m)})", [
             ("data assimilation method", m),
-            ("iterations", (f"1 forward, then {cfg.get('enkf_windows', 'all')} window updates of u = [m, S]"
+            ("iterations", (f"not iterative: 1 forward, then an update of u = [m, S] per time step "
+                            f"({cfg.get('enkf_windows', 'all')})"
                             if m == "EnKF" else int(cfg.get("max_iter", 10)))),
             ("ensemble size", len(prior)),
             ("data points in D", _nd),
@@ -340,10 +341,16 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                 log(f"    {_m} start (prior forward): {now - _tk[0]:.0f} s")
             else:
                 _tk[1] += 1
-                _w = "window" if _m == "EnKF" else ("step" if _m == "IES2" else "iteration")
-                _what = ("update only, no forward" if (_m == "EnKF" and _tk[1] > 1) else
-                         "the one surrogate forward + update" if _m == "EnKF" else "surrogate forward + update")
-                log(f"    {_m} {_w} {_tk[1]}: {now - _tk[0]:.0f} s ({_what})")
+                if _m == "EnKF" and _tk[1] > 1 and _tk[1] % 25:  # every 25th step (200 report steps)
+                    return
+                if _m == "EnKF":
+                    _a0 = 1 if _tk[1] == 1 else max(2, _tk[1] - 24)
+                    _span = f"time step {_tk[1]}" if _a0 == _tk[1] else f"time steps {_a0}-{_tk[1]}"
+                    _what = "the one surrogate forward + update" if _tk[1] == 1 else "updates only, no forward"
+                    log(f"    EnKF {_span}: {now - _tk[0]:.0f} s ({_what})")
+                else:
+                    _w = "step" if _m == "IES2" else "iteration"
+                    log(f"    {_m} {_w} {_tk[1]}: {now - _tk[0]:.0f} s (surrogate forward + update)")
             _tk[0] = now
         try:
             if m == "EnKF":
