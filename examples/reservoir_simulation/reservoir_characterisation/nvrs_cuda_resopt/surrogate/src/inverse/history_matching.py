@@ -565,12 +565,15 @@ def run_history_matching_loop(
             _d_it = np.asarray(True_data, np.float64).ravel()
             _r_it = float(np.min(np.linalg.norm(_G_it - _d_it[None, :], axis=1) / _d_it.size))
             _b_it = _BEST_IT.get(_CUR_LOOP[0])
+            _h_it = (_b_it or {}).get("hist", []) + [(int(iteration_count), float(np.mean(
+                np.linalg.norm(_G_it - _d_it[None, :], axis=1) / _d_it.size)), _r_it)]
             if _b_it is None or _r_it < _b_it["rmse"]:
                 _BEST_IT[_CUR_LOOP[0]] = dict(
                     rmse=_r_it, it=int(iteration_count), G=_G_it.copy(), d=_d_it.copy(),
                     Z=np.hstack([_to_np(v_).T for k_, v_ in (("PERM", ensemble), ("PORO", ensemblep),
                                                              ("FAULT", ensemblef)) if k_ in input_variables]
                                 ).astype(np.float64))
+            _BEST_IT[_CUR_LOOP[0]]["hist"] = _h_it
         except Exception:
             pass
 

@@ -251,10 +251,11 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                 saved = b_ is None or r_ < b_["rmse"]
                 pm, pb = (b_ or {}).get("pm"), (b_ or {}).get("pb")
                 bm = min(m_, (b_ or {}).get("bm", np.inf))
+                h_ = (b_ or {}).get("hist", []) + [(n_ - 1, m_, r_)]
                 if saved:
                     _bt[_cur[0]] = dict(rmse=r_, Z=np.array(Zc, copy=True), G=np.array(G, copy=True))
                     b_ = _bt[_cur[0]]
-                b_.update(n=n_, pm=m_, pb=r_, bm=bm)
+                b_.update(n=n_, pm=m_, pb=r_, bm=bm, hist=h_, lastZ=Zc, lastG=G)
                 # the same per-iteration table as the aREKI / ES-MDA loop
                 _iter_table(_cur[0], n_, pm, pb, m_, r_, bm, b_["rmse"], saved)
             except Exception:
@@ -324,10 +325,31 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         Z = clip(Z)
         # _G = fwd(Z)
         _cur[0] = None
-        _G = forward(Z)
+        _lz = (_bt.get(name) or {}).get("lastZ")
+        _same = _lz is not None and np.shape(_lz) == np.shape(Z) and np.array_equal(_lz, Z)
+        # the method's last forward was this ensemble already: no second surrogate run
+        _G = np.asarray(_bt[name]["lastG"]) if _same else forward(Z)
         # the best ensemble the method produced (its forwards above, or the Norne loop's iterations)
         b_ = _bt.get(name) or (norne_best or {}).get(name)
         _note = None
+        # every forward of the method (0 = its starting ensemble, k = after update k) and the ensemble
+        # after its last update, in one table; the best (lowest best-member RMSE) is the one entered
+        _Rl = rmse(_G)
+        _rows = list((b_ or {}).get("hist", []))
+        if not _same:  # (when it is the method's last forward, that row is already in the history)
+            _rows += [("after last update", float(np.mean(_Rl)), float(np.min(_Rl)))]
+        if len(_rows) > 1:
+            _ib = int(np.argmin([r[2] for r in _rows]))
+            log("")
+            log(f"  {name}: every iteration against the ensemble after the last update (data RMSE)")
+            rule = "  " + "-" * 62
+            log(rule)
+            log(f"  | {'ensemble':<20s} | {'mean':>12s} | {'best member':>12s} | {'':<6s} |")
+            log(rule)
+            for i_, (lab, mm, bb) in enumerate(_rows):
+                lab = lab if isinstance(lab, str) else ("start (prior)" if lab == 0 else f"after update {lab}")
+                log(f"  | {lab:<20s} | {mm:12.4f} | {bb:12.4f} | {'BEST' if i_ == _ib else '':<6s} |")
+            log(rule)
         if b_ is not None and np.asarray(b_["G"]).shape == np.asarray(_G).shape \
                 and b_["rmse"] < float(np.min(rmse(_G))):
             _note = f"its best ensemble (the last update gave {float(np.min(rmse(_G))):.4f})"
