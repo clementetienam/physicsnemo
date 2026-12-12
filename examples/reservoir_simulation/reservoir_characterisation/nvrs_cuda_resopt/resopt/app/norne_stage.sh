@@ -110,7 +110,7 @@ compare)
 allsteps)
   need "$MODEL" "train the surrogate first (Train surrogate tab)"
   need "$R/surrogate/ML_MACHINE" "build the well models first (Well models tab)"
-  export CUDA_VISIBLE_DEVICES=$GPU NVRS_GPU=$GPU NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-247}
+  export CUDA_VISIBLE_DEVICES=$GPU NVRS_GPU=$GPU NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-}
   python inference.py $OV ;;
 truedata)
   if [[ -f "$R/surrogate/TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" && "${FORCE:-0}" != "1" ]]; then

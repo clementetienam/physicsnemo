@@ -160,6 +160,31 @@ def is_gpu_available() -> bool:
 
 
 
+def _deck_report_steps(cfg, logger=None):
+    """Number of report steps in the deck's SCHEDULE (TSTEP/DATES), read from the deck itself.
+    NORNE_ALL_STEPS_N, when set, overrides it."""
+    _env = os.environ.get("NORNE_ALL_STEPS_N", "").strip()
+    if _env:
+        return int(_env)
+    try:
+        import sys as _sys
+        from pathlib import Path as _P
+        _root = _P(to_absolute_path("../..")).resolve()
+        if str(_root.parent) not in _sys.path:
+            _sys.path.insert(0, str(_root.parent))
+        if str(_root) not in _sys.path:
+            _sys.path.insert(0, str(_root))
+        from resopt.ml.dt_predictor import schedule_steps
+        _deck = _P(to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK))))
+        n = len(schedule_steps(_deck))
+        if n > 0:
+            return n
+    except Exception as _ex:
+        if logger is not None:
+            logger.info(f"report steps not read from the deck ({_ex}); using 247")
+    return 247  # Norne, if the deck cannot be read
+
+
 # ── All-steps stress test (NORNE_ALL_STEPS=1) ────────────────────────────────
 # The surrogate is trained on 10 report steps.  With NORNE_ALL_STEPS=1 this script runs the
 # same comparison over every report step of the deck (NORNE_ALL_STEPS_N, 247 for Norne):
@@ -297,7 +322,8 @@ def main(cfg: DictConfig) -> None:
         _sub = ("PINO" if cfg.custom.fno_type == "PINO" else "FNO") if cfg.custom.model_type == "FNO" else (
             "PI-TRANSOLVER" if cfg.custom.fno_type == "PINO" else "TRANSOLVER")
         atexit.register(_all_steps_file_away, _fr, _fr_hold, _sub,
-                        int(os.environ.get("NORNE_ALL_STEPS_N", "247")), logger)
+                        # int(os.environ.get("NORNE_ALL_STEPS_N", "247")), logger)
+                        _deck_report_steps(cfg, logger), logger)
     if not os.path.exists(to_absolute_path("../RESULTS/FORWARD_RESULTS")):
         os.makedirs(
             to_absolute_path("../RESULTS/FORWARD_RESULTS"), exist_ok=True
@@ -442,7 +468,8 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     steppi_indices = mat["steppi_indices"].flatten()
     train_steppi_indices = steppi_indices.copy()
     if all_steps:
-        steppi = int(os.environ.get("NORNE_ALL_STEPS_N", "247"))
+        # steppi = int(os.environ.get("NORNE_ALL_STEPS_N", "247"))
+        steppi = _deck_report_steps(cfg, logger)  # from the deck's SCHEDULE; NORNE_ALL_STEPS_N overrides
         steppi_indices = np.arange(1, steppi + 1)
         logger.info(f"All-steps stress test: {steppi} report steps (training used steps {list(map(int, train_steppi_indices))})")
     effective = mat["effective"]
@@ -481,7 +508,11 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         _mdir = to_absolute_path("../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS")
         os.makedirs(_mdir, exist_ok=True)
         with open(os.path.join(_mdir, "member.json"), "w") as _fh:
-            json.dump({"member": index, "set": _set, "time": time.strftime("%Y-%m-%d %H:%M:%S")}, _fh)
+            # json.dump({"member": index, "set": _set, "time": time.strftime("%Y-%m-%d %H:%M:%S")}, _fh)
+            json.dump({"member": index, "set": _set, "steps": int(steppi),
+                       "trained_steps": int(len(train_steppi_indices)),
+                       "deck_steps": int(_deck_report_steps(cfg)),
+                       "time": time.strftime("%Y-%m-%d %H:%M:%S")}, _fh)
     except OSError as _ex:
         logger.info(f"member.json not written: {_ex}")
     perm_use = perm_ensemble[:, index].reshape(-1, 1)

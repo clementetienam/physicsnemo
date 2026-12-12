@@ -317,7 +317,7 @@ run_stage "Numerical Solver Comparison" "${LOG_INFER}" 1 "${SCRIPT_INFER}"
 
 
 # all report steps of the deck, autoregressive, on a random training member (NORNE_INFER_MEMBER to fix one)
-NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N="${NORNE_ALL_STEPS_N:-247}" \
+NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N="${NORNE_ALL_STEPS_N:-}" \
     run_stage "All-steps Stress Test" "${LOG_ALLSTEPS}" 1 "${SCRIPT_INFER}"
 
 run_plain() {  # label, logfile, command... (not torchrun)

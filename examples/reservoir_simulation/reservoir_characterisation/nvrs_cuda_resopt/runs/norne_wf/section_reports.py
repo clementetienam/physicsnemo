@@ -187,11 +187,22 @@ def _saved_page(kind, title, note_of):
         if not (base / "PINO").is_dir():
             continue
         m = _member(base)
+        info = _info(base)
         parts.append(f"<h1 style='margin-top:28px;border-top:2px solid #333;padding-top:12px'>"
-                     f"{SET_NAME[st].capitalize()} member {m}</h1>" + _forward_body(base, note_of(SET_NAME[st], m), m))
+                     f"{SET_NAME[st].capitalize()} member {m}</h1>" + _forward_body(base, note_of(SET_NAME[st], m, info), m))
     if not parts:
         return None
     return write(kind, page(title, "".join(parts)))
+
+
+def _info(base):
+    """member.json of a run: member, set, steps run, trained steps, deck report steps (inference.py)."""
+    f = base / "member.json"
+    d = json.loads(f.read_text()) if f.exists() else {}
+    d.setdefault("trained_steps", "the")
+    d.setdefault("deck_steps", "all")
+    d.setdefault("steps", d["trained_steps"])
+    return d
 
 
 def _member(base):
@@ -203,8 +214,8 @@ def _member(base):
 
 def build_compare():
     if (SAVED / "compare_train").is_dir() or (SAVED / "compare_test").is_dir():
-        return _saved_page("compare", "Norne surrogate: 10-step comparison", lambda st, m: (
-            f"The surrogate against NVRS-CUDA on the 10 report steps used in training, {st} member {m}"
+        return _saved_page("compare", "Norne surrogate: comparison on the trained report steps", lambda st, m, i: (
+            f"The surrogate against NVRS-CUDA on the {i['trained_steps']} report steps used in training, {st} member {m}"
             + (" (seen in training)." if st == "training" else " (never seen in training).")))
     # while the 247-step run works, inference.py keeps the 10-step results in FORWARD_RESULTS_held_during_all_steps
     held = SUR / "RESULTS" / "FORWARD_RESULTS_held_during_all_steps" / "RESULTS" / "COMPARE_RESULTS"
@@ -214,16 +225,17 @@ def build_compare():
     if not (CMP / "PINO").is_dir():
         return None
     m = _member(CMP)
-    note = ("The surrogate against NVRS-CUDA on the 10 report steps it was trained on"
+    note = (f"The surrogate against NVRS-CUDA on the {_info(CMP)['trained_steps']} report steps it was trained on"
             + (f", training member {m}." if m is not None else "."))
-    return write("compare", page("Norne surrogate: 10-step comparison", _forward_body(CMP, note, m)))
+    return write("compare", page("Norne surrogate: comparison on the trained report steps", _forward_body(CMP, note, m)))
 
 
 def build_allsteps():
     if (SAVED / "allsteps_train").is_dir() or (SAVED / "allsteps_test").is_dir():
-        return _saved_page("allsteps", "Norne surrogate: all-steps stress test", lambda st, m: (
-            f"The surrogate rolled out autoregressively over all 247 simulator report steps from the initial "
-            f"state, against NVRS-CUDA, {st} member {m}. Training used 10 of these steps; the rest were never seen."))
+        return _saved_page("allsteps", "Norne surrogate: all-steps stress test", lambda st, m, i: (
+            f"The surrogate rolled out autoregressively over all {i['steps']} report steps of the deck from the initial "
+            f"state, against NVRS-CUDA, {st} member {m}. Training used {i['trained_steps']} of these steps; "
+            f"the rest were never seen."))
     runs = sorted(glob.glob(str(CMP / "PINO" / "ALL_STEPS_*" / "RESULTS" / "COMPARE_RESULTS")),
                   key=os.path.getmtime)
     if not runs:
@@ -232,7 +244,7 @@ def build_allsteps():
     m = _member(base)
     note = ("The surrogate rolled out autoregressively over every simulator report step from the initial state, "
             "against NVRS-CUDA" + (f", training member {m}" if m is not None else "") +
-            ". Training used 10 of these steps; the rest were never seen. Folder: "
+            f". Training used {_info(base)['trained_steps']} of these steps; the rest were never seen. Folder: "
             + html.escape(str(base.relative_to(SUR))))
     return write("allsteps", page("Norne surrogate: all-steps stress test", _forward_body(base, note, m)))
 

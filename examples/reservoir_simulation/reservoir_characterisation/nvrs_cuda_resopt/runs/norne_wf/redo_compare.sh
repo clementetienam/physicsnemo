@@ -21,6 +21,6 @@ cd "$R/surrogate/src" || exit 1
 echo "== compare (10 steps) start ($(date))"
 [[ -n "${ONLYALL:-}" ]] || { NORNE_INFER_MEMBER=${MEMBER10:-21} python inference.py $OV; echo "== compare exit $? ($(date))"; }
 echo "== allsteps start ($(date))"
-[[ -n "${ONLY10:-}" ]] || NORNE_INFER_MEMBER=${MEMBERALL:-46} NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=247 python inference.py $OV; echo "== allsteps exit $? ($(date))"
+[[ -n "${ONLY10:-}" ]] || NORNE_INFER_MEMBER=${MEMBERALL:-46} NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-} python inference.py $OV; echo "== allsteps exit $? ($(date))"
 cd "$H" && python section_reports.py compare && python section_reports.py allsteps
 echo "== redo_compare done ($(date))"

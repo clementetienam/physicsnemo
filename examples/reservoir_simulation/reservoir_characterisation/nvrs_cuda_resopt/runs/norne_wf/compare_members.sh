@@ -45,7 +45,7 @@ done
 for st in train test; do
   m=$TRAIN_MEMBER; [ "$st" = test ] && m=$TEST_MEMBER
   echo "== 247-step comparison, $st member $m ($(date))"
-  NORNE_INFER_MEMBER=$m NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=247 python inference.py $OV > "$WF/inference_allsteps_$st.log" 2>&1; echo "   exit $?"
+  NORNE_INFER_MEMBER=$m NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-} python inference.py $OV > "$WF/inference_allsteps_$st.log" 2>&1; echo "   exit $?"
   file_run allsteps $st
 done
 cd "$WF" && python section_reports.py compare | tail -1 && python section_reports.py allsteps | tail -1

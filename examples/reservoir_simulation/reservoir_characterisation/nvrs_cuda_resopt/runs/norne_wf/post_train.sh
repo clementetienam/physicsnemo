@@ -63,7 +63,7 @@ cd "$R/surrogate/src"
 step plot_metrics_run.py python plot_metrics_run.py $OV
 step moe_ccr.py python moe_ccr.py $OV
 step inference.py python inference.py $OV
-step all_steps env NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=247 python inference.py $OV   # a random training member
+step all_steps env NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-} python inference.py $OV   # a random training member
 # the true data always at the trained report steps (conversions.mat): an existing true-model NVRS run
 # is read again (NORNE_TRUE_REUSE=1), otherwise NVRS-CUDA runs it once
 if [[ -f "$R/surrogate/TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" ]]; then

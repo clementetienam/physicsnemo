@@ -322,7 +322,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
     </div>
-    <div class="card"><h3>Comparison: 10 trained report steps</h3><div class="secframe" data-section="compare"></div></div>
+    <div class="card"><h3>Comparison: the trained report steps</h3><div class="secframe" data-section="compare"></div></div>
     <div class="card"><h3>All-steps stress test</h3><div class="secframe" data-section="allsteps"></div></div>
   </section>
 
@@ -485,7 +485,7 @@ const STEPS = {
             desc:"CCR mixture of experts (states and rock inputs, XGBoost-XGBoost and XGBoost-sparse GP, hard and soft) and the LSTM, from the simulator's states and rates."},
   compare: {tab:"compare", title:"Compare on the trained report steps", needs:["train","ccr"],
             desc:"Surrogate and well models against one NVRS-CUDA run of a member: pressure, saturation maps and well rates at the report steps used in training."},
-  allsteps:{tab:"compare", title:"Every report step (247)", needs:["train","ccr"],
+  allsteps:{tab:"compare", title:"Every report step of the deck", needs:["train","ccr"],
             desc:"The same comparison rolled out over every report step of the deck, on a random training member: how far the surrogate holds beyond its training steps."},
   truedata:{tab:"hm",      title:"Observed data", needs:[], force:"Run the true model again",
             desc:"One NVRS-CUDA run of the true Norne model; its oil, water and gas rates at the trained report steps are the data to match (Flow.xlsx). Skipped when it exists."},
