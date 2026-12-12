@@ -28,6 +28,9 @@ def quiet():
     font fallbacks, the summary-file unit notes and joblib's progress."""
     for name in ("matplotlib.font_manager", "matplotlib", "PIL", "utils.ecl_binary", "joblib"):
         logging.getLogger(name).setLevel(logging.ERROR)
+    import warnings
+    warnings.filterwarnings("ignore", message=".*resource_tracker.*")   # joblib/loky at exit
+    warnings.filterwarnings("ignore", message=".*Unknown file format.*")  # XGBoost .bin guess
     try:
         import xgboost as xgb
         xgb.set_config(verbosity=0)

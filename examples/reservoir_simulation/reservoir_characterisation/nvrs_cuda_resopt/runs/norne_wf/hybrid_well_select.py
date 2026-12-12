@@ -105,15 +105,34 @@ def main():
            "use": "per_quantity"}
     (OUT / "well_model_choice.json").write_text(json.dumps(res, indent=1))
     np.savez_compressed(OUT / "well_model_hybrid_heldout.npz", hybrid=hybq, Y_true=Y, qpick=np.array(qpick), names=np.array(names))
-    print(f"{len(names)} candidates" + (f", missing {missing}" if missing else ""))
+    # (the earlier plain prints, kept as comments)
+    # print(f"{len(names)} candidates" + (f", missing {missing}" if missing else ""))
+    # for nm in sorted(per_model, key=lambda k: per_model[k]["mean"]):
+    #     v = per_model[nm]
+    #     print(f"  {nm:30s} oil {v['oil']:.3f} water {v['water']:.3f} gas {v['gas']:.3f} mean {v['mean']:.3f}")
+    # print(f"  {'HYBRID per quantity':30s} oil {hy['oil']:.3f} water {hy['water']:.3f} gas {hy['gas']:.3f} mean {hy['mean']:.3f}")
+    # print(f"  {'HYBRID cross-validated':30s} oil {cv['oil']:.3f} water {cv['water']:.3f} gas {cv['gas']:.3f} mean {cv['mean']:.3f}")
+    # print(f"  (reference, per output 66: mean {h66['mean']:.3f})")
+    # print("  carried forward, per quantity:", per_quantity)
+    # 
+    line = "-" * 78
+    print(line)
+    print(f"  Well-model selection: {len(names)} candidates + per-rate hybrid, relative L2 error (%)"
+          + (f"; missing {missing}" if missing else ""))
+    print(line)
+    print(f"  {'Model':30s} {'oil':>7s} {'water':>7s} {'gas':>7s} {'mean':>7s}")
+    print("  " + "-" * 30 + " " + " ".join("-" * 7 for _ in range(4)))
     for nm in sorted(per_model, key=lambda k: per_model[k]["mean"]):
         v = per_model[nm]
-        print(f"  {nm:30s} oil {v['oil']:.3f} water {v['water']:.3f} gas {v['gas']:.3f} mean {v['mean']:.3f}")
-    print(f"  {'HYBRID per quantity':30s} oil {hy['oil']:.3f} water {hy['water']:.3f} gas {hy['gas']:.3f} mean {hy['mean']:.3f}")
-    print(f"  {'HYBRID cross-validated':30s} oil {cv['oil']:.3f} water {cv['water']:.3f} gas {cv['gas']:.3f} mean {cv['mean']:.3f}")
-    print(f"  (reference, per output 66: mean {h66['mean']:.3f})")
-    print("  carried forward, per quantity:", per_quantity)
-
+        print(f"  {nm:30s} {v['oil'] * 100:7.1f} {v['water'] * 100:7.1f} {v['gas'] * 100:7.1f} {v['mean'] * 100:7.1f}")
+    print("  " + "-" * 30 + " " + " ".join("-" * 7 for _ in range(4)))
+    for lab, v in (("HYBRID per rate", hy), ("HYBRID cross-validated", cv), ("reference: per output (66)", h66)):
+        print(f"  {lab:30s} {v['oil'] * 100:7.1f} {v['water'] * 100:7.1f} {v['gas'] * 100:7.1f} {v['mean'] * 100:7.1f}")
+    print(line)
+    print("  Carried to compare, HM and placement (HYBRID):")
+    for q, m in per_quantity.items():
+        print(f"    {q}  {m}")
+    print(line)
 
 if __name__ == "__main__":
     main()

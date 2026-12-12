@@ -113,6 +113,8 @@ from inverse.utils.inverse_config import (
 
 from inverse.history_matching import run_history_matching_loop
 from utils.io_utils import is_available, initialize_environment
+from compare.sequential import report as _rep  # shared log style; quiet() silences library chatter
+_rep.quiet()
 
 
 def setup_logging() -> logging.Logger:

@@ -95,6 +95,25 @@ def rel_err(pred, true, n_pr):
     return out
 
 
+LINE = "-" * 96
+_HEADED = []
+
+
+def row(name, src, e, secs=None):
+    """One aligned table row per well model (replaces the raw dict print); header on the first call."""
+    if not _HEADED:
+        print(LINE)
+        print("  Well models on the held-out members: relative L2 error and R² per rate (%)")
+        print(LINE)
+        print(f"  {'Model':30s} {'Inputs':17s} {'oil err':>8s} {'R²':>6s} {'water err':>10s} {'R²':>6s}"
+              f" {'gas err':>8s} {'R²':>6s} {'time s':>7s}")
+        print("  " + "-" * 30 + " " + "-" * 17 + " " + " ".join("-" * w for w in (8, 6, 10, 6, 8, 6, 7)))
+        _HEADED.append(1)
+    t = f"{secs:7.1f}" if secs is not None else f"{'':7s}"
+    print(f"  {name:30s} {src:17s} {e['oil'] * 100:8.1f} {e['oil_R2'] * 100:6.1f} {e['water'] * 100:10.1f}"
+          f" {e['water_R2'] * 100:6.1f} {e['gas'] * 100:8.1f} {e['gas_R2'] * 100:6.1f} {t}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check-only", action="store_true")
@@ -141,10 +160,12 @@ def main():
         cols = np.abs(X_nvrs - X_saved[mem]).max(axis=(0, 1))
         print("  columns off:", [(int(c), float(cols[c])) for c in np.argsort(cols)[::-1][:6]])
         raise SystemExit("the input builder does not reproduce the training inputs: stop")
-    print("surrogate-state inputs vs NVRS-state inputs: mean |diff| per block (perm, p, So, Sg, Sw, t):",
-          [round(float(np.abs(X_sur - X_nvrs)[..., s].mean()), 4) for s in
-           (slice(0, n_pr), slice(n_pr, n_pr + 1), slice(n_pr + 1, 2 * n_pr + 1),
-            slice(2 * n_pr + 1, 3 * n_pr + 1), slice(3 * n_pr + 1, 4 * n_pr + 1), slice(4 * n_pr + 1, None))], flush=True)
+    _blk = [round(float(np.abs(X_sur - X_nvrs)[..., s].mean()), 4) for s in
+            (slice(0, n_pr), slice(n_pr, n_pr + 1), slice(n_pr + 1, 2 * n_pr + 1),
+             slice(2 * n_pr + 1, 3 * n_pr + 1), slice(3 * n_pr + 1, 4 * n_pr + 1), slice(4 * n_pr + 1, None))]
+    print("surrogate-state inputs vs NVRS-state inputs, mean |diff| per input block (scaled units):")
+    print("  " + "  ".join(f"{n:>6s}" for n in ("perm", "p", "So", "Sg", "Sw", "t")))
+    print("  " + "  ".join(f"{v:6.4f}" for v in _blk), flush=True)
     if a.check_only:
         return
 
@@ -195,7 +216,8 @@ def main():
             t0 = time.time()
             preds[f"{name} | {src}"] = fn(X)
             times[f"{name} | {src}"] = time.time() - t0
-            print(f"  {name:32s} {src:17s} {rel_err(preds[f'{name} | {src}'], Y_true, n_pr)}", flush=True)
+            # print(f"  {name:32s} {src:17s} {rel_err(preds[f'{name} | {src}'], Y_true, n_pr)}", flush=True)
+            row(name, src, rel_err(preds[f"{name} | {src}"], Y_true, n_pr), times[f"{name} | {src}"])
 
     # 3. rock-to-production models
     rp = load_rock_models(dev, n_pr)
@@ -203,13 +225,15 @@ def main():
         t0 = time.time()
         preds[f"{name} | rock"] = fn(mem)
         times[f"{name} | rock"] = time.time() - t0
-        print(f"  {name:32s} {'rock':17s} {rel_err(preds[f'{name} | rock'], Y_true, n_pr)}", flush=True)
+        # print(f"  {name:32s} {'rock':17s} {rel_err(preds[f'{name} | rock'], Y_true, n_pr)}", flush=True)
+        row(name, "rock", rel_err(preds[f"{name} | rock"], Y_true, n_pr), times[f"{name} | rock"])
 
     np.savez_compressed(OUT / "well_models_heldout.npz", members=mem, wells=np.array(wells), Y_true=Y_true,
                         **{k.replace(" ", "_").replace("|", "").replace("+", "p").replace("-", "_"): v for k, v in preds.items()})
     res = {k: dict(rel_err(v, Y_true, n_pr), seconds=times[k]) for k, v in preds.items()}
     (OUT / "well_models_heldout.json").write_text(json.dumps({"members": mem.tolist(), "wells": wells, "results": res}, indent=1))
-    print(f"wrote {OUT / 'well_models_heldout.json'}")
+    print(LINE)
+    print(f"  wrote {OUT / 'well_models_heldout.json'}")
 
 
 def load_rock_models(dev, n_pr):

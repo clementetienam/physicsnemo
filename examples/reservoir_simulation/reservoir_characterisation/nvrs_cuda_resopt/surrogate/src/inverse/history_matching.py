@@ -316,12 +316,14 @@ def run_history_matching_loop(
     use_areki    = (assimilation == "aREKI")
 
     if dist.rank == 0:
-        logger.info("=" * 64)
+        # logger.info("=" * 64)
+        logger.info("-" * 78)
         method_label = ("Adaptive Regularised Ensemble Kalman Inversion (α-REKI)"
                         if use_areki else
                         "Ensemble Smoother Multiple Data Assimilation (ES-MDA)")
         logger.info(f"  {method_label}")
-        logger.info("=" * 64)
+        # logger.info("=" * 64)
+        logger.info("-" * 78)
 
     # ── fixed α for ES-MDA ────────────────────────────────────────────────────
     n_iterations = Termm
@@ -459,9 +461,11 @@ def run_history_matching_loop(
                         f"{fr.filename.split('/')[-1]}:{fr.lineno}" for fr in st.traceback[:6]))
             _run_one_iteration._snap = _snap
         if dist.rank == 0:
-            logger.info("*" * 64)
-            logger.info(f"  Iteration {iteration_count + 1} / {Termm}")
-            logger.info("*" * 64)
+            # logger.info("*" * 64)
+            logger.info("-" * 78)
+            logger.info(f"  Iteration {iteration_count + 1} of {Termm}")
+            # logger.info("*" * 64)
+            logger.info("-" * 78)
 
         # ── build ensemble dict ───────────────────────────────────────────────
         ens_dict = {}
@@ -606,7 +610,7 @@ def run_history_matching_loop(
         Youtt = {}
         for key, Y in overall.items():
             if dist.rank == 0:
-                logger.info(f"  Processing key: {key}")
+                logger.debug(f"  Processing key: {key}")
             upd = kalman_fn(Y, simDatafinal, CDd_t, alpha,
                             device, perturbations, True_data, Ne, dist)
             if (
@@ -637,10 +641,12 @@ def run_history_matching_loop(
             tinubestprior  = tinukebest
             best_cost_mean = tinuke
             best_cost_best = tinukebest
-            if dist.rank == 0:
-                logger.info(f"  Initial RMSE mean = {tinuke}   best = {tinukebest}")
+            _prev_mean, _prev_best = None, None
+            # if dist.rank == 0:
+            #     logger.info(f"  Initial RMSE mean = {tinuke}   best = {tinukebest}")
         else:
-            _log_rmse_change(tinuke, tinukebest, tinumeanprior, tinubestprior, dist, logger)
+            # _log_rmse_change(tinuke, tinukebest, tinumeanprior, tinubestprior, dist, logger)
+            _prev_mean, _prev_best = tinumeanprior, tinubestprior
             tinumeanprior = tinuke
             tinubestprior = tinukebest
 
@@ -648,11 +654,14 @@ def run_history_matching_loop(
         # use_k/use_p/use_f are kept as numpy for downstream consumers
         if best_cost_mean > tinuke:
             if dist.rank == 0:
-                logger.info("  [OK] Ensemble saved (improved)")
-                logger.info(f"  Current best mean cost = {best_cost_mean}")
-                logger.info(f"  Current iteration mean cost = {tinuke}")
-                logger.info(f"  Current best MAP cost = {best_cost_best}")
-                logger.info(f"  Current iteration MAP cost = {tinukebest}")
+                # logger.info("  [OK] Ensemble saved (improved)")
+                # logger.info(f"  Current best mean cost = {best_cost_mean}")
+                # logger.info(f"  Current iteration mean cost = {tinuke}")
+                # logger.info(f"  Current best MAP cost = {best_cost_best}")
+                # logger.info(f"  Current iteration MAP cost = {tinukebest}")
+                _rmse_table(logger, _prev_mean, _prev_best, tinuke, tinukebest,
+                            min(float(best_cost_mean), float(tinuke)), min(float(best_cost_best), float(tinukebest)),
+                            saved=True)
             best_cost_mean = tinuke
             best_cost_best = tinukebest
             if "PERM" in input_variables:
@@ -663,11 +672,13 @@ def run_history_matching_loop(
                 use_f = _to_np(ensemblef)
         else:
             if dist.rank == 0:
-                logger.info("  [FAIL] Ensemble NOT saved (no improvement)")
-                logger.info(f"  Current best mean cost = {best_cost_mean}")
-                logger.info(f"  Current iteration mean cost = {tinuke}")
-                logger.info(f"  Current best MAP cost = {best_cost_best}")
-                logger.info(f"  Current iteration MAP cost = {tinukebest}")
+                # logger.info("  [FAIL] Ensemble NOT saved (no improvement)")
+                # logger.info(f"  Current best mean cost = {best_cost_mean}")
+                # logger.info(f"  Current iteration mean cost = {tinuke}")
+                # logger.info(f"  Current best MAP cost = {best_cost_best}")
+                # logger.info(f"  Current iteration MAP cost = {tinukebest}")
+                _rmse_table(logger, _prev_mean, _prev_best, tinuke, tinukebest,
+                            float(best_cost_mean), float(best_cost_best), saved=False)
             if "PERM" in input_variables:
                 use_k = _to_np(ini_K)
             if "PORO" in input_variables:
@@ -1018,6 +1029,24 @@ def run_history_matching_loop(
         base_p,
         base_f,
     )
+
+
+def _rmse_table(logger, prev_mean, prev_best, cur_mean, cur_best, best_mean, best_best, saved):
+    """One aligned table per HM iteration: data RMSE of the ensemble mean and of the best member."""
+    def f(v):
+        return f"{float(v):12.4f}" if v is not None else f"{'-':>12s}"
+
+    def ch(cur, prev):
+        if prev is None:
+            return f"{'prior':>10s}"
+        d = float(cur) - float(prev)
+        return f"{d:+10.4f}"
+
+    logger.info(f"  {'Data RMSE':14s} {'previous':>12s} {'this iter':>12s} {'change':>10s} {'best so far':>12s}")
+    logger.info("  " + "-" * 14 + " " + " ".join("-" * w for w in (12, 12, 10, 12)))
+    logger.info(f"  {'ensemble mean':14s} {f(prev_mean)} {f(cur_mean)} {ch(cur_mean, prev_mean)} {f(best_mean)}")
+    logger.info(f"  {'best member':14s} {f(prev_best)} {f(cur_best)} {ch(cur_best, prev_best)} {f(best_best)}")
+    logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))
 
 
 def _log_rmse_change(tinuke, tinukebest, prev_mean, prev_best, dist, logger):

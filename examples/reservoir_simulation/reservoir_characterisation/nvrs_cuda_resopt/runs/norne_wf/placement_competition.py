@@ -44,7 +44,9 @@ def search(kind):
         if d.exists():
             shutil.move(str(d), str(d.parent / f"{d.name}_before_{time.strftime('%Y%m%d_%H%M%S')}"))
     t0 = time.time()
-    print(f"== placement search, forward {ENTRANTS[kind]} ({time.strftime('%c')})", flush=True)
+    # print(f"== placement search, forward {ENTRANTS[kind]} ({time.strftime('%c')})", flush=True)
+    print("-" * 78 + f"\n  Placement search, forward model: {ENTRANTS[kind]}   ({time.strftime('%c')})\n" + "-" * 78,
+          flush=True)
     rc = subprocess.call([sys.executable, "-m", "resopt.pipeline", "deck", "--config", str(y)], cwd=str(R))
     if rc != 0 or not (opt / "result.json").exists():
         print(f"   search with {kind} failed (exit {rc})", flush=True)
@@ -97,8 +99,10 @@ def main():
                    "optimiser": res.get("optimiser"), "optimiser_npv": res.get("npv"),
                    "search_seconds": res.get("search_seconds"), "wells": res["wells"], "nvrs_info": info,
                    "predicted_npv": {f: npv(fw(plan), econ)[0] for f, fw in fwds.items()}}
-        print(f"   {ENTRANTS[k]}: optimiser NPV {float(res.get('npv') or np.nan) / 1e6:.1f} M$, "
-              f"NVRS-CUDA NPV {J / 1e6:.1f} M$", flush=True)
+        # print(f"   {ENTRANTS[k]}: optimiser NPV {float(res.get('npv') or np.nan) / 1e6:.1f} M$, "
+        #       f"NVRS-CUDA NPV {J / 1e6:.1f} M$", flush=True)
+        print(f"  NVRS-CUDA check of the {ENTRANTS[k]} plan: {J / 1e6:.1f} M$ in {rows[k]['nvrs_seconds']:.0f} s",
+              flush=True)
     if "perwell" in fwds:
         fwds["perwell"].close()
     if not rows:
@@ -120,9 +124,22 @@ def main():
          "optimiser": w["optimiser"], "optimiser_npv": w["optimiser_npv"], "wells": w["wells"],
          "forward": ENTRANTS[win], "proxy_npv": w["predicted_npv"].get("proxy"),
          "perwell_npv": w["predicted_npv"].get("perwell")}, indent=1, default=float))
-    print(f"== placement answer: the {ENTRANTS[win]} plan, NVRS-CUDA NPV {w['nvrs_npv'] / 1e6:.1f} M$ "
-          f"({n_nvrs} NVRS runs); forward NPV error vs NVRS: "
-          + ", ".join(f"{ENTRANTS[f]} {100 * e:.1f} %" for f, e in err.items()), flush=True)
+    # print(f"== placement answer: the {ENTRANTS[win]} plan, NVRS-CUDA NPV {w['nvrs_npv'] / 1e6:.1f} M$ "
+    #       f"({n_nvrs} NVRS runs); forward NPV error vs NVRS: "
+    #       + ", ".join(f"{ENTRANTS[f]} {100 * e:.1f} %" for f, e in err.items()), flush=True)
+    line = "-" * 78
+    print(line + "\n  Placement competition: NPV of each plan (M$)\n" + line)
+    print(f"  {'Forward model':30s} {'optimiser':>10s} {'NVRS-CUDA':>10s} {'search s':>9s} {'wells':>6s}")
+    print("  " + "-" * 30 + " " + " ".join("-" * n for n in (10, 10, 9, 6)))
+    for k, r in rows.items():
+        on = float(r["optimiser_npv"] or np.nan) / 1e6
+        print(f"  {r['forward']:30s} {on:10.1f} {r['nvrs_npv'] / 1e6:10.1f} {float(r['search_seconds'] or 0):9.0f}"
+              f" {len(r['wells']):6d}" + ("   <- chosen" if k == win else ""))
+    print(line)
+    print("  Forward-model NPV error against NVRS-CUDA on these plans:")
+    for f, e in err.items():
+        print(f"    {ENTRANTS[f]:30s} {100 * e:6.1f} %")
+    print(f"  NVRS-CUDA runs used: {n_nvrs} (budget 2)\n" + line, flush=True)
 
 
 if __name__ == "__main__":
