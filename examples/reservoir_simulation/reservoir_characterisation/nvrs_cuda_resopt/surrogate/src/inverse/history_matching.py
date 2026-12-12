@@ -743,7 +743,8 @@ def run_history_matching_loop(
                             min(float(best_cost_mean), float(tinuke)), min(float(best_cost_best), float(tinukebest)),
                             saved=True)
             best_cost_mean = tinuke
-            best_cost_best = tinukebest
+            # best_cost_best = tinukebest
+            best_cost_best = min(float(best_cost_best), float(tinukebest))  # running best member, carried forward
             if "PERM" in input_variables:
                 use_k = _to_np(ensemble)
             if "PORO" in input_variables:
@@ -758,13 +759,17 @@ def run_history_matching_loop(
                 # logger.info(f"  Current best MAP cost = {best_cost_best}")
                 # logger.info(f"  Current iteration MAP cost = {tinukebest}")
                 _rmse_table(logger, _prev_mean, _prev_best, tinuke, tinukebest,
-                            float(best_cost_mean), float(best_cost_best), saved=False)
-            if "PERM" in input_variables:
-                use_k = _to_np(ini_K)
-            if "PORO" in input_variables:
-                use_p = _to_np(ini_p)
-            if "FAULT" in input_variables:
-                use_f = _to_np(ini_f)
+                            float(best_cost_mean), min(float(best_cost_best), float(tinukebest)), saved=False)
+            best_cost_best = min(float(best_cost_best), float(tinukebest))  # running best member, carried forward
+            # the mean did not improve: keep the saved (best-mean) ensemble; only the prior seeds it
+            # (before 2026-12-12 it was overwritten with this iteration's ensemble every time)
+            if iteration_count == 0:
+                if "PERM" in input_variables:
+                    use_k = _to_np(ini_K)
+                if "PORO" in input_variables:
+                    use_p = _to_np(ini_p)
+                if "FAULT" in input_variables:
+                    use_f = _to_np(ini_f)
 
         mean_cost.append(tinuke)
         best_cost.append(tinukebest)
