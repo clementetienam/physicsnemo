@@ -18,7 +18,7 @@
 
 """Ensemble level-set (ELS) and sparse ensemble level-set (SELE) history matching, C. Etienam's
 PhD methods (Villegas, Etienam, Dorn & Babaei, Inverse Problems), with any ensemble assimilation
-method of resopt.hm.ensemble (ESMDA, EKI, aREKI, EnRML, IES, IES2; EnKF).
+method of resopt.hm.ensemble (ESMDA, EKI, aREKI, EnRML, IES2).
 
 Every member is the state
 

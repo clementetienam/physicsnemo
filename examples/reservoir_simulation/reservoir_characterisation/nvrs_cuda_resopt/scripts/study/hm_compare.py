@@ -42,7 +42,7 @@ h["refine"] = dict(h.get("refine") or {}, enabled="No")
 st = Study(c)
 OUT = Path("runs/study/compare_direct")
 OUT.mkdir(parents=True, exist_ok=True)
-METHODS = sys.argv[1:] or ["ESMDA", "aREKI", "EnRML", "IES", "IES2", "EKI", "EnKF"]
+METHODS = sys.argv[1:] or ["ESMDA", "aREKI", "EnRML", "IES2", "EKI", "EnKF"]
 lay = st.layout()
 d = np.array(st.state["d_obs"], float)
 Cd = obs.noise_variance(d, lay, {k: tuple(v) for k, v in (h.get("noise") or {}).items()}, h.get("data_scaling"))

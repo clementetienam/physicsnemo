@@ -40,9 +40,6 @@ _R = Path(__file__).resolve().parents[3]          # nvrs_cuda_resopt
 if str(_R) not in sys.path:
     sys.path.insert(0, str(_R))
 
-# ENSEMBLE_METHODS = ("EKI", "EnKF", "EnRML", "IES", "IES2")   # on top of Norne's aREKI and ES-MDA
-# ENSEMBLE_METHODS = ("EnKF", "EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI removed 2026-12-12
-# ENSEMBLE_METHODS = ("EnRML", "IES", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF removed 2026-12-12
 ENSEMBLE_METHODS = ("EnRML", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF, IES removed 2026-12-12
 # rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
 REFINERS = ("L-BFGS",)
@@ -245,7 +242,9 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     def fwd(Z):
         Zc = clip(Z)
         G = forward(Zc)
-        if _cur[0] is not None and Zc.shape[0] == np.atleast_2d(prior).shape[0]:
+        # if _cur[0] is not None and Zc.shape[0] == np.atleast_2d(prior).shape[0]:
+        # DGN evaluates its n samples (not the 200-member ensemble) each iteration: tracked the same way
+        if _cur[0] is not None and (Zc.shape[0] == np.atleast_2d(prior).shape[0] or _cur[0] == "DGN"):
             try:
                 R_ = np.linalg.norm(np.atleast_2d(G) - d[None, :], axis=1) / d.size
                 r_, m_ = float(np.min(R_)), float(np.mean(R_))
@@ -268,9 +267,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     def _iter_table(name, k, pm, pb, cm, cb, bm, bb, saved):
         f = lambda v: f"{float(v):12.4f}" if v is not None else f"{'-':>12s}"  # noqa: E731
         ch = lambda c, p: f"{'prior':>10s}" if p is None else f"{float(c) - float(p):+10.4f}"  # noqa: E731
-        _mx = 1 if name == "EnKF" else int(cfg.get("max_iter", 10))
+        # _mx = 1 if name == "EnKF" else int(cfg.get("max_iter", 10))
+        _mx = int(cfg.get("dgn_iters", 6)) + 1 if name == "DGN" else int(cfg.get("max_iter", 10))  # DGN: + its final scoring forward
         log("\u2500" * 78)
-        log(f"  {name} forward {k}" + (f" of up to {_mx + 1}" if name != "EnKF" else ""))
+        log(f"  {name} forward {k} of up to {_mx + 1}")
         log("\u2500" * 78)
         rule = "      " + "-" * 76
         log(rule)
@@ -402,8 +402,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         enter(name, Z, 0.0)
     order = np.argsort(np.asarray(t_idx), kind="stable")  # EnKF: data in report-step order
     _FULL = {"EKI": "Ensemble Kalman Inversion", "EnKF": "Ensemble Kalman Filter",
-             "EnRML": "Ensemble Randomised Maximum Likelihood", "IES": "Iterative Ensemble Smoother",
-             "IES2": "Iterative Ensemble Smoother (variant 2)"}
+             "EnRML": "Ensemble Randomised Maximum Likelihood", "IES2": "Iterative Ensemble Smoother (variant 2)"}
     for m in ENSEMBLE_METHODS:
         if only is not None and m != only:
             continue
@@ -497,10 +496,12 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             ("forward", "surrogate (all report steps)")])
         try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
             t = Target(sub, prior.mean(0), fwd, d, sd)
+            _cur[0] = "DGN"  # per-iteration table like ES-MDA (fwd), running best entered by enter()
             _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
                           iters=int(cfg.get("dgn_iters", 6)), log=log)
             enter("DGN", t.z(S), time.time() - t1)
         except Exception as ex:
+            _cur[0] = None
             log(f"  [DGN] failed: {type(ex).__name__}: {ex}")
 
     n_nvrs = [0]

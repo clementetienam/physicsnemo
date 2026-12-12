@@ -178,7 +178,7 @@ def run_case(seed=7, members=40, infl=0.5, out=None, methods=None, tag=""):
     record("Prior", P.decode(Z0), G0, [float(phi_of(G0).mean())], time.time(), fwd.runs, map_in_subspace(Z0, G0), "prior")
 
     ens_kw = dict(kalman="norne", inflation=("rtps", infl) if infl > 0 else None, seed=0, n_assim=4)
-    for name, m, it in (("EKI", "EKI", 10), ("aREKI", "aREKI", 20), ("ES-MDA", "ESMDA", 4), ("IES", "IES", 10),
+    for name, m, it in (("EKI", "EKI", 10), ("aREKI", "aREKI", 20), ("ES-MDA", "ESMDA", 4),
                         ("IES2", "IES2", 20), ("EnRML", "EnRML", 10)):
         if not want(name):
             continue
@@ -312,7 +312,7 @@ def main(argv=None):
     agg = aggregate(per_seed)
     # inflation sweep for the ensemble methods (collapse vs fit)
     sweep = {}
-    ens = ("EKI", "aREKI", "ES-MDA", "IES", "IES2", "EnRML")
+    ens = ("EKI", "aREKI", "ES-MDA", "IES2", "EnRML")
     for f in [float(v) for v in a.infl_sweep.split(",")]:
         ps = {s: strip(run_case(s, a.members, f, None, methods=ens, tag=f" [RTPS {f}]")) for s in seeds}
         sweep[str(f)] = aggregate({k: {m: r for m, r in v.items() if m != "Prior"} for k, v in ps.items()})
@@ -433,7 +433,7 @@ def write_html(out):
                          f"<td>{pm(a['map_data_nrmse'], '{:.2f}')}</td><td>{pm(a['p10p90_coverage'], '{:.2f}')}</td>"
                          f"<td>{a['forward_runs'][0]:.0f}</td></tr>")
         sw = Mj.get("inflation_sweep", {})
-        meths = [m for m in ("EKI", "aREKI", "ES-MDA", "IES", "IES2", "EnRML") if sw and m in next(iter(sw.values()))]
+        meths = [m for m in ("EKI", "aREKI", "ES-MDA", "IES2", "EnRML") if sw and m in next(iter(sw.values()))]
         srows = []
         for m in meths:
             vals = {f: sw[f][m]["map_logk_rmse"][0] for f in sw}
@@ -471,7 +471,7 @@ figcaption{{color:var(--mute);font-size:13px}}
 <h1>History matching on a channel toy: every method</h1>
 <p class="mute">24 x 24 ln k field, 2-3 sinuous sand channels (ln k ~ 5) in shale (ln k ~ 1): a non-Gaussian, bimodal prior.
 Forward model: steady single-phase Darcy flow, 16 wells each pulsed in turn, pressure read at all 16 (256 nonlinear data, 2 % noise).
-The resopt code itself: ensemble methods (EKI, aREKI, ES-MDA, IES, IES2, EnRML, DGN) and the samplers (pCN, SMC) in the VCAE latent space;
+The resopt code itself: ensemble methods (EKI, aREKI, ES-MDA, IES2, EnRML, DGN) and the samplers (pCN, SMC) in the VCAE latent space;
 RML and ADJOINT (deterministic, total variation + discrepancy principle) on ln k in every cell; HYBRID = IES2 -> pCN -> SMC -> ADJOINT, each stage
 started from the previous stage's MAP. MAP: the member of highest posterior density (RML: lowest data misfit).</p>
 {multi}

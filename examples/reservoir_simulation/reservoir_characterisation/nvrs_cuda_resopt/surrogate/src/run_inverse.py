@@ -781,7 +781,7 @@ def main(cfg: DictConfig) -> None:
             _hm = to_absolute_path("../RESULTS/HM_RESULTS")
             _src = os.path.join(_hm, "BEST_RESERVOIR_MODEL", "BEST_RESERVOIR_MODEL.pkl.gz")
             _dst = os.path.join(_hm, "CHAMPION_RESERVOIR_MODEL")
-            # a method alone through the competition (EKI, IES, ...) already wrote its champion
+            # a method alone through the competition (EnRML, IES2, ...) already wrote its champion
             if os.path.exists(_src) and not os.path.exists(os.path.join(_dst, "CHAMPION_RESERVOIR_MODEL.pkl.gz")):
                 os.makedirs(_dst, exist_ok=True)
                 _sh.copy2(_src, os.path.join(_dst, "CHAMPION_RESERVOIR_MODEL.pkl.gz"))

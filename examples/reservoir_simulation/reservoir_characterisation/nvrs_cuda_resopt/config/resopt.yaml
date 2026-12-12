@@ -219,7 +219,7 @@ ar_surrogate:
   ranks: 1
 
 history_matching:
-  # Inversion method: aREKI (default), ESMDA, EKI, EnKF, EnRML, IES, IES2, DGN, RML, ADJOINT or DDPM-DSI
+  # Inversion method: aREKI (default), ESMDA, EKI, EnKF, EnRML, IES2, DGN, RML, ADJOINT or DDPM-DSI
   assimilation: aREKI
   # Generic HM parameterisation (resopt/hm, not the Norne surrogate HM, which uses Do_param_method):
   # vcae (default), none, pca, dct, ksvd, kmeans, normal_score, logit, level_set, autoencoder, gan, wgan, ddim

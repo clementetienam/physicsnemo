@@ -247,10 +247,7 @@ def _update(M, G, d_obs, Cd, alpha, rng, taper=None):
     return M + _mm(K, W).T
 
 
-# METHODS = ("aREKI", "EKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
-# METHODS = ("aREKI", "ESMDA", "EnKF", "EnRML", "IES", "IES2")
-# METHODS = ("aREKI", "ESMDA", "EnRML", "IES", "IES2")
-METHODS = ("aREKI", "ESMDA", "EnRML", "IES2")  # EKI, EnKF, IES removed (user 2026-12-12); code paths stay
+METHODS = ("aREKI", "ESMDA", "EnRML", "IES2")  # EKI, EnKF removed (code kept); IES deleted (user 2026-12-12)
 
 
 def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray], d_obs, Cd_diag,
@@ -291,9 +288,6 @@ def history_match(prior: np.ndarray, forward: Callable[[np.ndarray], np.ndarray]
                      one_forward=enkf_one_forward)
     if m == "ENRML":
         return _enrml(prior, forward, d_obs, Cd_diag, max_iter, bounds, seed, callback, infl=infl, post=post, pert=pert_unit)
-    if m == "IES":  # IES dropped as a method (user 2026-12-12); its code below is kept, never reached
-        raise ValueError(f"IES is no longer a method: one of {', '.join(METHODS)}")
-        return _ies(prior, forward, d_obs, Cd_diag, max_iter, step, bounds, seed, callback, post=post, pert=pert_unit)
     if m == "IES2":
         return _ies2(prior, forward, d_obs, Cd_diag, bounds, seed, callback, post=post, pert_unit=pert_unit, **(ies2 or {}))
     if m not in ("AREKI", "ESMDA", "EKI"):
@@ -495,42 +489,6 @@ def _enrml(prior, forward, d_obs, Cd_diag, max_iter, bounds, seed, callback, lam
             break
     return res
 
-
-def _ies(prior, forward, d_obs, Cd_diag, max_iter, gamma, bounds, seed, callback, post=lambda Mn, Mo: Mn, pert=None):
-    """Subspace IES (Evensen, Raanes, Stordal & Hove 2019), diagonal C_D:
-    X_i = X_0 + A_0 W_i,  W_{i+1} = W_i - gamma (W_i - S^T (S S^T + C_D)^-1 H),
-    S = Y Omega^-1, Omega = I + W Pi, H = S W + D - G."""
-    rng = np.random.default_rng(seed)
-    d_obs, Cd = np.asarray(d_obs, float), np.asarray(Cd_diag, float)
-    sd = np.sqrt(Cd)[:, None]
-    X0 = np.array(prior, float).T  # (n_m, N)
-    N = X0.shape[1]
-    Pi = (np.eye(N) - 1.0 / N) / np.sqrt(N - 1)
-    A0 = _mm(X0, Pi)
-    D = d_obs[:, None] + (rng.standard_normal((d_obs.size, N)) if pert is None else np.asarray(pert)) * sd  # Norne's draw if given
-    W = np.zeros((N, N))
-    res = HMResult([X0.T.copy()], [], [], [], [])
-    X = X0
-    for it in range(max_iter):
-        G = forward(X.T).T  # (n_d, N)
-        phi = _record(res, G.T, d_obs, Cd)
-        Y = _mm(G, Pi)
-        Om = np.eye(N) + _mm(W, Pi)
-        S = _solve(Om.T, Y.T).T  # S Omega = Y
-        Ss = S / sd
-        Hs = (_mm(S, W) + D - G) / sd
-        W = W - gamma * (W - _solve(_mm(Ss.T, Ss) + np.eye(N), _mm(Ss.T, Hs)))
-        X = post((X0 + _mm(A0, W)).T, X.T).T
-        if bounds is not None:
-            X = np.clip(X.T, bounds[0], bounds[1]).T
-        res.ensembles.append(X.T.copy())
-        res.alphas.append(gamma)
-        msg = f"iter {it}: mean misfit={phi.mean():.4g}"
-        res.log.append(msg)
-        if callback:
-            callback(it, msg, X.T, G.T)
-    _record(res, forward(X.T), d_obs, Cd)
-    return res
 
 
 def _ies2(prior, forward, d_obs, Cd_diag, bounds, seed, callback, pert_unit=None, beta=0.0, max_outer=20, max_inner=5,

@@ -44,7 +44,7 @@ NMEM = int(os.environ.get("CMP_N", "500"))
 SUFFIX = f"_N{NMEM}_{FWD}"
 TABLE = STUDY / "compare_direct" / f"table_{FWD}.json"
 LOG = STUDY / "rerun_states.log"
-METHODS = ("EKI", "EnRML", "IES2", "aREKI", "IES", "ESMDA", "EnKF")
+METHODS = ("EKI", "EnRML", "IES2", "aREKI", "ESMDA", "EnKF")
 
 
 def fig_tag(png, cap):

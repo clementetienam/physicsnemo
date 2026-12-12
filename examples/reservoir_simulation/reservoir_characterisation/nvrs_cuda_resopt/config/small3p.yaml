@@ -145,7 +145,7 @@ history_matching:
   # field / level-set recombination (disagreeing cells take the facies mean).  ELS: a, b = ln k,
   # poro.  SELE: a, b the codes of ln k and poro from the parameterisation given as param (ksvd =
   # K-SVD + OMP, as in the thesis; pca, dct, kmeans, ae, vcae).  <assimilation>: ESMDA, EKI, aREKI,
-  # EnRML, IES, IES2 (n_assim, max_iter, inflation, ies2 above apply)
+  # EnRML, IES2 (n_assim, max_iter, inflation, ies2 above apply)
   els:
     # narrow band half-width in cells
     band: 1.0
@@ -160,7 +160,6 @@ history_matching:
     - [aREKI, nvrs, vcae]
     - [ESMDA, nvrs, none]
     - [ESMDA, nvrs, vcae]
-    # - [IES, nvrs, vcae]  (IES removed 2026-12-12)
     - [IES2, nvrs, vcae]
     - [IES2, nvrs, none]
     - [EnRML, nvrs, vcae]

@@ -839,7 +839,7 @@ class Study:
 
         t0 = time.time()
         meth = method.upper()
-        if meth in ("AREKI", "EKI", "ESMDA", "ENKF", "ENRML", "IES", "IES2"):
+        if meth in ("AREKI", "EKI", "ESMDA", "ENKF", "ENRML", "IES2"):
             # localisation and inflation against ensemble collapse (N members << n_d data)
             from resopt.hm.ensemble import adaptive_taper, distance_taper
             loc = str(h.get("localisation", "auto")).lower()
@@ -873,8 +873,7 @@ class Study:
             infl = (str(infl[0]).lower(), float(infl[1])) if infl else ("none", 0.0)
             self.log(f"  localisation {loc}" + (f" (kappa {h.get('loc_kappa', 2.0)})" if loc == "adaptive" else
                                                  f" (Gaspari-Cohn, length {h.get('loc_length', 15.0)} cells)" if loc == "distance" else "")
-                     + f"; inflation {infl[0]} {infl[1]:g}" + (" (IES: none -- anchored to the prior anomalies)" if meth == "IES" else
-                                                               " (iES2: none -- Luo's iES, LM lambda search)" if meth == "IES2" else ""))
+                     + f"; inflation {infl[0]} {infl[1]:g}" + (" (iES2: none -- Luo's iES, LM lambda search)" if meth == "IES2" else ""))
             def ens_run(Am, taper_, infl_, kalman_, loc_w_, post_=None):
                 sc_, pert_ = np.ones(int(Am.sum())), None
                 dA, CdA = d[Am], Cd[Am]
@@ -1034,7 +1033,7 @@ class Study:
             cache["Z"], cache["G"] = Zp, Gp
         elif meth.split("-")[0] in ("ELS", "SELE"):
             # ensemble level set (ELS) / sparse ensemble level set (SELE), C. Etienam's methods:
-            # "ELS-<assimilation>" / "SELE-<assimilation>" (ESMDA, EKI, aREKI, EnRML, IES, IES2) on
+            # "ELS-<assimilation>" / "SELE-<assimilation>" (ESMDA, EKI, aREKI, EnRML, IES2) on
             # [a, phi_k, b, phi_poro], the update times [loc, narrow band, loc, narrow band]; SELE's
             # codes from the parameterisation ``param`` (ksvd = K-SVD + OMP; pca, dct, kmeans, ae, vcae)
             # forward: NVRS-CUDA, or the surrogate (then NVRS checks the matched ensemble)
@@ -1638,7 +1637,7 @@ class Study:
             # window (IES / IES2 take no inflation: their update is anchored / LM-damped)
             tu = dict(h.get("tune") or {})
             locs = [float(v) for v in tu.get("loc_lengths", [5, 10, 20, 0])]
-            infs = [0.0] if assim in ("IES", "IES2") else [float(v) for v in tu.get("rtps", [0.0, 0.3, 0.6, 0.9])]
+            infs = [0.0] if assim in ("IES2",) else [float(v) for v in tu.get("rtps", [0.0, 0.3, 0.6, 0.9])]
             # the narrow band half-width: how far from its boundary a member's level set may move per
             # update (a wider band lets channels grow and merge; the sand fraction is kept anyway)
             bands = [float(v) for v in tu.get("bands", [e.get("band", 1.0)])]
