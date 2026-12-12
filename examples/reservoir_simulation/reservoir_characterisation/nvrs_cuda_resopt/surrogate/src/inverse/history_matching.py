@@ -1107,29 +1107,33 @@ def _build_localisation_rank_aware(nx, ny, nz, Ne,
     # Plot + save only on rank 0
     if dist.rank == 0:
         see1 = locmat_np[:nx * ny * nz, :] * effec
-        XX, YY = np.meshgrid(np.arange(nx), np.arange(ny))
         look = np.reshape(see1[:, 1], (nx, ny, nz), "F")
         look[look == 0] = np.nan
-        plt.figure(figsize=(40, 40))
-        for kkt in range(nz):
-            plt.subplot(5, 5, int(kkt + 1))
-            plt.pcolormesh(XX.T, YY.T, look[:, :, kkt], cmap="jet")
-            plt.title(f"Layer {kkt + 1}", fontsize=13)
-            plt.ylabel("Y", fontsize=13)
-            plt.xlabel("X", fontsize=13)
-            plt.axis([0, (nx - 1), 0, (ny - 1)])
-            plt.gca().set_xticks([])
-            plt.gca().set_yticks([])
-            cbar1 = plt.colorbar()
-            cbar1.ax.set_ylabel(" Localisation Matrix", fontsize=13)
-        Add_marker2(plt, XX, YY, injectors, producers, gas_injectors)
-        plt.savefig("../RESULTS/HM_RESULTS/Localisation_matrix.png")
-        plt.clf()
-        plt.close()
+        # see1 = locmat_np[:nx * ny * nz, :] * effec
+        # XX, YY = np.meshgrid(np.arange(nx), np.arange(ny))
+        # look = np.reshape(see1[:, 1], (nx, ny, nz), "F")
+        # look[look == 0] = np.nan
+        # plt.figure(figsize=(40, 40))
+        # for kkt in range(nz):
+        # plt.subplot(5, 5, int(kkt + 1))
+        # plt.pcolormesh(XX.T, YY.T, look[:, :, kkt], cmap="jet")
+        # plt.title(f"Layer {kkt + 1}", fontsize=13)
+        # plt.ylabel("Y", fontsize=13)
+        # plt.xlabel("X", fontsize=13)
+        # plt.axis([0, (nx - 1), 0, (ny - 1)])
+        # plt.gca().set_xticks([])
+        # plt.gca().set_yticks([])
+        # cbar1 = plt.colorbar()
+        # cbar1.ax.set_ylabel(" Localisation Matrix", fontsize=13)
+        # Add_marker2(plt, XX, YY, injectors, producers, gas_injectors)
+        # plt.savefig("../RESULTS/HM_RESULTS/Localisation_matrix.png")
+        # plt.clf()
+        # plt.close()
+
         # the same weights as a 3-D field on Norne's corner-point grid (the renderer of the compare
         # pages: elev 30, azim 45, jet, well heads), inactive cells left out
         try:
-            plot_localisation_3d(look, "../RESULTS/HM_RESULTS/Localisation_matrix_3d.png")
+            plot_localisation_3d(look, "../RESULTS/HM_RESULTS/Localisation_matrix.png")  # the name the HM page shows
         except Exception as _ex:  # a figure must never stop the history matching
             print(f"  localisation 3-D figure skipped: {type(_ex).__name__}: {_ex}", flush=True)
 

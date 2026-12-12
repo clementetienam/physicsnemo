@@ -995,7 +995,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
 
         ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
         ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=5)
-        ax.set_title(well_names[k],   fontsize=14, fontweight="bold", pad=8)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1014,7 +1014,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=16, fontweight="bold", y=1.01)
+    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold", y=1.01)
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
     plt.clf()
@@ -1092,8 +1092,8 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         fontsize=15, fontweight="bold", pad=12,
     )
     ax2.set_ylim(0, y_max * 1.30)
-    ax2.tick_params(axis="x", labelsize=11)
-    ax2.tick_params(axis="y", labelsize=11)
+    ax2.tick_params(axis="x", labelsize=14)
+    ax2.tick_params(axis="y", labelsize=14)
     ax2.grid(axis="y", linestyle="--", linewidth=0.6, alpha=0.5,
              color="#AAAAAA", zorder=0)
     ax2.spines[["top", "right"]].set_visible(False)
@@ -1151,9 +1151,9 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         "ytick.major.width": 1.2,
         "xtick.direction":   "in",
         "ytick.direction":   "in",
-        "xtick.labelsize":   12,
-        "ytick.labelsize":   12,
-        "legend.fontsize":   11,
+        "xtick.labelsize":   14,
+        "ytick.labelsize":   14,
+        "legend.fontsize":   13,
         "legend.framealpha": 0.88,
         "legend.edgecolor":  "#CCCCCC",
         "figure.dpi":        150,
@@ -1194,7 +1194,7 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
     # ── layout ────────────────────────────────────────────────────────────────
     ncols = min(N_pr, 5)
     nrows = int(np.ceil(N_pr / ncols))
-    fig   = plt.figure(figsize=(7.5 * ncols, 5.8 * nrows), constrained_layout=True)
+    fig   = plt.figure(figsize=(5.2 * ncols, 4.2 * nrows), constrained_layout=True)  # was (7.5, 5.8): shrunk on the page, text unreadable
     gs    = gridspec.GridSpec(nrows, ncols, figure=fig)
 
     r2_vals = []
@@ -1240,9 +1240,9 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         )
 
         # axes styling
-        ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=14, fontweight="bold", pad=8)
+        ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1308,9 +1308,9 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         "ytick.major.width": 1.2,
         "xtick.direction":   "in",
         "ytick.direction":   "in",
-        "xtick.labelsize":   12,
-        "ytick.labelsize":   12,
-        "legend.fontsize":   11,
+        "xtick.labelsize":   14,
+        "ytick.labelsize":   14,
+        "legend.fontsize":   13,
         "legend.framealpha": 0.88,
         "legend.edgecolor":  "#CCCCCC",
         "figure.dpi":        150,
@@ -1346,7 +1346,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
     # ── layout — dynamic grid adapts to any N_pr ──────────────────────────────
     ncols = min(N_pr, 5)
     nrows = int(np.ceil(N_pr / ncols))
-    fig   = plt.figure(figsize=(7.5 * ncols, 5.8 * nrows), constrained_layout=True)
+    fig   = plt.figure(figsize=(5.2 * ncols, 4.2 * nrows), constrained_layout=True)  # was (7.5, 5.8): shrunk on the page, text unreadable
     gs    = gridspec.GridSpec(nrows, ncols, figure=fig)
 
     for k in range(N_pr):
@@ -1367,9 +1367,9 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         if _ad is not None:  # end of the assimilated data: forecast to the right
             ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
-        ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=14, fontweight="bold", pad=8)
+        ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1388,7 +1388,7 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=16, fontweight="bold", y=1.01)
+    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold", y=1.01)
 
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
@@ -1427,9 +1427,9 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         "ytick.major.width": 1.2,
         "xtick.direction":   "in",
         "ytick.direction":   "in",
-        "xtick.labelsize":   12,
-        "ytick.labelsize":   12,
-        "legend.fontsize":   11,
+        "xtick.labelsize":   14,
+        "ytick.labelsize":   14,
+        "legend.fontsize":   13,
         "legend.framealpha": 0.88,
         "legend.edgecolor":  "#CCCCCC",
         "figure.dpi":        150,
@@ -1448,7 +1448,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
     # ── layout ────────────────────────────────────────────────────────────────
     ncols = min(N_pr, 5)
     nrows = int(np.ceil(N_pr / ncols))
-    fig   = plt.figure(figsize=(7.5 * ncols, 5.8 * nrows), constrained_layout=True)
+    fig   = plt.figure(figsize=(5.2 * ncols, 4.2 * nrows), constrained_layout=True)  # was (7.5, 5.8): shrunk on the page, text unreadable
     gs    = gridspec.GridSpec(nrows, ncols, figure=fig, hspace=0.40, wspace=0.32)
 
     for k in range(N_pr):
@@ -1467,9 +1467,9 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         if _ad is not None:  # end of the assimilated data: forecast to the right
             ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
 
-        ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_title(well_names[k],   fontsize=14, fontweight="bold", pad=8)
+        ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=8)
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1488,7 +1488,7 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=16, fontweight="bold", y=1.01)
+    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold", y=1.01)
 
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
@@ -1572,14 +1572,14 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
                    linewidth=1.4, alpha=0.75, label="_nolegend_")
 
     # axes styling
-    ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
-    ax.set_ylabel(ylabel,         fontsize=13, fontweight="bold", labelpad=5)
-    ax.set_title(title,           fontsize=14, fontweight="bold", pad=8)
+    ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=5)
+    ax.set_ylabel(ylabel,         fontsize=16, fontweight="bold", labelpad=5)
+    ax.set_title(title,           fontsize=19, fontweight="bold", pad=8)
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0)
     ax.xaxis.set_major_locator(MaxNLocator(6))
     ax.yaxis.set_major_locator(MaxNLocator(6))
-    ax.tick_params(which="both", length=4, labelsize=11)
+    ax.tick_params(which="both", length=4, labelsize=14)
     ax.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
     ax.spines[["top", "right"]].set_visible(False)
 
@@ -1589,7 +1589,7 @@ def plot_variable(timezz, pred_data, true_data, Ne, title, ylabel, ax, vline_x=N
     leg = ax.legend(by_label.values(), by_label.keys(),
                     loc="upper right", frameon=True,
                     handlelength=2.0, borderpad=0.65,
-                    fontsize=10, framealpha=0.88, edgecolor="#CCCCCC")
+                    fontsize=13, framealpha=0.88, edgecolor="#CCCCCC")
     for text in leg.get_texts():
         text.set_fontweight("bold")
 
@@ -1641,7 +1641,7 @@ def plot_rsm_inner(
 
     ncols = min(n_vars, 5)
     nrows = int(np.ceil(n_vars / ncols))
-    fig   = plt.figure(figsize=(7.5 * ncols, 5.8 * nrows), constrained_layout=True)
+    fig   = plt.figure(figsize=(5.2 * ncols, 4.2 * nrows), constrained_layout=True)  # was (7.5, 5.8): shrunk on the page, text unreadable
     gs    = gridspec.GridSpec(nrows, ncols, figure=fig)
 
     for vi, name in enumerate(variable_names):
@@ -1664,7 +1664,7 @@ def plot_rsm_inner(
         fig.add_subplot(gs[row, col]).set_visible(False)
 
     if suptitle:
-        fig.suptitle(suptitle, fontsize=16, fontweight="bold", y=1.01)
+        fig.suptitle(suptitle, fontsize=24, fontweight="bold", y=1.01)
 
     fname = f"{file_name}_{Namesz}.png"
     plt.savefig(fname, bbox_inches="tight", dpi=200,
@@ -1988,14 +1988,14 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
                 f"μ = {mean_val:.4f}",
                 fontsize=10, fontweight="bold", color=CLR_SCATTER, va="bottom")
 
-        ax.set_xlabel("Realisation",  fontsize=13, fontweight="bold", labelpad=6)
-        ax.set_ylabel("RMSE",         fontsize=13, fontweight="bold", labelpad=6)
+        ax.set_xlabel("Realisation",  fontsize=16, fontweight="bold", labelpad=6)
+        ax.set_ylabel("RMSE",         fontsize=16, fontweight="bold", labelpad=6)
         ax.set_title(title,           fontsize=13, fontweight="bold", pad=10)
         ax.set_xlim(0.5, N + 0.5)
         ax.set_ylim(bottom=0, top=values.max() * 1.15)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=10))
         ax.yaxis.set_major_locator(MaxNLocator(6))
-        ax.tick_params(which="both", length=4, labelsize=11)
+        ax.tick_params(which="both", length=4, labelsize=14)
         ax.grid(axis="y", linestyle="--", linewidth=0.5,
                 alpha=0.45, color="#AAAAAA", zorder=0)
         ax.spines[["top", "right"]].set_visible(False)
@@ -2051,15 +2051,15 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
                  f"{bc:.3f}", ha="center", va="top",
                  fontsize=9, fontweight="bold", color=CLR_BEST)
 
-    ax3.set_xlabel("Iteration",           fontsize=13, fontweight="bold", labelpad=6)
-    ax3.set_ylabel("Cost function value", fontsize=13, fontweight="bold", labelpad=6)
+    ax3.set_xlabel("Iteration",           fontsize=16, fontweight="bold", labelpad=6)
+    ax3.set_ylabel("Cost function value", fontsize=16, fontweight="bold", labelpad=6)
     ax3.set_title("Cost function evolution",
                   fontsize=14, fontweight="bold", pad=10)
     ax3.set_xlim(timezz[0] - 0.3, timezz[-1] + 0.3)
     ax3.set_ylim(bottom=0, top=mean_cost.max() * 1.15)
     ax3.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=10))
     ax3.yaxis.set_major_locator(MaxNLocator(6))
-    ax3.tick_params(which="both", length=4, labelsize=11)
+    ax3.tick_params(which="both", length=4, labelsize=14)
     ax3.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
     ax3.spines[["top", "right"]].set_visible(False)
 

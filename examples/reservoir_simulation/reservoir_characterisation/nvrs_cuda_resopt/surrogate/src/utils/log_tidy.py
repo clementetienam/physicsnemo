@@ -19,7 +19,10 @@ import re
 
 _RULE = "-" * 78
 _BANNER = re.compile(r"^\|\s*-{10,}\s*\|$")
-_TITLE = re.compile(r"^\|\s+(.+?)\s*\|$")
+# an old banner "|   TITLE :   |" (one cell); a table row "| a | b |" has an inner " | " and is not one
+_TITLE = re.compile(r"^\|\s+([^|]+?)\s*\|$")
+_ITER = re.compile(r"^Iteration (\d+) of (\d+)$")
+_state = {"iter": False}
 _NOISE = re.compile(r"^(lenwels = |N_pr = |Novel Implementation by )")
 _FIX = {"decorrrlation": "decorrelation", "reccomended": "recommended",
         "localisaion": "localisation", "Covarance": "Covariance"}
@@ -61,11 +64,16 @@ def install():
                 if t is not None and rid != id(record) and record.created - t < 5.0:
                     return False
                 _seen[m] = (record.created, id(record))
-            # no two dashed rules in a row (a section that printed nothing between them)
+            # no two dashed rules in a row (a section that printed nothing between them); the rule
+            # under "Iteration k of n" is dropped: the iteration's lines are indented below it
             last = _last.get(id(self))
-            if rule and last == "rule":
+            full_rule = rule and len(m) >= 70
+            if full_rule and last in ("rule", "iter"):
                 return False
-            _last[id(self)] = "rule" if rule or _TITLE.match(m) else "text"
+            if _ITER.match(m):
+                _last[id(self)] = "iter"
+            else:
+                _last[id(self)] = "rule" if full_rule or _TITLE.match(m) else "text"
         return orig_handle(self, record)
 
     def fmt(self, record):
@@ -75,18 +83,30 @@ def install():
                 m = m.replace(a, b)
             t = _TITLE.match(m.strip())
             if t:
+                _state["iter"] = False
                 return f"{_RULE}\n  {_title(t.group(1))}\n{_RULE}"
             m = m.replace("=" * 78, _RULE)
+            it = _ITER.match(m.strip())
+            if it:  # "Iteration 1/4", then that iteration's lines indented until the next full rule
+                _state["iter"] = True
+                return f"  Iteration {it.group(1)}/{it.group(2)}"
+            if m.strip() and set(m.strip()) <= set("-=") and len(m.strip()) >= 70:
+                _state["iter"] = False  # a full rule closes the iteration
+                return _RULE
             if not m or m[0] in " -|":
-                return m
-            return "  " + m
+                out = m
+            else:
+                out = "  " + m
+            if _state["iter"] and out.strip():
+                out = "\n".join("    " + ln for ln in out.split("\n"))
+            return out
         return orig_format(self, record)
 
     logging.Handler.handle = handle
     logging.Formatter.format = fmt
 
 
-def kv_table(logger, title, items):
+def kv_table(logger, title, items, heading=True):
     """A boxed two-column table (setting | value) through the logger, rank 0 only.  Keys and values
     lose the old "x = " / "=:" decorations ("Covariance localisation = Yes" -> "Yes")."""
     if os.environ.get("RANK", "0") != "0":
@@ -102,9 +122,12 @@ def kv_table(logger, title, items):
     w1 = max([len("Value")] + [len(v) for _, v in rows])
     rule = "  " + "-" * (w0 + w1 + 7)
     say = logger.info if logger is not None else print
-    say("-" * 78)          # the title as a section heading
-    say(f"  {title.upper()}")
-    say("-" * 78)
+    if heading:  # a section of its own: the title in capitals between full rules
+        say("-" * 78)
+        say(f"  {title.upper()}")
+        say("-" * 78)
+    else:        # inside a section (an iteration): the title above the box, no full rules
+        say(f"  {title}")
     say(rule)
     say(f"  | {'Setting':<{w0}} | {'Value':<{w1}} |")
     say(rule)
