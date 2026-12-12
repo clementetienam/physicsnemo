@@ -920,6 +920,46 @@ def Forward_model_ensemble(
         modelG = models["gas"].eval()
     modelPe = models["peacemann"].eval()
 
+    # ── All report steps from the 10 trained ones (NORNE_AR_ANCHORS, 2026-12-12) ─────────────
+    # The surrogate predicts only the anchor steps (the trained ones, the same dT as in training);
+    # the well inputs (per-well means, mean pressure, time) are then interpolated in time to every
+    # report step and the well model gives rates at all of them.  A mean over well cells and a linear
+    # interpolation in time commute, so this equals interpolating the 3-D fields, without holding
+    # (members x 247 x 113,344) arrays: that ran out of host memory in the 200-member HM.
+    _anc0 = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+    _anc = sorted({int(v) for v in _anc0.split(",") if v.strip()}) if _anc0 else []
+    _anc = [t for t in _anc if 0 <= t < steppi]
+    _compact = bool(_anc) and len(_anc) < steppi
+    if _compact:
+        _steppi_full = steppi
+        _days_full = np.asarray(Time)[0, :, 0, 0, 0].astype(np.float64)   # days (Time is not scaled yet)
+        _TimeF = (_days_full / float(np.ravel(maxT)[0]))[None, :, None, None, None]
+        Time = np.asarray(Time)[:, _anc]
+        agas, awater = np.asarray(agas)[_anc], np.asarray(awater)[_anc]
+        aoil, aqq = np.asarray(aoil)[_anc], np.asarray(aqq)[_anc]
+        steppi = len(_anc)
+        if logger is not None:
+            logger.info(f"  surrogate on the {steppi} trained report steps; the well inputs are "
+                        f"interpolated in time to all {_steppi_full}")
+
+    _IW = {}
+
+    def _to_all_steps(arr):
+        """(A, ...) at the anchors -> (all steps, ...), linear in time (held after the last)."""
+        # xa = _days_full[_anc]
+        # out = np.empty((_steppi_full,) + arr.shape[1:], dtype=np.float64)
+        # flat = arr.reshape(arr.shape[0], -1)
+        # o2 = out.reshape(_steppi_full, -1)
+        # for c in range(flat.shape[1]):
+        #     o2[:, c] = np.interp(_days_full, xa, flat[:, c])
+        # return out
+        # the same np.interp weights as one (all steps x anchors) matrix: one product, no cell loop
+        if "W" not in _IW:
+            A = len(_anc)
+            _IW["W"] = np.stack([np.interp(_days_full, _days_full[_anc], np.eye(A)[j]) for j in range(A)], axis=1)
+        flat = np.asarray(arr, dtype=np.float64).reshape(arr.shape[0], -1)
+        return (_IW["W"] @ flat).reshape((_steppi_full,) + arr.shape[1:])
+
     # ── Local result tensors (only this rank's slice) ─────────────────────────
     if "PRESSURE" in output_variables:
         pressure_local = torch.zeros(N_local, steppi, nz, nx, ny, device=device, dtype=torch.float32)
@@ -990,7 +1030,8 @@ def Forward_model_ensemble(
         "fault", "Q", "Qg", "Qw", "dt", "t",
     ]
 
-    _anch = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+    # _anch = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+    _anch = "" if _compact else os.environ.get("NORNE_AR_ANCHORS", "").strip()
     _ar_steps = sorted({int(v) for v in _anch.split(",") if v.strip()}) if _anch else list(range(steppi))
     _ar_steps = [t for t in _ar_steps if 0 <= t < steppi] or list(range(steppi))
     _t_days = np.asarray(Timeafter)[0, :, 0, 0, 0].astype(np.float64)
@@ -1221,6 +1262,17 @@ def Forward_model_ensemble(
     if "SGAS" in output_variables:
         resultss["SGAS"]     = sgas * active_mask_3d
 
+    if _compact:
+        _big = N * _steppi_full * int(np.prod(np.asarray(active_mask_3d).shape)) * 4 * 4
+        if _big < 6e9:  # a few members (compare, best / mean member): the fields at every step too
+            for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS"):
+                if _k in resultss:
+                    _a = resultss[_k]
+                    resultss[_k] = np.stack([_to_all_steps(_a[m]) for m in range(_a.shape[0])]).astype(np.float32)
+        elif logger is not None and rank == 0:
+            logger.info(f"  {N} members: the 3-D fields are kept at the {steppi} trained steps "
+                        f"(all {_steppi_full} would need {_big / 1e9:.0f} GB); rates at all {_steppi_full}")
+
     # ── Decide which Peacemann inputs need to be built ───────────────────────
     # "LSTM" (NVRS-CUDA resopt): the LSTM well model on the same inputs as the 1-D FNO
     # "HYBRID": the best well model per quantity (WOPR, WWPR, WGPR) of the 12-way competition
@@ -1240,6 +1292,13 @@ def Forward_model_ensemble(
 
     # Allocate full and local per-rank input tensors only for the model(s) we run.
     innn_fno_full = innn_ccr_full = None
+    _S_out = steppi
+    if _compact:
+        _S_out = _steppi_full
+        steppi_states = steppi
+    # the allocations below are for the well model's steps (all report steps when compact)
+    _steppi_keep = steppi
+    steppi = _S_out
     if run_fno:
         innn_fno_full  = np.zeros((N, n_chan, steppi))
         innn_fno_local = (np.zeros((N_local, n_chan, steppi))
@@ -1263,7 +1322,7 @@ def Forward_model_ensemble(
                 for i_idx, j_idx, k_idx, l_idx in indices_list
             ]
             mean_big.append(np.mean(values))
-        permxx       = np.tile(mean_big, (steppi, 1))
+        permxx       = np.tile(mean_big, (_steppi_keep, 1))
         presure_use  = pressure[i, :, :, :, :]
         gas_use      = sgas[i, :, :, :, :]
         water_use    = swater[i, :, :, :, :]
@@ -1273,17 +1332,20 @@ def Forward_model_ensemble(
         # a2 = get_dyna(steppi, well_indices, gas_use)
         # a5 = get_dyna(steppi, well_indices, oil_use)
         # the same per-well means in one GPU gather (NORNE_DYNA_GPU=0: the loop above)
-        a3 = _get_dyna_gpu(steppi, well_indices, water_use, device)
-        a2 = _get_dyna_gpu(steppi, well_indices, gas_use, device)
-        a5 = _get_dyna_gpu(steppi, well_indices, oil_use, device)
-        a1 = np.zeros((steppi, 1))
-        a4 = np.zeros((steppi, 1))
-        for k in range(steppi):
+        a3 = _get_dyna_gpu(_steppi_keep, well_indices, water_use, device)
+        a2 = _get_dyna_gpu(_steppi_keep, well_indices, gas_use, device)
+        a5 = _get_dyna_gpu(_steppi_keep, well_indices, oil_use, device)
+        a1 = np.zeros((_steppi_keep, 1))
+        a4 = np.zeros((_steppi_keep, 1))
+        for k in range(_steppi_keep):
             a1[k, 0] = np.mean(presure_use[k, :, :, :])
             # a4[k, 0] = Time_usee[k, :, :, :][0, 0, 0]  (Time is t / maxT here: divided twice below)
             # time in days, as the well models were trained (Get_data_FFNN, then / max_inn_fcn)
             a4[k, 0] = Time_usee[k, :, :, :][0, 0, 0] * float(np.ravel(maxT)[0])
         inn1 = np.hstack((permxx, a1, a5, a2, a3, a4))   # shape (steppi, n_chan)
+        if _compact:  # anchors -> every report step; the time column is the exact day
+            inn1 = _to_all_steps(inn1)
+            inn1[:, -1] = _days_full
 
         # Build each model's input independently. Each uses its own normalization.
         if run_fno:
@@ -1413,11 +1475,17 @@ def Forward_model_ensemble(
     #    there.  Same in compare and HM (both call this function).  NORNE_WELL_OPEN_MASK=0: off.
     from utils.well_open_mask import apply_open_mask
     # all-steps run (NORNE_AR_ANCHORS): rates between the trained steps from the anchors, per rate
-    if _anchored and os.environ.get("NORNE_RATE_FILL", "") != "off":
+    # if _anchored and os.environ.get("NORNE_RATE_FILL", "") != "off":
+    #     from utils.well_open_mask import fill_rates_between_anchors
+    #     ouut_p = fill_rates_between_anchors(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg,
+    #                                         _ar_steps, logger)
+    # ouut_p, _open = apply_open_mask(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg)
+    _T_rates = _TimeF if _compact else Time
+    if (_anchored or _compact) and os.environ.get("NORNE_RATE_FILL", "") != "off":
         from utils.well_open_mask import fill_rates_between_anchors
-        ouut_p = fill_rates_between_anchors(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg,
-                                            _ar_steps, logger)
-    ouut_p, _open = apply_open_mask(ouut_p, Time, maxT, [w[-1] for w in producer_wells], cfg)
+        ouut_p = fill_rates_between_anchors(ouut_p, _T_rates, maxT, [w[-1] for w in producer_wells], cfg,
+                                            (_anc if _compact else _ar_steps), logger)
+    ouut_p, _open = apply_open_mask(ouut_p, _T_rates, maxT, [w[-1] for w in producer_wells], cfg)
     resultss["well_open"] = _open  # (steps, 3 * N_pr) 1 open / 0 shut, or None
 
     # ── Build sim ────────────────────────────────────────────────────────────

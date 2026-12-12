@@ -172,6 +172,11 @@ def Get_Time(nx, ny, nz, steppi, steppi_indices, N):
         np_array2[mm] = Time[0, mm, 0, 0, 0]
     if os.environ.get("NORNE_HM_DAYS", "").strip():  # HM on every report step: the deck's days
         np_array2 = np.array([float(v) for v in os.environ["NORNE_HM_DAYS"].split(",")])
+    if os.environ.get("NORNE_HM_DAYS", "").strip():
+        # every report step: the same day in every cell and member, as a read-only broadcast
+        # (the loop below made (N, 247, nx, ny, nz) float64, about 45 GB for 200 members)
+        return np.broadcast_to(np.asarray(np_array2, dtype=np.float64)[None, :, None, None, None],
+                               (N, len(np_array2), nx, ny, nz))
     Timee = []
     for _k in range(N):
         check = np.ones((nx, ny, nz), dtype=np.float16)
