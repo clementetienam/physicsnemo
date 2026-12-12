@@ -173,6 +173,12 @@ def rel(P, Y):
     return [float(np.linalg.norm(P[..., q] - Y[..., q]) / (np.linalg.norm(Y[..., q]) + 1e-9)) for q in range(3)]
 
 
+def r2(P, Y):
+    """R2 per quantity over all rows and steps (oil, water, gas)."""
+    return [float(1 - ((P[..., q] - Y[..., q]) ** 2).sum() / (((Y[..., q] - Y[..., q].mean()) ** 2).sum() + 1e-30))
+            for q in range(3)]
+
+
 def main():
     X, Yw, wells, si = load()
     n_pr = len(wells)
@@ -185,7 +191,8 @@ def main():
     Ys = (Yw / ysc).astype(np.float32)
     in_val = (mem >= n_tr - 10) & (mem < n_tr)           # early stopping: last 10 training members
     res = {"wells": wells, "report_steps": si.tolist(), "features": list(FEATURES), "y_scale": ysc.tolist(),
-           "held_out_members": [int(n_tr), int(N - 1)], "heldout": {}, "leave_wells_out": {}}
+           "held_out_members": [int(n_tr), int(N - 1)], "heldout": {}, "leave_wells_out": {},
+           "heldout_R2": {}, "leave_wells_out_R2": {}}
 
     # 1. held-out members, all producers
     tr, te = mem < n_tr, mem >= n_tr
@@ -195,7 +202,9 @@ def main():
         _, p = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[te])
         preds_ho[c] = np.clip(p, 0, None) * ysc
         res["heldout"][c] = rel(preds_ho[c], Yw[te])
-        log(f"[held-out members] {c}: rel L2 oil/water/gas {np.round(res['heldout'][c], 3).tolist()} ({time.time() - t0:.0f} s)")
+        res["heldout_R2"][c] = r2(preds_ho[c], Yw[te])
+        log(f"[held-out members] {c}: rel L2 oil/water/gas {np.round(res['heldout'][c], 3).tolist()}, "
+            f"R2 {np.round(res['heldout_R2'][c], 3).tolist()} ({time.time() - t0:.0f} s)")
 
     # 2. leave wells out: 4 folds over the producers
     rng = np.random.default_rng(0)
@@ -216,14 +225,17 @@ def main():
         log(f"[leave wells out] fold {fi + 1}/4 done: wells {[wells[w] for w in fw]}")
     for c in CANDS:
         res["leave_wells_out"][c] = rel(lwo[c], yt_lwo)
-        log(f"[leave wells out] {c}: rel L2 oil/water/gas {np.round(res['leave_wells_out'][c], 3).tolist()}")
+        res["leave_wells_out_R2"][c] = r2(lwo[c], yt_lwo)
+        log(f"[leave wells out] {c}: rel L2 oil/water/gas {np.round(res['leave_wells_out'][c], 3).tolist()}, "
+            f"R2 {np.round(res['leave_wells_out_R2'][c], 3).tolist()}")
     res["folds"] = [[wells[w] for w in fw] for fw in folds]
 
     # 3. hybrid per quantity, chosen on the leave-wells-out test
     pick = {QN[q]: min(CANDS, key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
     hyb_ho = np.stack([preds_ho[pick[QN[q]]][..., q] for q in range(3)], -1)
     hyb_lwo = np.stack([lwo[pick[QN[q]]][..., q] for q in range(3)], -1)
-    res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, yt_lwo)}
+    res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, yt_lwo),
+                     "heldout_R2": r2(hyb_ho, Yw[te]), "leave_wells_out_R2": r2(hyb_lwo, yt_lwo)}
     log(f"PW-HYBRID per quantity {pick}: held-out {np.round(res['hybrid']['heldout'], 3).tolist()}, "
         f"leave-wells-out {np.round(res['hybrid']['leave_wells_out'], 3).tolist()}")
 
