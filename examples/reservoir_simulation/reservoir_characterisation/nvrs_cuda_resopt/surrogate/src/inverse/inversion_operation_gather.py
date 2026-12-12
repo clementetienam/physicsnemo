@@ -2076,10 +2076,10 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     ax3.fill_between(timezz, mean_cost, best_cost,
                      alpha=0.15, color=CLR_MEAN, label="_nolegend_")
     ax3.plot(timezz, mean_cost, color=CLR_MEAN, lw=2.6,
-             marker="o", markersize=5, label="Mean ensemble cost", zorder=4)
+             marker="o", markersize=5, label="Ensemble mean RMSE", zorder=4)
     ax3.plot(timezz, best_cost, color=CLR_BEST, lw=2.6,
              marker="s", markersize=5, linestyle="--",
-             label="Best ensemble cost", zorder=5)
+             label="Best member RMSE", zorder=5)
 
     # annotate every point with its value
     for i, (mc, bc) in enumerate(zip(mean_cost, best_cost, strict=False)):
@@ -2091,8 +2091,8 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
                  fontsize=9, fontweight="bold", color=CLR_BEST)
 
     ax3.set_xlabel("Iteration",           fontsize=16, fontweight="bold", labelpad=6)
-    ax3.set_ylabel("Cost function value", fontsize=16, fontweight="bold", labelpad=6)
-    ax3.set_title("Cost function evolution",
+    ax3.set_ylabel("Data RMSE", fontsize=16, fontweight="bold", labelpad=6)
+    ax3.set_title("Data RMSE evolution (mean and best member)",
                   fontsize=14, fontweight="bold", pad=10)
     ax3.set_xlim(timezz[0] - 0.3, timezz[-1] + 0.3)
     ax3.set_ylim(bottom=0, top=mean_cost.max() * 1.15)
