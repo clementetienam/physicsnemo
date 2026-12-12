@@ -206,7 +206,7 @@ MAX_NVRS = 10   # 9 entrants' best members (7 ensemble methods, RML, DGN) + the 
 
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
-                    log=print, write=True, nvrs=None, loc_w=None, truth=None):
+                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -285,6 +285,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
 
     _nd = int(np.asarray(d).size)
     _loc_txt = "on (Gaspari-Cohn)" if loc_w is not None else "off"
+    # only: one method alone (INVERSE_PROBLEM.assimilation with competition "No"): no other entrant,
+    # no refiner; its best member is the champion
     for name, Z in norne_posteriors.items():
         enter(name, Z, 0.0)
     order = np.argsort(np.asarray(t_idx), kind="stable")  # EnKF: data in report-step order
@@ -292,6 +294,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
              "EnRML": "Ensemble Randomised Maximum Likelihood", "IES": "Iterative Ensemble Smoother",
              "IES2": "Iterative Ensemble Smoother (variant 2)"}
     for m in ENSEMBLE_METHODS:
+        if only is not None and m != only:
+            continue
         t1 = time.time()
         _head(f"{m} ({_FULL.get(m, m)})", [
             ("data assimilation method", m),
@@ -321,29 +325,33 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             log(f"  [{m}] failed: {type(ex).__name__}: {ex}")
     sub = Subspace(prior)
     t1 = time.time()
-    _head("RML (Randomised Maximum Likelihood, Gauss-Newton per sample)", [
-        ("samples", int(cfg.get("rml_samples", 10))), ("iterations", int(cfg.get("rml_iters", 6))),
-        ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
-        ("forward", "surrogate (all report steps)")])
-    try:
-        t = Target(sub, prior.mean(0), fwd, d, sd)
-        _, S, _ = rml(t, k=int(cfg.get("k", 30)), n=int(cfg.get("rml_samples", 10)),
-                      iters=int(cfg.get("rml_iters", 6)), log=log)
-        enter("RML", t.z(S), time.time() - t1)
-    except Exception as ex:
-        log(f"  [RML] failed: {type(ex).__name__}: {ex}")
-    t1 = time.time()
-    _head("DGN (Distributed Gauss-Newton, Gao et al. 2017)", [
-        ("samples", int(cfg.get("dgn_samples", 10))), ("iterations", int(cfg.get("dgn_iters", 6))),
-        ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
-        ("forward", "surrogate (all report steps)")])
-    try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
-        t = Target(sub, prior.mean(0), fwd, d, sd)
-        _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
-                      iters=int(cfg.get("dgn_iters", 6)), log=log)
-        enter("DGN", t.z(S), time.time() - t1)
-    except Exception as ex:
-        log(f"  [DGN] failed: {type(ex).__name__}: {ex}")
+    _run_rml = only is None or only == "RML"
+    _run_dgn = only is None or only == "DGN"
+    if _run_rml:
+        _head("RML (Randomised Maximum Likelihood, Gauss-Newton per sample)", [
+            ("samples", int(cfg.get("rml_samples", 10))), ("iterations", int(cfg.get("rml_iters", 6))),
+            ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
+            ("forward", "surrogate (all report steps)")])
+        try:
+            t = Target(sub, prior.mean(0), fwd, d, sd)
+            _, S, _ = rml(t, k=int(cfg.get("k", 30)), n=int(cfg.get("rml_samples", 10)),
+                          iters=int(cfg.get("rml_iters", 6)), log=log)
+            enter("RML", t.z(S), time.time() - t1)
+        except Exception as ex:
+            log(f"  [RML] failed: {type(ex).__name__}: {ex}")
+    if _run_dgn:
+        t1 = time.time()
+        _head("DGN (Distributed Gauss-Newton, Gao et al. 2017)", [
+            ("samples", int(cfg.get("dgn_samples", 10))), ("iterations", int(cfg.get("dgn_iters", 6))),
+            ("subspace size k", int(cfg.get("k", 30))), ("data points in D", _nd),
+            ("forward", "surrogate (all report steps)")])
+        try:  # Distributed Gauss-Newton (Gao et al. 2017) on the same RML objectives
+            t = Target(sub, prior.mean(0), fwd, d, sd)
+            _, S, _ = dgn(t, k=int(cfg.get("k", 30)), n=int(cfg.get("dgn_samples", 10)),
+                          iters=int(cfg.get("dgn_iters", 6)), log=log)
+            enter("DGN", t.z(S), time.time() - t1)
+        except Exception as ex:
+            log(f"  [DGN] failed: {type(ex).__name__}: {ex}")
 
     n_nvrs = [0]
 
@@ -398,7 +406,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     ens_xi = sub.coords(ent[bob]["Z"])
     ref = {}
     runs = {"L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log)}
-    for m in REFINERS:
+    for m in (REFINERS if only is None else ()):  # a method alone is not refined
         t1, n0 = time.time(), t.n_fwd
         try:
             x, S, h = runs[m]()

@@ -312,7 +312,19 @@ def run_history_matching_loop(
         base_f  = np.mean(ensf_np, axis=1).reshape(-1, 1)
         use_f   = ensf_np.copy()
 
-    assimilation = cfg.custom.INVERSE_PROBLEM.assimilation
+    assimilation = str(cfg.custom.INVERSE_PROBLEM.assimilation)
+    # every method the HM knows: the Norne loop (aREKI, ESMDA) and the competition entrants; an unknown
+    # name is an error (it used to run ES-MDA without saying so)
+    _METHODS = ("aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES", "IES2", "RML", "DGN")
+    if assimilation not in _METHODS:
+        raise ValueError(f"INVERSE_PROBLEM.assimilation = '{assimilation}' is not known; use one of "
+                         + ", ".join(_METHODS))
+    # solo: one of the competition entrants alone (competition "No"): the Norne loop is skipped and
+    # inverse/competition.py runs that method only; its posterior and best member move on
+    solo = (assimilation not in ("aREKI", "ESMDA")
+            and str(cfg.custom.INVERSE_PROBLEM.get("competition", "Yes")) != "Yes")
+    if assimilation not in ("aREKI", "ESMDA") and not solo:
+        assimilation = "aREKI"  # with the competition on, that method runs as an entrant anyway
     use_areki    = (assimilation == "aREKI")
 
     if dist.rank == 0:
@@ -321,6 +333,8 @@ def run_history_matching_loop(
         method_label = ("Adaptive Regularised Ensemble Kalman Inversion (α-REKI)"
                         if use_areki else
                         "Ensemble Smoother Multiple Data Assimilation (ES-MDA)")
+        if solo:
+            method_label = f"{assimilation} alone (no competition)"
         # logger.info(f"  {method_label}")
         # logger.info("=" * 64)
         # logger.info("-" * 78)
@@ -760,7 +774,9 @@ def run_history_matching_loop(
     tinumeanprior = tinubestprior = best_cost_mean = best_cost_best = None
     cc_ini = None
 
-    if use_areki:
+    if solo:
+        pass  # the method runs in inverse/competition.py below, alone
+    elif use_areki:
         # ─── aREKI: adaptive α, terminates when Σ(1/α) ≥ 1 ───────────────────
         while iteration_converged < 1.0:
             state = _run_one_iteration(
@@ -820,7 +836,7 @@ def run_history_matching_loop(
     # ── history-matching competition: aREKI against EKI, EnKF, EnRML, IES, IES2 and RML from the
     # same prior; the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion goes to
     # well placement (custom.INVERSE_PROBLEM.competition: Yes by default)
-    if str(cfg.custom.INVERSE_PROBLEM.get("competition", "Yes")) == "Yes":
+    if str(cfg.custom.INVERSE_PROBLEM.get("competition", "Yes")) == "Yes" or solo:
         from inverse.competition import run_competition
         _, _td, _ = historydata(timestep, steppi, steppi_indices, N_pr)
         _td = np.asarray(_td)
@@ -935,7 +951,9 @@ def run_history_matching_loop(
                               if k_ in input_variables]).astype(np.float64)
 
         _norne_post = {("aREKI" if use_areki else "ESMDA"): _post}
-        if dist.rank == 0:
+        if solo:
+            _norne_post = {}
+        if dist.rank == 0 and not solo:
             # logger.info("  competition: ES-MDA from the same prior, as the Norne loop runs it"
             #             if use_areki else "  competition: aREKI from the same prior, as the Norne loop runs it")
             from utils.log_tidy import kv_table as _kv
@@ -945,7 +963,8 @@ def run_history_matching_loop(
                 ("Method", _nm), ("Starts from", "the same prior as the main run"),
                 ("Loop", "the Norne loop (same localisation, data and forward)"),
                 ("Forward", "surrogate only (no NVRS-CUDA)")], strong=True)
-        _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
+        if not solo:
+            _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
         _cd = np.asarray(_to_np(CDd), float)
         _cd = np.diag(_cd) if _cd.ndim == 2 else _cd.ravel()
         # the same localisation as the Norne loop (locmat, per cell) for the other ensemble entrants
@@ -970,6 +989,7 @@ def run_history_matching_loop(
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
             to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth,
+            only=(assimilation if solo else None),
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
@@ -1008,6 +1028,37 @@ def run_history_matching_loop(
                             f"({', '.join(_champ)})")
         except Exception as _ex:  # the rock-only champion from competition.py stands
             logger.info(f"  champion states not saved: {type(_ex).__name__}: {_ex}")
+
+    if solo:
+        # the method's posterior takes the place of the Norne loop's result: final ensembles, costs and
+        # the best / mean member lists that BEST / MEAN / the percentiles are built from
+        _Zs = np.asarray(_comp_out[1], float)                     # (N, n_m)
+        _sm = _comp_out[2]["methods"].get(assimilation, {})
+        _o = 0
+        for _k, _n in _comp_layout:
+            _blk = _Zs[:, _o:_o + _n].T                           # (n, N), as the loop keeps them
+            _bi = int(_sm.get("best_member", 0))
+            if _k == "PERM":
+                ensemble = _blk
+                ensemble_bestK.append(_blk[:, _bi].reshape(-1, 1))
+                ensemble_meanK.append(_blk.mean(1).reshape(-1, 1))
+            elif _k == "PORO":
+                ensemblep = _blk
+                ensemble_bestP.append(_blk[:, _bi].reshape(-1, 1))
+                ensemble_meanP.append(_blk.mean(1).reshape(-1, 1))
+            elif _k == "FAULT":
+                ensemblef = _blk
+                ensemble_bestf.append(_blk[:, _bi].reshape(-1, 1))
+                ensemble_meanf.append(_blk.mean(1).reshape(-1, 1))
+            _o += _n
+        _nd = max(int(np.asarray(_d).size), 1)
+        tinumeanprior = float(np.sqrt(2.0 * float(_sm.get("mean", 0.0)) / _nd))
+        tinubestprior = float(np.sqrt(2.0 * float(_sm.get("best", 0.0)) / _nd))
+        mean_cost.append(tinumeanprior)
+        best_cost.append(tinubestprior)
+        iteration_count, iteration_converged = 1, 1.0
+        if dist.rank == 0:
+            logger.info(f"  {assimilation} alone: its posterior and best member go on (no Norne loop, no refiner)")
 
     # ── α evolution plot (rank 0 only) ───────────────────────────────────────
     if dist.rank == 0:

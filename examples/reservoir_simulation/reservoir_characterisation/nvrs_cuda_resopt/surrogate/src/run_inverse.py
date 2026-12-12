@@ -772,7 +772,7 @@ def main(cfg: DictConfig) -> None:
     os.chdir(oldfolder)
     _ip = cfg.custom.INVERSE_PROBLEM
     _meth = str(_ip.get("assimilation", "aREKI"))
-    _meth_txt = "ES-MDA" if _meth.upper() == "ESMDA" else "α-REKI"
+    _meth_txt = {"ESMDA": "ES-MDA", "AREKI": "α-REKI"}.get(_meth.upper(), _meth)
     if dist.rank == 0 and str(_ip.get("competition", "Yes")) != "Yes":
         # one method alone (competition: "No", e.g. assimilation: "ESMDA"): its best member is the model
         # the rest of the pipeline takes (placement, the deck export, the GUI), saved as the champion
@@ -781,7 +781,8 @@ def main(cfg: DictConfig) -> None:
             _hm = to_absolute_path("../RESULTS/HM_RESULTS")
             _src = os.path.join(_hm, "BEST_RESERVOIR_MODEL", "BEST_RESERVOIR_MODEL.pkl.gz")
             _dst = os.path.join(_hm, "CHAMPION_RESERVOIR_MODEL")
-            if os.path.exists(_src):
+            # a method alone through the competition (EKI, IES, ...) already wrote its champion
+            if os.path.exists(_src) and not os.path.exists(os.path.join(_dst, "CHAMPION_RESERVOIR_MODEL.pkl.gz")):
                 os.makedirs(_dst, exist_ok=True)
                 _sh.copy2(_src, os.path.join(_dst, "CHAMPION_RESERVOIR_MODEL.pkl.gz"))
                 logger.info(f"  no competition: the {_meth_txt} best member is the champion "
