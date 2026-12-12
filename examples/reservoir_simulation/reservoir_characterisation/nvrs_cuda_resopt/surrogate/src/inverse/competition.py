@@ -409,8 +409,12 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     order = np.argsort(np.asarray(t_idx), kind="stable")  # EnKF: data in report-step order
     _FULL = {"EKI": "Ensemble Kalman Inversion", "EnKF": "Ensemble Kalman Filter",
              "EnRML": "Ensemble Randomised Maximum Likelihood", "IES2": "Iterative Ensemble Smoother (variant 2)"}
+    _ents = str(cfg.get("entrants", "aREKI"))  # competition_settings.entrants: "aREKI" (default) or "all" or a list
+    _ents = None if _ents.strip().lower() == "all" else [e.strip() for e in _ents.replace(";", ",").split(",") if e.strip()]
     for m in ENSEMBLE_METHODS:
         if only is not None and m != only:
+            continue
+        if only is None and _ents is not None and m not in _ents:
             continue
         # EKI is aREKI with α = 1 (no adaptive step): off in the competition unless
         # competition_settings.run_eki is "Yes" (user 2026-12-12); chosen alone it still runs
@@ -506,8 +510,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             # log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: misfit {v:.5g} ({time.time() - t1:.0f} s)")
             # the data RMSE of the tables (||g - d|| / n) next to the raw misfit
             _rn = float(np.linalg.norm(g - np.asarray(d).ravel()) / np.asarray(d).size)
-            log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: data RMSE {_rn:.4f}, misfit {v:.5g} "
-                f"({time.time() - t1:.0f} s)")
+            log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: data RMSE {_rn:.4f} ({time.time() - t1:.0f} s)")
             return v
         except Exception as ex:
             log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}] failed: {type(ex).__name__}: {ex}")

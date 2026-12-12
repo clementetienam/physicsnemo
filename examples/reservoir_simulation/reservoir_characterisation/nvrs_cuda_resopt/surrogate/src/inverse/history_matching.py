@@ -1054,7 +1054,12 @@ def run_history_matching_loop(
         _norne_post = {("aREKI" if use_areki else "ESMDA"): _post}
         if solo:
             _norne_post = {}
-        if dist.rank == 0 and not solo:
+        # competition_settings.entrants: the methods that run (default all); e.g. "aREKI" alone, then
+        # its best member goes to the NVRS-CUDA check and L-BFGS as in the full competition
+        _ents = str((cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}).get("entrants", "aREKI"))
+        _ents = None if _ents.strip().lower() == "all" else [e.strip() for e in _ents.replace(";", ",").split(",") if e.strip()]
+        _other = "ESMDA" if use_areki else "aREKI"
+        if dist.rank == 0 and not solo and (_ents is None or _other in _ents):
             # logger.info("  competition: ES-MDA from the same prior, as the Norne loop runs it"
             #             if use_areki else "  competition: aREKI from the same prior, as the Norne loop runs it")
             from utils.log_tidy import kv_table as _kv
@@ -1064,11 +1069,12 @@ def run_history_matching_loop(
                 ("Method", _nm), ("Starts from", "the same prior as the main run"),
                 ("Loop", "the Norne loop (same localisation, data and forward)"),
                 ("Forward", "surrogate only (no NVRS-CUDA)")], strong=True)
-        if not solo:
+        if not solo and (_ents is None or ("ESMDA" if use_areki else "aREKI") in _ents):
             _norne_post["ESMDA" if use_areki else "aREKI"] = _norne_method(not use_areki)
+        if not solo and ("ESMDA" if use_areki else "aREKI") in _norne_post:
             _final_check("ESMDA" if use_areki else "aREKI", "ES-MDA" if use_areki else "aREKI",
                          _norne_post["ESMDA" if use_areki else "aREKI"])
-        if dist.rank == 0:  # the set-up of the other entrants is its own section, not part of the last loop
+        if dist.rank == 0 and (_ents is None or len(_ents) > 1):  # the other entrants' set-up: its own section
             logger.info("")
             logger.info("\u2550" * 78)
             logger.info("  COMPETITION: SETTING UP THE OTHER ENTRANTS (same prior, data and forward)")
