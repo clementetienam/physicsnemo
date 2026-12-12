@@ -352,6 +352,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                     _w = "step" if _m == "IES2" else "iteration"
                     log(f"    {_m} {_w} {_tk[1]}: {now - _tk[0]:.0f} s (surrogate forward + update)")
             _tk[0] = now
+        # Norne: covariance localisation only (Gaspari-Cohn, _loc_kw), no inflation (history_match's
+        # default RTPS 0.5 is switched off for every ensemble entrant)
         try:
             if m == "EnKF":
                 # one assimilation window per report step (rule 2026-12-11: EnKF assimilates every
@@ -361,12 +363,12 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                 nw = len(np.unique(ts)) if str(nw).lower() == "all" else int(nw)
                 r = history_match(prior, lambda Z: fwd(Z)[:, order], d[order], Cd[order], method=m,
                                   n_assim=nw, n_times=ts, bounds=(lo, hi), seed=0, callback=_it_time,
-                                  enkf_one_forward=True, **_loc_kw(m))  # one forward, windows in a roll
+                                  enkf_one_forward=True, inflation=None, **_loc_kw(m))  # one forward, windows in a roll
             else:
                 # IES2 runs its own outer/inner loop (iES.m): capped at max_iter trial steps (forwards)
                 _x = {"ies2": {"max_steps": int(cfg.get("max_iter", 10))}} if m == "IES2" else {}
                 r = history_match(prior, fwd, d, Cd, method=m, max_iter=int(cfg.get("max_iter", 10)),
-                                  bounds=(lo, hi), seed=0, callback=_it_time, **_x, **_loc_kw(m))
+                                  bounds=(lo, hi), seed=0, callback=_it_time, inflation=None, **_x, **_loc_kw(m))
             for line in r.log[-3:]:
                 log(f"    {m}: {line}")
             enter(m, r.ensembles[-1], time.time() - t1)
