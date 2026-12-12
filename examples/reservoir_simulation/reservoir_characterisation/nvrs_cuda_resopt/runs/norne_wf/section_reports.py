@@ -365,18 +365,24 @@ def _perwell_block(fd):
     import matplotlib.pyplot as plt
     r = json.loads(jf.read_text())
     names = list(r["heldout"]) + ["PW-HYBRID"]
-    get = lambda n, k: r["hybrid"][k] if n == "PW-HYBRID" else r[k][n]  # noqa: E731
+    use_r2 = "heldout_R2" in r  # R2 in % (older runs: relative L2 error)
+    K_HO, K_LWO = ("heldout_R2", "leave_wells_out_R2") if use_r2 else ("heldout", "leave_wells_out")
+    sc = 100.0 if use_r2 else 1.0
+    get = lambda n, k: [sc * v for v in (r["hybrid"][k] if n == "PW-HYBRID" else r[k][n])]  # noqa: E731
+    fmt = "{:.1f}" if use_r2 else "{:.3f}"
     Q = ("WOPR", "WWPR", "WGPR")
     rows = "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n == 'PW-HYBRID' else ''}><td>{html.escape(n)}</td>" +
-                   "".join(f"<td>{v:.3f}</td>" for v in get(n, "heldout")) +
-                   "".join(f"<td>{v:.3f}</td>" for v in get(n, "leave_wells_out")) + "</tr>" for n in names)
+                   "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_HO)) +
+                   "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_LWO)) + "</tr>" for n in names)
     fig, axs = plt.subplots(1, 3, figsize=(16, 4.5))
     x = np.arange(len(names))
     for q in range(3):
-        axs[q].bar(x - 0.2, [get(n, "heldout")[q] for n in names], 0.4, label="held-out members, known wells", color="tab:blue")
-        axs[q].bar(x + 0.2, [get(n, "leave_wells_out")[q] for n in names], 0.4, label="wells never seen", color="tab:orange")
+        axs[q].bar(x - 0.2, [get(n, K_HO)[q] for n in names], 0.4, label="held-out members, known wells", color="tab:blue")
+        axs[q].bar(x + 0.2, [get(n, K_LWO)[q] for n in names], 0.4, label="wells never seen", color="tab:orange")
         axs[q].set_xticks(x); axs[q].set_xticklabels(names, rotation=30, ha="right", fontsize=8)
-        axs[q].set_title(f"{Q[q]}: relative L2 error"); axs[q].grid(axis="y", alpha=0.3)
+        axs[q].set_title(f"{Q[q]}: " + ("R2 (%)" if use_r2 else "relative L2 error"))
+        if use_r2:
+            axs[q].set_ylim(min(0, min(get(n, K_LWO)[q] for n in names) - 5), 105); axs[q].grid(axis="y", alpha=0.3)
     axs[2].legend(fontsize=8)
     fig.tight_layout(); fig.savefig(fd / "wm_perwell.png", dpi=80, bbox_inches="tight"); plt.close(fig)
     pq = r["hybrid"]["per_quantity"]
@@ -386,8 +392,8 @@ def _perwell_block(fd):
             f"those producers (4 folds: {'; '.join(', '.join(f) for f in r['folds'])}) and scored on held-out members. "
             "The per-well hybrid takes, per quantity, the model with the lowest error on wells never seen: "
             + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in pq.items()) + ".</p>"
-            "<table><tr><th>Model</th>" + "".join(f"<th>{q} held-out</th>" for q in Q) +
-            "".join(f"<th>{q} wells never seen</th>" for q in Q) + "</tr>" + rows + "</table>"
+            "<table><tr><th>Model</th>" + "".join(f"<th>{q} held-out{' R2 %' if use_r2 else ''}</th>" for q in Q) +
+            "".join(f"<th>{q} wells never seen{' R2 %' if use_r2 else ''}</th>" for q in Q) + "</tr>" + rows + "</table>"
             + img(fd / "wm_perwell.png", width=1400))
 
 
