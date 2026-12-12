@@ -83,15 +83,15 @@ def rank_rmse_ssim(names, misfit, ssim, what, log=print):
     r1 = {k: i for i, k in enumerate(sorted(names, key=misfit))}
     r2 = {k: i for i, k in enumerate(sorted(names, key=lambda k: -ssim(k)))}
     order = sorted(names, key=lambda k: (r1[k] + r2[k], misfit(k)))
-    log(f"  champion rule rmse+ssim: each {what} ranked on data misfit and on rock SSIM to the true model")
+    log(f"  champion rule rmse+ssim: each {what} ranked on data RMSE and on rock SSIM to the true model")
     w = max([len(what)] + [len(str(k)) for k in names])
-    head = f"  | {what:<{w}} | {'misfit':>10} | {'SSIM':>7} | {'rank sum':>8} | {'pick':>6} |"
+    head = f"  | {what:<{w}} | {'data RMSE':>10} | {'SSIM':>7} | {'rank sum':>8} | {'pick':>6} |"
     rule = "  " + "-" * (len(head) - 2)
     log(rule)
     log(head)
     log(rule)
     for k in order:
-        log(f"  | {str(k):<{w}} | {misfit(k):10.4g} | {ssim(k):7.4f} | {r1[k] + r2[k]:8d} | {'<--' if k == order[0] else '':>6} |")
+        log(f"  | {str(k):<{w}} | {misfit(k):10.4f} | {ssim(k):7.4f} | {r1[k] + r2[k]:8d} | {'<--' if k == order[0] else '':>6} |")
     log(rule)
     return order
 
@@ -394,8 +394,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             Z, _G = np.asarray(b_["Z"], float), np.asarray(b_["G"], float)
         ph = phi(_G)
         save(name, Z, ph)
-        j = int(np.argmin(ph))
-        ent[name] = dict(Z=Z, phi=ph, best=j, s=round(secs, 1))
+        # j = int(np.argmin(ph))
+        _rm = rmse(_G)  # data RMSE ||g - d|| / n, the unit of every table (user 2026-12-12: no raw misfit)
+        j = int(np.argmin(_rm))
+        ent[name] = dict(Z=Z, phi=ph, rm=_rm, best=j, s=round(secs, 1))
         # log(f"  [{name}] best member {j}: misfit {ph[j]:.5g}, ensemble mean misfit {ph.mean():.5g} ({secs:.0f} s)")
         # _score_table(f"Data RMSE: {name} posterior", rmse(_G), j,
         #              "taken from the run above (no re-run)" if secs < 1 else f"run took {secs:.0f} s")
@@ -534,7 +536,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             # the data RMSE of the tables (||g - d|| / n) next to the raw misfit
             _rn = float(np.linalg.norm(g - np.asarray(d).ravel()) / np.asarray(d).size)
             log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}]: data RMSE {_rn:.4f} ({time.time() - t1:.0f} s)")
-            return v
+            # return v
+            return _rn  # ranked on the data RMSE it prints
         except Exception as ex:
             log(f"  NVRS-CUDA run {n_nvrs[0]}/{MAX_NVRS} [{tag}] failed: {type(ex).__name__}: {ex}")
             return None
@@ -556,7 +559,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
 
     for k, v in ent.items():  # one NVRS run per method: its best member
         v["nvrs"] = check(v["Z"][v["best"]], k)
-    key = lambda k: (ent[k]["nvrs"] is None, ent[k]["nvrs"] if ent[k]["nvrs"] is not None else ent[k]["phi"][ent[k]["best"]])  # noqa: E731
+    # key = lambda k: (ent[k]["nvrs"] is None, ent[k]["nvrs"] if ent[k]["nvrs"] is not None else ent[k]["phi"][ent[k]["best"]])  # noqa: E731
+    key = lambda k: (ent[k]["nvrs"] is None, ent[k]["nvrs"] if ent[k]["nvrs"] is not None else ent[k]["rm"][ent[k]["best"]])  # noqa: E731
     order_m = sorted(ent, key=key)
     if truth is not None:  # synthetic case: data RMSE and rock SSIM to the true model, by summed rank
         for k in ent:
@@ -564,12 +568,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         order_m = rank_rmse_ssim(order_m, lambda k: key(k)[1], lambda k: ent[k]["ssim"], "method", log)
     bob = order_m[0]
     z_bob = ent[bob]["Z"][ent[bob]["best"]]
-    rows = [(ent[bob]["phi"][ent[bob]["best"]], bob)]
-    log("  best member of each method (data misfit: surrogate | NVRS-CUDA):")
+    rows = [(ent[bob]["rm"][ent[bob]["best"]], bob)]
+    log("  best member of each method (data RMSE: surrogate | NVRS-CUDA):")
     for k in order_m:
         nv = ent[k]["nvrs"]
-        log(f"    {k:6s} {ent[k]['phi'][ent[k]['best']]:.5g} | {'-' if nv is None else f'{nv:.5g}'}")
-    log(f"  best of the best: {bob} (NVRS {ent[bob]['nvrs']}); refining it with L-BFGS "
+        log(f"    {k:6s} {ent[k]['rm'][ent[k]['best']]:.4f} | {'-' if nv is None else f'{nv:.4f}'}")
+    _nvb = ent[bob]["nvrs"]
+    log(f"  best of the best: {bob} (NVRS-CUDA data RMSE {'-' if _nvb is None else f'{_nvb:.4f}'}); refining it with L-BFGS "
         f"(at most {int(cfg.get('lbfgs_iters', 100))} iterations)")
 
     t = Target(sub, z_bob, fwd, d, sd)
@@ -581,27 +586,36 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         try:
             x, S, h = runs[m]()
             z = clip(t.z(x))[0]
-            ph = float(phi(fwd(z[None]))[0])
-            ref[m] = dict(z=z, phi=ph, s=round(time.time() - t1, 1), n_forward=t.n_fwd - n0, nvrs=None)
+            _gz = fwd(z[None])
+            ph = float(phi(_gz)[0])
+            ref[m] = dict(z=z, phi=ph, rm=float(rmse(_gz)[0]), s=round(time.time() - t1, 1),
+                          n_forward=t.n_fwd - n0, nvrs=None)
             if write and os.environ.get("NORNE_HM_SAVE_ENTRANTS", "0") == "1":  # champion only by default
                 np.savez_compressed(out / f"refine_{m.replace('-', '')}.npz", z=z.astype(np.float32),
                                     sample=np.zeros(0) if S is None else clip(t.z(S)).astype(np.float32),
                                     history=np.asarray(h, float))
-            log(f"  [{m}] misfit {ph:.5g} ({ref[m]['n_forward']} forward runs, {ref[m]['s']:.0f} s)")
+            log(f"  [{m}] surrogate data RMSE {ref[m]['rm']:.4f} ({ref[m]['n_forward']} forward runs, {ref[m]['s']:.0f} s)")
         except Exception as ex:
             log(f"  [{m}] failed: {type(ex).__name__}: {ex}")
     for m in ref:  # one NVRS run per refiner
         ref[m]["nvrs"] = check(ref[m]["z"][None], m)
-    cand = {m: (ref[m]["nvrs"], ref[m]["phi"], ref[m]["z"]) for m in ref}
+    # cand = {m: (ref[m]["nvrs"], ref[m]["phi"], ref[m]["z"]) for m in ref}
+    # cand["best of the best"] = (ent[bob]["nvrs"], rows[0][0], z_bob)
+    # (NVRS-CUDA data RMSE, surrogate data RMSE, z); the raw misfit is kept apart for the figures
+    cand = {m: (ref[m]["nvrs"], ref[m]["rm"], ref[m]["z"]) for m in ref}
     cand["best of the best"] = (ent[bob]["nvrs"], rows[0][0], z_bob)
+    _cphi = {m: ref[m]["phi"] for m in ref}
+    _cphi["best of the best"] = float(ent[bob]["phi"][ent[bob]["best"]])
     # champ = min(cand, key=lambda m: (cand[m][0] is None, cand[m][0] if cand[m][0] is not None else cand[m][1]))
     _mis = lambda m: cand[m][0] if cand[m][0] is not None else cand[m][1]  # noqa: E731
     champ = min(cand, key=lambda m: (cand[m][0] is None, _mis(m)))
     if truth is not None:
         _ss = {m: rock_ssim(cand[m][2], truth, layout) for m in cand}
         champ = rank_rmse_ssim(list(cand), _mis, lambda m: _ss[m], "candidate", log)[0]
-    nv_ch, ph_ch, z_ch = cand[champ]
-    log(f"  champion: {champ} (from the {bob} best member): NVRS misfit {nv_ch}, surrogate {ph_ch:.5g}; "
+    nv_ch, rm_ch, z_ch = cand[champ]
+    ph_ch = _cphi[champ]
+    log(f"  champion: {champ} (from the {bob} best member): data RMSE NVRS-CUDA "
+        f"{'-' if nv_ch is None else f'{nv_ch:.4f}'}, surrogate {rm_ch:.4f}; "
         f"{n_nvrs[0]} NVRS-CUDA runs, {time.time() - t0:.0f} s in all")
 
     # each method's mean model (and the prior's), one batched surrogate forward on every rank
@@ -612,7 +626,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     summary = dict(prior=dict(best=float(ph0.min()), mean=float(ph0.mean())), nvrs_runs=n_nvrs[0],
                    methods={k: dict(best_member=v["best"], best=float(v["phi"][v["best"]]), nvrs=v["nvrs"],
                                     mean=float(v["phi"].mean()), s=v["s"]) for k, v in ent.items()},
-                   best_of_best=dict(method=bob, misfit=float(rows[0][0]), nvrs=ent[bob]["nvrs"]),
+                   best_of_best=dict(method=bob, rmse=float(rows[0][0]), nvrs_rmse=ent[bob]["nvrs"]),
                    refiners={k: dict(misfit=v["phi"], nvrs=v["nvrs"], s=v["s"], n_forward=v["n_forward"])
                              for k, v in ref.items()},
                    champion=dict(method=champ, misfit=float(ph_ch), nvrs=nv_ch))
