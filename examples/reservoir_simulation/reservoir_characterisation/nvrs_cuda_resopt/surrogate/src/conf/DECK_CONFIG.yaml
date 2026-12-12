@@ -265,7 +265,9 @@ custom:
     # competition_settings: {max_iter: 6, k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
     # entrants: "aREKI" is the default (user 2026-12-12): aREKI, then its best member to the NVRS-CUDA check and L-BFGS;
     # "all" (aREKI, ES-MDA, EnRML, IES2) or a list such as "aREKI, EnRML" brings the competition back
-    competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
+    # competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
+    # lbfgs_iters 25 (user 2026-12-12): each evaluation is one unpadded batch of 2k+1 = 61 members
+    competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model

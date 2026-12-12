@@ -917,14 +917,21 @@ def run_history_matching_loop(
             for s0 in range(0, len(Z), Ne):
                 Zc = Z[s0:s0 + Ne]
                 P = len(Zc)
-                if P < Ne:  # pad to the ensemble size the forward is used with
+                # if P < Ne:  # pad to the ensemble size the forward is used with
+                #     Zc = np.vstack([Zc, np.repeat(Zc[-1:], Ne - P, 0)])
+                # no padding (2026-12-12): the forward runs any number of members in chunks of
+                # NORNE_HM_CHUNK, so an L-BFGS batch of 2k+1 = 61 costs ~61/200 of an ensemble forward;
+                # NORNE_HM_PAD=1 pads to Ne as before
+                _pad = os.environ.get("NORNE_HM_PAD", "0") == "1"
+                if _pad and P < Ne:
                     Zc = np.vstack([Zc, np.repeat(Zc[-1:], Ne - P, 0)])
+                _Nr = len(Zc)
                 dct, o = {}, 0
                 for k_, n_ in _comp_layout:
                     dct[k_] = Zc[:, o:o + n_].T.astype(np.float32)
                     o += n_
                 epy = ensemble_pytorch(
-                    dct, nx, ny, nz, Ne, effective, oldfolder,
+                    dct, nx, ny, nz, _Nr, effective, oldfolder,
                     target_min, target_max, minK, maxK, minT, maxT, minP, maxP,
                     minQ, maxQ, minQw, maxQw, minQg, maxQg,
                     steppi, device, steppi_indices, input_variables, cfg,
