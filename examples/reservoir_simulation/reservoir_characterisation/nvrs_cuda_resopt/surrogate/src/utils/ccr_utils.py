@@ -683,6 +683,32 @@ def run_transolver(x, model):
 
 
 
+_DYNA_IDX = {}
+
+
+def _get_dyna_gpu(steppi, well_indices, field, device):
+    """get_dyna on the GPU: the mean of the field over each well's completion cells, every step.
+    Same cells and same equal weights as the loop (a completion k..l counts each layer once)."""
+    if os.environ.get("NORNE_DYNA_GPU", "1") == "0":
+        return get_dyna(steppi, well_indices, field)
+    key = id(well_indices)
+    if key not in _DYNA_IDX:
+        I, J, K, W = [], [], [], []
+        for w, lst in enumerate(well_indices.values()):
+            for i_idx, j_idx, k_idx, l_idx in lst:
+                for kk in range(k_idx, (l_idx + 1) if l_idx != k_idx else (k_idx + 1)):
+                    I.append(i_idx); J.append(j_idx); K.append(kk); W.append(w)
+        t = lambda v: torch.as_tensor(v, dtype=torch.long, device=device)  # noqa: E731
+        Wt = t(W)
+        cnt = torch.zeros(len(well_indices), device=device).index_add_(0, Wt, torch.ones(len(W), device=device))
+        _DYNA_IDX[key] = (t(I), t(J), t(K), Wt, cnt, len(well_indices))
+    I, J, K, Wt, cnt, nw = _DYNA_IDX[key]
+    f = torch.as_tensor(np.asarray(field)[:steppi], dtype=torch.float64, device=device)
+    v = f[:, I, J, K]                                                  # (steppi, n_cells)
+    out = torch.zeros(v.shape[0], nw, dtype=torch.float64, device=device).index_add_(1, Wt, v)
+    return (out / cnt.double()[None, :]).cpu().numpy()
+
+
 def Forward_model_ensemble(
     N,
     x_true,
@@ -1233,9 +1259,13 @@ def Forward_model_ensemble(
         water_use    = swater[i, :, :, :, :]
         oil_use      = soil[i, :, :, :, :]
         Time_usee    = Time[i, :, :, :, :]
-        a3 = get_dyna(steppi, well_indices, water_use)
-        a2 = get_dyna(steppi, well_indices, gas_use)
-        a5 = get_dyna(steppi, well_indices, oil_use)
+        # a3 = get_dyna(steppi, well_indices, water_use)
+        # a2 = get_dyna(steppi, well_indices, gas_use)
+        # a5 = get_dyna(steppi, well_indices, oil_use)
+        # the same per-well means in one GPU gather (NORNE_DYNA_GPU=0: the loop above)
+        a3 = _get_dyna_gpu(steppi, well_indices, water_use, device)
+        a2 = _get_dyna_gpu(steppi, well_indices, gas_use, device)
+        a5 = _get_dyna_gpu(steppi, well_indices, oil_use, device)
         a1 = np.zeros((steppi, 1))
         a4 = np.zeros((steppi, 1))
         for k in range(steppi):

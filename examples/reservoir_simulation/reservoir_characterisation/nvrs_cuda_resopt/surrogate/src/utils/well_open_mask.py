@@ -233,16 +233,23 @@ def phase_mask(deck, producers, step_indices):
         return None
 
 
+_DAYS = {}
+
+
 def deck_days(deck):
-    """End day of every report step of the deck's SCHEDULE."""
-    d = _helpers()
-    return np.array([st.t1 for st in d.schedule_steps(Path(deck))], float)
+    """End day of every report step of the deck's SCHEDULE (parsed once per deck)."""
+    key = str(Path(deck).resolve())
+    if key not in _DAYS:
+        d = _helpers()
+        _DAYS[key] = np.array([st.t1 for st in d.schedule_steps(Path(deck))], float)
+    return _DAYS[key]
 
 
 def steps_from_days(deck, days):
     """1-based report step whose end day (deck SCHEDULE) is nearest each time in days."""
-    d = _helpers()
-    t1 = np.array([st.t1 for st in d.schedule_steps(Path(deck))], float)
+    # d = _helpers()
+    # t1 = np.array([st.t1 for st in d.schedule_steps(Path(deck))], float)
+    t1 = deck_days(deck)  # cached: parsing the schedule took ~1 s per call
     days = np.asarray(days, float).ravel()
     return np.abs(t1[None, :] - days[:, None]).argmin(1) + 1
 

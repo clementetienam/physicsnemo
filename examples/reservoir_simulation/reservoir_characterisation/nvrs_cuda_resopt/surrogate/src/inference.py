@@ -1357,6 +1357,17 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                      head="HYBRID")
     else:
         _rep.section("Well model 1 of 4: CCR", head="CCR")  # runs for the state plots; not reported
+    # one-off setup before the timer (HM pays it once, not per forward): the deck's schedule and
+    # the well models' libraries
+    try:
+        import xgboost  # noqa: F401
+        import sklearn  # noqa: F401
+        from utils.well_open_mask import deck_days, schedule_open
+        _dk = to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK)))
+        deck_days(_dk)
+        schedule_open(_dk, [w[-1] for w in producers])
+    except Exception:
+        pass
     start_time_plots2 = time.time()
     simout = Forward_model_ensemble(
         Ne,

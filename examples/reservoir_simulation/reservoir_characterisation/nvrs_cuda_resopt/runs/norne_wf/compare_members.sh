@@ -46,6 +46,8 @@ for st in train test; do
   file_run compare $st
 done
 for st in train test; do
+  # SETS="test" (or "train") redoes one member only
+  [ -n "${SETS:-}" ] && [[ " $SETS " != *" $st "* ]] && continue
   m=$TRAIN_MEMBER; [ "$st" = test ] && m=$TEST_MEMBER
   echo "== 247-step comparison, $st member $m ($(date))"
   NORNE_INFER_MEMBER=$m NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-} python inference.py $OV > "$WF/inference_allsteps_$st.log" 2>&1; echo "   exit $?"
