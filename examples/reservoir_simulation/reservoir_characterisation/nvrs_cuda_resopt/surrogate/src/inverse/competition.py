@@ -96,7 +96,7 @@ def rank_rmse_ssim(names, misfit, ssim, what, log=print):
     return order
 
 
-def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, mean_phi=None):
+def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, mean_phi=None, truth=None):
     """COMPETITION_RMSE.png: two bar plots of data RMSE (normalised by the data noise,
     sqrt(2 misfit / n_data)), one bar per method: (1) its best member, (2) its mean model; the prior
     in grey, the champion's method in red.  CHAMPION_PERM/PORO.png: prior mean, champion, the
@@ -162,8 +162,14 @@ def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, m
             continue
         fields = []
         prior_mean = Zp[:, sl[key]].mean(0) if Zp is not None else None
-        for lab, v in (("Prior mean", prior_mean), ("Champion", np.asarray(z_ch, float).ravel()[sl[key]]),
-                       (f"Posterior mean ({bob})", Zb[:, sl[key]].mean(0)),
+        # for lab, v in (("Prior mean", prior_mean), ("Champion", np.asarray(z_ch, float).ravel()[sl[key]]),
+        #                (f"Posterior mean ({bob})", Zb[:, sl[key]].mean(0)),
+        #                (f"Posterior std ({bob})", Zb[:, sl[key]].std(0))):
+        # the true field first when known (synthetic Norne), next to the best history-matched model
+        _tv = (np.asarray(truth[key], float).ravel() if truth is not None and key in truth
+               and np.asarray(truth[key]).size == nx * ny * nz else None)
+        for lab, v in (("True", _tv), ("Champion (best matched)", np.asarray(z_ch, float).ravel()[sl[key]]),
+                       (f"Posterior mean ({bob})", Zb[:, sl[key]].mean(0)), ("Prior mean", prior_mean),
                        (f"Posterior std ({bob})", Zb[:, sl[key]].std(0))):
             if v is None:
                 continue
@@ -171,9 +177,11 @@ def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, m
             if act is not None and act.size == v.size:
                 v[~act] = np.nan
             fields.append((f"{key} {lab}", "jet", v.reshape((nx, ny, nz), order="F")))
-        norne3d.rock_panel(str(hm_dir / f"CHAMPION_{key}.png"), f"{key} ({unit}): prior, champion, posterior",
-                           fields)
-        log(f"  figure: CHAMPION_{key}.png (prior mean, champion, posterior mean and spread, 3-D)")
+        norne3d.rock_panel(str(hm_dir / f"CHAMPION_{key}.png"),
+                           f"{key} ({unit}): true, champion, posterior, prior" if _tv is not None
+                           else f"{key} ({unit}): prior, champion, posterior", fields)
+        log(f"  figure: CHAMPION_{key}.png ({'true, ' if _tv is not None else ''}champion, posterior mean, "
+            f"prior mean and posterior spread, 3-D corner-point)")
 
 
 def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
@@ -601,7 +609,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         (out / "competition.json").write_text(json.dumps(summary, indent=1))
         try:  # figures for the HM page: RMSE per method and the champion's rock (no truth: a field case has none)
             _figures(Path(hm_dir), ph0, {**ent, "_prior_Z": _prior_keep}, champ, bob, float(ph_ch), z_ch, layout,
-                     int(np.asarray(d).size), log, mean_phi=mean_phi)
+                     int(np.asarray(d).size), log, mean_phi=mean_phi, truth=truth)
         except Exception as _ex:  # a figure never stops the history match
             log(f"  competition figures skipped: {type(_ex).__name__}: {_ex}")
         model, o = {}, 0
