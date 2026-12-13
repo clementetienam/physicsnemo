@@ -26,7 +26,7 @@
 # so the A6000 is not used for forwarding.  RUNS is on the Linux disk (label200.sh), so NVRS writes
 # its output in place (NVRS_SCRATCH=none).
 set -uo pipefail
-exec > >(tee -a /mnt/g/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt/runs/norne_wf/relabel110.log) 2>&1
+exec > >(tee -a /mnt/g/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt/runs/norne_wf/label110.log) 2>&1
 R=/mnt/g/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt
 source /root/physicsnemo_venv/bin/activate
 export RESOPT_NVRS_HOME=/root/nvrs_build

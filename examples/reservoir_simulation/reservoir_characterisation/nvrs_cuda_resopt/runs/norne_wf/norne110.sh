@@ -52,7 +52,8 @@ if [[ "${SKIP_LABEL:-0}" != "1" ]]; then
   LRUNS=/root/norne_runs/RUNS
   rm -rf "$R/surrogate/RUNS" "$LRUNS"; mkdir -p "$LRUNS"; ln -s "$LRUNS" "$R/surrogate/RUNS"
   echo "== label $NTRAIN members, NVRS-CUDA $(readlink -f /root/nvrs_build) ($(date))"
-  NORNE_KEEP_RUNS=val NTRAIN=$NTRAIN LABEL_LOG=label110.log bash "$H/label.sh"
+  # NORNE_KEEP_RUNS=val NTRAIN=$NTRAIN LABEL_LOG=label110.log bash "$H/label.sh"
+  NORNE_KEEP_RUNS=${NORNE_KEEP_RUNS:-1} NTRAIN=$NTRAIN LABEL_LOG=label110.log bash "$H/label.sh"  # keep every NVRS-CUDA run (2026-12-13)
   for f in conversions.mat data_train.pkl.gz data_test.pkl.gz data_train_peaceman.pkl.gz data_test_peaceman.pkl.gz static.pkl.gz time_train.pkl.gz; do
     [[ -f "$R/surrogate/data/$f" ]] || { echo "LABELLING FAILED: surrogate/data/$f missing"; exit 1; }
   done
