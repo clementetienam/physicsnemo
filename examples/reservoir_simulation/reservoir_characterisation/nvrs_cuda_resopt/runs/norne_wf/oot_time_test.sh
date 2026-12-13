@@ -32,6 +32,8 @@ cd "$R/surrogate/src" || exit 1
 export MPLBACKEND=Agg CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_GPU=1 MLFLOW_ALLOW_FILE_STORE=true \
        RESOPT_NVRS_HOME=/root/nvrs_build NORNE_VAL_FRAC=0.0909091 NORNE_WELL_HEAD_LAYOUT=fixed NORNE_INFER_MEMBER=${MEMBER:-9}
 export NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=258
+# NVRS-CUDA's Norne template ends the run at TEND 3312: run it to day 3650 (appended; the template's own line stays)
+export NVRS_EXTRA="TEND      3650"
 # pressure / saturation maps at the 10 trained steps and the 11 steps past day 3312 (21, not 258: RAM);
 # R2/L2 are still computed at every step
 export NORNE_COMPARE_PLOT_STEPS=1,20,26,49,94,110,147,195,225,247,248,249,250,251,252,253,254,255,256,257,258

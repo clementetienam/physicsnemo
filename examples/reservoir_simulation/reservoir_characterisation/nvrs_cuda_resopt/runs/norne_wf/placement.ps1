@@ -22,6 +22,9 @@ $env:RESOPT_NVRS_HOME = "/root/nvrs_build"   # the build that labelled the train
 Set-Location $R
 # two quick searches (per-well hybrid and CRM proxy), each winning plan run once with NVRS-CUDA,
 # the plan with the higher NVRS NPV is the answer (runs/optimise, placement_competition.json)
+# Windows PowerShell turns any stderr line of a native command into a terminating error under "Stop"
+# (the per-well service logs its status on stderr): Continue for this call, the exit code decides
+$ErrorActionPreference = "Continue"
 & "$R\.venv\Scripts\python.exe" "$R\runs\norne_wf\placement_competition.py" 2>&1 |
     Tee-Object -FilePath "$R\runs\norne_wf\placement.log"
 if ($LASTEXITCODE -ne 0) { throw "placement failed" }
