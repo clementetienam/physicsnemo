@@ -515,6 +515,18 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             # were held at its state. Now the last trained step is a restart: anchors are added past it, at
             # least NORNE_OOT_DT_MIN days apart (inside the trained dT range) and at the last step, and the
             # state networks step to each from the previous state (ccr_utils: restart clock t - day)
+            # default since 2026-12-13: forecasting past the last trained step always restarts there (restart_hold,
+            # NORNE_OOT_CLOCK=hold); NORNE_OOT_RESTART=0 keeps the old held-state forecast
+            if (not os.environ.get("NORNE_OOT_RESTART_DAY", "").strip() and os.environ.get("NORNE_OOT_RESTART", "1") != "0"
+                    and steppi > int(train_steppi_indices[-1])):
+                _dd0 = _deck_report_days(cfg)
+                if _dd0 is not None and len(_dd0) > _pos[-1]:
+                    os.environ["NORNE_OOT_RESTART_DAY"] = str(int(round(_dd0[_pos[-1]])))
+                    os.environ.setdefault("NORNE_OOT_DT_MIN", "60")
+                    os.environ.setdefault("NORNE_OOT_CLOCK", "hold")
+                    logger.info(f"Out-of-time restart on by default: restart day {os.environ['NORNE_OOT_RESTART_DAY']}, "
+                                f"clock hold (NORNE_OOT_RESTART=0 turns it off)")
+            # if os.environ.get("NORNE_OOT_RESTART_DAY", "").strip() and steppi > int(train_steppi_indices[-1]):
             if os.environ.get("NORNE_OOT_RESTART_DAY", "").strip() and steppi > int(train_steppi_indices[-1]):
                 _dd = _deck_report_days(cfg) if "_deck_report_days" in globals() else None
                 if _dd is not None and len(_dd) >= steppi:

@@ -183,6 +183,25 @@ def compdat_by_step(sch, n_steps):
                 j += 1
             i = j + 1
             continue
+        if kw == "WELOPEN":  # with connection items (0 = any) it opens/shuts connections, as NVRS-CUDA / ECLIPSE
+            j = i + 1
+            while j < len(lines):
+                t = lines[j].split("--")[0].strip()
+                j += 1
+                if not t:
+                    continue
+                if t.startswith("/"):
+                    break
+                tok = _expand(t.replace("/", " ").replace("'", "").split())
+                if len(tok) < 5 or tok[0] not in cur or "1*" in tok[2:5]:
+                    continue
+                st = tok[1].upper() in ("OPEN", "AUTO")
+                ii, jj, kk = (int(v) for v in tok[2:5])
+                for c in cur[tok[0]]:
+                    if (ii in (0, c[0] + 1)) and (jj in (0, c[1] + 1)) and (kk in (0, c[2] + 1)):
+                        cur[tok[0]][c] = st
+            i = j
+            continue
         if kw == "COMPDAT":
             j = i + 1
             while j < len(lines):
