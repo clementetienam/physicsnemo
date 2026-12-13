@@ -239,7 +239,19 @@ class NVRSWell:
                 out[w] = rows
         return out
 
-    def rates(self, rows, P, SW, SG, mode, target, reg, HY=None):
+    def smooth(self, A, r):
+        """Mean over the (2r+1) x (2r+1) active neighbours in the same layer, on the GPU."""
+        if r <= 0:
+            return A
+        m = torch.as_tensor((self.act > 0).astype(float), dtype=torch.float64, device=self.dev)
+        a = torch.as_tensor(np.asarray(A, float), dtype=torch.float64, device=self.dev) * m
+        k = 2 * r + 1
+        pool = lambda v: torch.nn.functional.avg_pool3d(v.permute(2, 0, 1)[None, None], (1, k, k), 1,  # noqa: E731
+                                                         (0, r, r), count_include_pad=False)[0, 0].permute(1, 2, 0)
+        out = pool(a) / torch.clamp(pool(m), min=1e-12)
+        return torch.where(m > 0, out, a).cpu().numpy()
+
+    def rates(self, rows, P, SW, SG, mode, target, reg, HY=None, uniform_dp=False):
         """Surface (qo, qw, qg) sm3/day for one rate-controlled producer."""
         dev = self.dev
         ii = tuple(np.asarray([r[q] for r in rows]) for q in range(3))
@@ -268,6 +280,8 @@ class NVRSWell:
         if float(target) <= 0 or float(per.sum()) <= 0:
             return np.zeros(3)
         x = p - head                                                  # dp_k = x_k - pwf
+        if uniform_dp:                                                # one drawdown for every completion: the
+            x = torch.full_like(p, float(p.max()))                    # split is WI x mobility, no pressure field
         lo, hi = float((x - 1e4).min()), float(x.max())
         for _ in range(80):                                           # sum per*(x - pwf)^+ = target
             mid = 0.5 * (lo + hi)
@@ -376,6 +390,10 @@ def main():
     # without the cell shift. Says what state accuracy the well equation needs.
     scales = [float(v) for v in os.environ.get("RATE_SPLIT_NOISE", "").split(",") if v.strip()]
     srcs = [("nvrs", "ref"), ("sur", "cmp")] + [(f"x{sc:g}", sc) for sc in scales]
+    # well-equation variants on both state sets (RATE_SPLIT_VARIANTS, e.g. "u,s1,s1u"): u = one drawdown for all
+    # completions, sN = states averaged over the (2N+1)^2 active neighbours in the layer
+    variants = [v for v in os.environ.get("RATE_SPLIT_VARIANTS", "").split(",") if v.strip()]
+    srcs += [(f"{b}_{v}", v) for b in ("nvrs", "sur") for v in variants]
     out = {k: np.zeros((len(steps), n, 3)) for k, _ in srcs}
     errs = {k: [] for k, _ in srcs if k.startswith("x")}
     SG0, SWG0 = on_grid(st["SGAS"][0]), on_grid(st["SWAT"][0]) + on_grid(st["SGAS"][0])
@@ -394,7 +412,21 @@ def main():
             dE = [unscramble(F[f"{q}_cmp"].astype(float) - F[f"{q}_ref"].astype(float))
                   for q in ("pressure", "water", "gas")]
         for src, key in srcs:
-            if src == "nvrs":                                      # UNRST report s + 1 (report 0 = initial)
+            uni = False
+            if "_" in src:                                         # a variant of the NVRS / surrogate states
+                base, v = src.split("_", 1)
+                if base == "nvrs":
+                    P, SW, SG = P0, SW0, SG0_
+                else:
+                    P, SW, SG = (unscramble(F[f"{q}_cmp"]) for q in ("pressure", "water", "gas"))
+                uni = "u" in v
+                rr = int(v.replace("s", "").replace("u", "") or 0) if "s" in v else 0
+                P, SW, SG = (m.smooth(A, rr) for A in (P, SW, SG))
+                hy[src][0] = np.maximum(hy[src][0], SG)
+                hy[src][1] = np.minimum(hy[src][1], SW + SG)
+                if base == "nvrs":
+                    hy[src] = [np.maximum(hy["nvrs"][0], SG), np.minimum(hy["nvrs"][1], SW + SG)]
+            elif src == "nvrs":                                    # UNRST report s + 1 (report 0 = initial)
                 P, SW, SG = P0, SW0, SG0_
             elif src.startswith("x"):
                 P = P0 + key * dE[0]
@@ -421,7 +453,8 @@ def main():
                     tgt = m.resv_target(orat, wrat, grat, reg, None)
                 else:
                     continue
-                out[src][a, w_i] = m.rates(wl[w], P, SW, SG, "ORAT" if md == "ORAT" else "RESV", tgt, reg, hy[src])
+                out[src][a, w_i] = m.rates(wl[w], P, SW, SG, "ORAT" if md == "ORAT" else "RESV", tgt, reg, hy[src],
+                                             uniform_dp=uni)
     tru = np.stack([T_[steps, q * n:(q + 1) * n] for q in range(3)], -1)
     hy = np.stack([H_[steps, q * n:(q + 1) * n] for q in range(3)], -1)
     ins = np.asarray([s < 247 for s in steps])
@@ -429,6 +462,7 @@ def main():
     for lab, F_ in ([("1  NVRS-CUDA well model, NVRS states", out["nvrs"]),
                      ("2  NVRS-CUDA well model, surrogate", out["sur"])] +
                     [(f"3  NVRS states + {k[1:]} x surrogate error", out[k]) for k in errs] +
+                    [(f"4  {k.split('_')[0]} states, variant {k.split('_')[1]}", out[k]) for k in out if "_" in k] +
                     [("   HM HYBRID well model", hy)]):
         rows.append([lab] + [r2(tru[mm][..., q], F_[mm][..., q]) for mm in (ins, ~ins) for q in range(3)])
     bar = "-" * 116
