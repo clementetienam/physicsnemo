@@ -37,6 +37,7 @@ Test 2: surrogate states (HM forward, autoregressive) -> against NVRS-CUDA, besi
         at the 10 trained steps and the 11 steps past day 3312.
 Usage: python rate_split_check.py [OOT run tag, default restart_hold]. GPU only."""
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -125,6 +126,12 @@ class NVRSWell:
             mz[int(m[2]) - 1:int(m[3])] = float(m[1])
         self.kz = self.kx * mz[None, None, :]
         self.pv = self.poro * dx * dy * dz * (act > 0)
+        self.krw_l, self.krg_l = np.full(nz, 0.5), np.full(nz, 0.95)          # FULLNORNE.DATA EQUALS
+        rp = Path(tf) / "relperm.dat"
+        if rp.exists():
+            for mm in re.finditer(r"(KRW|KRG)\s+([0-9.eE+-]+)\s+1\s+46\s+1\s+112\s+(\d+)\s+(\d+)", rp.read_text()):
+                arr = self.krw_l if mm[1] == "KRW" else self.krg_l
+                arr[int(mm[3]) - 1:int(mm[4])] *= float(mm[2])
 
     def interp(self, x, xp, fp):
         x = torch.clamp(x, xp[0], xp[-1])
@@ -140,26 +147,64 @@ class NVRSWell:
         bw = bw0 / (1 + X + X * X / 2)
         return bo, muo, rs, bg, mug, rv, bw, torch.full_like(p, muw)
 
-    def relperm(self, Sw, Sg, swl):
-        """NVRS-CUDA relperm3, end-point scaled three-point branch (SCALECRS YES), drainage curves."""
+    def relperm(self, Sw, Sg, swl, sg_hy=None, sw_ow_hy=None, krw_e=None, krg_e=None):
+        """NVRS-CUDA relperm3 (fluid.hpp), end-point scaled three-point branch (SCALECRS YES) with the deck's
+        KRW / KRG end points and Carlson hysteresis (EHYSTR HYSTMOD 0): gas/oil on the historical maximum Sg,
+        oil/water on the historical minimum Sw + Sg; imbibition end points ISGCR 0.22, the rest copied."""
         T, E = self.T, self.E
-        swcr, swu, sgl, sgcr, sgu, sowcr, sogcr = swl + 0.08, 1.0 + 0 * swl, 0 * swl, 0.03 + 0 * swl, \
-            1.0 - swl, 0.13 + 0 * swl, 0.07 + 0 * swl
-        sw = torch.maximum(Sw, swl)
-        Sw_ow = sw + Sg
-        Sg_go = Sg + sw - swl
+        z = 0 * swl
         c = lambda v: torch.full_like(Sw, v)  # noqa: E731
-        Sw_w = map_sat3(Sw, swcr, 1 - sowcr - sgl, swu, c(E["sw_cr"]), c(1 - E["so_wcr"] - E["sg_lo"]), c(E["sw_up"]))
-        Sg_g = map_sat3(Sg, sgcr, 1 - sogcr - swl, sgu, c(E["sg_cr"]), c(1 - E["so_gcr"] - E["sw_lo"]), c(E["sg_up"]))
-        Sw_o = map_sat3(Sw_ow, swl + sgl, swcr + sgl, 1 - sowcr, c(E["sw_lo"] + E["sg_lo"]),
-                        c(E["sw_cr"] + E["sg_lo"]), c(1 - E["so_wcr"]))
-        Sg_o = map_sat3(Sg_go, sgl, sgcr, 1 - swl - sogcr, c(E["sg_lo"]), c(E["sg_cr"]),
-                        c(1 - E["sw_lo"] - E["so_gcr"]))
+        d_ = {"swl": swl, "swcr": swl + 0.08, "swu": z + 1.0, "sgl": z, "sgcr": z + 0.03, "sgu": 1.0 - swl,
+              "sowcr": z + 0.13, "sogcr": z + 0.07}
+        i_ = dict(d_, sgcr=z + 0.22)
+        tsw_lo, tsw_cr, tsw_up = c(E["sw_lo"]), c(E["sw_cr"]), c(E["sw_up"])
+        tsg_lo, tsg_cr, tsg_up = c(E["sg_lo"]), c(E["sg_cr"]), c(E["sg_up"])
+        tsowcr, tsogcr = c(E["so_wcr"]), c(E["so_gcr"])
+
+        def inv1(y, xlo, xhi, tlo, thi):
+            d = thi - tlo
+            return torch.where(d > 1e-12, xlo + (y - tlo) * (xhi - xlo) / torch.clamp(d, min=1e-12), xlo)
+
+        def inv3(y, x1, x2, x3, t1, t2, t3):
+            ok = (x2 > x1 + 1e-12) & (x3 > x2 + 1e-12) & (t2 >= t1) & (t3 >= t2)
+            first = (y < t2) | ((t2 > t1) & (y <= t2))
+            return torch.where(ok, torch.where(first, inv1(y, x1, x2, t1, t2), inv1(y, x2, x3, t2, t3)),
+                               inv1(y, x1, x3, t1, t3))
+        sw = torch.maximum(Sw, d_["swl"])
+        Sw_ow = sw + Sg
+        hg = torch.zeros_like(Sg, dtype=torch.bool) if sg_hy is None else (Sg < sg_hy)
+        ho = torch.zeros_like(Sg, dtype=torch.bool) if sw_ow_hy is None else (Sw_ow > sw_ow_hy)
+        Sg_curve, Sw_ow_curve = Sg, Sw_ow
+        if sg_hy is not None:                                         # carlson_sg
+            tab = map_sat3(sg_hy, d_["sgcr"], 1 - d_["sogcr"] - d_["swl"], d_["sgu"], tsg_cr,
+                           1 - tsogcr - tsw_lo, tsg_up)
+            imb = inv3(tab, i_["sgcr"], 1 - i_["sogcr"] - i_["swl"], i_["sgu"], tsg_cr, 1 - tsogcr - tsw_lo, tsg_up)
+            Sg_curve = torch.where((sg_hy > d_["sgcr"]) & hg, Sg + (imb - sg_hy), Sg)
+        if sw_ow_hy is not None:                                      # carlson_sw_ow
+            tab = map_sat3(sw_ow_hy, d_["swl"] + d_["sgl"], d_["swcr"] + d_["sgl"], 1 - d_["sowcr"],
+                           tsw_lo + tsg_lo, tsw_cr + tsg_lo, 1 - tsowcr)
+            imb = inv3(tab, i_["swl"] + i_["sgl"], i_["swcr"] + i_["sgl"], 1 - i_["sowcr"],
+                       tsw_lo + tsg_lo, tsw_cr + tsg_lo, 1 - tsowcr)
+            Sw_ow_curve = torch.where((sw_ow_hy < 2) & ho, Sw_ow + (imb - sw_ow_hy), Sw_ow)
+        ge = {k: torch.where(hg, i_[k], d_[k]) for k in d_}
+        oe = {k: torch.where(ho, i_[k], d_[k]) for k in d_}
+        e = d_
+        Sg_go = Sg + sw - e["swl"]
+        Sw_w = map_sat3(Sw, e["swcr"], 1 - e["sowcr"] - e["sgl"], e["swu"], tsw_cr, 1 - tsowcr - tsg_lo, tsw_up)
+        Sg_g = map_sat3(Sg_curve, ge["sgcr"], 1 - ge["sogcr"] - ge["swl"], ge["sgu"], tsg_cr, 1 - tsogcr - tsw_lo,
+                        tsg_up)
+        Sw_o = map_sat3(Sw_ow_curve, oe["swl"] + oe["sgl"], oe["swcr"] + oe["sgl"], 1 - oe["sowcr"],
+                        tsw_lo + tsg_lo, tsw_cr + tsg_lo, 1 - tsowcr)
+        Sg_o = map_sat3(Sg_go, e["sgl"], e["sgcr"], 1 - e["swl"] - e["sogcr"], tsg_lo, tsg_cr, 1 - tsw_lo - tsogcr)
         krow = self.interp(Sw_o, T["sw"], T["krow"])
         krw = self.interp(Sw_w, T["sw"], T["krw"])
         krog = self.interp(Sg_o, T["sg"], T["krog"])
         krg = self.interp(Sg_g, T["sg"], T["krg"])
-        w = sw - swl
+        if krw_e is not None:                                         # e.krw (drainage end point, always)
+            krw = krw * krw_e / float(T["krw"][-1])
+        if krg_e is not None:                                         # ge.krg: imbibition has no IKRG -> none
+            krg = torch.where(hg, krg, krg * krg_e / float(T["krg"][-1]))
+        w = sw - e["swl"]
         d = w + Sg
         K2 = 0.5 * (krow + krog)
         K1 = (Sg * krog + w * krow) / torch.clamp(d, min=1e-30)
@@ -194,7 +239,7 @@ class NVRSWell:
                 out[w] = rows
         return out
 
-    def rates(self, rows, P, SW, SG, mode, target, reg):
+    def rates(self, rows, P, SW, SG, mode, target, reg, HY=None):
         """Surface (qo, qw, qg) sm3/day for one rate-controlled producer."""
         dev = self.dev
         ii = tuple(np.asarray([r[q] for r in rows]) for q in range(3))
@@ -205,7 +250,9 @@ class NVRSWell:
         swl = torch.as_tensor(np.asarray(SWL_LAYER)[ii[2]], dtype=torch.float64, device=dev)
         bo_, muo, rs, bg_, mug, rv, bw_, muw = self.pvt(p)
         bo, bg, bw = 1 / bo_, 1 / bg_, 1 / bw_                       # NVRS b = 1/B
-        krw, kro, krg = self.relperm(sw, sg, swl)
+        f = lambda v: torch.as_tensor(np.asarray(v)[ii[2]], dtype=torch.float64, device=dev)  # noqa: E731
+        hy = (None, None) if HY is None else (t(HY[0]), t(HY[1]))
+        krw, kro, krg = self.relperm(sw, sg, swl, hy[0], hy[1], f(self.krw_l), f(self.krg_l))
         Mo, Mw, Mg = kro / muo, krw / muw, krg / mug
         # wellbore head from the datum (shallowest completion), mixture density of the inflow
         rho_o = (RHO_O + rs * RHO_G) * bo
@@ -303,13 +350,46 @@ def main():
     ctrl = np.concatenate([ctrl, np.repeat(ctrl[-1:], max(0, nS - len(ctrl)), 0)], 0)
     modes = control_modes(tf / "NORPT_NOKH.SCH", wells, nS)
     m = NVRSWell(tf, dev)
+    # NVRS-CUDA states: the UNRST on NVRS-CUDA's own ACTNUM (44,569 cells after MINPV). The compare fields
+    # (fields_step*.npz) were laid on the static FULLNORNE2.EGRID ACTNUM (44,585) by an image resize
+    # (misc_gather_utils.get_all_properties), which shifts values between cells; the surrogate was trained
+    # in that layout, so its fields are mapped back through the inverse of the same resize.
+    from compare.sequential.misc_gather_utils import _parse_ech_bin, parse_unrst
+    from skimage.transform import resize as rzz
+    st = parse_unrst(str(tf / "FULLNORNE.UNRST"))
+    a_run = np.ravel(_parse_ech_bin(str(tf / "FULLNORNE.EGRID"), ("ACTNUM",))["ACTNUM"][0])
+    a_sta = np.ravel(_parse_ech_bin(str(SIM / "FULLNORNE2.EGRID"), ("ACTNUM",))["ACTNUM"][0])
+    i_run, i_sta = np.where(a_run == 1)[0], np.where(a_sta == 1)[0]
+    shp = m.act.shape
+    m.act = a_run.reshape(shp, order="F").astype(int)
+
+    def on_grid(v):
+        g = np.zeros(a_run.size)
+        g[i_run] = np.ravel(v)[: len(i_run)]
+        return g.reshape(shp, order="F")
+
+    def unscramble(F3):
+        v = np.ravel(np.asarray(F3, float), order="F")[i_sta].reshape(-1, 1)
+        return on_grid(rzz(v, (len(i_run), 1), order=1, preserve_range=True))
     out = {"nvrs": np.zeros((len(steps), n, 3)), "sur": np.zeros((len(steps), n, 3))}
+    SG0, SWG0 = on_grid(st["SGAS"][0]), on_grid(st["SWAT"][0]) + on_grid(st["SGAS"][0])
+    hy = {"nvrs": [SG0.copy(), SWG0.copy()], "sur": [SG0.copy(), SWG0.copy()]}
+    done_rep = 0
     for a, s in enumerate(steps):
+        while done_rep < s + 1:                                       # NVRS-CUDA: every report up to s + 1
+            done_rep += 1
+            g, w_ = on_grid(st["SGAS"][done_rep]), on_grid(st["SWAT"][done_rep])
+            hy["nvrs"][0] = np.maximum(hy["nvrs"][0], g)
+            hy["nvrs"][1] = np.minimum(hy["nvrs"][1], w_ + g)
         F = np.load(hyb / f"fields_step{s}.npz")
         wl = m.wells_at_step(comps[s])
         for src, key in (("nvrs", "ref"), ("sur", "cmp")):
-            P = F[f"pressure_{key}"].astype(float)
-            SW, SG = F[f"water_{key}"].astype(float), F[f"gas_{key}"].astype(float)
+            if src == "nvrs":                                      # UNRST report s + 1 (report 0 = initial)
+                P, SW, SG = (on_grid(st[k][s + 1]) for k in ("PRESSURE", "SWAT", "SGAS"))
+            else:
+                P, SW, SG = (unscramble(F[f"{q}_{key}"]) for q in ("pressure", "water", "gas"))
+                hy["sur"][0] = np.maximum(hy["sur"][0], SG)                # surrogate: its own saved steps
+                hy["sur"][1] = np.minimum(hy["sur"][1], SW + SG)
             reg = m.region_state(P, SW, SG)
             for w_i, w in enumerate(wells):
                 orat, wrat, grat, op = ctrl[s, w_i]
@@ -322,7 +402,7 @@ def main():
                     tgt = m.resv_target(orat, wrat, grat, reg, None)
                 else:
                     continue
-                out[src][a, w_i] = m.rates(wl[w], P, SW, SG, "ORAT" if md == "ORAT" else "RESV", tgt, reg)
+                out[src][a, w_i] = m.rates(wl[w], P, SW, SG, "ORAT" if md == "ORAT" else "RESV", tgt, reg, hy[src])
     tru = np.stack([T_[steps, q * n:(q + 1) * n] for q in range(3)], -1)
     hy = np.stack([H_[steps, q * n:(q + 1) * n] for q in range(3)], -1)
     ins = np.asarray([s < 247 for s in steps])

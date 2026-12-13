@@ -742,7 +742,13 @@ def get_all_properties(
         unie.append(aa)
     Time = np.stack(unie, axis=0)
     attrs = ("GRIDHEAD", "ACTNUM")
-    egrid = _parse_ech_bin("FULLNORNE2.EGRID", attrs)
+    # egrid = _parse_ech_bin("FULLNORNE2.EGRID", attrs)
+    # 2026-12-13: the UNRST holds one value per cell ACTIVE IN THIS RUN (NVRS-CUDA drops cells below MINPV:
+    # 44,569 on the Norne base case against 44,585 in the static FULLNORNE2.EGRID). Its own EGRID says which
+    # cells those are; the static grid plus an image resize slid values by up to 16 cells (35-53 % of cells
+    # wrong in the saved reference fields). The run's EGRID is used and values are placed, not resized.
+    _own = filenameui + ".EGRID"
+    egrid = _parse_ech_bin(_own if os.path.exists(_own) else "FULLNORNE2.EGRID", attrs)
     nx, ny, nz = egrid["GRIDHEAD"][0][1:4]
     actnum = egrid["ACTNUM"][0]  # numpy array of size nx * ny * nz
     states = parse_unrst(filenameui + ".UNRST")
@@ -753,9 +759,14 @@ def get_all_properties(
     for slices in zip(*(filtered_states[var] for var in filtered_states), strict=False):
         for state_var, var_name in zip(slices, filtered_states, strict=False):
             resize_state_var = np.zeros((nx * ny * nz, 1))
-            resize_state_var[active_index_array] = rzz(
-                state_var.reshape(-1, 1), (len_act_indx,), order=1, preserve_range=True
-            )
+            # resize_state_var[active_index_array] = rzz(
+            #     state_var.reshape(-1, 1), (len_act_indx,), order=1, preserve_range=True
+            # )
+            _v = np.asarray(state_var).reshape(-1, 1)
+            if _v.shape[0] != len_act_indx:
+                raise ValueError(f"{filenameui}.UNRST has {_v.shape[0]} cells per state but its ACTNUM has "
+                                 f"{len_act_indx} active: refusing to resize values into other cells")
+            resize_state_var[active_index_array] = _v
             resize_state_var = np.reshape(resize_state_var, (nx, ny, nz), "F")
             resized_states[var_name].append(resize_state_var)
     for var in resized_states:
