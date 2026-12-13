@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -69,14 +69,20 @@ class Plan:
     def n_inj(self):
         return sum(w.kind == "INJ" for w in self.wells)
 
-    def schedule(self, prod_bhp: float, inj_bhp_max: float) -> str:
-        """ECLIPSE SCHEDULE fragment (WELSPECS / COMPDAT / WCONPROD / WCONINJE)."""
+    def schedule(self, prod_bhp: float, inj_bhp_max: float, prod_orat: float | None = None) -> str:
+        """ECLIPSE SCHEDULE fragment (WELSPECS / COMPDAT / WCONPROD / WCONINJE).
+        prod_orat: producers on an oil-rate target with prod_bhp as the lower BHP limit (the control the
+        per-well forward assumes); None: on BHP alone."""
         out = ["WELSPECS"]
         for w in self.wells:
             ph = "OIL" if w.kind == "PROD" else "WATER"
             out.append(f"  '{w.name}' 'G1' {w.i} {w.j} 1* '{ph}' /")
         out += ["/", "COMPDAT"] + [w.compdat() for w in self.wells] + ["/", "WCONPROD"]
-        out += [f"  '{w.name}' 'OPEN' 'BHP' 5* {prod_bhp} /" for w in self.wells if w.kind == "PROD"]
+        if prod_orat:
+            out += [f"  '{w.name}' 'OPEN' 'ORAT' {prod_orat:.1f} 4* {prod_bhp} /" for w in self.wells
+                    if w.kind == "PROD"]
+        else:
+            out += [f"  '{w.name}' 'OPEN' 'BHP' 5* {prod_bhp} /" for w in self.wells if w.kind == "PROD"]
         out += ["/", "WCONINJE"]
         out += [f"  '{w.name}' 'WATER' 'OPEN' 'RATE' {w.rate:.1f} 1* {inj_bhp_max} /"
                 for w in self.wells if w.kind == "INJ"]

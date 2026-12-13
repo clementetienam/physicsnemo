@@ -1,5 +1,19 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Author: Clement Etienam
 """Per-well layout for the learned well models: one row per well, one model shared by all wells.
 
@@ -177,7 +191,7 @@ def completion_cells(comp_rows):
     return (np.array([c[0] for c in cells]), np.array([c[1] for c in cells]), np.array([c[2] for c in cells]))
 
 
-def well_rows(P, So, Sg, Sw, K, Phi, cells, ctrl, t, nz, geo=None):
+def well_rows(P, So, Sg, Sw, K, Phi, cells, ctrl, t, nz, geo=None, t_scale=None):
     """Features of ONE well for N members: P, So, Sg, Sw (N, T, nx, ny, nz); K, Phi (N, nx, ny, nz);
     cells (ii, jj, kk); ctrl (T, 4) rate targets and open flag at the T report steps; t (T,) days.
     geo: the well's GEO_FEATURES (geo_features), appended as 3 constant columns.
@@ -188,7 +202,11 @@ def well_rows(P, So, Sg, Sw, K, Phi, cells, ctrl, t, nz, geo=None):
     k_c, f_c = K[:, ii, jj, kk], Phi[:, ii, jj, kk]
     stat = np.stack([k_c.mean(1), f_c.mean(1), k_c.sum(1) / 10.0, np.full(N, len(ii) / 20.0),
                      np.full(N, kk.mean() / nz)], 1)  # (N, 5)
-    tt = np.broadcast_to((np.asarray(t, float) / float(np.max(t)))[None, :], (N, T))
+    # tt = np.broadcast_to((np.asarray(t, float) / float(np.max(t)))[None, :], (N, T))
+    # t_scale: the training time scale (last trained day, 3312). Scaling by max(t) of the axis passed in
+    # only matches training when that axis ends at 3312: a 247-step or out-of-time axis must use t_scale.
+    _ts = float(np.max(t)) if t_scale is None else float(t_scale)
+    tt = np.broadcast_to((np.asarray(t, float) / _ts)[None, :], (N, T))
     c = np.asarray(ctrl, float)
     cs = np.stack([c[:, 0] / Q_SCALE, c[:, 1] / Q_SCALE, c[:, 2] / (Q_SCALE * 100.0), c[:, 3]], 1)  # (T, 4)
     out = np.concatenate([np.stack([loc(P), loc(So), loc(Sg), loc(Sw)], -1),
@@ -214,3 +232,34 @@ def build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl_steps, t, Y=None, ctx=None):
     Yw = np.stack([Y[:, :, q * n_pr:(q + 1) * n_pr] for q in range(3)], -1)  # (N, T, n_pr, 3)
     Yw = Yw.transpose(0, 2, 1, 3).reshape(-1, Y.shape[1], 3)
     return X, Yw.astype(np.float32)
+
+
+def fill_between_anchors(r10, d10, dA, tgt=None, modes=("history", "liquid", "history")):
+    """Rates at every report day from the well model's rates at the trained (anchor) days, the same fill
+    as the HM/compare forward (utils/well_open_mask.fill_rates_between_anchors, first version): per rate,
+    the ratio rate / schedule target is interpolated in time between the anchors and multiplied by the
+    target at each day ("history": the rate's own target, "liquid": ORAT + WRAT), or the rate itself is
+    interpolated ("linear", also used where a well has no target at any anchor).
+    r10 (n_wells, T10, 3) at days d10; dA (TA,) days; tgt (TA, n_wells, 3) ORAT, WRAT, GRAT targets at dA
+    or None (a new well with a constant target: the fill is then linear). Anchor days in dA keep r10."""
+    r10 = np.asarray(r10, float)
+    d10, dA = np.asarray(d10, float), np.asarray(dA, float)
+    n, _, nq = r10.shape
+    out = np.zeros((n, len(dA), nq))
+    ia = np.array([int(np.argmin(np.abs(dA - d))) for d in d10])
+    on = np.abs(dA[ia] - d10) < 0.5
+    for q in range(nq):
+        for w in range(n):
+            ya = r10[w, :, q]
+            v = None
+            if tgt is not None and modes[q] in ("history", "liquid"):
+                hc = tgt[:, w, 0] + tgt[:, w, 1] if modes[q] == "liquid" else tgt[:, w, q]
+                ha = np.interp(d10, dA, hc)
+                ok = ha > 1e-6
+                if ok.any():
+                    v = np.interp(dA, d10[ok], ya[ok] / ha[ok]) * hc
+            if v is None:
+                v = np.interp(dA, d10, ya)
+            v[ia[on]] = ya[on]
+            out[w, :, q] = np.clip(v, 0.0, None)
+    return out

@@ -1,3 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """Well placement as a quick exploratory search, two forward models in competition, NVRS-CUDA as judge.
 
 1. The same search (placement.yaml: GA places the wells, EnOpt tunes the rates; small and fast) is run
@@ -73,8 +88,13 @@ def main():
                      penalty_inj=c.get("penalty", 1300.0))
     results = {k: search(k) for k in ENTRANTS}
     base = Path(c["base_deck"])
-    nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda", t_end=c["horizon_days"],
-                     gpus=pipeline.cfg()["workflow"]["gpus"])
+    # nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda", t_end=c["horizon_days"],
+    #                  gpus=pipeline.cfg()["workflow"]["gpus"])
+    # (2026-12-13) the NVRS-CUDA check runs the case the per-well forward models: the field's history
+    # schedule kept with the plan's wells added (not the plan alone from day 0), the producers on the
+    # forward's oil-rate target with the BHP floor, to the forward's last report day, the plan's wells read
+    # from the UNSMRY in sm3/day. Replacing the schedule gave -651,259 M$ against +11,103 M$ (2026-12-13).
+    nv = None
     # both forward models on both plans, to see which one predicts NVRS better
     pf = base.parent / "matched_perm.npy"
     fwds = {}
@@ -87,6 +107,11 @@ def main():
         fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
     except Exception as ex:
         print(f"   per-well forward not available for the cross-check: {ex}", flush=True)
+    _pw = fwds.get("perwell")
+    nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda",
+                     t_end=float(_pw.t[-1]) if _pw is not None else c["horizon_days"],
+                     gpus=pipeline.cfg()["workflow"]["gpus"], keep_history=True,
+                     prod_orat=getattr(_pw, "orat", None))
     rows, n_nvrs = {}, 0
     for k, res in results.items():
         if res is None:

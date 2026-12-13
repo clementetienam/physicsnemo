@@ -1,4 +1,20 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Out-of-time-step-distribution stress test.
 # The surrogate was trained on report steps up to day 3312 (1 Dec 2006). This copies the deck to
 # simulator_data_oot (the original FULLNORNE.DATA and NORPT_NOKH.SCH are never touched), adds 11 report
@@ -40,8 +56,16 @@ export NORNE_COMPARE_PLOT_STEPS=1,20,26,49,94,110,147,195,225,247,248,249,250,25
 C=../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS
 # run 1: as trained, time past day 3312 fed as it is (extrapolation)
 # run 2: the 11 forecast steps shifted back 340 days into the trained time range (NORNE_T_SHIFT_AFTER_DAYS)
-for mode in no_shift shift340; do
-  if [[ $mode == shift340 ]]; then export NORNE_T_SHIFT_DAYS=340 NORNE_T_SHIFT_AFTER_DAYS=3312; else unset NORNE_T_SHIFT_DAYS NORNE_T_SHIFT_AFTER_DAYS; fi
+# run 3 (2026-12-13): restart at day 3312, the last trained step: its states are T = 0 of a forward run with
+# anchors past it (>= 60 days apart) and the restart clock t - 3312 (inference.py / ccr_utils NORNE_OOT_RESTART_DAY)
+# for mode in no_shift shift340; do
+for mode in ${OOT_MODES:-restart_hold restart_abs restart no_shift}; do
+  unset NORNE_T_SHIFT_DAYS NORNE_T_SHIFT_AFTER_DAYS NORNE_OOT_RESTART_DAY
+  if [[ $mode == shift340 ]]; then export NORNE_T_SHIFT_DAYS=340 NORNE_T_SHIFT_AFTER_DAYS=3312; fi
+  # restart (clock t - 3312), restart_hold (time input held at 3312), restart_abs (true day): anchors past 3312 in all
+  if [[ $mode == restart* ]]; then export NORNE_OOT_RESTART_DAY=3312 NORNE_OOT_DT_MIN=60; fi
+  case $mode in restart) export NORNE_OOT_CLOCK=restart;; restart_hold) export NORNE_OOT_CLOCK=hold;;
+                restart_abs) export NORNE_OOT_CLOCK=absolute;; esac
   echo "== out-of-time stress test, $mode ($(date))"
   python inference.py custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No \
     custom.file_response=no custom.reset_models=No custom.model_Distributed=2 \

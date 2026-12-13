@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 // SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -15,6 +15,7 @@
 // limitations under the License.
 //
 // Author: Clement Etienam
+
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -269,8 +270,6 @@ Deck parse_deck(const std::string& path) {
     else if (k == "WELLXFLOW") I(d.well_crossflow);
     else if (k == "INJBHP") S(d.inj_bhp);
     else if (k == "WELLITER") I(d.well_iter);
-    else if (k == "WELLFREEZE") I(d.well_freeze);
-    else if (k == "WELLFREEZEREL") S(d.well_freeze_rel);
     else if (k == "WELLSCHUR") I(d.well_schur);
     else if (k == "PVSWITCH") I(d.pv_switch);
     else if (k == "POROFILE") d.poro_path = v;
@@ -390,9 +389,6 @@ Deck parse_deck(const std::string& path) {
     else if (k == "ONLINEPRIORCOOLDOWN") d.online_cooldown = toI(v);
     else if (k == "ONLINEPRIORMAXDP") S(d.online_max_dp);
     else if (k == "ONLINEPRIORSTART") d.online_start = toI(v);
-    else if (k == "ONLINEDT") d.online_dt = toI(v);
-    else if (k == "ONLINEDTFORGET") S(d.online_dt_forget);
-    else if (k == "ONLINEDTSTART") d.online_dt_start = toI(v);
     else if (k == "ADJOINT") d.adjoint = toI(v);
     // Anything not named above is a solver, timestep, well or schedule
     // control; see set_scalar_ctl.

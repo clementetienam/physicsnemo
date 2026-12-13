@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -1120,6 +1120,7 @@ def Forward_model_ensemble(
         # forecast past day 3312 can step with time shifted back into the trained range.
         _tshift = float(os.environ.get("NORNE_T_SHIFT_DAYS", "0") or 0) / float(np.ravel(maxT)[0])
         _tafter = float(os.environ.get("NORNE_T_SHIFT_AFTER_DAYS", "0") or 0) / float(np.ravel(maxT)[0])
+        _trs = float(os.environ.get("NORNE_OOT_RESTART_DAY", "0") or 0) / float(np.ravel(maxT)[0])
         for t in _ar_steps:
             dt_in = _ar_dt[t] * torch.ones_like(perm_sample, device=device)
             # t_in  = t_full[0, t, 0, 0, 0] * torch.ones_like(perm_sample, device=device)
@@ -1128,6 +1129,16 @@ def Forward_model_ensemble(
             # last trained day), so the forecast steps sit back inside the trained time range; earlier steps as trained
             _sh = _tshift if (_tafter <= 0 or float(t_full[0, t, 0, 0, 0]) > _tafter) else 0.0
             t_in  = torch.clamp(t_full[0, t, 0, 0, 0] - _sh, min=0.0) * torch.ones_like(perm_sample, device=device)
+            # NORNE_OOT_RESTART_DAY (out-of-time restart, 2026-12-13): past that day (the last trained one) the
+            # run restarts from its states: T = 0 there, the time input is the restart clock t - day
+            # NORNE_OOT_CLOCK: restart (t - day, T = 0 at the restart), hold (the time input stays at the restart
+            # day, the last trained time: dT and the previous state drive the step), absolute (t, extrapolated)
+            if _trs > 0 and float(t_full[0, t, 0, 0, 0]) > _trs + 1e-9:
+                _clk = os.environ.get("NORNE_OOT_CLOCK", "hold").strip()
+                if _clk == "restart":
+                    t_in = (t_full[0, t, 0, 0, 0] - _trs) * torch.ones_like(perm_sample, device=device)
+                elif _clk == "hold":
+                    t_in = _trs * torch.ones_like(perm_sample, device=device)
             temp = {
                 "perm":  perm_sample, "poro":  poro_sample,
                 "pini":  pbefore,     "sini":  swbefore,
@@ -1386,6 +1397,10 @@ def Forward_model_ensemble(
         if _compact:  # anchors -> every report step; the time column is the exact day
             inn1 = _to_all_steps(inn1)
             inn1[:, -1] = _days_full
+            # out-of-time restart: the well model's time input held at the restart day (its trained range)
+            _trd = float(os.environ.get("NORNE_OOT_RESTART_DAY", "0") or 0)
+            if _trd > 0:
+                inn1[:, -1] = np.minimum(inn1[:, -1], _trd)
 
         # Build each model's input independently. Each uses its own normalization.
         if run_fno:

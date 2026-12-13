@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -22,7 +22,7 @@
 #
 # backend_figs.py -- the backend study's two headline charts as PNGs.
 #
-# The study's real report is benchmark/backend_study/index.html, but a repository browser
+# The study's real report is benchmark/backend_study/index.html, but GitLab
 # renders an HTML file as raw source in the browser, so a README cannot show
 # it inline.  These two PNGs are the same data in embeddable form: they are
 # generated from the committed scaling.json files -- never typed in -- and

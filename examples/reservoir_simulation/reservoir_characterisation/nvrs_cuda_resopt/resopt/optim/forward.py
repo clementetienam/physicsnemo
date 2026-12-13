@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -118,10 +118,15 @@ class PerWellForward:
             raise RuntimeError("perwell_service.py did not start (see its stderr)")
         self.model = head["model"]
         t = np.asarray(head["t_days"], float)
-        self.t = t / t[-1] * t_end
+        # self.t = t / t[-1] * t_end
+        # the report days as they are (the matched model's states end at the history, 3312 days): stretching
+        # them over the horizon put day 3312's rates at 3650 and gave NVRS-CUDA a different time axis
+        self.t = t
+        self.orat, self.wrat, self.grat = (head.get(k) for k in ("orat", "wrat", "grat"))
         self._lock = threading.Lock()
-        print(f"  forward: per-well hybrid on the matched model {self.model}, {len(self.t)} report steps "
-              f"stretched over {t_end:g} days", flush=True)
+        print(f"  forward: per-well hybrid on the matched model {self.model}, {len(self.t)} report days "
+              f"({self.t[0]:g} to {self.t[-1]:g}), new producers on an oil-rate target of "
+              f"{self.orat or 0:.0f} sm3/day", flush=True)
 
     def rates(self, plan: Plan) -> np.ndarray:
         """(n_producers, T, 3) WOPR, WWPR, WGPR in sm3/day."""
@@ -178,13 +183,18 @@ class NVRSForward:
 
     def __init__(self, base_deck: Path, nvrs_bin: str = "nvrs_cuda", t_end=3650.0, n_report=40,
                  prod_bhp=150.0, inj_bhp_max=450.0, gpus=(0, 1), extra_keywords: str = "",
-                 use_wsl: bool | None = None, workdir: Path | None = None):
+                 use_wsl: bool | None = None, workdir: Path | None = None, keep_history: bool = False,
+                 prod_orat: float | None = None):
         self.base = Path(base_deck)
         self.bin = nvrs_bin
         self.t_end, self.n = t_end, n_report
         self.prod_bhp, self.inj_bhp = prod_bhp, inj_bhp_max
         self.gpus = list(gpus)
         self.extra = extra_keywords
+        # keep_history: the plan's wells are ADDED to the field deck's history schedule (the case the
+        # per-well forward models: the matched model's states come from the history wells), instead of
+        # replacing it; the profile is then the plan's wells only. prod_orat: the producers' oil target.
+        self.keep_history, self.prod_orat = keep_history, prod_orat
         self.use_wsl = (os.name == "nt") if use_wsl is None else use_wsl
         self.workdir = Path(workdir or tempfile.gettempdir()) / "resopt_runs"
         self._next = 0
@@ -226,8 +236,14 @@ class NVRSForward:
         s = _SCHED.search(txt)
         head = txt[: s.start()] if s else txt
         step = self.t_end / self.n
-        (fdir / fd.name).write_text(f"{head}SCHEDULE\n{plan.schedule(self.prod_bhp, self.inj_bhp)}\n"
-                                    f"TSTEP\n  {self.n}*{step:g} /\nEND\n", newline="\n")
+        if self.keep_history and s:
+            # the history schedule kept, the plan's wells opened at its start
+            tail = txt[s.end():]
+            (fdir / fd.name).write_text(f"{head}SCHEDULE\n{plan.schedule(self.prod_bhp, self.inj_bhp, self.prod_orat)}\n"
+                                        f"{tail}", newline="\n")
+        else:
+            (fdir / fd.name).write_text(f"{head}SCHEDULE\n{plan.schedule(self.prod_bhp, self.inj_bhp, self.prod_orat)}\n"
+                                        f"TSTEP\n  {self.n}*{step:g} /\nEND\n", newline="\n")
         new = _wsl_path(fdir / fd.name) if self.use_wsl else str(fdir / fd.name)
         base = re.sub(r"^FIELDDECK\s+\S+", f"FIELDDECK  {new}", base, count=1, flags=re.M)
         base = re.sub(r"^OUTDIR\s+.*$", "", base, flags=re.M)  # OUTDIR is set per run below
@@ -259,7 +275,48 @@ class NVRSForward:
         rsm = next((run / f"{run.name}_out").rglob("*.RSM"), None)
         if r.returncode != 0 or rsm is None:
             raise RuntimeError(f"NVRS failed in {run} (exit {r.returncode}); see nvrs.log")
+        if self.keep_history:
+            return read_plan_wells(rsm.parent, plan)
         return read_rsm_profile(rsm, plan)
+
+
+def read_plan_wells(out: Path, plan: Plan) -> Profile:
+    """The plan's own wells from the run's UNSMRY (METRIC, sm3/day, the per-well forward's units): oil,
+    gas and water summed over its producers, water injection over its injectors, at every report day."""
+    import sys as _sys
+    src = Path(__file__).resolve().parents[2] / "surrogate" / "src"
+    if str(src) not in _sys.path:
+        _sys.path.insert(0, str(src))
+    from utils.ecl_binary import EclBinaryParser
+    from utils.array_utils import find_first_numeric_row
+    smry = next(Path(out).glob("*.UNSMRY"))
+    here = os.getcwd()
+    os.chdir(smry.parent)
+    try:
+        vec = EclBinaryParser(smry.stem).read_vectors()
+    finally:
+        os.chdir(here)
+
+    def col(key, names):
+        v = vec.get(key)
+        if v is None:
+            return None
+        names = [n for n in names if n in v.columns]
+        if not names:
+            return None
+        r0 = find_first_numeric_row(v[names])
+        return v[names].iloc[r0:].to_numpy(float).sum(1)
+    tv = vec["TIME"]
+    t = tv.iloc[find_first_numeric_row(tv):].to_numpy(float).ravel()
+    pr = [w.name for w in plan.wells if w.kind == "PROD"]
+    ij = [w.name for w in plan.wells if w.kind == "INJ"]
+    z = np.zeros(len(t))
+    qo, qg, qw = (col(k, pr) for k in ("WOPR", "WGPR", "WWPR"))
+    qi = col("WWIR", ij)
+    if qo is None:
+        raise RuntimeError(f"the plan's producers {pr} are not in {smry} (summary section)")
+    return Profile(t, qo, z if qg is None else qg, z if qw is None else qw, z if qi is None else qi,
+                   plan.n_prod, plan.n_inj)
 
 
 def read_rsm_profile(rsm: Path, plan: Plan) -> Profile:

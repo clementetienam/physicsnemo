@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -183,6 +183,22 @@ def _deck_report_steps(cfg, logger=None):
         if logger is not None:
             logger.info(f"report steps not read from the deck ({_ex}); using 247")
     return 247  # Norne, if the deck cannot be read
+
+
+def _deck_report_days(cfg):
+    """The deck's report days (end of each report step), or None if the deck cannot be read."""
+    try:
+        import sys as _sys
+        from pathlib import Path as _P
+        _root = _P(to_absolute_path("../..")).resolve()
+        for _p in (str(_root.parent), str(_root)):
+            if _p not in _sys.path:
+                _sys.path.insert(0, _p)
+        from resopt.ml.dt_predictor import schedule_steps
+        _deck = _P(to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK))))
+        return [float(s.t1) for s in schedule_steps(_deck)] or None
+    except Exception:
+        return None
 
 
 # ── All-steps stress test (NORNE_ALL_STEPS=1) ────────────────────────────────
@@ -494,6 +510,21 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         # the steps in between are interpolated in time; NORNE_AR_JUMP=0 steps through every report step
         if os.environ.get("NORNE_AR_JUMP", "1") != "0":
             _pos = [int(i) - 1 for i in train_steppi_indices if 1 <= int(i) <= steppi]
+            # out-of-time restart (NORNE_OOT_RESTART_DAY, 2026-12-13): past the last trained step the states
+            # were held at its state. Now the last trained step is a restart: anchors are added past it, at
+            # least NORNE_OOT_DT_MIN days apart (inside the trained dT range) and at the last step, and the
+            # state networks step to each from the previous state (ccr_utils: restart clock t - day)
+            if os.environ.get("NORNE_OOT_RESTART_DAY", "").strip() and steppi > int(train_steppi_indices[-1]):
+                _dd = _deck_report_days(cfg) if "_deck_report_days" in globals() else None
+                if _dd is not None and len(_dd) >= steppi:
+                    _gap = float(os.environ.get("NORNE_OOT_DT_MIN", "60"))
+                    _last = _dd[_pos[-1]]
+                    for _k in range(_pos[-1] + 1, steppi):
+                        if _dd[_k] - _last >= _gap or _k == steppi - 1:
+                            _pos.append(_k)
+                            _last = _dd[_k]
+                    logger.info(f"Out-of-time restart: anchors past the last trained step at report steps "
+                                f"{[p + 1 for p in _pos if p >= int(train_steppi_indices[-1])]}")
             os.environ["NORNE_AR_ANCHORS"] = ",".join(map(str, _pos))
         else:
             os.environ.pop("NORNE_AR_ANCHORS", None)
