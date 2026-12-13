@@ -104,18 +104,22 @@ class PerWellForward:
     horizon.  Injected water is costed from the plan's injection rates; the per-well states are those of
     the matched model, so injectors do not change the producers' predicted rates."""
 
+    SERVICE, LABEL = "perwell_service.py", "per-well hybrid"
+
     def __init__(self, t_end=3650.0, venv="/root/physicsnemo_venv", src=None, gpu="1"):
         import threading
         src = src or _wsl_path(Path(__file__).resolve().parents[2] / "surrogate" / "src")
+        # cmd = (f"source {venv}/bin/activate && cd {src} && CUDA_DEVICE_ORDER=PCI_BUS_ID "
+        #        f"CUDA_VISIBLE_DEVICES={gpu} python -u perwell_service.py")
         cmd = (f"source {venv}/bin/activate && cd {src} && CUDA_DEVICE_ORDER=PCI_BUS_ID "
-               f"CUDA_VISIBLE_DEVICES={gpu} python -u perwell_service.py")
+               f"CUDA_VISIBLE_DEVICES={gpu} python -u {self.SERVICE}")
         argv = ["wsl", "-e", "bash", "-lc", cmd] if os.name == "nt" else ["bash", "-lc", cmd]
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         import json as _json
         self._json = _json
         head = self._json.loads(self.proc.stdout.readline() or "{}")
         if not head.get("ready"):
-            raise RuntimeError("perwell_service.py did not start (see its stderr)")
+            raise RuntimeError(f"{self.SERVICE} did not start (see its stderr)")
         self.model = head["model"]
         t = np.asarray(head["t_days"], float)
         # self.t = t / t[-1] * t_end
@@ -124,7 +128,7 @@ class PerWellForward:
         self.t = t
         self.orat, self.wrat, self.grat = (head.get(k) for k in ("orat", "wrat", "grat"))
         self._lock = threading.Lock()
-        print(f"  forward: per-well hybrid on the matched model {self.model}, {len(self.t)} report days "
+        print(f"  forward: {self.LABEL} on the matched model {self.model}, {len(self.t)} report days "
               f"({self.t[0]:g} to {self.t[-1]:g}), new producers on an oil-rate target of "
               f"{self.orat or 0:.0f} sm3/day", flush=True)
 
@@ -138,7 +142,7 @@ class PerWellForward:
             self.proc.stdin.flush()
             r = self._json.loads(self.proc.stdout.readline())
         if "error" in r:
-            raise RuntimeError(f"perwell_service: {r['error']}")
+            raise RuntimeError(f"{self.SERVICE}: {r['error']}")
         return np.asarray(r["rates"], float)
 
     def __call__(self, plan: Plan) -> Profile:
@@ -155,6 +159,12 @@ class PerWellForward:
             self.proc.wait(timeout=30)
         except Exception:
             self.proc.kill()
+
+
+class AnalyticForward(PerWellForward):
+    """Producer rates from the analytical well model (NVRS-CUDA's producer equations, method A) on the
+    history-matched model's states, for any number of new wells (surrogate/src/analytic_service.py)."""
+    SERVICE, LABEL = "analytic_service.py", "analytical well model (A)"
 
 
 # ------------------------------------------------------------------------- NVRS

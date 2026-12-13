@@ -119,9 +119,12 @@ class AnalyticWells:
         for m in re.finditer(r"'PERMZ'\s+([0-9.eE+-]+)\s+1\s+46\s+1\s+112\s+(\d+)\s+(\d+)", txt):
             mz[int(m[2]) - 1:int(m[3])] = float(m[1])
         self.kzm = f64(mz[K])
+        self.grid = {"dx": dx, "dy": dy, "dz": dz, "zc": zc, "kz": mz}       # for new wells (placement)
         rp = [relperm] if relperm else [SIMD / "relperm.dat"]
-        self.krw_e = f64(_layer_values(0.5, "KRW", nz, rp)[K])
-        self.krg_e = f64(_layer_values(0.95, "KRG", nz, rp)[K])
+        self.grid["krw"], self.grid["krg"] = _layer_values(0.5, "KRW", nz, rp), _layer_values(0.95, "KRG", nz, rp)
+        self.krw_e = f64(self.grid["krw"][K])
+        self.krg_e = f64(self.grid["krg"][K])
+        self.bhp_min = None
         self.open = torch.as_tensor(opn, device=self.dev)
         self.ctrl = f64(ctrl)                                          # (S, W, 4) orat wrat grat open
         self.mode = torch.as_tensor([[{"RESV": 1, "ORAT": 2}.get(modes[s].get(w, ""), 0) for w in self.wells]
@@ -170,6 +173,38 @@ class AnalyticWells:
                 _, F, ok = self.rates_at(kx, p, sw, sg, preg, steps, features=True)
                 out.append(corrector.predict(F, ok))
         return np.concatenate(out, 0)
+
+    def for_new_wells(self, wells, orat, bhp_min=150.0, diam=0.2159):
+        """The same model for a set of NEW vertical producers (placement): wells [(i, j, k1, k2)] 1-based,
+        completed in every active layer k1..k2, each on an oil-rate target `orat` sm3/day with `bhp_min`
+        bar as the lower BHP limit, as the NVRS-CUDA check of a plan runs them (resopt/optim/wells.py)."""
+        import copy
+        from rate_split_check import SWL_LAYER
+        c = copy.copy(self)
+        rows = []
+        for w_i, (i, j, k1, k2) in enumerate(wells):
+            for k in range(int(k1) - 1, int(k2)):
+                if self.act[int(i) - 1, int(j) - 1, k]:
+                    rows.append((w_i, int(i) - 1, int(j) - 1, k))
+        if not rows:
+            raise ValueError("no active cell in any of the new wells")
+        f64 = lambda a: torch.as_tensor(np.asarray(a, float), dtype=torch.float64, device=self.dev)  # noqa: E731
+        wid, I, J, K = (np.asarray([r[q] for r in rows]) for q in range(4))
+        g = self.grid
+        c.wells = [f"NEW{n + 1}" for n in range(len(wells))]
+        c.I, c.J, c.K, c.nU = I, J, K, len(rows)
+        c.wid = torch.as_tensor(wid, device=self.dev)
+        c.dirc = torch.full((len(rows),), 2, device=self.dev)
+        c.rw = f64(np.full(len(rows), 0.5 * diam))
+        c.cdx, c.cdy, c.cdz, c.cz = (f64(g[k][I, J, K]) for k in ("dx", "dy", "dz", "zc"))
+        c.swl, c.kzm = f64(np.asarray(SWL_LAYER)[K]), f64(g["kz"][K])
+        c.krw_e, c.krg_e = f64(g["krw"][K]), f64(g["krg"][K])
+        c.nS = 1
+        c.open = torch.ones((1, len(rows)), dtype=torch.bool, device=self.dev)
+        c.ctrl = f64(np.tile([float(orat), 0.0, 0.0, 1.0], (1, len(wells), 1)))
+        c.mode = torch.full((1, len(wells)), 2, device=self.dev)
+        c.bhp_min = float(bhp_min)
+        return c
 
     # ── helpers ──────────────────────────────────────────────────────────────────────────────
     @staticmethod
@@ -326,7 +361,10 @@ class AnalyticWells:
             f = rsum(per * torch.clamp(x - torch.gather(mid, 2, idx), min=0))
             up = f > tgt
             lo, hi = torch.where(up, mid, lo), torch.where(up, hi, mid)
-        dp = torch.clamp(x - torch.gather(0.5 * (lo + hi), 2, idx), min=0) * lv
+        pwf = 0.5 * (lo + hi)
+        if self.bhp_min is not None:  # lower BHP limit: the well makes what it can above it
+            pwf = torch.clamp(pwf, min=self.bhp_min)
+        dp = torch.clamp(x - torch.gather(pwf, 2, idx), min=0) * lv
         qo = rsum(wi * (bo * Mo + rv * bg * Mg) * dp)
         qw = rsum(wi * bw * Mw * dp)
         qg = rsum(wi * (bg * Mg + rs * bo * Mo) * dp)

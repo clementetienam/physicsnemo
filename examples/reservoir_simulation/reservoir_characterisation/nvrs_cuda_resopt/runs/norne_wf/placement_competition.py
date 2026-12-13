@@ -16,16 +16,18 @@
 """Well placement as a quick exploratory search, two forward models in competition, NVRS-CUDA as judge.
 
 1. The same search (placement.yaml: GA places the wells, EnOpt tunes the rates; small and fast) is run
-   twice on the matched model: forward "perwell" (the per-well hybrid well model on the best-R2
-   history-matched model, any number of wells) and forward "proxy" (the CRM proxy).
+   on the matched model with each forward: "perwell" (the per-well hybrid well model on the best-R2
+   history-matched model, any number of wells), "proxy" (the CRM proxy) and, when it won a quantity in
+   the 13-way well-model selection, "analytic" (NVRS-CUDA's producer equations, method A).
    Results: runs/optimise_perwell and runs/optimise_crm.
-2. Each winning plan is run ONCE with NVRS-CUDA on the matched deck (2 NVRS runs in all).
+2. Each winning plan is run ONCE with NVRS-CUDA on the matched deck (one NVRS run per entrant).
 3. The plan with the higher NVRS NPV is the answer: copied to runs/optimise (result.json, the GUI and
    reports read it); the comparison is in runs/optimise/placement_competition.json and nvrs_check.json.
 
     python runs/norne_wf/placement_competition.py        # from nvrs_cuda_resopt, Windows .venv
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -39,7 +41,24 @@ from resopt import paths, pipeline  # noqa: E402
 H = R / "runs" / "norne_wf"
 YAML = H / "placement.yaml"
 ENTRANTS = {"perwell": "per-well hybrid (PW-HYBRID)", "proxy": "CRM proxy"}
-OUTDIR = {"perwell": "optimise_perwell", "proxy": "optimise_crm"}
+OUTDIR = {"perwell": "optimise_perwell", "proxy": "optimise_crm", "analytic": "optimise_analytic"}
+
+
+def analytic_is_good():
+    """The analytical well model (NVRS-CUDA's producer equations, method A) joins the placement as a third
+    entrant when it won at least one quantity in the 13-way well-model selection (well_model_choice.json);
+    NORNE_PLACE_ANALYTIC=1 / 0 forces it in / out."""
+    f = os.environ.get("NORNE_PLACE_ANALYTIC", "").strip()
+    if f in ("0", "1"):
+        return f == "1"
+    ch = H / "well_models_110" / "well_model_choice.json"
+    if not ch.exists():
+        return False
+    return any("Analytic" in m for m in json.loads(ch.read_text()).get("per_quantity", {}).values())
+
+
+if analytic_is_good():
+    ENTRANTS["analytic"] = "analytical well model (A)"
 
 
 def search(kind):
@@ -73,7 +92,7 @@ def search(kind):
 
 
 def main():
-    from resopt.optim.forward import CRMProxy, NVRSForward, PerWellForward
+    from resopt.optim.forward import AnalyticForward, CRMProxy, NVRSForward, PerWellForward
     from resopt.optim.npv import Economics, npv
     from resopt.optim.wells import Plan, Well
     import numpy as np
@@ -107,7 +126,13 @@ def main():
         fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
     except Exception as ex:
         print(f"   per-well forward not available for the cross-check: {ex}", flush=True)
-    _pw = fwds.get("perwell")
+    if "analytic" in ENTRANTS:
+        try:
+            fwds["analytic"] = AnalyticForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+        except Exception as ex:
+            print(f"   analytical forward not available for the cross-check: {ex}", flush=True)
+    # _pw = fwds.get("perwell")
+    _pw = fwds.get("perwell") or fwds.get("analytic")  # both give a new producer the same oil-rate target
     nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda",
                      t_end=float(_pw.t[-1]) if _pw is not None else c["horizon_days"],
                      gpus=pipeline.cfg()["workflow"]["gpus"], keep_history=True,
@@ -128,8 +153,11 @@ def main():
         #       f"NVRS-CUDA NPV {J / 1e6:.1f} M$", flush=True)
         print(f"  NVRS-CUDA check of the {ENTRANTS[k]} plan: {J / 1e6:.1f} M$ in {rows[k]['nvrs_seconds']:.0f} s",
               flush=True)
-    if "perwell" in fwds:
-        fwds["perwell"].close()
+    # if "perwell" in fwds:
+    #     fwds["perwell"].close()
+    for _k in ("perwell", "analytic"):
+        if _k in fwds:
+            fwds[_k].close()
     if not rows:
         raise SystemExit("no placement search finished")
     win = max(rows, key=lambda k: rows[k]["nvrs_npv"])
@@ -164,7 +192,7 @@ def main():
     print("  Forward-model NPV error against NVRS-CUDA on these plans:")
     for f, e in err.items():
         print(f"    {ENTRANTS[f]:30s} {100 * e:6.1f} %")
-    print(f"  NVRS-CUDA runs used: {n_nvrs} (budget 2)\n" + line, flush=True)
+    print(f"  NVRS-CUDA runs used: {n_nvrs} (one per entrant, {len(ENTRANTS)} entrants)\n" + line, flush=True)
 
 
 if __name__ == "__main__":
