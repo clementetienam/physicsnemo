@@ -228,7 +228,12 @@ class WellHybrid:
         always sees that sequence; a step between two anchors takes the place of the next anchor in it
         (its states, controls and time) and its rates are read at that position."""
         T = X_states.shape[1]
-        anc = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+        # anc = os.environ.get("NORNE_AR_ANCHORS", "").strip()
+        # NORNE_WELL_ANCHORS: the trained steps only. The out-of-time restart adds state anchors past the
+        # last trained step (NORNE_AR_ANCHORS); the head must still see its 10-step trained sequence (a
+        # 15-step one wrecked oil and gas over the whole history, 2026-12-13), and a step past the last
+        # anchor takes the last anchor's slot like any step between anchors
+        anc = (os.environ.get("NORNE_WELL_ANCHORS", "") or os.environ.get("NORNE_AR_ANCHORS", "")).strip()
         anc = sorted({int(v) for v in anc.split(",") if v.strip()}) if anc else []
         anc = [a for a in anc if 0 <= a < T]
         if not anc or len(anc) >= T:

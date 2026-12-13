@@ -1106,9 +1106,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     ax2.text(
         best_bar.get_x() + best_bar.get_width() / 2,
         best_bar.get_height() + y_max * 0.065,
-        "*  best",
+        "*",
         ha="center", va="bottom",
-        fontsize=11, fontweight="bold", color="#1E8449",
+        fontsize=34, fontweight="bold", color="#d62728",   # the best model: a red asterisk (user 2026-12-13)
     )
 
     ax2.set_xlabel("Reservoir model",    fontsize=14, fontweight="bold", labelpad=8)

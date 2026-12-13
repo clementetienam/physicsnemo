@@ -1185,6 +1185,9 @@ def run_history_matching_loop(
         # mean of that posterior; appended to the best / mean lists and picked by chm below
         _Zs = np.asarray(_comp_out[1], float)                     # (N, n_m), the champion's method
         _zc = np.asarray(_comp_out[0], float).ravel()             # the champion (possibly refined)
+        # the second champion (2026-12-13): the method's mean or the mean refined by L-BFGS, the HM's MEAN
+        _zm = _comp_out[2].get("_z_mean_champion") if isinstance(_comp_out[2], dict) else None
+        _zm = None if _zm is None else np.asarray(_zm, float).ravel()
         _o = 0
         for _k, _n in _comp_layout:
             _blk = _Zs[:, _o:_o + _n].T                           # (n, N), as the loop keeps them
@@ -1192,15 +1195,18 @@ def run_history_matching_loop(
             if _k == "PERM":
                 ensemble = _blk
                 ensemble_bestK.append(_cb)
-                ensemble_meanK.append(_blk.mean(1).reshape(-1, 1))
+                # ensemble_meanK.append(_blk.mean(1).reshape(-1, 1))
+                ensemble_meanK.append(_blk.mean(1).reshape(-1, 1) if _zm is None else _zm[_o:_o + _n].reshape(-1, 1))
             elif _k == "PORO":
                 ensemblep = _blk
                 ensemble_bestP.append(_cb)
-                ensemble_meanP.append(_blk.mean(1).reshape(-1, 1))
+                # ensemble_meanP.append(_blk.mean(1).reshape(-1, 1))
+                ensemble_meanP.append(_blk.mean(1).reshape(-1, 1) if _zm is None else _zm[_o:_o + _n].reshape(-1, 1))
             elif _k == "FAULT":
                 ensemblef = _blk
                 ensemble_bestf.append(_cb)
-                ensemble_meanf.append(_blk.mean(1).reshape(-1, 1))
+                # ensemble_meanf.append(_blk.mean(1).reshape(-1, 1))
+                ensemble_meanf.append(_blk.mean(1).reshape(-1, 1) if _zm is None else _zm[_o:_o + _n].reshape(-1, 1))
             _o += _n
         _champ_idx = len(ensemble_meanK) - 1 if ensemble_meanK else len(ensemble_meanP) - 1
         _summ = _comp_out[2]

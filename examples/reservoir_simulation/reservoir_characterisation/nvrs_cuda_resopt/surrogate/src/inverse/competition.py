@@ -659,6 +659,33 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         f"{'-' if nv_ch is None else f'{nv_ch:.4f}'}, surrogate {rm_ch:.4f}; "
         f"{n_nvrs[0]} NVRS-CUDA runs, {time.time() - t0:.0f} s in all")
 
+    # ── the second champion (user 2026-12-13): the ensemble mean of the best method, and the mean refined by
+    #    L-BFGS; the lower NVRS-CUDA data RMSE of the two wins (2 more NVRS-CUDA runs). It is the HM's MEAN.
+    z_mean = clip(np.asarray(ent[bob]["Z"], float).mean(0)[None])[0]
+    rm_mean = float(rmse(fwd(z_mean[None]))[0])
+    candm = {"mean": (check(z_mean[None], f"{bob} mean"), rm_mean, z_mean)}
+    if only is None and "L-BFGS" in REFINERS:
+        try:
+            tm = Target(sub, z_mean, fwd, d, sd)
+            log(f"  refining the {bob} ensemble mean with L-BFGS (at most {int(cfg.get('lbfgs_iters', 100))} iterations)")
+            xm, _, _ = lbfgs_torch(tm, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log)
+            zm = clip(tm.z(xm))[0]
+            candm["mean + L-BFGS"] = (check(zm[None], "mean L-BFGS"), float(rmse(fwd(zm[None]))[0]), zm)
+        except Exception as ex:
+            log(f"  [mean + L-BFGS] failed: {type(ex).__name__}: {ex}")
+    _mism = lambda m: candm[m][0] if candm[m][0] is not None else candm[m][1]  # noqa: E731
+    champ_m = min(candm, key=lambda m: (candm[m][0] is None, _mism(m)))
+    nv_m, rm_m, z_m = candm[champ_m]
+    _f = lambda v: "-" if v is None else f"{v:.4f}"  # noqa: E731
+    log("  " + "-" * 66)
+    log(f"  | {'champion pair':<16} | {'candidate':<18} | {'surrogate RMSE':>14} | {'NVRS-CUDA RMSE':>14} |")
+    log("  " + "-" * 66)
+    for lab, cd, win in (("BEST", cand, champ), ("MEAN", candm, champ_m)):
+        for m in cd:
+            log(f"  | {lab:<16} | {m + (' *' if m == win else ''):<18} | {_f(cd[m][1]):>14} | {_f(cd[m][0]):>14} |")
+    log("  " + "-" * 66)
+    log(f"  two champions: BEST = {champ}, MEAN = {champ_m} (* the winner of each pair, by NVRS-CUDA data RMSE)")
+
     # each method's mean model (and the prior's), one batched surrogate forward on every rank
     _mn = ["prior"] + list(ent)
     _phm = phi(fwd(np.vstack([np.asarray(prior, float).mean(0)] + [np.asarray(ent[k]["Z"], float).mean(0)
@@ -671,6 +698,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                    refiners={k: dict(misfit=v["phi"], nvrs=v["nvrs"], s=v["s"], n_forward=v["n_forward"])
                              for k, v in ref.items()},
                    champion=dict(method=champ, misfit=float(ph_ch), nvrs=nv_ch),
+                   champion_mean=dict(method=champ_m, nvrs=nv_m, surrogate=float(rm_m),
+                                      candidates={m: dict(nvrs=v[0], surrogate=v[1]) for m, v in candm.items()}),
                    # data RMSE ||g - d|| / n everywhere (NVRS-CUDA values above are RMSE already)
                    rmse=dict(prior=dict(best=float(_R0.min()), mean=float(_R0.mean())),
                              methods={k: dict(best=float(v["rm"][v["best"]]), mean=float(np.mean(v["rm"])),
@@ -678,7 +707,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                              refiners={k: dict(surrogate=v["rm"], nvrs=v["nvrs"]) for k, v in ref.items()},
                              champion=dict(method=champ, surrogate=float(rm_ch), nvrs=nv_ch)))
     if write:
-        (out / "competition.json").write_text(json.dumps(summary, indent=1))
+        (out / "competition.json").write_text(json.dumps(summary, indent=1, default=float))
         try:  # figures for the HM page: RMSE per method and the champion's rock (no truth: a field case has none)
             _figures(Path(hm_dir), ph0, {**ent, "_prior_Z": _prior_keep}, champ, bob, float(ph_ch), z_ch, layout,
                      int(np.asarray(d).size), log, mean_phi=mean_phi, truth=truth)
@@ -699,4 +728,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         pdir = Path(hm_dir) / "POSTERIOR_ENSEMBLE"
         pdir.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(pdir / "posterior_ensemble.npz", method=np.array(bob), **post)
+        model_m, o = {}, 0
+        for key, n in layout:
+            model_m[key] = z_m[o:o + n].reshape(-1, 1)
+            o += n
+        mdir = Path(hm_dir) / "MEAN_CHAMPION_RESERVOIR_MODEL"
+        mdir.mkdir(parents=True, exist_ok=True)
+        with gzip.open(mdir / "MEAN_CHAMPION_RESERVOIR_MODEL.pkl.gz", "wb") as f:
+            pickle.dump(model_m, f)
+    summary["_z_mean_champion"] = z_m   # not in competition.json (written above); the HM's MEAN
     return z_ch, ent[bob]["Z"], summary

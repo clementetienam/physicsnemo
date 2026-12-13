@@ -510,6 +510,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         # the steps in between are interpolated in time; NORNE_AR_JUMP=0 steps through every report step
         if os.environ.get("NORNE_AR_JUMP", "1") != "0":
             _pos = [int(i) - 1 for i in train_steppi_indices if 1 <= int(i) <= steppi]
+            os.environ["NORNE_WELL_ANCHORS"] = ",".join(map(str, _pos))   # the well head's trained sequence
             # out-of-time restart (NORNE_OOT_RESTART_DAY, 2026-12-13): past the last trained step the states
             # were held at its state. Now the last trained step is a restart: anchors are added past it, at
             # least NORNE_OOT_DT_MIN days apart (inside the trained dT range) and at the last step, and the
@@ -528,6 +529,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             os.environ["NORNE_AR_ANCHORS"] = ",".join(map(str, _pos))
         else:
             os.environ.pop("NORNE_AR_ANCHORS", None)
+            os.environ.pop("NORNE_WELL_ANCHORS", None)
     effective = mat["effective"]
     target_min = 0.01
     target_max = 1
@@ -634,7 +636,22 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     # logger.info("|-----------------------------------------------------------------|")
     _rep.section("Run NVRS-CUDA (the reference)")
     start_time_plots1 = time.time()
-    Run_simulator(path_out, oldfolder2, string_simulation_command)
+    # Run_simulator(path_out, oldfolder2, string_simulation_command)
+    # NORNE_REUSE_REF_DIR (2026-12-13): the same reference run for every mode of a stress test; its output
+    # files are copied in (written there by the first mode, NORNE_SAVE_REF_DIR) instead of running again
+    _reuse = os.environ.get("NORNE_REUSE_REF_DIR", "").strip()
+    if _reuse and os.path.isfile(os.path.join(_reuse, "FULLNORNE.UNSMRY")):
+        for _f in os.listdir(_reuse):
+            shutil.copy2(os.path.join(_reuse, _f), os.path.join(path_out, _f))
+        logger.info(f"  NVRS-CUDA reference reused from {_reuse}")
+    else:
+        Run_simulator(path_out, oldfolder2, string_simulation_command)
+        _save = os.environ.get("NORNE_SAVE_REF_DIR", "").strip()
+        if _save:
+            os.makedirs(_save, exist_ok=True)
+            for _f in os.listdir(path_out):
+                if _f.startswith("FULLNORNE") and os.path.isfile(os.path.join(path_out, _f)):
+                    shutil.copy2(os.path.join(path_out, _f), os.path.join(_save, _f))
     elapsed_time_secs = (time.time() - start_time_plots1) / 2
     msg = "Reservoir simulation with NVRS-CUDA took: {} secs (Wall clock time)".format(timedelta(
         seconds=round(elapsed_time_secs)

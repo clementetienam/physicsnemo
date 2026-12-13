@@ -50,6 +50,8 @@ export MPLBACKEND=Agg CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_G
 export NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=258
 # NVRS-CUDA's Norne template ends the run at TEND 3312: run it to day 3650 (appended; the template's own line stays)
 export NVRS_EXTRA="TEND      3650"
+# one NVRS-CUDA reference for all modes: the first mode saves its output, the others copy it in
+export NORNE_SAVE_REF_DIR=$OOT/ref_run NORNE_REUSE_REF_DIR=$OOT/ref_run
 # pressure / saturation maps at the 10 trained steps and the 11 steps past day 3312 (21, not 258: RAM);
 # R2/L2 are still computed at every step
 export NORNE_COMPARE_PLOT_STEPS=1,20,26,49,94,110,147,195,225,247,248,249,250,251,252,253,254,255,256,257,258
@@ -59,7 +61,7 @@ C=../RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS
 # run 3 (2026-12-13): restart at day 3312, the last trained step: its states are T = 0 of a forward run with
 # anchors past it (>= 60 days apart) and the restart clock t - 3312 (inference.py / ccr_utils NORNE_OOT_RESTART_DAY)
 # for mode in no_shift shift340; do
-for mode in ${OOT_MODES:-restart_hold restart_abs restart no_shift}; do
+for mode in ${OOT_MODES:-restart_hold no_shift}; do
   unset NORNE_T_SHIFT_DAYS NORNE_T_SHIFT_AFTER_DAYS NORNE_OOT_RESTART_DAY
   if [[ $mode == shift340 ]]; then export NORNE_T_SHIFT_DAYS=340 NORNE_T_SHIFT_AFTER_DAYS=3312; fi
   # restart (clock t - 3312), restart_hold (time input held at 3312), restart_abs (true day): anchors past 3312 in all
