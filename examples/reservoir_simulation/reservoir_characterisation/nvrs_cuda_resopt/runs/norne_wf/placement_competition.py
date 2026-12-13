@@ -17,8 +17,8 @@
 
 1. The same search (placement.yaml: GA places the wells, EnOpt tunes the rates; small and fast) is run
    on the matched model with each forward: "perwell" (the per-well hybrid well model on the best-R2
-   history-matched model, any number of wells), "proxy" (the CRM proxy) and, when it won a quantity in
-   the 13-way well-model selection, "analytic" (NVRS-CUDA's producer equations, method A).
+   history-matched model, any number of wells), "proxy" (the CRM proxy) and "analytic" (NVRS-CUDA's
+   producer equations, method A).
    Results: runs/optimise_perwell and runs/optimise_crm.
 2. Each winning plan is run ONCE with NVRS-CUDA on the matched deck (one NVRS run per entrant).
 3. The plan with the higher NVRS NPV is the answer: copied to runs/optimise (result.json, the GUI and
@@ -45,16 +45,11 @@ OUTDIR = {"perwell": "optimise_perwell", "proxy": "optimise_crm", "analytic": "o
 
 
 def analytic_is_good():
-    """The analytical well model (NVRS-CUDA's producer equations, method A) joins the placement as a third
-    entrant when it won at least one quantity in the 13-way well-model selection (well_model_choice.json);
-    NORNE_PLACE_ANALYTIC=1 / 0 forces it in / out."""
-    f = os.environ.get("NORNE_PLACE_ANALYTIC", "").strip()
-    if f in ("0", "1"):
-        return f == "1"
-    ch = H / "well_models_110" / "well_model_choice.json"
-    if not ch.exists():
-        return False
-    return any("Analytic" in m for m in json.loads(ch.read_text()).get("per_quantity", {}).values())
+    """The analytical well model (NVRS-CUDA's producer equations, method A) is always the third entrant beside
+    the per-well hybrid and CRM (user 2026-12-13); NORNE_PLACE_ANALYTIC=0 leaves it out."""
+    # ch = H / "well_models_110" / "well_model_choice.json"   (it used to join only when it won a quantity)
+    # return any("Analytic" in m for m in json.loads(ch.read_text()).get("per_quantity", {}).values())
+    return os.environ.get("NORNE_PLACE_ANALYTIC", "1").strip() != "0"
 
 
 if analytic_is_good():
