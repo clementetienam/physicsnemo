@@ -371,9 +371,15 @@ def main():
     def unscramble(F3):
         v = np.ravel(np.asarray(F3, float), order="F")[i_sta].reshape(-1, 1)
         return on_grid(rzz(v, (len(i_run), 1), order=1, preserve_range=True))
-    out = {"nvrs": np.zeros((len(steps), n, 3)), "sur": np.zeros((len(steps), n, 3))}
+    # error sweep (RATE_SPLIT_NOISE, e.g. "0.25,0.5,1,2"): NVRS-CUDA states + scale x the surrogate's own
+    # error field (surrogate - reference in their shared layout, mapped back): its real size and smoothness,
+    # without the cell shift. Says what state accuracy the well equation needs.
+    scales = [float(v) for v in os.environ.get("RATE_SPLIT_NOISE", "").split(",") if v.strip()]
+    srcs = [("nvrs", "ref"), ("sur", "cmp")] + [(f"x{sc:g}", sc) for sc in scales]
+    out = {k: np.zeros((len(steps), n, 3)) for k, _ in srcs}
+    errs = {k: [] for k, _ in srcs if k.startswith("x")}
     SG0, SWG0 = on_grid(st["SGAS"][0]), on_grid(st["SWAT"][0]) + on_grid(st["SGAS"][0])
-    hy = {"nvrs": [SG0.copy(), SWG0.copy()], "sur": [SG0.copy(), SWG0.copy()]}
+    hy = {k: [SG0.copy(), SWG0.copy()] for k, _ in srcs}
     done_rep = 0
     for a, s in enumerate(steps):
         while done_rep < s + 1:                                       # NVRS-CUDA: every report up to s + 1
@@ -383,9 +389,22 @@ def main():
             hy["nvrs"][1] = np.minimum(hy["nvrs"][1], w_ + g)
         F = np.load(hyb / f"fields_step{s}.npz")
         wl = m.wells_at_step(comps[s])
-        for src, key in (("nvrs", "ref"), ("sur", "cmp")):
+        P0, SW0, SG0_ = (on_grid(st[k][s + 1]) for k in ("PRESSURE", "SWAT", "SGAS"))
+        if scales:
+            dE = [unscramble(F[f"{q}_cmp"].astype(float) - F[f"{q}_ref"].astype(float))
+                  for q in ("pressure", "water", "gas")]
+        for src, key in srcs:
             if src == "nvrs":                                      # UNRST report s + 1 (report 0 = initial)
-                P, SW, SG = (on_grid(st[k][s + 1]) for k in ("PRESSURE", "SWAT", "SGAS"))
+                P, SW, SG = P0, SW0, SG0_
+            elif src.startswith("x"):
+                P = P0 + key * dE[0]
+                SW = np.clip(SW0 + key * dE[1], 0, 1)
+                SG = np.clip(SG0_ + key * dE[2], 0, 1)
+                SG = np.minimum(SG, 1 - SW)
+                hy[src][0] = np.maximum(hy["nvrs"][0], SG)
+                hy[src][1] = np.minimum(hy["nvrs"][1], SW + SG)
+                am = m.act > 0
+                errs[src].append([np.abs(P - P0)[am].mean(), np.abs(SW - SW0)[am].mean(), np.abs(SG - SG0_)[am].mean()])
             else:
                 P, SW, SG = (unscramble(F[f"{q}_{key}"]) for q in ("pressure", "water", "gas"))
                 hy["sur"][0] = np.maximum(hy["sur"][0], SG)                # surrogate: its own saved steps
@@ -407,8 +426,10 @@ def main():
     hy = np.stack([H_[steps, q * n:(q + 1) * n] for q in range(3)], -1)
     ins = np.asarray([s < 247 for s in steps])
     rows = []
-    for lab, F_ in (("1  NVRS-CUDA well model, NVRS states", out["nvrs"]),
-                    ("2  NVRS-CUDA well model, surrogate", out["sur"]), ("   HM HYBRID well model", hy)):
+    for lab, F_ in ([("1  NVRS-CUDA well model, NVRS states", out["nvrs"]),
+                     ("2  NVRS-CUDA well model, surrogate", out["sur"])] +
+                    [(f"3  NVRS states + {k[1:]} x surrogate error", out[k]) for k in errs] +
+                    [("   HM HYBRID well model", hy)]):
         rows.append([lab] + [r2(tru[mm][..., q], F_[mm][..., q]) for mm in (ins, ~ins) for q in range(3)])
     bar = "-" * 116
     print(bar)
@@ -420,13 +441,18 @@ def main():
     print(bar)
     print(f"  R2 % vs NVRS-CUDA; in = the {int(ins.sum())} trained steps, out = the {int((~ins).sum())} steps past "
           f"day 3312; {n} producers; run {tag}")
+    for k, v in errs.items():
+        v = np.asarray(v)
+        print(f"  {k[1:]} x surrogate error: mean |dp| {v[:, 0].mean():.2f} bar, |dSw| {v[:, 1].mean():.4f}, "
+              f"|dSg| {v[:, 2].mean():.4f} (active cells, all tested steps)")
     for q, qn in enumerate(("WOPR", "WWPR", "WGPR")):
         print(f"  {qn}: sum NVRS-CUDA / sum port on NVRS states = "
               f"{tru[..., q].sum() / max(out['nvrs'][..., q].sum(), 1e-9):.3f}")
     rep = SUR / "RESULTS" / "PEACEMAN_CHECK"
     rep.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(rep / f"rate_split_{tag}.npz", steps=np.asarray(steps), truth=tru, hybrid=hy,
-                        split_nvrs=out["nvrs"], split_sur=out["sur"], wells=np.asarray(wells))
+                        split_nvrs=out["nvrs"], split_sur=out["sur"], wells=np.asarray(wells),
+                        **{f"split_{k}": out[k] for k in errs})
     (rep / f"rate_split_{tag}.json").write_text(json.dumps({"rows": rows}, indent=1))
 
 
