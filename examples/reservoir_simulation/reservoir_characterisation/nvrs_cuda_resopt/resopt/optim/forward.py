@@ -231,7 +231,10 @@ class NVRSForward:
         new = _wsl_path(fdir / fd.name) if self.use_wsl else str(fdir / fd.name)
         base = re.sub(r"^FIELDDECK\s+\S+", f"FIELDDECK  {new}", base, count=1, flags=re.M)
         base = re.sub(r"^OUTDIR\s+.*$", "", base, flags=re.M)  # OUTDIR is set per run below
-        return f"{base}\n{self.extra}\n"
+        # return f"{base}\n{self.extra}\n"
+        # the Norne template ends runs at TEND 3312 (the history): run to the placement horizon instead
+        # (an appended TEND takes effect, as the out-of-time test's 258-step run showed)
+        return f"{base}\n{self.extra}\nTEND      {self.t_end:g}\n"
 
     def __call__(self, plan: Plan) -> Profile:
         run = self.workdir / uuid.uuid4().hex[:10]
@@ -281,6 +284,44 @@ def read_rsm_profile(rsm: Path, plan: Plan) -> Profile:
             i = j
         else:
             i += 1
-    get = lambda k: np.asarray(cols.get(k, [0.0] * len(cols.get("TIME", [0.0]))))  # noqa: E731
-    t = get("TIME")
-    return Profile(t, get("FOPR"), get("FGPR"), get("FWPR"), get("FWIR"), plan.n_prod, plan.n_inj)
+    # get = lambda k: np.asarray(cols.get(k, [0.0] * len(cols.get("TIME", [0.0]))))  # noqa: E731
+    # t = get("TIME")
+    # return Profile(t, get("FOPR"), get("FGPR"), get("FWPR"), get("FWIR"), plan.n_prod, plan.n_inj)
+    # Per column, a value that does not parse is skipped, so the columns can end up with different
+    # lengths (40 vs 37 on a 2026-12-13 placement run). Key every value by its row's TIME instead:
+    # all vectors share one time axis, a missing value is 0.
+    by_t: dict[float, dict[str, float]] = {}
+    i = 0
+    while i < len(lines):
+        if lines[i].strip().startswith("TIME") or " TIME " in f" {lines[i]} ":
+            names = lines[i].split()
+            j = i + 1
+            # the header has units, well numbers ("5 5 5 6") and well names under it, then a dashed
+            # line: the data start after the dashes (a well-number line would otherwise read as data)
+            k = j
+            while k < len(lines) and k < i + 8 and not lines[k].strip().startswith("---"):
+                k += 1
+            if k < len(lines) and lines[k].strip().startswith("---"):
+                j = k + 1
+            while j < len(lines) and (not lines[j].strip() or not re.match(r"^\s*-?\d", lines[j])):
+                j += 1
+            while j < len(lines) and re.match(r"^\s*-?\d", lines[j]):
+                row = {}
+                for n, v in zip(names, lines[j].split()):
+                    try:
+                        row[n] = float(v)
+                    except ValueError:
+                        pass
+                if "TIME" in row:
+                    by_t.setdefault(row["TIME"], {}).update(row)
+                j += 1
+            i = j
+        else:
+            i += 1
+    if not by_t:  # no TIME column parsed: the old per-column reading
+        get = lambda k: np.asarray(cols.get(k, [0.0] * len(cols.get("TIME", [0.0]))))  # noqa: E731
+        return Profile(get("TIME"), get("FOPR"), get("FGPR"), get("FWPR"), get("FWIR"), plan.n_prod, plan.n_inj)
+    ts = sorted(by_t)
+    get = lambda k: np.asarray([by_t[x].get(k, 0.0) for x in ts], float)  # noqa: E731
+    return Profile(np.asarray(ts, float), get("FOPR"), get("FGPR"), get("FWPR"), get("FWIR"),
+                   plan.n_prod, plan.n_inj)
