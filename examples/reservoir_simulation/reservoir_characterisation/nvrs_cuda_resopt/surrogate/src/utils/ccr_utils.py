@@ -964,7 +964,12 @@ def Forward_model_ensemble(
         if _say_once("compact"):
             # logger.info(f"  surrogate on the {steppi} trained report steps; the well inputs are "
             #             f"interpolated in time to all {_steppi_full}")
-            _FWD_ROWS.append(("state networks", f"the {steppi} trained report steps"))
+            # _FWD_ROWS.append(("state networks", f"the {steppi} trained report steps"))
+            # the out-of-time restart adds anchors past the last trained step: count them apart
+            _ntr = len([v for v in os.environ.get("NORNE_WELL_ANCHORS", "").split(",") if v.strip()]) or steppi
+            _ntr = min(_ntr, steppi)
+            _FWD_ROWS.append(("state networks", f"the {_ntr} trained report steps"
+                              + (f" + {steppi - _ntr} restart steps past the last" if steppi > _ntr else "")))
             _FWD_ROWS.append(("well inputs", f"interpolated in time to all {_steppi_full} report steps"))
 
     _IW = {}
