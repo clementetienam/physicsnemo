@@ -2034,6 +2034,8 @@ def well_competition(here: Path) -> int:
     (wf / "well_models_110").mkdir(parents=True, exist_ok=True)
     if not (wf / "well_models_110" / "eval110_rollout_heldout_fields.npz").exists():
         steps.append(("held-out surrogate rollout (eval110.sh)", ["bash", str(wf / "eval110.sh")], wf))
+    # the analytical well model's correction net (2026-12-13): trained on the training members' rollout
+    steps.append(("analytical well model correction net", [str(wf / "train_well_analytic.py")], wf))
     steps += [("held-out scores of every well model", [str(wf / "compare_well_models.py")], wf),
               ("per-quantity hybrid", [str(wf / "hybrid_well_select.py")], wf)]
     # per-well layout (utils/well_perwell.py): models shared by all wells, so a new well can be
@@ -2046,7 +2048,8 @@ def well_competition(here: Path) -> int:
         rc = subprocess.call(cmd if cmd[0] == "bash" else [sys.executable, *cmd], cwd=cwd)
         if cmd[0] == "bash" and not (wf / "well_models_110" / "eval110_rollout_heldout_fields.npz").exists():
             rc = rc or 1  # eval110.sh ends with an echo, so its exit code says nothing
-        if rc and label.startswith("per-well"):  # the 22-producer chain does not depend on it
+        # if rc and label.startswith("per-well"):  # the 22-producer chain does not depend on it
+        if rc and (label.startswith("per-well") or label.startswith("analytical")):  # optional candidates
             print(f"== well competition: {label} failed ({rc}); going on without it", flush=True)
         elif rc:
             print(f"== well competition: {label} failed ({rc})", flush=True)

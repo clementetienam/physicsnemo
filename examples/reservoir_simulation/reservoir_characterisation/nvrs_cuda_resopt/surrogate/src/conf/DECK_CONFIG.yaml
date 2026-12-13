@@ -281,7 +281,8 @@ custom:
     # "all" (aREKI, ES-MDA, EnRML, IES2) or a list such as "aREKI, EnRML" brings the competition back
     # competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 6, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
     # lbfgs_iters 25 (user 2026-12-12): each evaluation is one unpadded batch of 2k+1 = 61 members
-    competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}  # 6 for the iterative methods; champion_rule "rmse" for a field case (no true rock)
+    # competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}
+    competition_settings: {max_iter: 20, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}  # aREKI up to 20 iterations (user 2026-12-13); champion_rule "rmse" for a field case (no true rock)
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model
@@ -296,7 +297,7 @@ custom:
     # ── Ensemble & iteration controls ────────────────────────────────────────
     Ensemble_size: 200                         # number of ensemble realisations (200 for the HM)
     Recommend_alpha: "Yes"                     # use recommended inflation factor
-    iteration_count: 6                         # max outer iterations (aREKI cap, ES-MDA steps)
+    iteration_count: 20                        # max outer iterations (aREKI cap, ES-MDA steps); was 6
     Noise_level: 25.0                          # measurement-noise level [%]
 
 
@@ -441,6 +442,9 @@ custom:
   well_head_layout: "perwell"   # 1-D FNO well head: "perwell" (one FNO shared by all wells, any number of wells) | "fixed" (old 4 N_pr + 2 head)
   near_well_rings: 2            # near-well state loss: completion cells + this many rings around them (-1 = off)
   near_well_weight: 1.0         # its weight (1 - R2 of p, Sw, So, Sg on those cells, per head)
+  near_well_rings_k: 1          # and this many layers above and below (a 3-D bubble; 0 = same layer only)
+  near_well_completion_weight: 3.0  # extra weight on the completion cells themselves (0 = off)
+  near_well_dp_weight: 1.0      # pressure differences between neighbouring completion cells (0 = off)
   fno_type: "FNO"              # variant : "FNO" (data-driven) | "PINO" (physics-informed)
 
   # ── Autoregressive training ────────────────────────────────────────────────

@@ -1441,7 +1441,18 @@ def Forward_model_ensemble(
         _rk = [x_true.get(k) for k in ("_rock_k", "_rock_p", "_rock_f")]
         # member-first in the ensemble dict -> (cells, n) and (53, n), as well_hybrid reads them
         _rock = None if any(v is None for v in _rk) else tuple(np.asarray(v).T for v in _rk)
-        ouut_hyb = get_hybrid(device).predict(np.transpose(innn_fno_full, (0, 2, 1)), modelPe, _rock)
+        # ouut_hyb = get_hybrid(device).predict(np.transpose(innn_fno_full, (0, 2, 1)), modelPe, _rock)
+        _hy = get_hybrid(device)
+        _flds = None
+        if _hy.needs_fields():  # the analytical well model reads the fields (bar, fractions, mD)
+            _dd = np.asarray(Time)[0, :, 0, 0, 0].astype(np.float64)
+            if _compact:  # Time holds the anchors here: days, or days / maxT once scaled
+                _dd = _days_full[_anc]
+            elif _dd.max() <= 1.0 + 1e-9:
+                _dd = _dd * float(np.ravel(maxT)[0])
+            _flds = {"perm": np.asarray(perm)[:, 0], "P": pressure, "SW": swater, "SG": sgas, "days": _dd,
+                     "days_out": (_days_full if _compact else None)}
+        ouut_hyb = _hy.predict(np.transpose(innn_fno_full, (0, 2, 1)), modelPe, _rock, fields=_flds)
         run_fno = False
 
     # ── FNO Peacemann (every rank processes its slice, then gather) ──────────

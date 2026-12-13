@@ -65,6 +65,9 @@ SPEC = {
     "FNO-CCR rock XGB-XGB (soft)": ("rock_ccr", ("ML_MACHINE_rock_xgb", 3, "soft")),
     "FNO-CCR rock XGB-sGP (hard)": ("rock_ccr", ("ML_MACHINE_rock_gp", 4, "hard")),
     "FNO-CCR rock XGB-sGP (soft)": ("rock_ccr", ("ML_MACHINE_rock_gp", 4, "soft")),
+    # 2026-12-13: NVRS-CUDA's producer equations on the surrogate's fields (utils/well_analytic.py)
+    "FNO-Analytic Peaceman": ("analytic", None),
+    "FNO-Analytic + correction": ("analytic", "corrected"),
 }
 
 
@@ -194,9 +197,36 @@ class WellHybrid:
         o = o.reshape(n, n_pr, T, 3).cpu().numpy()
         return np.concatenate([o[..., q].transpose(0, 2, 1) for q in range(3)], -1)
 
-    def predict_model(self, name, X_states, fno_model, rock):
+    def needs_fields(self):
+        return any(SPEC[m][0] == "analytic" for m in self.choice.values())
+
+    def _analytic(self, det, fields):
+        """fields: dict perm (N, nx, ny, nz) mD, P bar / SW / SG (N, A, nx, ny, nz), days (A,) and
+        days_out (all report times) or None.  Scaled like the other candidates."""
+        from utils.well_analytic import AnalyticWells, load_corrector
+        if fields is None:
+            raise ValueError("the analytical well model reads the fields: the forward passes them (ccr_utils)")
+        if getattr(self, "_aw", None) is None:
+            from compare.sequential.misc_plotting_utils import read_compdats2
+            _, producers, _ = read_compdats2(str(SUR / "simulator_data" / "NORPT_NOKH.SCH"),
+                                             str(SUR / "simulator_data" / "summaryShort.inc"))
+            self._aw = AnalyticWells([e[-1] for e in producers], self.device)
+            self._corr = load_corrector(self.device)
+        corr = None
+        if det == "corrected":
+            if self._corr is None:
+                raise ValueError("FNO-Analytic + correction chosen but MODELS/ANALYTIC/analytic_corrector.pt is missing")
+            corr = self._corr
+        q = self._aw.predict(fields["perm"], fields["P"], fields["SW"], fields["SG"], fields["days"],
+                             fields.get("days_out"), corrector=corr)
+        mo = self.max_out.reshape(1, 1, -1)
+        return np.divide(q, mo, out=np.zeros_like(q), where=mo > 0)
+
+    def predict_model(self, name, X_states, fno_model, rock, fields=None):
         """Scaled prediction (N, T, 66) of one candidate."""
         kind, det = SPEC[name]
+        if kind == "analytic":
+            return self._analytic(det, fields)
         if kind == "fno":
             # with torch.no_grad():
             #     out = fno_model(torch.tensor(X_states.transpose(0, 2, 1), dtype=torch.float32, device=self.device))
@@ -253,14 +283,14 @@ class WellHybrid:
             out[:, t] = o[i, :, j]
         return out
 
-    def predict(self, X_states, fno_model, rock=None):
+    def predict(self, X_states, fno_model, rock=None, fields=None):
         """X_states (N, T, 4 N_pr + 2) scaled well inputs; rock (k, p, f) or None.
         Returns the hybrid rates (N, T, 66) in sm3/day, clipped at zero."""
         n_pr = self.max_out.size // 3
         cache, blocks = {}, []
         for q, name in enumerate(self.choice[k] for k in QUANT):
             if name not in cache:
-                cache[name] = self.predict_model(name, X_states, fno_model, rock)
+                cache[name] = self.predict_model(name, X_states, fno_model, rock, fields)
             blocks.append(cache[name][..., q * n_pr:(q + 1) * n_pr])
         out = np.concatenate(blocks, -1) * self.max_out.reshape(1, 1, -1)
         return np.clip(out, 0, None)

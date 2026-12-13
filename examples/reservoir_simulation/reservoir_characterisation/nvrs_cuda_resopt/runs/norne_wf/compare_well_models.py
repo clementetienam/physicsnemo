@@ -153,6 +153,7 @@ def main():
 
     # 1. the input builder against the saved training inputs (NVRS states)
     X_nvrs, X_sur = [], []
+    F_ana = {"perm": [], "nv": [], "sur": [], "days": None}  # full fields for the analytical well model
     for i, m in enumerate(mem):
         perm = np.asarray(d["permeability"][m, 0], np.float64) * maxK
         p = np.asarray(d["Pressure"][m], np.float64) * maxP
@@ -167,6 +168,10 @@ def main():
         # the saved NVRS field of the rollout file must be the same as data_train's
         assert np.allclose(to_xyz(z["water_true"][i].astype(np.float64)) * act, sw * act, atol=2e-3), "layout"
         X_sur.append(build_inputs(wi, perm, ps, sgs, sws, sos, t) / max_inn)
+        F_ana["perm"].append(perm)
+        F_ana["nv"].append((p, sw, sg))
+        F_ana["sur"].append((ps, sws, sgs))
+        F_ana["days"] = t[:, 0, 0, 0]
     X_nvrs, X_sur = np.stack(X_nvrs), np.stack(X_sur)
     dx = np.abs(X_nvrs - X_saved[mem]).max()
     print(f"input builder vs saved training inputs: max |diff| {dx:.2e} (scaled units)", flush=True)
@@ -232,6 +237,24 @@ def main():
             times[f"{name} | {src}"] = time.time() - t0
             # print(f"  {name:32s} {src:17s} {rel_err(preds[f'{name} | {src}'], Y_true, n_pr)}", flush=True)
             row(name, src, rel_err(preds[f"{name} | {src}"], Y_true, n_pr), times[f"{name} | {src}"])
+
+    # 2b. the analytical well model (NVRS-CUDA's own producer equations, utils/well_analytic.py) on
+    #     the full fields, and the same + the correction net trained on the training members
+    from utils.well_analytic import AnalyticWells, load_corrector
+    aw = AnalyticWells(wells, dev)
+    corr = load_corrector(dev)
+    _perm = np.stack(F_ana["perm"])
+    for src, key in (("NVRS states", "nv"), ("surrogate states", "sur")):
+        P, SW, SG = (np.stack([f[q] for f in F_ana[key]]) for q in range(3))
+        for name, c in (("Analytic Peaceman", None), ("Analytic + correction", corr)):
+            if name != "Analytic Peaceman" and c is None:
+                continue
+            t0 = time.time()
+            preds[f"{name} | {src}"] = aw.predict(_perm, P, SW, SG, F_ana["days"], corrector=c)
+            times[f"{name} | {src}"] = time.time() - t0
+            row(name, src, rel_err(preds[f"{name} | {src}"], Y_true, n_pr), times[f"{name} | {src}"])
+    if corr is None:
+        print("  (no analytical correction net yet: train_well_analytic.py)", flush=True)
 
     # 3. rock-to-production models
     rp = load_rock_models(dev, n_pr)

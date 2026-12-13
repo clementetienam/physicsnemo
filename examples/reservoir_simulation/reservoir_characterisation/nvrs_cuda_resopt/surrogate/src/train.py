@@ -197,7 +197,17 @@ def near_well_settings(cfg):
     and custom.near_well_weight; NORNE_NEAR_WELL_RINGS / NORNE_NEAR_WELL_WEIGHT override them."""
     rings = int(os.environ.get("NORNE_NEAR_WELL_RINGS", getattr(cfg.custom, "near_well_rings", -1)))
     w = float(os.environ.get("NORNE_NEAR_WELL_WEIGHT", getattr(cfg.custom, "near_well_weight", 1.0)))
+    # 2026-12-13: a 3-D bubble (rings in k too), extra weight on the completion cells themselves, and the
+    # pressure differences between neighbouring completion cells (they set each completion's share of a
+    # well's flow in the analytical well model)
+    _NW_EXTRA["rings_k"] = int(os.environ.get("NORNE_NEAR_WELL_RINGS_K", getattr(cfg.custom, "near_well_rings_k", 0)))
+    _NW_EXTRA["w_comp"] = float(os.environ.get("NORNE_NEAR_WELL_COMP_WEIGHT",
+                                               getattr(cfg.custom, "near_well_completion_weight", 0.0)))
+    _NW_EXTRA["w_dp"] = float(os.environ.get("NORNE_NEAR_WELL_DP_WEIGHT", getattr(cfg.custom, "near_well_dp_weight", 0.0)))
     return rings, w
+
+
+_NW_EXTRA = {"rings_k": 0, "w_comp": 0.0, "w_dp": 0.0}
 
 
 def near_well_mask(neededM, rings):
@@ -205,20 +215,28 @@ def near_well_mask(neededM, rings):
     report step) and `rings` rings of cells around them in the same layer, active cells only.
     Shape (1, 1, nz, nx, ny), as the state targets."""
     pm = neededM.get("prod_mask") if hasattr(neededM, "get") else None
-    key = (id(pm), id(neededM.get("actnum")), rings)
+    key = (id(pm), id(neededM.get("actnum")), rings, _NW_EXTRA["rings_k"])
     if key not in _NW_CACHE:
         act = (neededM["actnum"] > 0.5).float()
         wm = torch.zeros_like(act) if pm is None else (pm > 0.5).float().to(act.device)
         for k in ("Q", "Qw", "Qg"):
             if k in neededM:
                 wm = torch.maximum(wm, (neededM[k] > 0).any(dim=1, keepdim=True).float())
-        if rings > 0:
-            wm = torch.nn.functional.max_pool3d(wm, kernel_size=(1, 2 * rings + 1, 2 * rings + 1),
-                                                stride=1, padding=(0, rings, rings))
+        _NW_CACHE[("comp",) + key] = wm * act                       # the completion cells alone
+        rk = max(0, _NW_EXTRA["rings_k"])
+        if rings > 0 or rk > 0:
+            # wm = torch.nn.functional.max_pool3d(wm, kernel_size=(1, 2 * rings + 1, 2 * rings + 1),
+            #                                     stride=1, padding=(0, rings, rings))
+            r = max(rings, 0)
+            wm = torch.nn.functional.max_pool3d(wm, kernel_size=(2 * rk + 1, 2 * r + 1, 2 * r + 1),
+                                                stride=1, padding=(rk, r, r))
         wm = wm * act
         _NW_CACHE[key] = wm
         logger = logging.getLogger(__name__)
-        logger.info(f"near-well loss: pressure, Sw, So, Sg on {int(wm.sum())} cells (completions + {rings} ring(s))")
+        logger.info(f"near-well loss: pressure, Sw, So, Sg on {int(wm.sum())} cells (completions + {rings} ring(s)"
+                    f", {rk} layer(s) up and down); completion weight {_NW_EXTRA['w_comp']}, completion "
+                    f"pressure-difference weight {_NW_EXTRA['w_dp']}")
+    _NW_EXTRA["comp"] = _NW_CACHE[("comp",) + key]
     return _NW_CACHE[key]
 
 
@@ -237,6 +255,22 @@ def near_well_loss(predictions, target_chunks, nwm, w):
         ym = (y * nwm).sum() / nb
         var = (((y - ym) ** 2) * nwm).sum() / nb
         tot = tot + (((yh - y) ** 2) * nwm).sum() / nb / var.clamp(min=1e-4)
+        cm = _NW_EXTRA.get("comp")
+        if cm is not None and _NW_EXTRA["w_comp"] > 0:              # the completion cells, weighted again
+            nc = cm.sum().clamp(min=1.0) * y.shape[0] * y.shape[1]
+            tot = tot + _NW_EXTRA["w_comp"] * (((yh - y) ** 2) * cm).sum() / nc / var.clamp(min=1e-4)
+        if pk == "pressure" and cm is not None and _NW_EXTRA["w_dp"] > 0:
+            # differences between neighbouring completion cells along k, i and j
+            for ax in (-3, -2, -1):
+                n_ = y.shape[ax]
+                a0, a1 = (lambda t: t.narrow(ax, 0, n_ - 1)), (lambda t: t.narrow(ax, 1, n_ - 1))
+                pair = a0(cm) * a1(cm)
+                if float(pair.sum()) <= 0:
+                    continue
+                dy, dyh = a1(y) - a0(y), a1(yh) - a0(yh)
+                npair = pair.sum() * y.shape[0] * y.shape[1]
+                vdy = ((dy ** 2) * pair).sum() / npair
+                tot = tot + _NW_EXTRA["w_dp"] * (((dyh - dy) ** 2) * pair).sum() / npair / vdy.clamp(min=1e-6)
     return w * tot
 
 
@@ -1928,6 +1962,18 @@ def main(cfg: DictConfig) -> None:
         _rows = []
         _fields = {}  # held-out members: predicted and NVRS fields (bar / fraction) for the maps
         _t_member = []
+        # every member's states at the producer completion cells (utils/well_analytic.py): the analytical
+        # well model's correction net trains on the training members' rollout (train_well_analytic.py)
+        _wc = None
+        try:
+            from compare.sequential.misc_plotting_utils import read_compdats2 as _rc2
+            from utils.well_analytic import AnalyticWells as _AW
+            _, _prods, _ = _rc2(to_absolute_path(cfg.custom.COMPLETIONS_DATA), to_absolute_path(cfg.custom.SUMMARY_DATA))
+            _aw = _AW([e[-1] for e in _prods], device)
+            _wc = {"I": _aw.I, "J": _aw.J, "K": _aw.K, "wells": np.asarray(_aw.wells),
+                   **{f"{q}_{w}": [] for q in ("p", "sw", "sg", "preg") for w in ("pred", "true")}}
+        except Exception as _e:
+            logger.info(f"eval: no completion-cell dump ({_e})")
         with torch.no_grad():
             for _m in range(_N):
                 torch.cuda.synchronize(); _t0 = time.time()
@@ -1963,6 +2009,18 @@ def main(cfg: DictConfig) -> None:
                     _row[f"{_h}_relL2"] = float(((_a - _b).norm() / _b.norm().clamp_min(1e-30)))
                     _row[f"{_h}_R2_last_step"] = float(1 - ((_yp[-1][_act[-1]] - _yt[-1][_act[-1]]).double() ** 2).sum()
                         / ((_yt[-1][_act[-1]].double() - _yt[-1][_act[-1]].double().mean()) ** 2).sum().clamp_min(1e-30))
+                if _wc is not None:  # (T, nz, nx, ny) -> (T, U) at the completion cells, bar / fraction
+                    for _w, _src in (("pred", None), ("true", "x")):
+                        _pp = torch.cat(_pred_all["pressure"], 1)[0] * _maxP if _src is None else _inp["pressure"][0] * _maxP
+                        _ww = torch.cat(_pred_all["water"], 1)[0] if _src is None else _inp["water_sat"][0]
+                        _gg = torch.cat(_pred_all["gas"], 1)[0] if _src is None else _inp["gas_sat"][0]
+                        _K, _I, _J = (torch.as_tensor(v, device=_pp.device) for v in (_wc["K"], _wc["I"], _wc["J"]))
+                        _wc[f"p_{_w}"].append(_pp[:, _K, _I, _J].float().cpu().numpy())
+                        _wc[f"sw_{_w}"].append(_ww[:, _K, _I, _J].float().cpu().numpy())
+                        _wc[f"sg_{_w}"].append(_gg[:, _K, _I, _J].float().cpu().numpy())
+                        _wt = (_inp["pressure"][0] > 0).double() * torch.clamp(1 - _ww.double(), 0, 1)
+                        _wc[f"preg_{_w}"].append(((_wt * _pp.double()).sum((-3, -2, -1)) /
+                                                  _wt.sum((-3, -2, -1)).clamp_min(1e-12)).cpu().numpy())
                 _rows.append(_row)
                 logger.info(f"eval member {_m} ({_row['set']}): " + ", ".join(
                     f"{h} R2 {_row[h + '_R2']:.3f}" for h, _, _ in _heads))
@@ -1972,6 +2030,11 @@ def main(cfg: DictConfig) -> None:
         _df.to_csv(_out, index=False)
         logger.info("eval summary (mean over members):" + chr(10) + _df.drop(columns="member").groupby("set").mean().T.to_string())
         logger.info(f"eval written to {_out}")
+        if _wc is not None and _wc["p_pred"]:
+            _npw = _out.replace(".csv", "_wellcells.npz")
+            np.savez_compressed(_npw, members=np.arange(_N), n_heldout=_nval, steps=np.ravel(sio.loadmat(to_absolute_path("../data/conversions.mat"))["steppi_indices"]).astype(int) - 1,
+                                **{k: (np.stack(v) if isinstance(v, list) else v) for k, v in _wc.items()})
+            logger.info(f"completion-cell states (all members, {len(_wc['I'])} cells) written to {_npw}")
         if _fields:
             _npz = _out.replace(".csv", "_heldout_fields.npz")
             np.savez_compressed(_npz, members=np.arange(_N - _nval, _N), active=_act.cpu().numpy(),

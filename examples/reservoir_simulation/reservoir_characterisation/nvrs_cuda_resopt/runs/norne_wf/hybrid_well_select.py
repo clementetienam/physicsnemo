@@ -24,10 +24,11 @@ candidate with the least relative L2 error over all producers: three well models
 quantity (two or one when a model wins several).  The state-driven models are
 scored on the surrogate states (the PINO rolled out, as the history match and placement use them).
 
-Candidates (11):
+Candidates (13, with the per-quantity hybrid 14 compared):
   FNO-CCR XGBoost-XGBoost hard / soft, FNO-CCR XGBoost-sparse GP hard / soft, FNO-1D FNO,
   FNO-LSTM, FNO-LSTM (rock), FNO-CCR rock XGBoost-XGBoost hard / soft,
-  FNO-CCR rock XGBoost-sparse GP hard / soft.
+  FNO-CCR rock XGBoost-sparse GP hard / soft, FNO-Analytic Peaceman (NVRS-CUDA's producer equations
+  on the surrogate's fields), FNO-Analytic + correction (the same + a net trained on the training members).
 
 The hybrid is also scored honestly: chosen on members 100-104, scored on 105-109, and the other
 way round.  The per-output (66) choice is reported for reference only; the per-quantity one is
@@ -60,6 +61,9 @@ CANDIDATES = {
     "FNO-CCR rock XGB-XGB (soft)": "rock_CCR_XGBoost_XGBoost_soft__rock",
     "FNO-CCR rock XGB-sGP (hard)": "rock_CCR_XGBoost_sparse_GP_hard__rock",
     "FNO-CCR rock XGB-sGP (soft)": "rock_CCR_XGBoost_sparse_GP_soft__rock",
+    # NVRS-CUDA's own producer equations on the surrogate's fields, and the same + a correction net
+    "FNO-Analytic Peaceman": "Analytic_Peaceman__surrogate_states",
+    "FNO-Analytic + correction": "Analytic_p_correction__surrogate_states",
 }
 PHASES = ("oil", "water", "gas")
 
