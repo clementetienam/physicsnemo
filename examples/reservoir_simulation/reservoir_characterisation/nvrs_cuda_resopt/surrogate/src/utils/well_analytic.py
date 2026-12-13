@@ -65,21 +65,24 @@ def _layer_values(base, kw, nz, files):
 
 
 class AnalyticWells:
-    def __init__(self, wells, device, sch=None, relperm=None):
+    def __init__(self, wells, device, sch=None, relperm=None, sim=None):
+        """sim: the run's deck folder (cfg.custom.file_location): simulator_data for history,
+        simulator_data_oot for a forecast (its schedule runs past the history)."""
         from peaceman_check import cell_sizes, compdat_by_step, read_pvt, read_table
         from rate_split_check import SWL_LAYER, control_modes, table_ends
         from utils.well_perwell import schedule_controls
         self.dev = torch.device(device)
         self.wells = list(wells)
-        sch = Path(sch or SIM / "NORPT_NOKH.SCH")
+        SIMD = Path(sim) if sim else SIM
+        sch = Path(sch or SIMD / "NORPT_NOKH.SCH")
         f64 = lambda a: torch.as_tensor(np.asarray(a, float), dtype=torch.float64, device=self.dev)  # noqa: E731
-        swof, sgof = read_table(SIM / "SCAL_NORNE.INC", "SWOF"), read_table(SIM / "SCAL_NORNE.INC", "SGOF")
+        swof, sgof = read_table(SIMD / "SCAL_NORNE.INC", "SWOF"), read_table(SIMD / "SCAL_NORNE.INC", "SGOF")
         self.T = {k: f64(v) for k, v in (("sw", swof[:, 0]), ("krw", swof[:, 1]), ("krow", swof[:, 2]),
                                          ("sg", sgof[:, 0]), ("krg", sgof[:, 1]), ("krog", sgof[:, 2]))}
         self.E = {k: float(v) for k, v in table_ends(swof, sgof).items()}
-        pvto, pvtg, pvtw = read_pvt(SIM / "PVT-WET-GAS.INC")
+        pvto, pvtg, pvtw = read_pvt(SIMD / "PVT-WET-GAS.INC")
         self.pvto, self.pvtg, self.pvtw = f64(pvto), f64(pvtg), [float(v) for v in pvtw[:4]]
-        dx, dy, dz, act, zc = cell_sizes(SIM / "FULLNORNE2.EGRID")
+        dx, dy, dz, act, zc = cell_sizes(SIMD / "FULLNORNE2.EGRID")
         nx, ny, nz = act.shape
         self.shape = (nx, ny, nz)
         ctrl = schedule_controls(str(sch), self.wells)
@@ -111,12 +114,12 @@ class AnalyticWells:
         self.cdx, self.cdy, self.cdz = f64(dx[I, J, K]), f64(dy[I, J, K]), f64(dz[I, J, K])
         self.cz = f64(zc[I, J, K])
         self.swl = f64(np.asarray(SWL_LAYER)[K])
-        txt = (SIM / "FULLNORNE.DATA").read_text(errors="ignore")
+        txt = (SIMD / "FULLNORNE.DATA").read_text(errors="ignore")
         mz = np.ones(nz)
         for m in re.finditer(r"'PERMZ'\s+([0-9.eE+-]+)\s+1\s+46\s+1\s+112\s+(\d+)\s+(\d+)", txt):
             mz[int(m[2]) - 1:int(m[3])] = float(m[1])
         self.kzm = f64(mz[K])
-        rp = [relperm] if relperm else [SIM / "relperm.dat"]
+        rp = [relperm] if relperm else [SIMD / "relperm.dat"]
         self.krw_e = f64(_layer_values(0.5, "KRW", nz, rp)[K])
         self.krg_e = f64(_layer_values(0.95, "KRG", nz, rp)[K])
         self.open = torch.as_tensor(opn, device=self.dev)
@@ -125,7 +128,7 @@ class AnalyticWells:
                                      for s in range(nS)], device=self.dev)
         self.nS = nS
         self.act = act
-        self.deck = SIM / "FULLNORNE.DATA"
+        self.deck = SIMD / "FULLNORNE.DATA"
 
     # ── full fields -> rates (compare, HM, inference) ─────────────────────────────────────────
     def steps_of(self, days):

@@ -206,11 +206,14 @@ class WellHybrid:
         from utils.well_analytic import AnalyticWells, load_corrector
         if fields is None:
             raise ValueError("the analytical well model reads the fields: the forward passes them (ccr_utils)")
-        if getattr(self, "_aw", None) is None:
+        # the run's deck folder: simulator_data (history) or simulator_data_oot (forecast past the history)
+        sim = str(fields.get("sim_dir") or (SUR / "simulator_data"))
+        if getattr(self, "_aw", None) is None or getattr(self, "_aw_sim", None) != sim:
             from compare.sequential.misc_plotting_utils import read_compdats2
             _, producers, _ = read_compdats2(str(SUR / "simulator_data" / "NORPT_NOKH.SCH"),
                                              str(SUR / "simulator_data" / "summaryShort.inc"))
-            self._aw = AnalyticWells([e[-1] for e in producers], self.device)
+            self._aw = AnalyticWells([e[-1] for e in producers], self.device, sim=sim)
+            self._aw_sim = sim
             self._corr = load_corrector(self.device)
         corr = None
         if det == "corrected":

@@ -1452,6 +1452,11 @@ def Forward_model_ensemble(
                 _dd = _dd * float(np.ravel(maxT)[0])
             _flds = {"perm": np.asarray(perm)[:, 0], "P": pressure, "SW": swater, "SG": sgas, "days": _dd,
                      "days_out": (_days_full if _compact else None)}
+            try:  # the run's deck folder (simulator_data_oot for a forecast past the history)
+                from hydra.utils import to_absolute_path as _tap
+                _flds["sim_dir"] = _tap(cfg.custom.file_location)
+            except Exception:
+                pass
         ouut_hyb = _hy.predict(np.transpose(innn_fno_full, (0, 2, 1)), modelPe, _rock, fields=_flds)
         run_fno = False
 
@@ -1556,8 +1561,21 @@ def Forward_model_ensemble(
     _T_rates = _TimeF if _compact else Time
     if (_anchored or _compact) and os.environ.get("NORNE_RATE_FILL", "") != "off":
         from utils.well_open_mask import fill_rates_between_anchors
+        _keep = None
+        if Trainmoe == "HYBRID" and _compact:
+            # the analytical well model already gives every step (states linear in time, the equation at
+            # each step with its own controls): 95 / 94 / 97 % over 247 steps on the held-out NVRS runs
+            # against 93 / 87 / 93 % for the fill (analytic_fill_test.py, 2026-12-13), so the fill leaves
+            # its quantities alone
+            from utils.well_hybrid import SPEC as _SPEC, QUANT as _QUANT, get_hybrid as _gh
+            _ch = _gh(device).choice
+            _keep = [q for q, k in enumerate(_QUANT) if _SPEC[_ch[k]][0] == "analytic"]
+            _pre = np.array(ouut_p, copy=True)
         ouut_p = fill_rates_between_anchors(ouut_p, _T_rates, maxT, [w[-1] for w in producer_wells], cfg,
                                             (_anc if _compact else _ar_steps), logger)
+        if _keep:
+            for _q in _keep:
+                ouut_p[..., _q * N_pr:(_q + 1) * N_pr] = _pre[..., _q * N_pr:(_q + 1) * N_pr]
     ouut_p, _open = apply_open_mask(ouut_p, _T_rates, maxT, [w[-1] for w in producer_wells], cfg)
     resultss["well_open"] = _open  # (steps, 3 * N_pr) 1 open / 0 shut, or None
 
