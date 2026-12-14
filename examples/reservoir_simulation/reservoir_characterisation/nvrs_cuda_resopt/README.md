@@ -117,6 +117,26 @@ bash nvrs_wf.sh list            # which steps are finished, and the result pages
 bash nvrs_wf.sh reset hm        # run "hm" again next time (no data deleted)
 ```
 
+### What each command does
+
+| Command | What it does | Needs | Writes | Result page |
+|---|---|---|---|---|
+| `bash nvrs_wf.sh install` | Installs Python and PyTorch, PhysicsNeMo and the surrogate's packages; builds NVRS-CUDA with HYPRE, AmgX and Ginkgo for this GPU; fetches the Norne data; checks it all | nothing | `.venv/`, `.resopt/` (the NVRS-CUDA build) | none |
+| `bash nvrs_wf.sh label` | Draws `NTRAIN` (110) members from the prior (permeability, porosity, fault multipliers) and runs each one in NVRS-CUDA, `NVRS_PER_GPU` (3) at a time on every GPU; packs pressure, saturations and well rates into the training set. The last `NVAL` (10) members are held out | install | `surrogate/data/` | none |
+| `bash nvrs_wf.sh train` | Trains the surrogate: pressure and the three saturations (FNO or U-FNO, physics loss and near-well loss always on) and the well head, on every GPU with `torchrun`. Resumes from the last checkpoint; stops cleanly at `NORNE_WALL_H` | label | `surrogate/MODELS/PINO/` (checkpoints) | `train.html` |
+| `bash nvrs_wf.sh metrics` | Plots the training and held-out losses per epoch | train | figures beside the models | `train.html` |
+| `bash nvrs_wf.sh wells` | Trains the 13 well models that turn states into WOPR, WWPR and WGPR (CCR variants, LSTM, FNO, per-well models, the analytical model) and picks the best one for each quantity on the held-out members: the hybrid used from here on | train | well models beside the surrogate | `ccr.html` |
+| `bash nvrs_wf.sh compare` | Runs one member in NVRS-CUDA and in the surrogate and compares them at the 10 trained steps: 3-D pressure and saturation maps, movies, R2 and L2 | wells | `surrogate/RESULTS/COMPARE_RESULTS/` | `compare.html` |
+| `bash nvrs_wf.sh allsteps` | The same comparison on every report step (247 on Norne): the surrogate's 10 states are interpolated to every step and the hybrid gives rates at each one; rate plots and accuracy at every step | wells | `surrogate/RESULTS/COMPARE_RESULTS/.../ALL_STEPS_*` | `allsteps.html`, updates `compare.html` |
+| `bash nvrs_wf.sh truedata` | Runs the true model in NVRS-CUDA and saves its WOPR, WWPR and WGPR as the observed data, at the trained steps and at every step | install | `surrogate/TRUE_MODEL_NVRS/`, the observed-data files | none |
+| `bash nvrs_wf.sh hm` | History matching on the surrogate only: aREKI with 200 members on every GPU with `torchrun`, matching report steps 1 to `ASSIM_STEPS` (200) and forecasting the rest. Two champions (best member and mean, each with and without an L-BFGS polish) are then checked in NVRS-CUDA | wells, truedata | `surrogate/RESULTS/HM_RESULTS/` (incl. `HM_MODELS.joblib`) | `hm.html` |
+| `bash nvrs_wf.sh place` | Turns the matched model (`PLACE_MODEL`, AUTO by default) into a deck, searches new well locations and rates on the surrogate with three competing forward models (per-well hybrid, analytical, CRM proxy), and checks the best plan once in NVRS-CUDA | hm | `runs/optimise*/` | `place.html` |
+| `bash nvrs_wf.sh all` | Every step above, in order, skipping the finished ones; rerun after a time limit or a failure to carry on | install | all of the above | all of the above |
+| `bash nvrs_wf.sh list` | Shows which steps are finished and which result pages exist | | | |
+| `bash nvrs_wf.sh reset <step>` | Marks a step as not finished so `all` runs it again; deletes nothing | | | |
+| `bash nvrs_wf.sh nvrs [DECK]` | NVRS-CUDA alone on one GPU (Norne by default) | install | `runs/nvrs_1gpu/` | none |
+| `bash nvrs_wf.sh nvrs-mpi [DECK] [N]` | NVRS-CUDA alone on N GPUs with MPI, one rank per GPU | install | `runs/nvrs_<N>gpu/` | none |
+
 Each step is its own script in `nvrs_wf/` (`1_label.sh` ... `9_place.sh`). Before it starts, it prints the
 settings, and it shows every command it runs (python, `torchrun` or `mpirun`) as `$ ...`, so you can see
 exactly what happens, or copy the command and run it by hand. `bash nvrs_wf/2_train.sh` is the
