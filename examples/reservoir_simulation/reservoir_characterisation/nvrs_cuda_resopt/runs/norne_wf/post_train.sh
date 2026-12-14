@@ -64,6 +64,9 @@ export MPLBACKEND=Agg  # no Tk: it aborts inference at exit from a worker thread
 export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 NVRS_GPU=1 MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1
 export RESOPT_NVRS_HOME=/root/nvrs_build
 export NORNE_VAL_FRAC=${NORNE_VAL_FRAC:-0.0909091}   # members 100-109 of 110 held out, as trained
+# rule (user, 2026-12-14): the history match always assimilates the 247 report steps of the deck, up to
+# step 200, and forecasts the rest (black assimilated/forecast line on the HM plots); never the 10 trained steps
+export NORNE_HM_ALL_STEPS=${NORNE_HM_ALL_STEPS:-1} NORNE_HM_ASSIM_STEPS=${NORNE_HM_ASSIM_STEPS:-200}
 # state networks, FNO or UFNO: one choice for pressure, one for the saturations (water, oil, gas).
 # Only training reads them; inference builds what each head's arch.json records.
 export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-UFNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-UFNO}

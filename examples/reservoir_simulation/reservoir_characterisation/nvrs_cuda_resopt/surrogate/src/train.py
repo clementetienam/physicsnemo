@@ -204,6 +204,8 @@ def near_well_settings(cfg):
     _NW_EXTRA["w_comp"] = float(os.environ.get("NORNE_NEAR_WELL_COMP_WEIGHT",
                                                getattr(cfg.custom, "near_well_completion_weight", 0.0)))
     _NW_EXTRA["w_dp"] = float(os.environ.get("NORNE_NEAR_WELL_DP_WEIGHT", getattr(cfg.custom, "near_well_dp_weight", 0.0)))
+    # 2026-12-14 (user): the near-well bubble loss always lower than the full-field loss (cap_near_well)
+    _NW_EXTRA["max_frac"] = float(os.environ.get("NORNE_NEAR_WELL_MAX_FRAC", getattr(cfg.custom, "near_well_max_frac", 0.5)))
     return rings, w
 
 
@@ -272,6 +274,19 @@ def near_well_loss(predictions, target_chunks, nwm, w):
                 vdy = ((dy ** 2) * pair).sum() / npair
                 tot = tot + _NW_EXTRA["w_dp"] * (((dyh - dy) ** 2) * pair).sum() / npair / vdy.clamp(min=1e-6)
     return w * tot
+
+
+def cap_near_well(l_nw, field_losses):
+    """The near-well (bubble) loss is kept below the full-field loss: scaled each step so it is at most
+    near_well_max_frac (default 0.5; custom.near_well_max_frac, env NORNE_NEAR_WELL_MAX_FRAC) times the
+    sum of this step's full-field state losses (pressure, water, oil, gas data losses).  The scale is a
+    detached number, so the gradient direction of the near-well term is unchanged, only its size."""
+    frac = _NW_EXTRA.get("max_frac", 0.5)
+    field = sum(float(v.detach()) if torch.is_tensor(v) else float(v) for v in field_losses if v is not None)
+    nw = float(l_nw.detach()) if torch.is_tensor(l_nw) else float(l_nw)
+    if frac <= 0 or field <= 0 or nw <= frac * field:
+        return l_nw
+    return l_nw * (frac * field / nw)
 
 
 def training_step(
@@ -557,6 +572,9 @@ def training_step(
                 # --------- near-well loss (completions + rings) ----------
                 if _nw_rings >= 0:
                     l_nw = near_well_loss(predictions, target_chunks, near_well_mask(neededM, _nw_rings), _nw_w)
+                    # kept below the full-field state losses of this step
+                    _lc = locals()
+                    l_nw = cap_near_well(l_nw, [_lc.get(k) for k in ("pressure_loss", "water_loss", "oil_loss", "gas_loss")])
                     step_loss = step_loss + l_nw
                     metrics_accumulator["near_well_loss"] += l_nw.item()
 
@@ -746,6 +764,9 @@ def training_step(
 
                 if _nw_rings >= 0:
                     l_nw = near_well_loss(predictions, target_chunks, near_well_mask(neededM, _nw_rings), _nw_w)
+                    # kept below the full-field state losses of this step
+                    _lc = locals()
+                    l_nw = cap_near_well(l_nw, [_lc.get(k) for k in ("pressure_loss", "water_loss", "oil_loss", "gas_loss")])
                     step_loss = step_loss + l_nw
                     metrics_accumulator["near_well_loss"] += l_nw.item()
 
