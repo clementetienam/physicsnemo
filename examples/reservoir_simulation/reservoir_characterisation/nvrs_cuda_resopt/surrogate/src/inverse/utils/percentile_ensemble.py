@@ -429,6 +429,9 @@ def plot_percentile_models(
     #_barrier()
 
     # ── package posterior dict ───────────────────────────────────────────────
+    from utils.fields_10 import keep10  # pressure/saturations to disk at the 10 trained steps only
+    pressure_percentile, water_percentile = keep10(pressure_percentile), keep10(water_percentile)
+    oil_percentile, gas_percentile = keep10(oil_percentile), keep10(gas_percentile)
     X_data11 = {
         "PERM_Reali": ensembleout["PERM"],
         "FAULT_Reali": ensembleout["FAULT"],

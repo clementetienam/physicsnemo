@@ -1168,7 +1168,9 @@ def run_history_matching_loop(
                 _champ = dict(_dc)
                 for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS"):
                     if _k in _so1:
-                        _champ[_k] = np.asarray(_to_np(_so1[_k]), np.float32)
+                        # _champ[_k] = np.asarray(_to_np(_so1[_k]), np.float32)
+                        from utils.fields_10 import keep10 as _k10
+                        _champ[_k] = np.asarray(_k10(np.asarray(_to_np(_so1[_k]), np.float32)))  # disk: 10 steps
                 _champ["Simulated_data_plots"] = np.asarray(_to_np(_so1["ouut_p"]))
                 _cdir = os.path.join(to_absolute_path("../RESULTS/HM_RESULTS"), "CHAMPION_RESERVOIR_MODEL")
                 os.makedirs(_cdir, exist_ok=True)

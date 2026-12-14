@@ -1334,6 +1334,7 @@ def Forward_model_ensemble(
     if _compact:
         _big = N * _steppi_full * int(np.prod(np.asarray(active_mask_3d).shape)) * 4 * 4
         if _big < 6e9:  # a few members (compare, best / mean member): the fields at every step too
+            # (in memory only: every save to disk keeps the 10 trained steps, utils/fields_10.py)
             for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS"):
                 if _k in resultss:
                     _a = resultss[_k]

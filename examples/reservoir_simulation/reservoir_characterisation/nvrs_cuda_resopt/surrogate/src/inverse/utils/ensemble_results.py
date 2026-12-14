@@ -36,6 +36,7 @@ This version is rank-aware for multi-GPU execution under torchrun:
 
 # Standard Library
 import os
+from utils.fields_10 import keep10
 import sys
 import re
 import time
@@ -601,13 +602,17 @@ def process_final_results(
     if "FAULT" in input_variables:
         X_data1["FAULT"] = controlbest["FAULT"]
     if "PRESSURE" in output_variables:
-        X_data1["PRESSURE"] = simout["PRESSURE"]
+        # X_data1["PRESSURE"] = simout["PRESSURE"]
+        X_data1["PRESSURE"] = keep10(simout["PRESSURE"])  # disk: 10 trained steps only
     if "SWAT" in output_variables:
-        X_data1["SWAT"] = simout["SWAT"]
+        # X_data1["SWAT"] = simout["SWAT"]
+        X_data1["SWAT"] = keep10(simout["SWAT"])  # disk: 10 trained steps only
     if "SOIL" in output_variables:
-        X_data1["SOIL"] = simout["SOIL"]
+        # X_data1["SOIL"] = simout["SOIL"]
+        X_data1["SOIL"] = keep10(simout["SOIL"])  # disk: 10 trained steps only
     if "SGAS" in output_variables:
-        X_data1["SGAS"] = simout["SGAS"]
+        # X_data1["SGAS"] = simout["SGAS"]
+        X_data1["SGAS"] = keep10(simout["SGAS"])  # disk: 10 trained steps only
     X_data1["Simulated_data_plots"] = yycheck
 
     if dist.rank == 0:
@@ -749,13 +754,17 @@ def process_final_results(
     if "FAULT" in input_variables:
         X_data1["FAULT"] = yes_best["FAULT"]
     if "PRESSURE" in output_variables:
-        X_data1["PRESSURE"] = simout["PRESSURE"]
+        # X_data1["PRESSURE"] = simout["PRESSURE"]
+        X_data1["PRESSURE"] = keep10(simout["PRESSURE"])  # disk: 10 trained steps only
     if "SWAT" in output_variables:
-        X_data1["SWAT"] = simout["SWAT"]
+        # X_data1["SWAT"] = simout["SWAT"]
+        X_data1["SWAT"] = keep10(simout["SWAT"])  # disk: 10 trained steps only
     if "SOIL" in output_variables:
-        X_data1["SOIL"] = simout["SOIL"]
+        # X_data1["SOIL"] = simout["SOIL"]
+        X_data1["SOIL"] = keep10(simout["SOIL"])  # disk: 10 trained steps only
     if "SGAS" in output_variables:
-        X_data1["SGAS"] = simout["SGAS"]
+        # X_data1["SGAS"] = simout["SGAS"]
+        X_data1["SGAS"] = keep10(simout["SGAS"])  # disk: 10 trained steps only
     X_data1["Simulated_data_plots"] = yycheck
 
     if dist.rank == 0:
@@ -880,13 +889,17 @@ def process_final_results(
     if "FAULT" in input_variables:
         X_data1["FAULT"] = yes_mean["FAULT"]
     if "PRESSURE" in output_variables:
-        X_data1["PRESSURE"] = simout["PRESSURE"]
+        # X_data1["PRESSURE"] = simout["PRESSURE"]
+        X_data1["PRESSURE"] = keep10(simout["PRESSURE"])  # disk: 10 trained steps only
     if "SWAT" in output_variables:
-        X_data1["SWAT"] = simout["SWAT"]
+        # X_data1["SWAT"] = simout["SWAT"]
+        X_data1["SWAT"] = keep10(simout["SWAT"])  # disk: 10 trained steps only
     if "SOIL" in output_variables:
-        X_data1["SOIL"] = simout["SOIL"]
+        # X_data1["SOIL"] = simout["SOIL"]
+        X_data1["SOIL"] = keep10(simout["SOIL"])  # disk: 10 trained steps only
     if "SGAS" in output_variables:
-        X_data1["SGAS"] = simout["SGAS"]
+        # X_data1["SGAS"] = simout["SGAS"]
+        X_data1["SGAS"] = keep10(simout["SGAS"])  # disk: 10 trained steps only
     X_data1["Simulated_data_plots"] = yycheck
 
     if dist.rank == 0:
