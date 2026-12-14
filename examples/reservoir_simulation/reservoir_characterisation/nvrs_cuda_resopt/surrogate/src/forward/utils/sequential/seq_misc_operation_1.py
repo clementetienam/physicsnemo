@@ -207,7 +207,17 @@ def load_model_checkpoint(path, model, optimizer=None, scheduler=None, device="c
             f"No model state_dict found in checkpoint at {path}. "
             f"Available keys: {list(ckpt.keys())}"
         )
-    model.load_state_dict(ckpt[model_key])
+    # model.load_state_dict(ckpt[model_key])
+    # a checkpoint saved under DDP has "module." keys and one saved on one GPU has none: match the model
+    # being resumed, so a run can move between --gpus 1 and --gpus N across sessions
+    _sd = ckpt[model_key]
+    _want = any(k.startswith("module.") for k in model.state_dict())
+    _have = any(k.startswith("module.") for k in _sd)
+    if _have and not _want:
+        _sd = {k[len("module."):] if k.startswith("module.") else k: v for k, v in _sd.items()}
+    elif _want and not _have:
+        _sd = {"module." + k: v for k, v in _sd.items()}
+    model.load_state_dict(_sd)
 
     if optimizer is not None and "optimizer_state_dict" in ckpt:
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])

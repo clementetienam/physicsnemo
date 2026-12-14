@@ -20,8 +20,9 @@
 # 2_train.sh -- train the surrogate (pressure, water, oil, gas networks with the physics loss, and
 # the well head) on every visible GPU with DDP.
 #
-#   bash nvrs_wf/2_train.sh                       # all GPUs (torchrun)
-#   NGPU=1 bash nvrs_wf/2_train.sh                # one GPU (still torchrun, one process)
+#   bash nvrs_wf.sh train                          # every GPU on the node (torchrun, DDP)
+#   bash nvrs_wf.sh train --gpus 1                 # one GPU (plain python, no torchrun)
+#   bash nvrs_wf.sh train --gpus 2                 # two GPUs (torchrun, DDP)
 #   NORNE_WALL_H=3.6 bash nvrs_wf/2_train.sh      # 4-hour sessions: stop cleanly before 3.6 h
 #
 # It always resumes from the last checkpoint (saved every 5 epochs and when it stops), so running it
@@ -30,7 +31,7 @@
 STAGE=train; source "$(dirname "$0")/env.sh"
 export NORNE_MAX_STEPS=${NORNE_MAX_STEPS:-300} NORNE_PATIENCE=50 NORNE_MIN_DELTA=0.01
 export NORNE_CKPT_EVERY=5 NORNE_LOG_EVERY=1 NORNE_WALL_H=${NORNE_WALL_H:-0}
-banner "surrogate training, DDP over $NGPU GPU(s), up to $NORNE_MAX_STEPS epochs, wall limit ${NORNE_WALL_H} h (0 = none)" \
+banner "surrogate training on $NGPU GPU(s) ($([[ $NGPU -gt 1 ]] && echo torchrun DDP || echo single GPU)), up to $NORNE_MAX_STEPS epochs, wall limit ${NORNE_WALL_H} h (0 = none)" \
        "Norne: ~175 s per epoch on one Ada; divide by the GPU count"
 section "train"
 if ! ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1; then
@@ -38,7 +39,11 @@ if ! ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1; then
   rm -f "$R/surrogate/MODELS/learned_loss_weights.pt"
 fi
 cd "$SRC"
-run torchrun --standalone --nproc_per_node=$NGPU \
-    train.py $ARGS custom.model_Distributed=1 batch_size.grid_fno=4
+if [[ $NGPU -gt 1 ]]; then
+  run torchrun --standalone --nproc_per_node=$NGPU \
+      train.py $ARGS custom.model_Distributed=1 batch_size.grid_fno=4
+else
+  run env CUDA_VISIBLE_DEVICES=$GPU0 python train.py $ARGS custom.model_Distributed=2 batch_size.grid_fno=4
+fi
 say "== train finished or paused $(date)"
 page train

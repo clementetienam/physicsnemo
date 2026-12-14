@@ -20,8 +20,8 @@
 # 8_hm.sh -- history matching: aREKI with 200 members on the surrogate, sharded over every GPU with
 # torchrun, on every report step, assimilated up to ASSIM_STEPS (200); the champions are checked in NVRS-CUDA.
 #
-#   bash nvrs_wf/8_hm.sh                          # all GPUs
-#   NGPU=1 bash nvrs_wf/8_hm.sh                   # one GPU
+#   bash nvrs_wf.sh hm                             # every GPU on the node (torchrun)
+#   bash nvrs_wf.sh hm --gpus 1                    # one GPU (plain python)
 STAGE=hm; source "$(dirname "$0")/env.sh"
 banner "history matching on $NGPU GPU(s)" "Norne: ~1.3 h on one Ada"
 section "history matching"
@@ -32,6 +32,6 @@ if [[ $NGPU -gt 1 ]]; then
   || { say "  multi-GPU history matching failed: again on GPU $GPU0 alone"
        run env CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2; }
 else
-  run python run_inverse.py $ARGS custom.model_Distributed=2
+  run env CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2
 fi
 page hm

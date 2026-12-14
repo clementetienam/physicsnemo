@@ -183,21 +183,27 @@ same as `bash nvrs_wf.sh train`.
 
 ### One GPU or several
 
-The steps use every GPU on the node by default. To choose:
+Training and history matching run on one GPU or several, your choice, as in `well_modeling.sh`.
+Add `--gpus N` to any command; without it, every GPU on the node is used:
 
 ```bash
-NGPU=1 bash nvrs_wf.sh train                              # one GPU
-CUDA_VISIBLE_DEVICES=0,1 NGPU=2 bash nvrs_wf.sh train     # GPUs 0 and 1
+bash nvrs_wf.sh train --gpus 1                            # single GPU
+bash nvrs_wf.sh train --gpus 4                            # 4 GPUs, DDP
+bash nvrs_wf.sh hm --gpus 1                               # history matching on one GPU
+bash nvrs_wf.sh all --gpus 4                              # the whole workflow on 4 GPUs
+CUDA_VISIBLE_DEVICES=2,3 bash nvrs_wf.sh train --gpus 2   # which GPUs: 2 and 3
 ```
 
-What runs underneath (printed by the step):
+What runs underneath (each step prints it):
 
-```bash
-# training, N GPUs
-torchrun --standalone --nproc_per_node=N train.py ... custom.model_Distributed=1
-# history matching, N GPUs
-torchrun --standalone --nproc_per_node=N run_inverse.py ... custom.model_Distributed=1
-```
+| | `--gpus 1` (single GPU) | `--gpus N`, N > 1 (multi-GPU) |
+|---|---|---|
+| training | `python train.py ... custom.model_Distributed=2` | `torchrun --standalone --nproc_per_node=N train.py ... custom.model_Distributed=1` |
+| history matching | `python run_inverse.py ... custom.model_Distributed=2` | `torchrun --standalone --nproc_per_node=N run_inverse.py ... custom.model_Distributed=1` (falls back to one GPU if it fails) |
+| labelling | 3 NVRS-CUDA runs at a time on the GPU | 3 at a time on each GPU |
+| the other steps | one GPU | one GPU (the first) |
+
+A run of several GPUs saves checkpoints that a single-GPU run can resume, and the other way round.
 
 **Run a single deck** (the simulator on its own, any deck; Norne if none is given). Output, fields,
 well rates, plots and `nvrs.log`, goes to `runs/nvrs_1gpu/` or `runs/nvrs_<N>gpu/`:
@@ -253,7 +259,7 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | Variable | Default | What it does |
 |---|---|---|
 | `NORNE_WALL_H` | off | stop training cleanly before this many hours; rerun to resume |
-| `NGPU`, `CUDA_VISIBLE_DEVICES` | every GPU | how many and which GPUs |
+| `--gpus N` (or `NGPU`), `CUDA_VISIBLE_DEVICES` | every GPU | how many and which GPUs |
 | `NTRAIN`, `NVAL` | 110, 10 | members simulated for training; how many of them are held out |
 | `NORNE_MAX_STEPS` | 300 | maximum training epochs |
 | `STATE_MODEL` | from `DECK_CONFIG.yaml` (`state_model`, UFNO) | FNO or UFNO for pressure and saturations, when training; inference always uses what was trained |
@@ -263,7 +269,7 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `NVRS_GPU`, `PLACE_GPU` | the first GPU in use | the GPU for the NVRS-CUDA checks (true data, history-matching champions) and for placement |
 | `NVRS_SCRATCH` | none | a fast local folder for simulator output while labelling (written straight into each run folder by default) |
 
-Example: `NGPU=4 NORNE_WALL_H=3.6 bash nvrs_wf.sh all`
+Example: `NORNE_WALL_H=3.6 bash nvrs_wf.sh all --gpus 4`
 
 To train from scratch rather than resume, move `surrogate/MODELS/PINO` aside, then
 `bash nvrs_wf.sh reset train` and `bash nvrs_wf.sh train`.

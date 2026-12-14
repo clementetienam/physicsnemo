@@ -29,10 +29,22 @@
 #   bash nvrs_wf.sh nvrs [DECK]      the simulator alone, one GPU
 #   bash nvrs_wf.sh nvrs-mpi [DECK] [N]   the simulator alone, N GPUs with MPI
 #
+#   --gpus N  (anywhere on the line) how many GPUs: 1 = single-GPU training and history matching
+#             (plain python), N > 1 = multi-GPU with torchrun (DDP).  Default: every GPU on the node.
+#             e.g.  bash nvrs_wf.sh train --gpus 1      bash nvrs_wf.sh all --gpus 4
+#
 # Each step is a script in nvrs_wf/ that prints the exact command it runs (python, torchrun or
 # mpirun), so it can also be run, read or copied on its own.
 set -uo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; W="$R/nvrs_wf"; mkdir -p "$W/.done"
+_a=(); while [[ $# -gt 0 ]]; do                                       # --gpus N -> NGPU
+  case "$1" in
+    --gpus) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "--gpus needs a number, e.g. --gpus 1" >&2; exit 2; }
+            export NGPU=$2; shift 2 ;;
+    --gpus=*) export NGPU=${1#--gpus=}; shift ;;
+    *) _a+=("$1"); shift ;;
+  esac
+done; set -- "${_a[@]+"${_a[@]}"}"
 declare -A S=([label]=1_label [train]=2_train [metrics]=3_metrics [wells]=4_wells [compare]=5_compare
               [allsteps]=6_allsteps [truedata]=7_truedata [hm]=8_hm [place]=9_place)
 ORDER=(label train metrics wells compare allsteps truedata hm place)
@@ -46,7 +58,7 @@ case "${1:-help}" in
     echo "  result pages (runs/norne_wf/reports/):"; ls -1 "$R/runs/norne_wf/reports/"*.html 2>/dev/null | sed 's/^/    /' ;;
   reset)
     shift; for s in "$@"; do rm -f "$W/.done/${S[$s]:-none}"; done; echo "will run again: $*" ;;
-  help|-h|--help) sed -n '20,33p' "$0" ;;
+  help|-h|--help) sed -n '20,37p' "$0" ;;
   *)
     for s in "$@"; do [[ -n "${S[$s]:-}" ]] || { echo "unknown step: $s  (bash nvrs_wf.sh help)" >&2; exit 2; }; done
     for s in "$@"; do

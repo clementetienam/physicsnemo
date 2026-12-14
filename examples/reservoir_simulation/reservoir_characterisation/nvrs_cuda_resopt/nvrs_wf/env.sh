@@ -31,10 +31,15 @@ section() { say ""; say "-- $* $(printf '%*s' $((70 - ${#1})) '' | tr ' ' '-')";
 run()     { say "  \$ $*"; "$@" 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}"; }
 
 [[ -f "$R/.venv/bin/activate" ]] && source "$R/.venv/bin/activate"   # made by ./install.sh
+if ! command -v python > /dev/null && command -v python3 > /dev/null; then   # images with python3 only
+  mkdir -p "$R/.resopt/bin" && ln -sf "$(command -v python3)" "$R/.resopt/bin/python" && export PATH="$R/.resopt/bin:$PATH"
+fi
 source "$R/scripts/nvrs_env.sh" > /dev/null 2>&1 || true            # NVRS_CUDA_DIR, MPI, solver libraries
 export CUDA_DEVICE_ORDER=PCI_BUS_ID MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1 MPLBACKEND=Agg
 export PYTHONPATH="$R:${PYTHONPATH:-}"                            # the resopt package, as startup.sh does
-NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}                              # GPUs to use (default: every GPU on the node)
+NODE_GPUS=$(nvidia-smi -L | wc -l)
+NGPU=${NGPU:-$NODE_GPUS}                                            # GPUs to use (--gpus N; default: every GPU on the node)
+(( NGPU >= 1 && NGPU <= NODE_GPUS )) || { echo "asked for $NGPU GPU(s); this node has $NODE_GPUS" >&2; exit 2; }
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((NGPU - 1)))}
 GPU0=${CUDA_VISIBLE_DEVICES%%,*}                                     # the GPU single-GPU stages use
 export NVRS_GPU=${NVRS_GPU:-$GPU0}                                   # NVRS-CUDA checks (true data, HM champions); code default is GPU 1
