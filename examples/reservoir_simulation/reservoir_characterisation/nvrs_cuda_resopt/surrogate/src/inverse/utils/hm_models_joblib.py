@@ -90,15 +90,24 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
             nrmse[m][qn] = rmse[m][qn] / max(float(np.mean(np.abs(Y))), 1e-12)
             r2_well[m][qn] = [_r2(P[:, w], Y[:, w]) if np.ptp(Y[:, w]) > 0 else np.nan for w in range(n_pr)]
         fig, axs = plt.subplots(5, 5, figsize=(22, 18))
+        from inverse.inversion_operation_gather import _assim_day, _mark_assim
+        _ad = _assim_day()
         for w, ax in enumerate(axs.ravel()):
             if w >= n_pr:
                 ax.axis("off")
                 continue
-            ax.plot(t, Y[:, w], "k-", lw=2.4, label="True")
+            # ax.plot(t, Y[:, w], "k-", lw=2.4, label="True")
             for m in models:
                 P = np.asarray(out[m]["WELLS"], float)[:T, q * n_pr + w]
                 ax.plot(t, P, "--", color=cols[m], lw=1.5, label=f"{m} (R2 {r2[m][qn]:.3f})")
-            ax.set_title(names[w], fontsize=10)
+            # the true data as on every HM plot: red dots on a thin red line, dashed line at the end of
+            # the assimilated data (user rules, 2026-12-12 / 2026-12-14)
+            ax.plot(t, Y[:, w], color="#d62728", lw=0.8, zorder=5)
+            ax.scatter(t, Y[:, w], s=12, color="#d62728", edgecolors="none", label="True (NVRS-CUDA)", zorder=6)
+            if _ad is not None:
+                _mark_assim(ax, _ad, words=(w == 0))
+            # ax.set_title(names[w], fontsize=10)
+            ax.set_title(names[w], fontsize=10, pad=(20 if (w == 0 and _ad is not None) else 6))  # clear of the assimilated/predicted words
             ax.grid(alpha=0.3)
         h, lb = axs.ravel()[0].get_legend_handles_labels()
         fig.legend(h, lb, loc="lower right", bbox_to_anchor=(0.98, 0.04), fontsize=12)
