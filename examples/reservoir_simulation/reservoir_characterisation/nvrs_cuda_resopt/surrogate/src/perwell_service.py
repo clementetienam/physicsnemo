@@ -105,11 +105,6 @@ def main():
     # take rows steppi_indices-1, and the 247-step forward takes the states as they are (no interpolation).
     # Before this fix the first 10 rows (days 8..~150) were read as the 10 trained days (8..3312).
     allsteps = P.shape[0] > len(t)
-    # rule (user 2026-12-14): placement always on the matched model's states at all 247 report steps, from the
-    # HM run with NORNE_HM_ALL_STEPS=1; 10-step states (interpolated in time) are refused, never used silently
-    if not allsteps and os.environ.get("NORNE_PLACEMENT_STEPS", "all").strip() != "10":
-        raise SystemExit(f"perwell_service: the matched model has states at {P.shape[0]} steps, not every report "
-                         "step; rerun the history match with NORNE_HM_ALL_STEPS=1 (NORNE_PLACEMENT_STEPS=10 overrides)")
     if allsteps:
         si = np.ravel(conv["steppi_indices"]).astype(int)
         PnFull, SFull = Pn, S

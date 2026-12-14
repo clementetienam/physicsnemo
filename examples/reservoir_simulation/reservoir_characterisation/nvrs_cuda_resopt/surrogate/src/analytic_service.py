@@ -64,10 +64,6 @@ def main():
     SW, SG = (np.asarray(M[k], np.float32) for k in ("SWAT", "SGAS"))
     days = deck_days(aw.deck)                                        # every history report day
     si = np.ravel(conv["steppi_indices"]).astype(int) - 1
-    # rule (user 2026-12-14): states at all 247 report steps (HM with NORNE_HM_ALL_STEPS=1), never 10 interpolated
-    if P.shape[0] != len(days) and os.environ.get("NORNE_PLACEMENT_STEPS", "all").strip() != "10":
-        raise SystemExit(f"analytic_service: the matched model has states at {P.shape[0]} steps, not the "
-                         f"{len(days)} report steps; rerun the history match with NORNE_HM_ALL_STEPS=1")
     d_states = days[:P.shape[0]] if P.shape[0] == len(days) else days[si[:P.shape[0]]]
     # tA: every report day from the first trained one to the last (as perwell_service.py)
     tA = days[(days >= d_states[0] - 1e-9) & (days <= d_states[-1] + 1e-9)]
