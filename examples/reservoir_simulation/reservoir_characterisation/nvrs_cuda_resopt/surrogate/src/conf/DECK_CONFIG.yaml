@@ -525,7 +525,8 @@ loss:
     learned: false
     outputs: [WOPR, WWPR, WGPR]
     start: {WOPR: 1.0, WWPR: 1.0, WGPR: 1.0}
-    sources: {nvrs: 0.9, predicted: 0.1}
+    # sources: {nvrs: 0.9, predicted: 0.1}
+    sources: {nvrs: 1.0, predicted: 0.0}   # NVRS states only (user 2026-12-14); 0 skips the predicted rows
 
   # ── Caps on the learned data weights ─────────────────────────────────────
   # A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it

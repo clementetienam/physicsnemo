@@ -1060,7 +1060,11 @@ def training_step(
     }
 
     # ---- Peacemann head ----
-    if cfg.custom.unroll == "TRUE":
+    # if cfg.custom.unroll == "TRUE":
+    # the well head learns from the NVRS states alone (user 2026-12-14: sources nvrs 1, predicted 0); the
+    # surrogate-predicted-state rows are built and scored only when their weight is above 0
+    _w_pred = float(((cfg.loss.get("well_loss", {}) or {}).get("sources", {}) or {}).get("predicted", 0.5))
+    if cfg.custom.unroll == "TRUE" and _w_pred > 0:
 
         def to_torch(arr):
             return torch.from_numpy(arr).to(device, dtype=torch.float32, non_blocking=True)
