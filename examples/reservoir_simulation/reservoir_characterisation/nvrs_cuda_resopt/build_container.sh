@@ -25,11 +25,14 @@
 #
 # The image is the simulator's (simulator/Dockerfile): nvcc, the CUDA libraries, NCCL and a
 # CUDA-aware Open MPI matched to the CUDA version this machine's driver reports.  This
-# wrapper only mounts the whole of nvrs_cuda_resopt instead of simulator/, and publishes
+# wrapper mounts the folder above nvrs_cuda_resopt (the three folders) instead of simulator/, and publishes
 # the app on port 8770 of this machine (RESOPT_PORT to change it).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export MOUNT="${MOUNT:-$HERE}"
+# export MOUNT="${MOUNT:-$HERE}"
+# the folder that holds norne/, nvrs_cuda_resopt/ and reservoir_simulator/ is mounted, so the shell opens
+# in /workspace/project with the three folders; then: cd nvrs_cuda_resopt (README, 2026-12-14)
+export MOUNT="${MOUNT:-$(dirname "$HERE")}"
 export NAME="${NAME:-resopt}"
 export NVRS_GUI_PORT="${RESOPT_PORT:-8770}"
 exec bash "$HERE/simulator/build_container.sh" "$@"

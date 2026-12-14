@@ -311,7 +311,9 @@ def run_training_loop(
         _st_add("well head trained on", f"NVRS states {float(_wl.get('nvrs', 1)):g}, surrogate states "
                                         f"{float(_wl.get('predicted', 0)):g}")
         _st_flush(logger)
+    _ep_t0 = [None]  # start time of the current epoch (NORNE_WALL_H)
     for epoch in range(max(1, use_epoch + 1), max_epoch + 1):
+        _ep_t0[0] = _time.time()
         if _budget > 0 and _time.time() - _t0 > _budget:
             logger.info(f"time budget reached after epoch {epoch - 1} ({(_time.time() - _t0) / 3600:.2f} h): stopping")
             break
@@ -739,12 +741,22 @@ def run_training_loop(
                                     f"{(1.0 - best_cost / _ref) * 100:.2f} % over the last {_patience} epochs "
                                     f"(< {_min_delta * 100:g} %)")
                         _stop_flag.fill_(1.0)
+        # NORNE_WALL_H (cluster sessions with a wall-clock limit, e.g. 4 h on GB200): when the next epoch
+        # would not fit before the limit, save a checkpoint now and stop; a rerun resumes from it.
+        # Unlike NORNE_TIME_BUDGET_H the learning-rate schedule is left alone (rank 0 decides for all).
+        _wall = float(os.environ.get("NORNE_WALL_H", 0) or 0) * 3600.0
+        _wall_flag = torch.zeros(1, device=dist.device)
+        if _wall > 0 and dist.rank == 0:
+            _ep_dt = _time.time() - _ep_t0[0] if _ep_t0[0] else 0.0
+            if _time.time() - _t0 + 1.2 * _ep_dt > _wall:
+                _wall_flag.fill_(1.0)
         if (
             torch.distributed.is_initialized()
             and torch.distributed.get_world_size() > 1
         ):
             torch.distributed.barrier()
             torch.distributed.broadcast(_stop_flag, 0)  # rank 0 decides early stopping for all ranks
+            torch.distributed.broadcast(_wall_flag, 0)
             # the two GPUs learn the loss weights on their own halves of the batch; average them
             # once per epoch so both train on one set of weights
             from forward.learned_weights import LW as _LWs
@@ -754,7 +766,9 @@ def run_training_loop(
         # ~9 GB per save (4 heads + Adam states + best copies) through WSL's /mnt/g: every
         # NORNE_CKPT_EVERY epochs, the last epoch, the epoch the time budget runs out and the
         # early-stopping epoch
-        _last = epoch == max_epoch or _early_stop or (_budget > 0 and _time.time() - _t0 > _budget)
+        _wall_stop = bool(_wall_flag.item() > 0)
+        # _last = epoch == max_epoch or _early_stop or (_budget > 0 and _time.time() - _t0 > _budget)
+        _last = epoch == max_epoch or _early_stop or _wall_stop or (_budget > 0 and _time.time() - _t0 > _budget)
         if (epoch % _ckpt_every == 0 or epoch == 1 or _last) and dist.rank == 0:
             logger.info(f"Saving all models at epoch {epoch}...")
             if cfg.custom.model_type == "FNO":
@@ -1070,4 +1084,9 @@ def run_training_loop(
         if _early_stop:
             if dist.rank == 0:
                 logger.info(f"training stopped early at epoch {epoch}; best model saved")
+            break
+        if _wall_stop:
+            if dist.rank == 0:
+                logger.info(f"wall-clock limit (NORNE_WALL_H={os.environ.get('NORNE_WALL_H')}) reached after epoch "
+                            f"{epoch}: checkpoint saved, run the same command again to resume")
             break

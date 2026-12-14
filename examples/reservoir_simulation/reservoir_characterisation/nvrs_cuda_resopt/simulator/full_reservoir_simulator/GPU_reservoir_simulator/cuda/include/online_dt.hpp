@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2024 - 2026 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 // SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -15,7 +15,7 @@
 // limitations under the License.
 //
 // Author: Clement Etienam
-//
+
 // ONLINEDT: a time-step model learned during the run, from the run's own substeps.
 //
 // No file and no earlier run: every accepted or failed substep is one training
