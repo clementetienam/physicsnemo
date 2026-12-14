@@ -440,7 +440,8 @@ custom:
   model_type: "FNO"            # backbone: "FNO" | "TRANSOLVER"
   state_model: "UFNO"          # state heads (pressure, water, oil, gas): "FNO" | "UFNO" (U-FNO)
   well_head_layout: "perwell"   # 1-D FNO well head: "perwell" (one FNO shared by all wells, any number of wells) | "fixed" (old 4 N_pr + 2 head)
-  near_well_rings: 2            # near-well state loss: completion cells + this many rings around them (-1 = off)
+  # near_well_rings: 2          # near-well state loss: completion cells + this many rings around them (-1 = off)
+  near_well_rings: -1           # 2026-12-14 (user): near-well bubble loss off, back to the 11 Dec setup
   near_well_weight: 1.0         # its weight (1 - R2 of p, Sw, So, Sg on those cells, per head)
   near_well_rings_k: 1          # and this many layers above and below (a 3-D bubble; 0 = same layer only)
   near_well_completion_weight: 3.0  # extra weight on the completion cells themselves (0 = off)

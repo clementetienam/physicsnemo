@@ -1038,6 +1038,17 @@ def Forward_model_ensemble(
     if not torch.is_tensor(maxQw):
         maxQw = torch.tensor(maxQw, device=device, dtype=torch.float32)
 
+    # as training (seq_misc_operation_1.py): rates <= 0 (the producer completions' -1 flags) are 0 before
+    # scaling, so they become 0.1 below like every closed cell (2026-12-14: inference kept the flags,
+    # ~0 against training's 0.1 on the producer cells)
+    # Q_local  = torch.clamp(Q_local,  min=0.0)
+    # Qg_local = torch.clamp(Qg_local, min=0.0)
+    # Qw_local = torch.clamp(Qw_local, min=0.0)
+    # rates below 1e-3 sm3/day are shut too: the summary reports a shut injector as ~1e-11..1e-9 where the
+    # training data holds exactly 0 (real injection rates are >= ~100 sm3/day)
+    Q_local  = torch.where(Q_local  < 1e-3, torch.zeros_like(Q_local),  Q_local)
+    Qg_local = torch.where(Qg_local < 1e-3, torch.zeros_like(Qg_local), Qg_local)
+    Qw_local = torch.where(Qw_local < 1e-3, torch.zeros_like(Qw_local), Qw_local)
     Q_local  = Q_local  / maxQ
     Qg_local = Qg_local / maxQg
     Qw_local = Qw_local / maxQw
