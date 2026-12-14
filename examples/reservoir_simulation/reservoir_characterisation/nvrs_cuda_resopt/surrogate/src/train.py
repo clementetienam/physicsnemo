@@ -235,9 +235,15 @@ def near_well_mask(neededM, rings):
         wm = wm * act
         _NW_CACHE[key] = wm
         logger = logging.getLogger(__name__)
-        logger.info(f"near-well loss: pressure, Sw, So, Sg on {int(wm.sum())} cells (completions + {rings} ring(s)"
-                    f", {rk} layer(s) up and down); completion weight {_NW_EXTRA['w_comp']}, completion "
-                    f"pressure-difference weight {_NW_EXTRA['w_dp']}")
+        # logger.info(f"near-well loss: pressure, Sw, So, Sg on {int(wm.sum())} cells (completions + {rings} ring(s)"
+        #             f", {rk} layer(s) up and down); completion weight {_NW_EXTRA['w_comp']}, completion "
+        #             f"pressure-difference weight {_NW_EXTRA['w_dp']}")
+        from utils.setup_table import table as _st_table
+        _st_table(logger, "Near-well loss", [
+            ("quantities", "pressure, Sw, So, Sg"),
+            ("cells", f"{int(wm.sum())} (completions + {rings} ring(s), {rk} layer(s) up and down)"),
+            ("completion weight", f"{_NW_EXTRA['w_comp']}"),
+            ("completion dP weight", f"{_NW_EXTRA['w_dp']}")])
     _NW_EXTRA["comp"] = _NW_CACHE[("comp",) + key]
     return _NW_CACHE[key]
 

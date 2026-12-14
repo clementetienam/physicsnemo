@@ -261,11 +261,16 @@ def run_training_loop(
         return tot / max(1, nb)
 
     if dist.rank == 0:
+        from utils.setup_table import add as _st_add
         if _combined:
-            logger.info(f"best model: 0.5 x (training runs + held-out runs); early stopping when it improves "
-                        f"< {_min_delta * 100:g} % over {_patience} epochs (max {max_epoch} epochs)")
+            # logger.info(f"best model: 0.5 x (training runs + held-out runs); early stopping when it improves "
+            #             f"< {_min_delta * 100:g} % over {_patience} epochs (max {max_epoch} epochs)")
+            _st_add("best model", "0.5 x (training-run score + held-out score)")
+            _st_add("early stopping", f"improvement < {_min_delta * 100:g} % over {_patience} epochs")
         else:
-            logger.info("best model: lowest training loss (no held-out set)")
+            # logger.info("best model: lowest training loss (no held-out set)")
+            _st_add("best model", "lowest training loss (no held-out set)")
+        _st_add("epochs (max)", f"{max_epoch}")
     _stop_flag = torch.zeros(1, device=dist.device)
 
     # Adaptive gradient clipping, per model.  The 7 Dec run blew up at epoch 110 (pressure
@@ -297,8 +302,15 @@ def run_training_loop(
         _clip_state[name] = (g if n == 0 else 0.98 * ema + 0.02 * g, n + 1)
 
     if dist.rank == 0:
-        logger.info(f"gradient clipping: each model's gradient norm capped at {_clip_factor:g} x its running "
-                    f"mean (after 20 steps); non-finite gradients are zeroed")
+        # logger.info(f"gradient clipping: each model's gradient norm capped at {_clip_factor:g} x its running "
+        #             f"mean (after 20 steps); non-finite gradients are zeroed")
+        from utils.setup_table import add as _st_add, flush as _st_flush
+        _st_add("gradient clipping", f"norm capped at {_clip_factor:g} x running mean (after 20 steps)")
+        _st_add("non-finite gradients", "zeroed")
+        _wl = (cfg.loss.get("well_loss", {}) or {}).get("sources", {}) or {}
+        _st_add("well head trained on", f"NVRS states {float(_wl.get('nvrs', 1)):g}, surrogate states "
+                                        f"{float(_wl.get('predicted', 0)):g}")
+        _st_flush(logger)
     for epoch in range(max(1, use_epoch + 1), max_epoch + 1):
         if _budget > 0 and _time.time() - _t0 > _budget:
             logger.info(f"time budget reached after epoch {epoch - 1} ({(_time.time() - _t0) / 3600:.2f} h): stopping")

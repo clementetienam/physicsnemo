@@ -1102,9 +1102,12 @@ def load_and_setup_training_data(
         ds_val, dsp_val = _sub(dataset_train, _idx_val), _subp(datasetp_train, _idx_val)
         ds_trev, dsp_trev = _sub(dataset_train, _idx_trev), _subp(datasetp_train, _idx_trev)
         if dist.rank == 0:
-            logger.info(f"Held-out validation: {len(_idx_tr)} training members, {_n_val} held out "
-                        f"(members {_idx_val[0]}-{_idx_val[-1]}); best model and early stopping use "
-                        f"0.5 x (training-run score + held-out score)")
+            # logger.info(f"Held-out validation: {len(_idx_tr)} training members, {_n_val} held out "
+            #             f"(members {_idx_val[0]}-{_idx_val[-1]}); best model and early stopping use "
+            #             f"0.5 x (training-run score + held-out score)")
+            from utils.setup_table import add as _st_add
+            _st_add("training members", f"{len(_idx_tr)}")
+            _st_add("held-out members", f"{_n_val} (members {_idx_val[0]}-{_idx_val[-1]})")
     else:
         ds_tr, dsp_tr = dataset_train, datasetp_train
         ds_val = dataset_train if _test_is_train else Labelledset(data_test, dist.device)
