@@ -18,7 +18,8 @@
 # Author: Clement Etienam
 #
 # 0_install.sh -- everything, once: Python + PyTorch, PhysicsNeMo and the surrogate's packages,
-# NVRS-CUDA with HYPRE/AmgX/Ginkgo (built for the GPU it finds: sm_100 on GB200), and the Norne data.
+# NVRS-CUDA with HYPRE/AmgX/Ginkgo (built for the GPU it finds: sm_100 on GB200), the Norne data, and
+# the surrogate's Norne deck and tensors from ../norne (scripts/get_surrogate_data.sh, Git LFS).
 # Only what is missing is installed, so run it again after a failure.
 #
 #   bash nvrs_wf/0_install.sh
@@ -26,4 +27,5 @@ set -eo pipefail
 cd "$(dirname "$0")/.."
 echo "== install $(date)"
 echo "  \$ ./install.sh";       ./install.sh
+echo "  \$ bash scripts/get_surrogate_data.sh"; bash scripts/get_surrogate_data.sh   # Norne deck + tensors from ../norne (Git LFS)
 echo "  \$ ./install.sh check"; ./install.sh check

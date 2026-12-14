@@ -107,8 +107,9 @@ bash nvrs_wf.sh install
 ```
 
 This installs Python and PyTorch, PhysicsNeMo and the surrogate's packages, builds NVRS-CUDA with
-its solver libraries for the GPU it finds (sm_100 on GB200), fetches the Norne data, then checks it
-all. Only what is missing is installed, so rerun it after a failure. The first NVRS-CUDA build
+its solver libraries for the GPU it finds (sm_100 on GB200), fetches the Norne data, copies the
+surrogate's Norne deck and tensors from `../norne` into `surrogate/` (`scripts/get_surrogate_data.sh`,
+through Git LFS, so `git lfs` must be installed), then checks it all. Only what is missing is installed, so rerun it after a failure. The first NVRS-CUDA build
 takes 30-90 minutes.
 
 ### 2. Run everything

@@ -33,6 +33,7 @@ run()     { say "  \$ $*"; "$@" 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}";
 [[ -f "$R/.venv/bin/activate" ]] && source "$R/.venv/bin/activate"   # made by ./install.sh
 source "$R/scripts/nvrs_env.sh" > /dev/null 2>&1 || true            # NVRS_CUDA_DIR, MPI, solver libraries
 export CUDA_DEVICE_ORDER=PCI_BUS_ID MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1 MPLBACKEND=Agg
+export PYTHONPATH="$R:${PYTHONPATH:-}"                            # the resopt package, as startup.sh does
 NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}                              # GPUs to use (default: every GPU on the node)
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((NGPU - 1)))}
 GPU0=${CUDA_VISIBLE_DEVICES%%,*}                                     # the GPU single-GPU stages use
