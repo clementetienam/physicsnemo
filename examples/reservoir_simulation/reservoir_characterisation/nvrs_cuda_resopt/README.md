@@ -57,151 +57,132 @@ nvrs_cuda_resopt/
 
 ## The Norne workflow from the command line (cluster, Docker or bare metal)
 
-Everything in this section runs from a terminal. The browser app is optional and not needed on a
-cluster.
+Three things to do: **install once, then run everything or run one step at a time.**
+Docker and bare metal use the same commands.
 
-### Where you start
+### 0. Go to the folder
 
-Docker and bare metal both start in the folder that holds the three folders:
-
-```
-/workspace/project/            (Docker; on bare metal, wherever you put the three folders)
-├── norne/                     Norne data, tracked with Git LFS
-├── nvrs_cuda_resopt/          this application: the workflow, the surrogate, history matching, placement
-└── reservoir_simulator/       NVRS-CUDA, the GPU simulator, as its own project
-```
-
-Every command below starts with:
+You start in the folder that holds the three folders (`/workspace/project` in Docker):
 
 ```bash
+ls                       # norne  nvrs_cuda_resopt  reservoir_simulator
 cd nvrs_cuda_resopt
 ```
 
-### The steps
+Every command below is run from `nvrs_cuda_resopt`.
 
-`norne.sh` runs the workflow, one step at a time or end to end. It takes the GPUs it can see, runs
-the multi-GPU steps with `torchrun` (DDP), writes each step's log to `runs/norne_wf/logs/<step>.log`,
-and builds that step's results page in `runs/norne_wf/reports/`.
-
-| # | Step | What it does | GPUs | Time on one RTX 6000 Ada |
-|---|---|---|---|---|
-| 1 | `label` | draws the 110 prior members and runs each one in NVRS-CUDA, then packs the training data into `surrogate/data` | all, 3 runs per GPU | ~25 min |
-| 2 | `train` | trains the surrogate (pressure, water, oil and gas networks, with the physics loss) and the per-well well head | all, DDP | ~175 s per epoch, up to 300 epochs |
-| 3 | `metrics` | training curves | 1 | minutes |
-| 4 | `wells` | the 13 well models, the per-quantity hybrid, the per-well models and the analytical model | 1 | ~1-2 h |
-| 5 | `compare` | the surrogate against NVRS-CUDA on a training member, at the 10 trained steps | 1 | minutes |
-| 6 | `allsteps` | the same over all 247 report steps (rates and accuracy at every step, maps at the 10) | 1 | ~15 min |
-| 7 | `truedata` | the true Norne model in NVRS-CUDA: the observed WOPR, WWPR, WGPR | 1 | minutes |
-| 8 | `hm` | history matching on the surrogate (aREKI, 200 members, 247 steps, assimilated up to step 200), the champion checked in NVRS-CUDA | all, DDP | ~1.3 h |
-| 9 | `place` | well placement on the matched model, the best plan checked once in NVRS-CUDA | 1 | ~1 h |
+### 1. Install everything (once)
 
 ```bash
-bash norne.sh list                  # the steps and which are finished
-bash norne.sh train                 # one step
-bash norne.sh wells compare         # several, in that order
-bash norne.sh all                   # every step not finished yet, in order
-bash norne.sh reset hm place        # forget that steps finished, to run them again (no data deleted)
+./install.sh             # Python + PyTorch, PhysicsNeMo, NVRS-CUDA build, Norne data
+./install.sh check       # confirms GPUs, nvcc, the nvrs_cuda binary, data and packages
 ```
 
-`all` remembers what has finished (`runs/norne_wf/.norne_done/`), so the same command picks up where
-the last session stopped. A failed step stops the chain and names its log.
+That is all. `./install.sh` only installs what is missing, so it is safe to run again after a
+failure. The NVRS-CUDA build takes 30-90 minutes the first time and detects the GPU (sm_100 on
+GB200). If one part fails, rerun just that part:
 
-### Sessions with a time limit (for example 4 hours on GB200)
+```bash
+./install.sh python      # .venv with PyTorch
+./install.sh surrogate   # PhysicsNeMo and the surrogate's packages
+./install.sh nvrs        # NVRS-CUDA and its solvers
+./install.sh data        # the Norne model
+```
 
-Only training is longer than a session. Give it the session length minus a margin:
+### 2. Run the whole workflow
+
+```bash
+bash norne.sh all
+```
+
+It runs the nine steps below in order and skips the ones already finished. If it stops (time
+limit, failure), run the same command again and it carries on from where it stopped.
+
+On a cluster with a time limit per session (for example 4 hours), use:
 
 ```bash
 NORNE_WALL_H=3.6 bash norne.sh all
 ```
 
-Training saves a checkpoint and stops cleanly when the next epoch would not fit before 3.6 hours.
-Run the same command in the next session: training resumes from that checkpoint, then `all` goes on
-to the next steps. Checkpoints are also written every `NORNE_CKPT_EVERY` epochs (5 by default), so a
-job killed by the scheduler loses at most a few epochs.
+Training then saves a checkpoint and stops before 3.6 hours. Run the same command in the next
+session; training resumes and the chain continues.
 
-| Variable | Default | Meaning |
+### 3. Or run one step at a time
+
+Run them in this order. Each step needs the ones above it.
+
+```bash
+bash norne.sh label      # 1. run 110 Norne members in NVRS-CUDA -> training data
+bash norne.sh train      # 2. train the surrogate (all GPUs, DDP)
+bash norne.sh metrics    # 3. training curves
+bash norne.sh wells      # 4. the 13 well models and the hybrid
+bash norne.sh compare    # 5. surrogate vs NVRS-CUDA, 10 trained steps
+bash norne.sh allsteps   # 6. surrogate vs NVRS-CUDA, all 247 steps
+bash norne.sh truedata   # 7. observed rates from the true Norne model
+bash norne.sh hm         # 8. history matching (all GPUs, DDP)
+bash norne.sh place      # 9. well placement
+```
+
+To see what is finished, and to redo a step:
+
+```bash
+bash norne.sh list               # [done] / [    ] for each step
+bash norne.sh reset hm           # mark "hm" as not done (no data deleted), then: bash norne.sh hm
+```
+
+Where the results are:
+- logs: `runs/norne_wf/logs/<step>.log`
+- result pages (HTML): `runs/norne_wf/reports/`
+
+| Step | GPUs | Time (one RTX 6000 Ada) |
 |---|---|---|
-| `NORNE_WALL_H` | 0 (off) | stop training cleanly before this many hours; rerun to resume |
-| `NORNE_CKPT_EVERY` | 5 | epochs between checkpoints |
-| `NORNE_MAX_STEPS` | 300 | maximum epochs |
-| `NORNE_PATIENCE`, `NORNE_MIN_DELTA` | 50, 0.01 | early stopping: improvement under 1 % over 50 epochs |
+| label | all, 3 NVRS runs per GPU | ~25 min |
+| train | all (DDP) | ~175 s per epoch, up to 300 epochs |
+| metrics, compare, truedata | 1 | minutes |
+| wells | 1 | 1-2 h |
+| allsteps | 1 | ~15 min |
+| hm | all (DDP) | ~1.3 h |
+| place | 1 | ~1 h |
+
+### Options (environment variables, all optional)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `NORNE_WALL_H` | off | stop training cleanly before this many hours; rerun to resume |
+| `CUDA_VISIBLE_DEVICES` | every GPU | which GPUs to use |
+| `NORNE_MAX_STEPS` | 300 | maximum training epochs |
 | `BATCH_PER_GPU` | 4 | members per GPU per batch |
-| `NGPU`, `CUDA_VISIBLE_DEVICES` | every GPU | which GPUs the steps use |
-| `NVRS_PER_GPU` | 3 | NVRS-CUDA runs at a time per GPU while labelling |
-| `NTRAIN` | 110 | members labelled (the last 10 are held out) |
-| `SKIP_LABEL` | 0 | `1` skips labelling in `all` (training data copied in from elsewhere) |
-| `PLACE_MODEL` | AUTO | the matched model placement uses: AUTO (best R2), P10, P50, P90, BEST, MEAN |
-| `VENV` | `.venv` if present | a Python environment to activate first |
+| `SKIP_LABEL` | 0 | `1`: `all` skips labelling (copy `surrogate/data` from another machine first) |
+| `PLACE_MODEL` | AUTO | matched model used by placement: AUTO, P10, P50, P90, BEST, MEAN |
 
-To start training from scratch rather than resume, move `surrogate/MODELS/PINO` aside and run
-`bash norne.sh reset train`.
+Example: `CUDA_VISIBLE_DEVICES=0,1 NORNE_WALL_H=3.6 bash norne.sh train`
 
-**Skipping the labelling.** `surrogate/data` is not in git. Copy it from a machine that has already
-labelled, then run with `SKIP_LABEL=1`.
+To train from scratch instead of resuming: move `surrogate/MODELS/PINO` aside, then
+`bash norne.sh reset train` and `bash norne.sh train`.
 
-### Docker (the main route; required on clusters that do not allow bare metal)
+### Docker on GB200 (aarch64, sm_100)
 
-On a workstation, `./build_container.sh` (in `nvrs_cuda_resopt`) builds the NVIDIA HPC SDK image and
-opens a shell in `/workspace/project`, with the folder above `nvrs_cuda_resopt` (the three folders)
-mounted. On a cluster, use the site's own Docker or enroot/Pyxis launcher with the same layout:
-mount the folder that holds the three folders at `/workspace/project`.
+On a workstation, `./build_container.sh` builds the image and opens a shell in `/workspace/project`
+with the three folders. On a cluster, use your site's Docker launcher and mount the folder that holds
+the three folders at `/workspace/project`. The image must be aarch64: the one from
+`simulator/Dockerfile` or NVIDIA's PyTorch container (`nvcr.io/nvidia/pytorch`) both are. Then do
+steps 0 to 3 above. Put the folder on persistent storage so the install is done only once.
 
-**GB200 (Grace CPU, aarch64, Blackwell sm_100).** Use an image built for aarch64. Two choices:
-- the HPC SDK image from `simulator/Dockerfile`, which is multi-architecture and builds the same way
-  on x86_64 and aarch64;
-- NVIDIA's PyTorch container (`nvcr.io/nvidia/pytorch`, a recent release), which is also
-  multi-architecture and already has a PyTorch built for sm_100. `scripts/install_physicsnemo.sh`
-  keeps a PyTorch that is already installed.
-
-Then, once per container image or once per persistent project folder:
+Quick check that PyTorch sees the GB200:
 
 ```bash
-cd nvrs_cuda_resopt
-./install.sh                 # Python packages, PhysicsNeMo, NVRS-CUDA build, Norne data
-./install.sh check           # GPUs (compute capability 10.0 on GB200), nvcc, binaries, packages
-bash norne.sh all
+python -c "import torch; print(torch.cuda.get_device_capability())"    # (10, 0)
 ```
 
-`./install.sh nvrs` builds NVRS-CUDA for the GPU it finds: it reads the compute capability from
-`nvidia-smi` (10.0 on GB200 gives `sm_100`, with the sm_100 HYPRE build). Set `CUDA_ARCH=100` if the
-build node has no GPU. The build goes under `RESOPT_HOME` (default `nvrs_cuda_resopt/.resopt`), so
-on a cluster put the project folder on persistent storage and the build is done once.
+### Bare metal (machines without the Docker rule)
 
-**ARM checks.** PyTorch, CuPy, XGBoost, VTK and most other packages publish aarch64 wheels.
-`scikit-mps` (mpslib) may compile from source. On the PyTorch index, `TORCH_INDEX` selects the CUDA
-build (`https://download.pytorch.org/whl/cu128` by default, which has aarch64 wheels with sm_100).
-Confirm the stack before a long run:
-
-```bash
-python -c "import torch; print(torch.__version__, torch.cuda.get_device_capability())"   # (10, 0) on GB200
-python -c "import xgboost, cupy, physicsnemo; print('ok')"
-```
-
-**Multi-node.** `norne.sh` uses every GPU of one node. Training and history matching use
-`torchrun --standalone`; for several nodes, launch `surrogate/src/train.py` or `run_inverse.py` with
-your site's `torchrun --nnodes ... --rdzv_endpoint ...` and the arguments in `step_train` and
-`step_hm` of `norne.sh`.
-
-### Bare metal (for systems without the container rule)
-
-On a Linux machine (x86_64 or aarch64) put the three folders anywhere, `cd` into the folder that
-holds them, and follow the same commands. You need:
-- an NVIDIA driver, the CUDA toolkit (`nvcc` on PATH) and Open MPI;
-- `cmake`, `git`, Python 3.10+ with `venv`;
-- the Boost and BLAS/LAPACK development packages (the full list is in `simulator/Dockerfile`).
-
-```bash
-cd nvrs_cuda_resopt
-./install.sh                 # creates .venv; norne.sh activates it
-./install.sh check
-bash norne.sh all
-```
+You need an NVIDIA driver, the CUDA toolkit (`nvcc`), Open MPI, `cmake`, `git` and Python 3.10+.
+Put the three folders in one folder, `cd` into it, and do steps 0 to 3 above.
 
 ### The browser app (optional)
 
-The same steps are buttons in the app (`./startup.sh --gui`, then http://127.0.0.1:8770, through an
-SSH tunnel on a remote machine). It reads the same files, so a step run from the command line shows
-up in the app and the other way round.
+`./startup.sh --gui`, then open http://127.0.0.1:8770 (through an SSH tunnel on a remote machine).
+It shows the same steps and the same results as the command line.
 
 ---
 
