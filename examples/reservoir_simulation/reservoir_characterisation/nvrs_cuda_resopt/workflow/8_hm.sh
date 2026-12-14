@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+#
+# 8_hm.sh -- history matching: aREKI with 200 members on the surrogate, sharded over every GPU with
+# torchrun, on every report step, assimilated up to ASSIM_STEPS (200); the champions are checked in NVRS-CUDA.
+#
+#   bash workflow/8_hm.sh                          # all GPUs
+#   NGPU=1 bash workflow/8_hm.sh                   # one GPU
+STAGE=hm; source "$(dirname "$0")/env.sh"
+banner "history matching on $NGPU GPU(s)" "Norne: ~1.3 h on one Ada"
+section "history matching"
+cd "$SRC"
+run env OMP_NUM_THREADS=1 torchrun --standalone --nproc_per_node=$NGPU \
+    run_inverse.py $ARGS custom.model_Distributed=1
+page hm

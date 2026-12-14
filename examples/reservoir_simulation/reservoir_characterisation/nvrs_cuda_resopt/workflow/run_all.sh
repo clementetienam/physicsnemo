@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+#
+# run_all.sh -- the whole workflow, from one command.
+#
+#   bash workflow/run_all.sh                       # every stage not finished yet
+#   NORNE_WALL_H=3.6 bash workflow/run_all.sh      # 4-hour sessions: training pauses, rerun to go on
+#   START=4 bash workflow/run_all.sh               # from stage 4 (wells) on
+#   rm workflow/.done/8_hm                         # to run stage 8 again
+#
+# Stages, in order (each is also its own script, see the README):
+#   1_label 2_train 3_metrics 4_wells 5_compare 6_allsteps 7_truedata 8_hm 9_place
+# A finished stage is marked in workflow/.done and skipped next time, so after a time limit or a
+# failure the same command carries on where it stopped.
+set -uo pipefail
+D="$(cd "$(dirname "$0")" && pwd)"; mkdir -p "$D/.done"
+CASE_NAME=$(grep -m1 '^ *DECK:' "$D/../surrogate/src/conf/DECK_CONFIG.yaml" | sed 's/.*\///; s/\.DATA.*//')
+STAGES=(1_label 2_train 3_metrics 4_wells 5_compare 6_allsteps 7_truedata 8_hm 9_place)
+echo "=============================================================================="
+echo " Workflow: $CASE_NAME"
+for s in "${STAGES[@]}"; do
+  [[ -f "$D/.done/$s" ]] && echo "   [done] $s" || echo "   [    ] $s"
+done
+echo "   start at    : stage ${START:-1}"
+echo "   wall limit  : ${NORNE_WALL_H:-none} h (training)"
+echo "   budget      : Norne ~6-8 h on one Ada end to end (training ~4-5 h of it); less on 4 GPUs"
+echo "   started     : $(date)"
+echo "=============================================================================="
+for s in "${STAGES[@]}"; do
+  [[ ${s%%_*} -lt ${START:-1} || -f "$D/.done/$s" ]] && continue
+  bash "$D/$s.sh"; rc=$?
+  if [[ $s == 2_train ]] && tail -n 200 "$D/../runs/norne_wf/logs/train.log" | grep -q "wall-clock limit"; then
+    echo "== training paused at NORNE_WALL_H: run the same command in the next session"; exit 0
+  fi
+  [[ $rc -ne 0 ]] && { echo "== $s FAILED (exit $rc): runs/norne_wf/logs/"; exit $rc; }
+  touch "$D/.done/$s"
+done
+echo "== all stages done $(date)"
+echo "   result pages: $(cd "$D/.." && pwd)/runs/norne_wf/reports/"
+ls -1 "$D/../runs/norne_wf/reports/"*.html 2>/dev/null | sed 's/^/     /'
