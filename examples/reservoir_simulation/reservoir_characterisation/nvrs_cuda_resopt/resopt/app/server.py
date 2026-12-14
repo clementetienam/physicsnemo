@@ -608,8 +608,10 @@ def norne_status():
         # "compare": _newest(N / "RESULTS" / "FORWARD_RESULTS", "**/*.png"),
         # "allsteps": allsteps[-1].stat().st_mtime if allsteps else None,
         # also the training + held-out runs filed by runs/norne_wf/compare_members.sh
+        # the Compare page's well rates come from the 247-step run: rebuild it when that run is newer
         "compare": max([v for v in (_newest(N / "RESULTS" / "FORWARD_RESULTS", "**/*.png"),
-                                    _newest(N / "RESULTS" / "COMPARE_SAVED", "compare_*/member.json"))
+                                    _newest(N / "RESULTS" / "COMPARE_SAVED", "compare_*/member.json"),
+                                    _newest(N / "RESULTS" / "COMPARE_SAVED", "allsteps_*/member.json"))
                         if v] or [None], key=lambda v: v or 0),
         "allsteps": max([v for v in ((allsteps[-1].stat().st_mtime if allsteps else None),
                                      _newest(N / "RESULTS" / "COMPARE_SAVED", "allsteps_*/member.json"))

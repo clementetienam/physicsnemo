@@ -151,8 +151,20 @@ def _rock(member, tag):
     return out
 
 
-def _forward_body(base, title_note, member):
-    """The compare / all-steps body from one results folder (base = .../COMPARE_RESULTS)."""
+def _allsteps_base(st=None):
+    """The newest 247-step results folder (.../COMPARE_RESULTS of an ALL_STEPS run), or the saved one of a
+    compare_members.sh set (st = "train" / "test"); None when there is none yet."""
+    if st is not None:
+        b = SAVED / f"allsteps_{st}"
+        return b if (b / "PINO").is_dir() else None
+    runs = sorted(glob.glob(str(CMP / "PINO" / "ALL_STEPS_*" / "RESULTS" / "COMPARE_RESULTS")), key=os.path.getmtime)
+    return Path(runs[-1]) if runs else None
+
+
+def _forward_body(base, title_note, member, rates_base=None):
+    """The compare / all-steps body from one results folder (base = .../COMPARE_RESULTS).
+    rates_base: where the well-rate figures come from (Compare: the 247-step run; user rule 2026-12-14,
+    pressure and saturations at the 10 trained steps, well rates always on all 247 report steps)."""
     b = f"<p class='note'>{title_note}</p>"
     if member is not None:
         try:
@@ -171,11 +183,25 @@ def _forward_body(base, title_note, member):
     b += "<h2>Pressure and saturations over the report steps</h2>" + (gif(dyn) or "<p class='muted'>No field panels.</p>")
     for i, h in enumerate(heads):
         d = base / "PINO" / h
+        # b += (f"<details {'open' if i == 0 else ''}><summary>{HEAD_NAME[h]}: accuracy and well rates</summary>"
+        #       f"{img(d / 'R2L2.png', 'Pressure and saturation accuracy per report step')}"
+        #       f"{img(d / 'WOPR.png', 'WOPR: oil production rate per well', 1800)}"
+        #       f"{img(d / 'WWPR.png', 'WWPR: water production rate per well', 1800)}"
+        #       f"{img(d / 'WGPR.png', 'WGPR: gas production rate per well', 1800)}"
+        #       f"{img(d / 'Compare_time.png', 'Run time: surrogate against NVRS-CUDA', 800)}</details>")
+        rd, tag = d, ""
+        if rates_base is not None and (rates_base / "PINO" / h / "WOPR.png").exists():
+            rd = rates_base / "PINO" / h
+            rm = _member(rates_base)
+            tag = (f" (all {_info(rates_base)['steps']} report steps, from the all-steps run"
+                   + (f", member {rm}" if rm is not None else "") + ")")
+        elif rates_base is not None:
+            tag = " (the 10 trained steps: the 247-step run has not finished yet)"
         b += (f"<details {'open' if i == 0 else ''}><summary>{HEAD_NAME[h]}: accuracy and well rates</summary>"
               f"{img(d / 'R2L2.png', 'Pressure and saturation accuracy per report step')}"
-              f"{img(d / 'WOPR.png', 'WOPR: oil production rate per well', 1800)}"
-              f"{img(d / 'WWPR.png', 'WWPR: water production rate per well', 1800)}"
-              f"{img(d / 'WGPR.png', 'WGPR: gas production rate per well', 1800)}"
+              f"{img(rd / 'WOPR.png', 'WOPR: oil production rate per well' + tag, 1800)}"
+              f"{img(rd / 'WWPR.png', 'WWPR: water production rate per well' + tag, 1800)}"
+              f"{img(rd / 'WGPR.png', 'WGPR: gas production rate per well' + tag, 1800)}"
               f"{img(d / 'Compare_time.png', 'Run time: surrogate against NVRS-CUDA', 800)}</details>")
     if (base / "Histogram.png").exists():
         b += "<h2>Well-model comparison</h2>" + img(base / "Histogram.png", width=1000)
@@ -193,7 +219,7 @@ def _member_set(base):
     return "training"
 
 
-def _saved_page(kind, title, note_of):
+def _saved_page(kind, title, note_of, rates=False):
     """compare_members.sh runs: the training member first, then the held-out member, one page."""
     parts = []
     for st in ("train", "test"):
@@ -203,7 +229,9 @@ def _saved_page(kind, title, note_of):
         m = _member(base)
         info = _info(base)
         parts.append(f"<h1 style='margin-top:28px;border-top:2px solid #333;padding-top:12px'>"
-                     f"{SET_NAME[st].capitalize()} member {m}</h1>" + _forward_body(base, note_of(SET_NAME[st], m, info), m))
+                     f"{SET_NAME[st].capitalize()} member {m}</h1>"
+                     + _forward_body(base, note_of(SET_NAME[st], m, info), m,
+                                     rates_base=(_allsteps_base(st) or SAVED / f"allsteps_{st}") if rates else None))
     if not parts:
         return None
     return write(kind, page(title, "".join(parts)))
@@ -230,7 +258,7 @@ def build_compare():
     if (SAVED / "compare_train").is_dir() or (SAVED / "compare_test").is_dir():
         return _saved_page("compare", "Norne surrogate: comparison on the trained report steps", lambda st, m, i: (
             f"The surrogate against NVRS-CUDA on the {i['trained_steps']} report steps used in training, {st} member {m}"
-            + (" (seen in training)." if st == "training" else " (never seen in training).")))
+            + (" (seen in training)." if st == "training" else " (never seen in training).")), rates=True)
     # while the 247-step run works, inference.py keeps the 10-step results in FORWARD_RESULTS_held_during_all_steps
     held = SUR / "RESULTS" / "FORWARD_RESULTS_held_during_all_steps" / "RESULTS" / "COMPARE_RESULTS"
     CMP = globals()["CMP"]
@@ -241,7 +269,9 @@ def build_compare():
     m = _member(CMP)
     note = (f"The surrogate against NVRS-CUDA on the {_info(CMP)['trained_steps']} report steps it was trained on"
             + (f", training member {m}." if m is not None else "."))
-    return write("compare", page("Norne surrogate: comparison on the trained report steps", _forward_body(CMP, note, m)))
+    # return write("compare", page("Norne surrogate: comparison on the trained report steps", _forward_body(CMP, note, m)))
+    return write("compare", page("Norne surrogate: comparison on the trained report steps",
+                                 _forward_body(CMP, note, m, rates_base=_allsteps_base() or CMP / "_none")))
 
 
 def build_allsteps():

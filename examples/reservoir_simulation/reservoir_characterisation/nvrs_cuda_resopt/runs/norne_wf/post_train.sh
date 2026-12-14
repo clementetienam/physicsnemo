@@ -96,6 +96,9 @@ section_page() {
     run_inverse.py) s=hm ;; placement) s=place ;;
   esac
   [[ -z "$s" ]] && return 0
+  # the Compare page shows the well rates of the 247-step run: rebuild it after that run too
+  [[ "$s" == "allsteps" ]] && ( cd "$H" && python section_reports.py compare > /dev/null 2>&1 ) \
+    && echo "== section page compare rebuilt with the 247-step well rates ($(date))"
   ( cd "$H" && python section_reports.py "$s" > /dev/null 2>&1 ) \
     && echo "== section page $s built: runs/norne_wf/reports/$s.html ($(date))" \
     || echo "== section page $s not built ($(date))"
