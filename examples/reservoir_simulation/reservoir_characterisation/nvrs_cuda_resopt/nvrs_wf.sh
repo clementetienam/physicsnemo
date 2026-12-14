@@ -17,22 +17,22 @@
 #
 # Author: Clement Etienam
 #
-# workflow.sh -- the whole workflow, or any one step, from the command line.  Run it from this folder.
+# nvrs_wf.sh -- the whole workflow, or any one step, from the command line.  Run it from this folder.
 # The reservoir model is the one in surrogate/src/conf/DECK_CONFIG.yaml (Norne as shipped).
 #
-#   bash workflow.sh install          install everything (once)
-#   bash workflow.sh all              every step not finished yet, in order; rerun to continue
-#   bash workflow.sh <step>           one step:
+#   bash nvrs_wf.sh install          install everything (once)
+#   bash nvrs_wf.sh all              every step not finished yet, in order; rerun to continue
+#   bash nvrs_wf.sh <step>           one step:
 #                                       label train metrics wells compare allsteps truedata hm place
-#   bash workflow.sh list             which steps are finished, and the result pages
-#   bash workflow.sh reset <step>     run that step again next time (no data deleted)
-#   bash workflow.sh nvrs [DECK]      the simulator alone, one GPU
-#   bash workflow.sh nvrs-mpi [DECK] [N]   the simulator alone, N GPUs with MPI
+#   bash nvrs_wf.sh list             which steps are finished, and the result pages
+#   bash nvrs_wf.sh reset <step>     run that step again next time (no data deleted)
+#   bash nvrs_wf.sh nvrs [DECK]      the simulator alone, one GPU
+#   bash nvrs_wf.sh nvrs-mpi [DECK] [N]   the simulator alone, N GPUs with MPI
 #
-# Each step is a script in workflow/ that prints the exact command it runs (python, torchrun or
+# Each step is a script in nvrs_wf/ that prints the exact command it runs (python, torchrun or
 # mpirun), so it can also be run, read or copied on its own.
 set -uo pipefail
-R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; W="$R/workflow"; mkdir -p "$W/.done"
+R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; W="$R/nvrs_wf"; mkdir -p "$W/.done"
 declare -A S=([label]=1_label [train]=2_train [metrics]=3_metrics [wells]=4_wells [compare]=5_compare
               [allsteps]=6_allsteps [truedata]=7_truedata [hm]=8_hm [place]=9_place)
 ORDER=(label train metrics wells compare allsteps truedata hm place)
@@ -48,7 +48,7 @@ case "${1:-help}" in
     shift; for s in "$@"; do rm -f "$W/.done/${S[$s]:-none}"; done; echo "will run again: $*" ;;
   help|-h|--help) sed -n '20,33p' "$0" ;;
   *)
-    for s in "$@"; do [[ -n "${S[$s]:-}" ]] || { echo "unknown step: $s  (bash workflow.sh help)" >&2; exit 2; }; done
+    for s in "$@"; do [[ -n "${S[$s]:-}" ]] || { echo "unknown step: $s  (bash nvrs_wf.sh help)" >&2; exit 2; }; done
     for s in "$@"; do
       bash "$W/${S[$s]}.sh" || exit $?
       if [[ $s == train ]] && tail -n 200 "$R/runs/norne_wf/logs/train.log" | grep -q "wall-clock limit"; then

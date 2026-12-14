@@ -17,13 +17,12 @@
 #
 # Author: Clement Etienam
 #
-# 0_install.sh -- everything, once: Python + PyTorch, PhysicsNeMo and the surrogate's packages,
-# NVRS-CUDA with HYPRE/AmgX/Ginkgo (built for the GPU it finds: sm_100 on GB200), and the Norne data.
-# Only what is missing is installed, so run it again after a failure.
+# 3_metrics.sh -- the training curves of the run in 2_train.sh (one GPU).
 #
-#   bash workflow/0_install.sh
-set -eo pipefail
-cd "$(dirname "$0")/.."
-echo "== install $(date)"
-echo "  \$ ./install.sh";       ./install.sh
-echo "  \$ ./install.sh check"; ./install.sh check
+#   bash nvrs_wf/3_metrics.sh
+STAGE=metrics; source "$(dirname "$0")/env.sh"
+banner "training curves" "minutes"
+section "metrics"
+cd "$SRC"
+run env CUDA_VISIBLE_DEVICES=$GPU0 python plot_metrics_run.py $ARGS custom.model_Distributed=2
+page train

@@ -17,15 +17,15 @@
 #
 # Author: Clement Etienam
 #
-# 9_place.sh -- well placement on the history-matched model, then the best plan checked once in
-# NVRS-CUDA (one GPU).
+# 1_label.sh -- the training data.  NVRS-CUDA runs NTRAIN prior members (default 110), NVRS_PER_GPU at
+# a time on each GPU, and the results are packed into surrogate/data (the last NVAL are held out).
 #
-#   bash workflow/9_place.sh
-#   PLACE_MODEL=P50 bash workflow/9_place.sh       # AUTO (best R2, default), P10, P50, P90, BEST, MEAN
-STAGE=place; source "$(dirname "$0")/env.sh"
-banner "well placement on the ${PLACE_MODEL:-AUTO} matched model" "Norne: ~1 h on one Ada"
-section "matched model -> deck"
-run env CUDA_VISIBLE_DEVICES=$GPU0 python "$H/hm_to_deck.py" --which "${PLACE_MODEL:-AUTO}"
-section "placement"
-cd "$R" && run env CUDA_VISIBLE_DEVICES=$GPU0 NVRS_GPU=0 python "$H/placement_competition.py"
-page place
+#   bash nvrs_wf/1_label.sh
+STAGE=label; source "$(dirname "$0")/env.sh"
+banner "$NTRAIN NVRS-CUDA runs -> surrogate/data" "Norne: ~25 min for 110 on one Ada, faster with more GPUs"
+SLOTS=""; for g in ${CUDA_VISIBLE_DEVICES//,/ }; do SLOTS="$SLOTS $g:$NVRS_PER_GPU"; done
+section "label"
+cd "$SRC"
+run env NVRS_SLOTS="${SLOTS# }" NVRS_JOBS=$((NGPU * NVRS_PER_GPU)) NORNE_KEEP_RUNS=val \
+    python extract_data.py custom.numerical_solver=nvrs custom.enter=No custom.interest=Yes custom.ntrain=$NTRAIN
+say "== label done $(date)"

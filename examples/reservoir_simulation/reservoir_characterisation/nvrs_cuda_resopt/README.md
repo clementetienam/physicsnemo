@@ -57,7 +57,7 @@ nvrs_cuda_resopt/
 
 ## The workflow from the command line (cluster, Docker or bare metal)
 
-One script, `workflow.sh`, installs everything and runs the whole workflow or any single step.
+One script, `nvrs_wf.sh`, installs everything and runs the whole workflow or any single step.
 Docker and bare metal use the same commands. The reservoir model is the one set in
 `surrogate/src/conf/DECK_CONFIG.yaml` (Norne as shipped; see "Another reservoir model" below).
 
@@ -75,7 +75,7 @@ Every command below is run from `nvrs_cuda_resopt`.
 ### 1. Install everything (once)
 
 ```bash
-bash workflow.sh install
+bash nvrs_wf.sh install
 ```
 
 This installs Python and PyTorch, PhysicsNeMo and the surrogate's packages, builds NVRS-CUDA with
@@ -86,13 +86,13 @@ takes 30-90 minutes.
 ### 2. Run everything
 
 ```bash
-bash workflow.sh all
+bash nvrs_wf.sh all
 ```
 
 On a cluster with a time limit per session (for example 4 hours):
 
 ```bash
-NORNE_WALL_H=3.6 bash workflow.sh all
+NORNE_WALL_H=3.6 bash nvrs_wf.sh all
 ```
 
 Training saves a checkpoint and stops before 3.6 hours. Run the same command in the next session:
@@ -101,26 +101,26 @@ finished steps are skipped and training resumes from its checkpoint.
 ### 3. Or run the steps one at a time, in this order
 
 ```bash
-bash workflow.sh label       # 1. simulate the prior members in NVRS-CUDA -> training data
-bash workflow.sh train       # 2. train the surrogate (all GPUs, torchrun DDP)
-bash workflow.sh metrics     # 3. training curves
-bash workflow.sh wells       # 4. the 13 well models and the per-quantity hybrid
-bash workflow.sh compare     # 5. surrogate vs NVRS-CUDA at the 10 trained steps
-bash workflow.sh allsteps    # 6. surrogate vs NVRS-CUDA on every report step
-bash workflow.sh truedata    # 7. observed rates from the true model
-bash workflow.sh hm          # 8. history matching (all GPUs, torchrun DDP)
-bash workflow.sh place       # 9. well placement
+bash nvrs_wf.sh label       # 1. simulate the prior members in NVRS-CUDA -> training data
+bash nvrs_wf.sh train       # 2. train the surrogate (all GPUs, torchrun DDP)
+bash nvrs_wf.sh metrics     # 3. training curves
+bash nvrs_wf.sh wells       # 4. the 13 well models and the per-quantity hybrid
+bash nvrs_wf.sh compare     # 5. surrogate vs NVRS-CUDA at the 10 trained steps
+bash nvrs_wf.sh allsteps    # 6. surrogate vs NVRS-CUDA on every report step
+bash nvrs_wf.sh truedata    # 7. observed rates from the true model
+bash nvrs_wf.sh hm          # 8. history matching (all GPUs, torchrun DDP)
+bash nvrs_wf.sh place       # 9. well placement
 ```
 
 ```bash
-bash workflow.sh list            # which steps are finished, and the result pages
-bash workflow.sh reset hm        # run "hm" again next time (no data deleted)
+bash nvrs_wf.sh list            # which steps are finished, and the result pages
+bash nvrs_wf.sh reset hm        # run "hm" again next time (no data deleted)
 ```
 
-Each step is its own script in `workflow/` (`1_label.sh` ... `9_place.sh`). Before it starts, it prints the
+Each step is its own script in `nvrs_wf/` (`1_label.sh` ... `9_place.sh`). Before it starts, it prints the
 settings, and it shows every command it runs (python, `torchrun` or `mpirun`) as `$ ...`, so you can see
-exactly what happens, or copy the command and run it by hand. `bash workflow/2_train.sh` is the
-same as `bash workflow.sh train`.
+exactly what happens, or copy the command and run it by hand. `bash nvrs_wf/2_train.sh` is the
+same as `bash nvrs_wf.sh train`.
 
 | Step | GPUs | Time for Norne on one RTX 6000 Ada |
 |---|---|---|
@@ -137,8 +137,8 @@ same as `bash workflow.sh train`.
 The steps use every GPU on the node by default. To choose:
 
 ```bash
-NGPU=1 bash workflow.sh train                              # one GPU
-CUDA_VISIBLE_DEVICES=0,1 NGPU=2 bash workflow.sh train     # GPUs 0 and 1
+NGPU=1 bash nvrs_wf.sh train                              # one GPU
+CUDA_VISIBLE_DEVICES=0,1 NGPU=2 bash nvrs_wf.sh train     # GPUs 0 and 1
 ```
 
 What runs underneath (printed by the step):
@@ -153,9 +153,9 @@ torchrun --standalone --nproc_per_node=N run_inverse.py ... custom.model_Distrib
 **The simulator on its own** (any deck; Norne by default):
 
 ```bash
-bash workflow.sh nvrs                          # one GPU:  mpirun -n 1 nvrs_cuda NORNE.DATA
-bash workflow.sh nvrs-mpi                      # every GPU of the node: mpirun -n <GPUs> nvrs_cuda NORNE.DATA
-bash workflow.sh nvrs-mpi my/DECK.DATA 4       # another deck on 4 GPUs
+bash nvrs_wf.sh nvrs                          # one GPU:  mpirun -n 1 nvrs_cuda NORNE.DATA
+bash nvrs_wf.sh nvrs-mpi                      # every GPU of the node: mpirun -n <GPUs> nvrs_cuda NORNE.DATA
+bash nvrs_wf.sh nvrs-mpi my/DECK.DATA 4       # another deck on 4 GPUs
 ```
 
 With MPI, each rank takes one GPU and part of the grid. Over several nodes, call the binary with
@@ -209,10 +209,10 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `PLACE_MODEL` | AUTO | matched model used for placement: AUTO, P10, P50, P90, BEST, MEAN |
 | `NVRS_PER_GPU` | 3 | simulator runs at a time per GPU while labelling |
 
-Example: `NGPU=4 NORNE_WALL_H=3.6 bash workflow.sh all`
+Example: `NGPU=4 NORNE_WALL_H=3.6 bash nvrs_wf.sh all`
 
 To train from scratch rather than resume, move `surrogate/MODELS/PINO` aside, then
-`bash workflow.sh reset train` and `bash workflow.sh train`.
+`bash nvrs_wf.sh reset train` and `bash nvrs_wf.sh train`.
 
 ### Another reservoir model
 

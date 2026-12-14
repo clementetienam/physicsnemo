@@ -17,16 +17,13 @@
 #
 # Author: Clement Etienam
 #
-# nvrs_single_gpu.sh -- NVRS-CUDA on its own, one GPU, one MPI rank.
+# 0_install.sh -- everything, once: Python + PyTorch, PhysicsNeMo and the surrogate's packages,
+# NVRS-CUDA with HYPRE/AmgX/Ginkgo (built for the GPU it finds: sm_100 on GB200), and the Norne data.
+# Only what is missing is installed, so run it again after a failure.
 #
-#   bash workflow/nvrs_single_gpu.sh                 # the Norne deck
-#   bash workflow/nvrs_single_gpu.sh my/DECK.DATA    # any deck
-#   CUDA_VISIBLE_DEVICES=2 bash workflow/nvrs_single_gpu.sh
-#
-# Output (fields, well rates, plots, nvrs.log) goes to runs/nvrs_1gpu/.
-STAGE=nvrs_1gpu; source "$(dirname "$0")/env.sh"
-DECK=$(realpath "${1:-$RESOPT_HOME/decks/NORNE.DATA}")
-banner "NVRS-CUDA, 1 GPU: $DECK" "~40 s for Norne on one Ada"
-OUT="$R/runs/nvrs_1gpu"; mkdir -p "$OUT"; cd "$OUT"
-section "run"
-run env CUDA_VISIBLE_DEVICES=$GPU0 mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$DECK"
+#   bash nvrs_wf/0_install.sh
+set -eo pipefail
+cd "$(dirname "$0")/.."
+echo "== install $(date)"
+echo "  \$ ./install.sh";       ./install.sh
+echo "  \$ ./install.sh check"; ./install.sh check

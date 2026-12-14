@@ -17,15 +17,15 @@
 #
 # Author: Clement Etienam
 #
-# 1_label.sh -- the training data.  NVRS-CUDA runs NTRAIN prior members (default 110), NVRS_PER_GPU at
-# a time on each GPU, and the results are packed into surrogate/data (the last NVAL are held out).
+# 6_allsteps.sh -- the same comparison on every report step (247 on Norne): well rates (WOPR, WWPR, WGPR) and
+# accuracy at every step; maps stay at the 10 trained steps (one GPU).  The compare page is rebuilt
+# with the 247-step rates.
 #
-#   bash workflow/1_label.sh
-STAGE=label; source "$(dirname "$0")/env.sh"
-banner "$NTRAIN NVRS-CUDA runs -> surrogate/data" "Norne: ~25 min for 110 on one Ada, faster with more GPUs"
-SLOTS=""; for g in ${CUDA_VISIBLE_DEVICES//,/ }; do SLOTS="$SLOTS $g:$NVRS_PER_GPU"; done
-section "label"
+#   bash nvrs_wf/6_allsteps.sh
+STAGE=allsteps; source "$(dirname "$0")/env.sh"
+banner "surrogate vs NVRS-CUDA, every report step" "Norne: ~15 min on one Ada"
+section "allsteps"
 cd "$SRC"
-run env NVRS_SLOTS="${SLOTS# }" NVRS_JOBS=$((NGPU * NVRS_PER_GPU)) NORNE_KEEP_RUNS=val \
-    python extract_data.py custom.numerical_solver=nvrs custom.enter=No custom.interest=Yes custom.ntrain=$NTRAIN
-say "== label done $(date)"
+run env CUDA_VISIBLE_DEVICES=$GPU0 NORNE_ALL_STEPS=1 python inference.py $ARGS custom.model_Distributed=2
+page allsteps
+page compare

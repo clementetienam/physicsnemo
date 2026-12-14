@@ -20,9 +20,9 @@
 # 2_train.sh -- train the surrogate (pressure, water, oil, gas networks with the physics loss, and
 # the well head) on every visible GPU with DDP.
 #
-#   bash workflow/2_train.sh                       # all GPUs (torchrun)
-#   NGPU=1 bash workflow/2_train.sh                # one GPU (still torchrun, one process)
-#   NORNE_WALL_H=3.6 bash workflow/2_train.sh      # 4-hour sessions: stop cleanly before 3.6 h
+#   bash nvrs_wf/2_train.sh                       # all GPUs (torchrun)
+#   NGPU=1 bash nvrs_wf/2_train.sh                # one GPU (still torchrun, one process)
+#   NORNE_WALL_H=3.6 bash nvrs_wf/2_train.sh      # 4-hour sessions: stop cleanly before 3.6 h
 #
 # It always resumes from the last checkpoint (saved every 5 epochs and when it stops), so running it
 # again in the next session continues the same training.  To start from scratch, move

@@ -19,14 +19,14 @@
 #
 # run_all.sh -- the whole workflow, from one command.
 #
-#   bash workflow/run_all.sh                       # every stage not finished yet
-#   NORNE_WALL_H=3.6 bash workflow/run_all.sh      # 4-hour sessions: training pauses, rerun to go on
-#   START=4 bash workflow/run_all.sh               # from stage 4 (wells) on
-#   rm workflow/.done/8_hm                         # to run stage 8 again
+#   bash nvrs_wf/run_all.sh                       # every stage not finished yet
+#   NORNE_WALL_H=3.6 bash nvrs_wf/run_all.sh      # 4-hour sessions: training pauses, rerun to go on
+#   START=4 bash nvrs_wf/run_all.sh               # from stage 4 (wells) on
+#   rm nvrs_wf/.done/8_hm                         # to run stage 8 again
 #
 # Stages, in order (each is also its own script, see the README):
 #   1_label 2_train 3_metrics 4_wells 5_compare 6_allsteps 7_truedata 8_hm 9_place
-# A finished stage is marked in workflow/.done and skipped next time, so after a time limit or a
+# A finished stage is marked in nvrs_wf/.done and skipped next time, so after a time limit or a
 # failure the same command carries on where it stopped.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"; mkdir -p "$D/.done"

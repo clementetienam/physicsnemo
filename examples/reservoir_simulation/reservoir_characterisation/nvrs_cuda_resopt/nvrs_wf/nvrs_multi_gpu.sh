@@ -20,8 +20,8 @@
 # nvrs_multi_gpu.sh -- NVRS-CUDA on several GPUs with MPI.  One rank per GPU: the grid is split
 # between the ranks, and each rank binds itself to its own GPU on the node.
 #
-#   bash workflow/nvrs_multi_gpu.sh                    # Norne on every GPU of the node
-#   bash workflow/nvrs_multi_gpu.sh my/DECK.DATA 4     # any deck, 4 GPUs
+#   bash nvrs_wf/nvrs_multi_gpu.sh                    # Norne on every GPU of the node
+#   bash nvrs_wf/nvrs_multi_gpu.sh my/DECK.DATA 4     # any deck, 4 GPUs
 #
 # Several nodes (4 GPUs each, 2 nodes): the same binary under your launcher,
 #   mpirun -n 8 --hostfile hosts --map-by ppr:4:node $NVRS_CUDA_DIR/nvrs_cuda DECK.DATA

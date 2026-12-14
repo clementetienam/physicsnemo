@@ -17,12 +17,13 @@
 #
 # Author: Clement Etienam
 #
-# 7_truedata.sh -- the observed data: the true model run in NVRS-CUDA, its WOPR, WWPR and WGPR
-# saved for history matching (one GPU).  An earlier true run is reused if present.
+# 5_compare.sh -- the surrogate against NVRS-CUDA on one member at the 10 trained steps: pressure
+# and saturation maps, movies and accuracy (one GPU).
 #
-#   bash workflow/7_truedata.sh
-STAGE=truedata; source "$(dirname "$0")/env.sh"
-banner "observed rates from the true model" "a few minutes"
-section "true data"
-REUSE=0; [[ -f "$R/surrogate/TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" ]] && REUSE=1
-run env NORNE_TRUE_REUSE=$REUSE CUDA_VISIBLE_DEVICES=$GPU0 python "$H/make_true_data.py"
+#   bash nvrs_wf/5_compare.sh
+STAGE=compare; source "$(dirname "$0")/env.sh"
+banner "surrogate vs NVRS-CUDA, 10 trained steps" "Norne: ~5 min on one Ada"
+section "compare"
+cd "$SRC"
+run env CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2
+page compare

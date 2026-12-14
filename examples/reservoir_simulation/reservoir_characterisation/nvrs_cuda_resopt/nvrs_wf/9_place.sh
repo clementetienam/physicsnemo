@@ -17,15 +17,15 @@
 #
 # Author: Clement Etienam
 #
-# 6_allsteps.sh -- the same comparison on every report step (247 on Norne): well rates (WOPR, WWPR, WGPR) and
-# accuracy at every step; maps stay at the 10 trained steps (one GPU).  The compare page is rebuilt
-# with the 247-step rates.
+# 9_place.sh -- well placement on the history-matched model, then the best plan checked once in
+# NVRS-CUDA (one GPU).
 #
-#   bash workflow/6_allsteps.sh
-STAGE=allsteps; source "$(dirname "$0")/env.sh"
-banner "surrogate vs NVRS-CUDA, every report step" "Norne: ~15 min on one Ada"
-section "allsteps"
-cd "$SRC"
-run env CUDA_VISIBLE_DEVICES=$GPU0 NORNE_ALL_STEPS=1 python inference.py $ARGS custom.model_Distributed=2
-page allsteps
-page compare
+#   bash nvrs_wf/9_place.sh
+#   PLACE_MODEL=P50 bash nvrs_wf/9_place.sh       # AUTO (best R2, default), P10, P50, P90, BEST, MEAN
+STAGE=place; source "$(dirname "$0")/env.sh"
+banner "well placement on the ${PLACE_MODEL:-AUTO} matched model" "Norne: ~1 h on one Ada"
+section "matched model -> deck"
+run env CUDA_VISIBLE_DEVICES=$GPU0 python "$H/hm_to_deck.py" --which "${PLACE_MODEL:-AUTO}"
+section "placement"
+cd "$R" && run env CUDA_VISIBLE_DEVICES=$GPU0 NVRS_GPU=0 python "$H/placement_competition.py"
+page place

@@ -17,13 +17,15 @@
 #
 # Author: Clement Etienam
 #
-# 5_compare.sh -- the surrogate against NVRS-CUDA on one member at the 10 trained steps: pressure
-# and saturation maps, movies and accuracy (one GPU).
+# 8_hm.sh -- history matching: aREKI with 200 members on the surrogate, sharded over every GPU with
+# torchrun, on every report step, assimilated up to ASSIM_STEPS (200); the champions are checked in NVRS-CUDA.
 #
-#   bash workflow/5_compare.sh
-STAGE=compare; source "$(dirname "$0")/env.sh"
-banner "surrogate vs NVRS-CUDA, 10 trained steps" "Norne: ~5 min on one Ada"
-section "compare"
+#   bash nvrs_wf/8_hm.sh                          # all GPUs
+#   NGPU=1 bash nvrs_wf/8_hm.sh                   # one GPU
+STAGE=hm; source "$(dirname "$0")/env.sh"
+banner "history matching on $NGPU GPU(s)" "Norne: ~1.3 h on one Ada"
+section "history matching"
 cd "$SRC"
-run env CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2
-page compare
+run env OMP_NUM_THREADS=1 torchrun --standalone --nproc_per_node=$NGPU \
+    run_inverse.py $ARGS custom.model_Distributed=1
+page hm

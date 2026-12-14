@@ -17,15 +17,12 @@
 #
 # Author: Clement Etienam
 #
-# 8_hm.sh -- history matching: aREKI with 200 members on the surrogate, sharded over every GPU with
-# torchrun, on every report step, assimilated up to ASSIM_STEPS (200); the champions are checked in NVRS-CUDA.
+# 7_truedata.sh -- the observed data: the true model run in NVRS-CUDA, its WOPR, WWPR and WGPR
+# saved for history matching (one GPU).  An earlier true run is reused if present.
 #
-#   bash workflow/8_hm.sh                          # all GPUs
-#   NGPU=1 bash workflow/8_hm.sh                   # one GPU
-STAGE=hm; source "$(dirname "$0")/env.sh"
-banner "history matching on $NGPU GPU(s)" "Norne: ~1.3 h on one Ada"
-section "history matching"
-cd "$SRC"
-run env OMP_NUM_THREADS=1 torchrun --standalone --nproc_per_node=$NGPU \
-    run_inverse.py $ARGS custom.model_Distributed=1
-page hm
+#   bash nvrs_wf/7_truedata.sh
+STAGE=truedata; source "$(dirname "$0")/env.sh"
+banner "observed rates from the true model" "a few minutes"
+section "true data"
+REUSE=0; [[ -f "$R/surrogate/TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" ]] && REUSE=1
+run env NORNE_TRUE_REUSE=$REUSE CUDA_VISIBLE_DEVICES=$GPU0 python "$H/make_true_data.py"

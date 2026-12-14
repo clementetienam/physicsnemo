@@ -20,7 +20,7 @@
 # 4_wells.sh -- the well models: the 13 candidates (CCR variants, LSTM, FNO, analytical, per-well),
 # the per-quantity hybrid chosen from them, and HM_MODELS.joblib for history matching (one GPU).
 #
-#   bash workflow/4_wells.sh
+#   bash nvrs_wf/4_wells.sh
 STAGE=wells; source "$(dirname "$0")/env.sh"
 banner "13 well models + per-quantity hybrid" "Norne: 1-2 h on one Ada"
 section "wells"

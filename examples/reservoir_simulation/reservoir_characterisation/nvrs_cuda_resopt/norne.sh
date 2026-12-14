@@ -17,5 +17,5 @@
 #
 # Author: Clement Etienam
 #
-# norne.sh -- renamed workflow.sh (the workflow is not tied to Norne).  Kept so old commands work.
-exec bash "$(dirname "${BASH_SOURCE[0]}")/workflow.sh" "$@"
+# norne.sh -- renamed nvrs_wf.sh (the workflow is not tied to Norne).  Kept so old commands work.
+exec bash "$(dirname "${BASH_SOURCE[0]}")/nvrs_wf.sh" "$@"

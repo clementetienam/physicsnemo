@@ -17,12 +17,16 @@
 #
 # Author: Clement Etienam
 #
-# 3_metrics.sh -- the training curves of the run in 2_train.sh (one GPU).
+# nvrs_single_gpu.sh -- NVRS-CUDA on its own, one GPU, one MPI rank.
 #
-#   bash workflow/3_metrics.sh
-STAGE=metrics; source "$(dirname "$0")/env.sh"
-banner "training curves" "minutes"
-section "metrics"
-cd "$SRC"
-run env CUDA_VISIBLE_DEVICES=$GPU0 python plot_metrics_run.py $ARGS custom.model_Distributed=2
-page train
+#   bash nvrs_wf/nvrs_single_gpu.sh                 # the Norne deck
+#   bash nvrs_wf/nvrs_single_gpu.sh my/DECK.DATA    # any deck
+#   CUDA_VISIBLE_DEVICES=2 bash nvrs_wf/nvrs_single_gpu.sh
+#
+# Output (fields, well rates, plots, nvrs.log) goes to runs/nvrs_1gpu/.
+STAGE=nvrs_1gpu; source "$(dirname "$0")/env.sh"
+DECK=$(realpath "${1:-$RESOPT_HOME/decks/NORNE.DATA}")
+banner "NVRS-CUDA, 1 GPU: $DECK" "~40 s for Norne on one Ada"
+OUT="$R/runs/nvrs_1gpu"; mkdir -p "$OUT"; cd "$OUT"
+section "run"
+run env CUDA_VISIBLE_DEVICES=$GPU0 mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$DECK"
