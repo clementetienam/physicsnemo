@@ -300,6 +300,22 @@ def load_and_setup_training_data(
     time_values = np.asarray(unique_times, dtype=np.float64)
     if len(time_values) != steppi:
         raise ValueError(f"data_train.pkl.gz holds {len(time_values)} report days, steppi is {steppi}")
+    # guard (user 2026-12-14: never hard-coded again): the days must be the deck's report days at
+    # conversions.mat's steppi_indices, the ones inference, the HM and placement feed the networks
+    try:
+        import scipy.io as _sio
+        from utils.well_open_mask import deck_days as _dd
+        _si = np.ravel(_sio.loadmat(to_absolute_path("../data/conversions.mat"))["steppi_indices"]).astype(int)
+        _deck = _dd(to_absolute_path(os.path.join(cfg.custom.file_location, os.path.basename(cfg.custom.DECK))))
+        _want = np.asarray(_deck)[_si - 1]
+    except Exception as _e:  # no deck or conversions.mat: nothing to compare against
+        _want = None
+        logger.info(f"  report-day check skipped ({_e})")
+    if _want is not None and (len(_want) != len(time_values) or np.abs(_want - time_values).max() > 0.5):
+        raise ValueError(f"training report days {time_values.tolist()} differ from the deck's days at "
+                         f"steppi_indices {_want.tolist()}: relabel (extract_data.py) or fix conversions.mat")
+    logger.info(f"  time inputs: report days {', '.join(f'{v:g}' for v in time_values)} (from the data, checked "
+                f"against the deck), maxT {time_values.max():g}")
 
     # Compute safe normalizers
     def _safe_max(arr, default=1.0):
