@@ -2006,6 +2006,8 @@ def main(cfg: DictConfig) -> None:
                         _t["pini"], _t["sini"] = _prev["pressure"], _prev["water"]
                         _t["sgini"], _t["soini"] = _prev["gas"], _prev["oil"]
                     _it = torch.cat([_t[k] for k in input_keys], dim=1)
+                    if os.environ.get("NORNE_DUMP_INPUTS") and _m == int(os.environ.get("NORNE_DUMP_MEMBER", "-1")):
+                        np.save(os.path.join(os.environ["NORNE_DUMP_INPUTS"], f"train_in_{_x}.npy"), _it.float().cpu().numpy())
                     _prev = {"pressure": composite_model(_it, mode="pressure")["pressure"],
                              "gas": composite_model(_it, mode="gas")["gas"],
                              "water": composite_model(_it, mode="saturation")["saturation"],

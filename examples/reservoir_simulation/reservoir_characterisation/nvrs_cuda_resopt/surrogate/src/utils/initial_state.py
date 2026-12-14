@@ -60,7 +60,10 @@ def build_reference(train_path: str = TRAIN, out_path: str = REF) -> str:
 
 def _load():
     if "ref" not in _CACHE:
-        if not os.path.exists(REF):
+        # if not os.path.exists(REF):
+        # rebuilt whenever the labelled data is newer (2026-12-14: a relabel left a stale reference behind,
+        # so inference fed the pre-fix initial state while training read the new one)
+        if not os.path.exists(REF) or (os.path.exists(TRAIN) and os.path.getmtime(TRAIN) > os.path.getmtime(REF)):
             build_reference()
         with gzip.open(REF, "rb") as f:
             _CACHE["ref"] = pickle.load(f)

@@ -1184,6 +1184,11 @@ def Forward_model_ensemble(
                     if "SGAS"     in output_variables and modelG is not None:
                         sgafter = torch.clamp(run_transolver(input_tensor, modelG), 0.0, 1.0)
 
+            # NORNE_DUMP_INPUTS=<dir> (debug, 2026-12-14): the network input and the pressure output of every
+            # step for the first member of the chunk, to compare with train.py's NORNE_EVAL_ONLY rollout
+            if os.environ.get("NORNE_DUMP_INPUTS"):
+                np.save(os.path.join(os.environ["NORNE_DUMP_INPUTS"], f"infer_in_{t}.npy"), input_tensor[:1].float().cpu().numpy())
+                np.save(os.path.join(os.environ["NORNE_DUMP_INPUTS"], f"infer_p_{t}.npy"), pafter[:1].float().cpu().numpy())
             # Store this step for the chunk's local slots, feed back as next-step state
             if "PRESSURE" in output_variables and modelP is not None:
                 puse = pafter[:nb, 0]

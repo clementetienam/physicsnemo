@@ -290,9 +290,16 @@ def load_and_setup_training_data(
         X_data1[key] = clip_and_convert_to_float32(X_data1[key])
     unique_times = np.unique(X_data1["Time"])
     logger.info(f"  report times ({len(unique_times)} steps, days): " + ", ".join(f"{t:g}" for t in unique_times))
-    time_values = np.array(
-        [8.0, 252.0, 475.0, 637.0, 846.0, 1039.0, 1334.0, 1576.0, 1851.0, 2105.0]
-    )
+    # time_values = np.array(
+    #     [8.0, 252.0, 475.0, 637.0, 846.0, 1039.0, 1334.0, 1576.0, 1851.0, 2105.0]
+    # )
+    # 2026-12-14: the days of the labelled report steps themselves (data_train.pkl.gz "Time", written by
+    # extract_data.py at conversions.mat's steppi_indices).  The hard-coded days above were the old steps
+    # 1..164 (to day 2105): with the new steps (1, 247 and 8 random) the time and dT inputs of training no
+    # longer matched the labels nor what inference feeds (the real report days / maxT).
+    time_values = np.asarray(unique_times, dtype=np.float64)
+    if len(time_values) != steppi:
+        raise ValueError(f"data_train.pkl.gz holds {len(time_values)} report days, steppi is {steppi}")
 
     # Compute safe normalizers
     def _safe_max(arr, default=1.0):
