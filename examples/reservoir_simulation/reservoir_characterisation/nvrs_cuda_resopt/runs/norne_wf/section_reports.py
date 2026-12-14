@@ -507,9 +507,15 @@ def _perwell_block(fd):
     get = lambda n, k: [sc * v for v in (r["hybrid"][k] if n == "PW-HYBRID" else r[k][n])]  # noqa: E731
     fmt = "{:.1f}" if use_r2 else "{:.3f}"
     Q = ("WOPR", "WWPR", "WGPR")
+    # surrogate-state scores (the states placement runs on; the hybrid is chosen on them when present)
+    sur = use_r2 and "leave_wells_out_sur_R2" in r and "leave_wells_out_sur_R2" in r["hybrid"]
+    names = [nm for nm in names if not sur or nm == "PW-HYBRID" or nm in r["heldout_sur_R2"]]
     rows = "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n == 'PW-HYBRID' else ''}><td>{html.escape(n)}</td>" +
                    "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_HO)) +
-                   "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_LWO)) + "</tr>" for n in names)
+                   "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_LWO)) +
+                   ("".join(f"<td>{fmt.format(v)}</td>" for v in get(n, "heldout_sur_R2")) +
+                    "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, "leave_wells_out_sur_R2")) if sur else "") +
+                   "</tr>" for n in names)
     fig, axs = plt.subplots(1, 3, figsize=(16, 4.5))
     x = np.arange(len(names))
     for q in range(3):
@@ -529,7 +535,12 @@ def _perwell_block(fd):
             "The per-well hybrid takes, per quantity, the model with the lowest error on wells never seen: "
             + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in pq.items()) + ".</p>"
             "<table><tr><th>Model</th>" + "".join(f"<th>{q} held-out{' R2 %' if use_r2 else ''}</th>" for q in Q) +
-            "".join(f"<th>{q} wells never seen{' R2 %' if use_r2 else ''}</th>" for q in Q) + "</tr>" + rows + "</table>"
+            "".join(f"<th>{q} wells never seen{' R2 %' if use_r2 else ''}</th>" for q in Q) +
+            ("".join(f"<th>{q} held-out, surrogate states R2 %</th>" for q in Q) +
+             "".join(f"<th>{q} wells never seen, surrogate states R2 %</th>" for q in Q) if sur else "") +
+            "</tr>" + rows + "</table>"
+            + (f"<p class='note'>First six columns: NVRS-CUDA states. The per-well hybrid is chosen on "
+               f"<b>{html.escape(r.get('pick_on', 'wells never seen'))}</b>.</p>" if sur else "")
             + img(fd / "wm_perwell.png", width=1400))
 
 
@@ -564,12 +575,22 @@ def build_ccr():
                 np.linalg.norm(a - t, axis=(0, 2)) / (np.linalg.norm(t, axis=(0, 2)) + 1e-9))
     S = {n: [stats(preds[n], slice(q * n_pr, (q + 1) * n_pr)) for q in range(3)] for n in names}
     pq = r["per_quantity"]
-    b = ("<p class='note'>The 11 candidate well models and the hybrid on the held-out members "
-         f"{members[0]}-{members[-1]} (never trained on) against NVRS-CUDA. The hybrid takes the best "
-         "candidate for each quantity and is carried to history matching, well placement and inference: "
-         + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in pq.items()) + ".</p>")
+    # b = ("<p class='note'>The 11 candidate well models and the hybrid on the held-out members "
+    #      f"{members[0]}-{members[-1]} (never trained on) against NVRS-CUDA. The hybrid takes the best "
+    #      "candidate for each quantity and is carried to history matching, well placement and inference: "
+    #      + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in pq.items()) + ".</p>")
+    # the same facts as a table (user, 2026-12-14)
+    _nc = len([n for n in names if not n.startswith("HYBRID")])
+    b = ("<h2>Well-model selection</h2><table>"
+         f"<tr><th>Candidates</th><td>{_nc} well models and the per-quantity hybrid</td></tr>"
+         f"<tr><th>Scored on</th><td>held-out members {members[0]}-{members[-1]} (never trained on), "
+         "against NVRS-CUDA</td></tr>"
+         "<tr><th>Hybrid</th><td>the best candidate for each quantity</td></tr>"
+         "<tr><th>Hybrid used by</th><td>history matching, well placement, inference</td></tr></table>"
+         "<table><tr><th>Quantity</th><th>Chosen well model</th></tr>"
+         + "".join(f"<tr><td><b>{q}</b></td><td>{html.escape(m)}</td></tr>" for q, m in pq.items()) + "</table>")
     rk = sorted(names, key=lambda n: np.mean([S[n][q][0] for q in range(3)]))
-    b += ("<h2>Competition: 11 well models and the hybrid</h2><table><tr><th>rank</th><th>Well model</th>" +
+    b += (f"<h2>Competition: {_nc} well models and the hybrid</h2><table><tr><th>rank</th><th>Well model</th>" +
           "".join(f"<th>{q} rel L2</th><th>{q} R\u00b2</th><th>{q} RMSE</th>" for q in Q) + "</tr>" +
           "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n.startswith('HYBRID') else ''}>"
                   f"<td>{i + 1}</td><td><span style='display:inline-block;width:12px;height:12px;margin-right:6px;"

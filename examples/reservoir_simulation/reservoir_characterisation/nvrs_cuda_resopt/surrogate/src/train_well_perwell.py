@@ -94,6 +94,7 @@ def load():
     ctrl = schedule_controls(str(SIM / "NORPT_NOKH.SCH"), wells)[si - 1]          # (T, n_pr, 4)
     ctx = grid_context(SIM) if USE_GEO else None
     X, Yw = build(P, So, Sg, Sw, K, Phi, comp, wells, ctrl, t, Y, ctx=ctx)
+    load.ctx = {"comp": comp, "ctrl": ctrl, "t": t, "geo": ctx}   # for the surrogate-state rows
     log(f"per-well rows: X {X.shape}, Y {Yw.shape}, report steps {si.tolist()}, {len(wells)} producers")
     # a NEW well (placement) has no history control: the median rate target of the open producers at
     # each report step, open flag 1 (saved in perwell_choice.json with the time axis)
@@ -235,6 +236,55 @@ def add_analytic(res, members, wells, Y_te):
     return pa
 
 
+def predict_with(name, m, X):
+    """A fitted candidate's scaled prediction on rows X."""
+    return pred_xgb(m, X) if name == "PW-XGB" else pred_torch(m, X.astype(np.float32))
+
+
+def surrogate_rows(members, wells):
+    """The per-well rows of the held-out members built from the SURROGATE's states (its closed-loop
+    rollout, eval110_rollout_heldout_fields.npz), in the row order of the NVRS rows, plus the fields
+    the analytical model reads.  Placement runs the well models on surrogate states, so the per-well
+    hybrid is chosen on these (user, 2026-12-14).  None when the rollout file is missing."""
+    f = WM / "eval110_rollout_heldout_fields.npz"
+    if not f.exists():
+        return None
+    z = np.load(f)
+    if list(np.asarray(z["members"])) != list(members):
+        log(f"surrogate rollout members {list(z['members'])} differ from the held-out members: NVRS-state choice")
+        return None
+    conv = sio.loadmat(DATA / "conversions.mat")
+    maxK, maxP = float(np.ravel(conv["maxK"])[0]), float(np.ravel(conv["maxP"])[0])
+    with gzip.open(DATA / "data_train.pkl.gz", "rb") as fh:
+        d = pickle.load(fh)
+    m = np.asarray(members)
+    K = np.asarray(d["permeability"], np.float32)[m, 0]
+    Phi = np.asarray(d["porosity"], np.float32)[m, 0]
+    act = np.asarray(d["Pressure"], np.float32)[m] > 0
+    del d
+    xyz = lambda a: np.moveaxis(np.asarray(a, np.float32), -3, -1)  # noqa: E731  (nz, nx, ny) -> (nx, ny, nz)
+    pp = xyz(z["pressure_pred"])
+    Ps = (pp / maxP if pp.max() > 2 else pp) * act                  # k / maxK, p / maxP as the NVRS rows
+    Sw, Sg, So = (xyz(z[k]) * act for k in ("water_pred", "gas_pred", "oil_pred"))
+    c = load.ctx
+    Xs = build(Ps, So, Sg, Sw, K, Phi, c["comp"], wells, c["ctrl"], c["t"], ctx=c["geo"])
+    q = AnalyticWellsRows(wells).rows(K * maxK, Ps * maxP, Sw, Sg, c["t"])
+    return Xs.astype(np.float32), q
+
+
+class AnalyticWellsRows:
+    """The analytical model's prediction as per-well rows (member-major, well-minor), sm3/day."""
+    def __init__(self, wells):
+        from utils.well_analytic import AnalyticWells
+        self.aw, self.n = AnalyticWells(wells, DEV), len(wells)
+
+    def rows(self, K, P, SW, SG, days):
+        q = self.aw.predict(np.asarray(K, np.float64), np.asarray(P, np.float64), np.asarray(SW, np.float64),
+                            np.asarray(SG, np.float64), np.asarray(days, float))
+        q = q.reshape(q.shape[0], q.shape[1], 3, self.n).transpose(0, 3, 1, 2)
+        return np.clip(q.reshape(-1, q.shape[2], 3), 0, None)
+
+
 def main():
     X, Yw, wells, si = load()
     n_pr = len(wells)
@@ -254,9 +304,14 @@ def main():
     # 1. held-out members, all producers
     tr, te = mem < n_tr, mem >= n_tr
     preds_ho = {}
+    sur = surrogate_rows(np.arange(n_tr, N), wells)          # (Xs, analytical rows) or None
+    sur_ho, sur_lwo = {}, {}
     for c in CANDS:
         t0 = time.time()
-        _, p = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[te])
+        # _, p = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[te])
+        m_, p = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[te])
+        if sur is not None:
+            sur_ho[c] = np.clip(predict_with(c, m_, sur[0]), 0, None) * ysc
         preds_ho[c] = np.clip(p, 0, None) * ysc
         res["heldout"][c] = rel(preds_ho[c], Yw[te])
         res["heldout_R2"][c] = r2(preds_ho[c], Yw[te])
@@ -276,9 +331,13 @@ def main():
         pos = np.searchsorted(rows_te, np.flatnonzero(sel))
         yt_lwo[pos] = Yw[sel]
         for c in CANDS:
-            _, p = fit_predict(c, X[fit_rows & ~in_val], Ys[fit_rows & ~in_val], X[fit_rows & in_val],
-                               Ys[fit_rows & in_val], X[sel])
+            # _, p = fit_predict(c, X[fit_rows & ~in_val], Ys[fit_rows & ~in_val], X[fit_rows & in_val],
+            #                    Ys[fit_rows & in_val], X[sel])
+            m_, p = fit_predict(c, X[fit_rows & ~in_val], Ys[fit_rows & ~in_val], X[fit_rows & in_val],
+                                Ys[fit_rows & in_val], X[sel])
             lwo[c][pos] = np.clip(p, 0, None) * ysc
+            if sur is not None:  # the same fold model on the surrogate's states of those wells
+                sur_lwo.setdefault(c, np.zeros_like(lwo[c]))[pos] = np.clip(predict_with(c, m_, sur[0][pos]), 0, None) * ysc
         log(f"[leave wells out] fold {fi + 1}/4 done: wells {[wells[w] for w in fw]}")
     for c in CANDS:
         res["leave_wells_out"][c] = rel(lwo[c], yt_lwo)
@@ -295,11 +354,31 @@ def main():
     # 3. hybrid per quantity, chosen on the leave-wells-out test
     # pick = {QN[q]: min(CANDS, key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
     # the analytical model competes too (user, 2026-12-14)
-    pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    # pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    # chosen on SURROGATE states, wells never seen (user, 2026-12-14): placement runs the models on the
+    # surrogate's states; NVRS states only when the surrogate rollout is missing
+    key = "leave_wells_out"
+    if sur is not None:
+        sur_ho[ANA] = sur_lwo[ANA] = sur[1]
+        for k, f in (("heldout_sur", rel), ("leave_wells_out_sur", rel), ("heldout_sur_R2", r2),
+                     ("leave_wells_out_sur_R2", r2)):
+            src = sur_ho if k.startswith("heldout") else sur_lwo
+            res[k] = {c: f(src[c], Yw[te] if k.startswith("heldout") else yt_lwo) for c in CANDS + (ANA,)}
+        key = "leave_wells_out_sur"
+        log("[surrogate states] R2 held-out | wells never seen: " + "; ".join(
+            f"{c} {np.round(res['heldout_sur_R2'][c], 3).tolist()} | {np.round(res['leave_wells_out_sur_R2'][c], 3).tolist()}"
+            for c in CANDS + (ANA,)))
+    res["pick_on"] = "surrogate states, wells never seen" if sur is not None else "NVRS states, wells never seen"
+    pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res[key][c][q]) for q in range(3)}
     hyb_ho = np.stack([preds_ho[pick[QN[q]]][..., q] for q in range(3)], -1)
     hyb_lwo = np.stack([lwo[pick[QN[q]]][..., q] for q in range(3)], -1)
     res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, yt_lwo),
                      "heldout_R2": r2(hyb_ho, Yw[te]), "leave_wells_out_R2": r2(hyb_lwo, yt_lwo)}
+    if sur is not None:  # the hybrid's scores on the surrogate's states, which it was chosen on
+        hs = np.stack([sur_ho[pick[QN[q]]][..., q] for q in range(3)], -1)
+        hl = np.stack([sur_lwo[pick[QN[q]]][..., q] for q in range(3)], -1)
+        res["hybrid"].update({"heldout_sur": rel(hs, Yw[te]), "leave_wells_out_sur": rel(hl, yt_lwo),
+                              "heldout_sur_R2": r2(hs, Yw[te]), "leave_wells_out_sur_R2": r2(hl, yt_lwo)})
     log(f"PW-HYBRID per quantity {pick}: held-out {np.round(res['hybrid']['heldout'], 3).tolist()}, "
         f"leave-wells-out {np.round(res['hybrid']['leave_wells_out'], 3).tolist()}")
 
@@ -343,7 +422,8 @@ def analytic_only():
     lw = {c: z[f"lwo__{c}"] for c in CANDS}
     ho[ANA] = pa
     lw[ANA] = pa[np.argsort(np.argsort(np.arange(len(pa))))]  # same row order as Y_true_lwo (all held-out rows)
-    pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    _k = "leave_wells_out_sur" if "leave_wells_out_sur" in res else "leave_wells_out"
+    pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res[_k][c][q]) for q in range(3)}
     hyb_ho = np.stack([ho[pick[QN[q]]][..., q] for q in range(3)], -1)
     hyb_lwo = np.stack([lw[pick[QN[q]]][..., q] for q in range(3)], -1)
     res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, z["Y_true_lwo"]),
