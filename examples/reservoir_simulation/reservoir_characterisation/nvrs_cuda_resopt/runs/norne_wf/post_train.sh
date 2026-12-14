@@ -82,6 +82,20 @@ step() {  # name, command...
   echo "== $n start ($(date))"; "$@"; local rc=$?
   echo "== $n exit $rc ($(date))"
   [[ $rc -eq 0 ]] || { echo "== STOPPED at $n"; exit $rc; }
+  section_page "$n"
+}
+# the GUI section page of a finished step (runs/norne_wf/reports/<section>.html), built here so it is ready
+# when the tab is opened; a failed build is logged and never stops the chain
+section_page() {
+  local s=""
+  case "$1" in
+    plot_metrics_run.py) s=train ;; moe_ccr.py) s=ccr ;; inference.py) s=compare ;; all_steps) s=allsteps ;;
+    run_inverse.py) s=hm ;; placement) s=place ;;
+  esac
+  [[ -z "$s" ]] && return 0
+  ( cd "$H" && python section_reports.py "$s" > /dev/null 2>&1 ) \
+    && echo "== section page $s built: runs/norne_wf/reports/$s.html ($(date))" \
+    || echo "== section page $s not built ($(date))"
 }
 cd "$R/surrogate/src"
 step plot_metrics_run.py python plot_metrics_run.py $OV
