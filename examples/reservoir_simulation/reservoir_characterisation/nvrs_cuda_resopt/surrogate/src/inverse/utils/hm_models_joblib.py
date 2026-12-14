@@ -111,7 +111,15 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
             ax.grid(alpha=0.3)
         h, lb = axs.ravel()[0].get_legend_handles_labels()
         fig.legend(h, lb, loc="lower right", bbox_to_anchor=(0.98, 0.04), fontsize=12)
-        fig.suptitle(f"{qn}: history-matched models against the true data (sm3/day)", fontsize=16)
+        # fig.suptitle(f"{qn}: history-matched models against the true data (sm3/day)", fontsize=16)
+        # the well rates are always on every report step (247 for Norne; user rule 2026-12-14): say so
+        # loudly on the figure and in the log when they are not
+        _nd = len([v for v in os.environ.get("NORNE_HM_DAYS", "").split(",") if v.strip()])
+        _bad = os.environ.get("NORNE_HM_ALL_STEPS", "0") == "1" and _nd and T != _nd
+        if _bad:
+            log(f"HM_MODELS WARNING: {qn} rates at {T} steps, the all-steps HM has {_nd}")
+        fig.suptitle(f"{qn}: history-matched models against the true data (sm3/day), {T} report steps"
+                     + (f"  WARNING: expected {_nd}" if _bad else ""), fontsize=16, color="red" if _bad else "black")
         fig.tight_layout(rect=(0, 0, 1, 0.97))
         fig.savefig(os.path.join(pdir, f"{qn}_models.png"), dpi=110)
         plt.close(fig)
