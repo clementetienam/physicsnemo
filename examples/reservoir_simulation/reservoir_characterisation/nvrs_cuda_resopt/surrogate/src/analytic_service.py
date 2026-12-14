@@ -37,6 +37,46 @@ def _err(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+def new_well_rates(M, tA, orat, dev):
+    """For perwell_service.py when its hybrid picks the analytical model for a quantity: returns
+    f(wells [(i, j, k1, k2)]) -> (W, len(tA), 3) sm3/day from the matched model M's states, the same
+    equations, BHP limit and time interpolation as main() below."""
+    import scipy.io as sio
+    from compare.sequential.misc_plotting_utils import read_compdats2
+    from utils.well_analytic import AnalyticWells
+    from utils.well_open_mask import deck_days
+    sim = SUR / "simulator_data"
+    _, producers, _ = read_compdats2(str(sim / "NORPT_NOKH.SCH"), str(sim / "summaryShort.inc"))
+    aw = AnalyticWells([e[-1] for e in producers], dev)
+    conv = sio.loadmat(SUR / "data" / "conversions.mat")
+    maxK = float(np.ravel(conv["maxK"])[0])
+    P = np.asarray(M["PRESSURE"], np.float32)
+    nx, ny, nz = P.shape[1:]
+    K = np.reshape(np.asarray(M["PERM"], np.float64), (nx, ny, nz), "F")
+    if float(K.max()) <= 1.0 + 1e-6:
+        K = K * maxK
+    SW, SG = (np.asarray(M[k], np.float32) for k in ("SWAT", "SGAS"))
+    days = deck_days(aw.deck)
+    si = np.ravel(conv["steppi_indices"]).astype(int) - 1
+    d_states = days[:P.shape[0]] if P.shape[0] == len(days) else days[si[:P.shape[0]]]
+    tA = np.asarray(tA, float)
+    A = len(d_states)
+    Wt = torch.as_tensor(np.stack([np.interp(tA, d_states, np.eye(A)[j]) for j in range(A)], 1), device=dev)
+    Pg, SWg, SGg = (torch.as_tensor(v, device=dev) for v in (P, SW, SG))
+    w = torch.as_tensor(aw.act, device=dev).float() * torch.clamp(1 - SWg, 0, 1)
+    preg = Wt @ ((w * Pg).sum((1, 2, 3)) / w.sum((1, 2, 3)).clamp_min(1e-12)).double()
+
+    def f(wells):
+        nw = aw.for_new_wells(wells, orat, bhp_min=BHP_MIN)
+        I, J, Kk = (torch.as_tensor(v, device=dev) for v in (nw.I, nw.J, nw.K))
+        p, sw, sg = ((Wt @ g[:, I, J, Kk].double())[None] for g in (Pg, SWg, SGg))
+        kx = torch.as_tensor(K[nw.I, nw.J, nw.K][None], device=dev)
+        q = nw.rates_at(kx, p, sw, sg, preg[None], np.zeros(len(tA), int))[0]
+        q = q.cpu().numpy() if torch.is_tensor(q) else np.asarray(q)
+        return q.reshape(len(tA), 3, len(wells)).transpose(2, 0, 1)
+    return f
+
+
 def main():
     if not torch.cuda.is_available():
         raise SystemExit("GPU only: no CUDA device")

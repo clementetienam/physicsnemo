@@ -71,7 +71,10 @@ def main():
     ctrl_c = np.array([_on(0), ctrl[:, 1].mean(), _on(2), 1.0])
     ctrl = np.tile(ctrl_c, (len(ctrl), 1))
     models = {}
+    ANA = "Analytic Peaceman"   # the per-well hybrid may pick the analytical model (2026-12-14)
     for c in sorted(set(ch["per_quantity"].values())):
+        if c == ANA:
+            continue
         if c == "PW-XGB":
             import xgboost as xgb
             ms = []
@@ -139,6 +142,10 @@ def main():
     ctrlA = np.stack([np.interp(tA, t10, ctrl[:T, c]) for c in range(ctrl.shape[1])], 1)
     TA = len(tA)
     pick = ", ".join(q + " " + ch["per_quantity"][q] for q in QN)
+    ana = None
+    if ANA in ch["per_quantity"].values():   # analytical rates at every report day, as analytic_service.py
+        from analytic_service import new_well_rates
+        ana = new_well_rates(M, tA, float(ctrl_c[0]), dev)
     _err(f"perwell_service: model {name} (best by R2: {hm['meta'].get('best_by_r2')}), {pick}, "
          f"{TA} report steps (states {"at every report day" if allsteps else f"at {T} trained steps, interpolated in time"}), grid {nx}x{ny}x{nz}")
     # print(json.dumps({"ready": True, "model": name, "t_days": t[:T].tolist()}), flush=True)
@@ -176,6 +183,8 @@ def main():
             # the other report days filled from those anchors (constant target: linear in time)
             r10 = np.zeros((len(X), T, 3))
             for q, qn in enumerate(QN):
+                if ch["per_quantity"][qn] == ANA:
+                    continue
                 kind, m = models[ch["per_quantity"][qn]]
                 if kind == "xgb":
                     p = m[q].predict(X.reshape(-1, X.shape[2])).reshape(len(X), T)
@@ -184,6 +193,11 @@ def main():
                         p = m(torch.tensor(X, device=dev)).cpu().numpy()[..., q]
                 r10[..., q] = np.clip(p, 0, None) * ysc[q]
             out = r10 if TA == T else fill_between_anchors(r10, t10, tA, None)
+            if ana is not None:
+                qa = ana([(int(w["i"]), int(w["j"]), int(w["k1"]), int(w["k2"])) for w in wells])  # (W, TA, 3)
+                for q, qn in enumerate(QN):
+                    if ch["per_quantity"][qn] == ANA:
+                        out[..., q] = qa[..., q]
             print(json.dumps({"t_days": tA.tolist(), "rates": out.tolist()}), flush=True)
         except Exception as ex:  # one bad plan must not end the service
             print(json.dumps({"error": f"{type(ex).__name__}: {ex}"}), flush=True)

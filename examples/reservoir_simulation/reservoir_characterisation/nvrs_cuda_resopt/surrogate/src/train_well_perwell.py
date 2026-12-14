@@ -286,11 +286,16 @@ def main():
         log(f"[leave wells out] {c}: rel L2 oil/water/gas {np.round(res['leave_wells_out'][c], 3).tolist()}, "
             f"R2 {np.round(res['leave_wells_out_R2'][c], 3).tolist()}")
     res["folds"] = [[wells[w] for w in fw] for fw in folds]
-    # the analytical well model on the same held-out rows, for the table (user, 2026-12-14)
-    add_analytic(res, np.arange(n_tr, N), wells, Yw[te])
+    # the analytical well model on the same held-out rows (user, 2026-12-14); nothing in it is fitted
+    # to a well, so its prediction on wells never seen is its held-out prediction (same row order)
+    pa = add_analytic(res, np.arange(n_tr, N), wells, Yw[te])
+    preds_ho[ANA] = pa
+    lwo[ANA] = pa
 
     # 3. hybrid per quantity, chosen on the leave-wells-out test
-    pick = {QN[q]: min(CANDS, key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    # pick = {QN[q]: min(CANDS, key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    # the analytical model competes too (user, 2026-12-14)
+    pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
     hyb_ho = np.stack([preds_ho[pick[QN[q]]][..., q] for q in range(3)], -1)
     hyb_lwo = np.stack([lwo[pick[QN[q]]][..., q] for q in range(3)], -1)
     res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, yt_lwo),
@@ -300,7 +305,7 @@ def main():
 
     # 4. final models on all producers, members 0..n_tr-1
     OUTM.mkdir(parents=True, exist_ok=True)
-    for c in sorted(set(pick.values())):
+    for c in sorted(set(pick.values()) - {ANA}):
         m, _ = fit_predict(c, X[tr & ~in_val], Ys[tr & ~in_val], X[in_val], Ys[in_val], X[:1])
         if c == "PW-XGB":
             for q, mq in enumerate(m):
@@ -331,7 +336,23 @@ def analytic_only():
     N = X.shape[0] // n_pr
     a, b = res["held_out_members"]
     te = np.repeat(np.arange(N), n_pr) >= a
-    add_analytic(res, np.arange(a, b + 1), wells, Yw[te])
+    pa = add_analytic(res, np.arange(a, b + 1), wells, Yw[te])
+    # re-pick the per-well hybrid with the analytical model in the competition, from the saved predictions
+    z = dict(np.load(WM / "perwell_heldout.npz"))
+    ho = {c: z[f"ho__{c}"] for c in CANDS}
+    lw = {c: z[f"lwo__{c}"] for c in CANDS}
+    ho[ANA] = pa
+    lw[ANA] = pa[np.argsort(np.argsort(np.arange(len(pa))))]  # same row order as Y_true_lwo (all held-out rows)
+    pick = {QN[q]: min(CANDS + (ANA,), key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
+    hyb_ho = np.stack([ho[pick[QN[q]]][..., q] for q in range(3)], -1)
+    hyb_lwo = np.stack([lw[pick[QN[q]]][..., q] for q in range(3)], -1)
+    res["hybrid"] = {"per_quantity": pick, "heldout": rel(hyb_ho, Yw[te]), "leave_wells_out": rel(hyb_lwo, z["Y_true_lwo"]),
+                     "heldout_R2": r2(hyb_ho, Yw[te]), "leave_wells_out_R2": r2(hyb_lwo, z["Y_true_lwo"])}
+    cj = OUTM / "perwell_choice.json"
+    c0 = json.loads(cj.read_text())
+    c0["per_quantity"] = pick
+    cj.write_text(json.dumps(c0, indent=1))
+    log(f"PW-HYBRID per quantity {pick}")
     jf.write_text(json.dumps(res, indent=1))
     log(f"added {ANA} to {jf}")
 
