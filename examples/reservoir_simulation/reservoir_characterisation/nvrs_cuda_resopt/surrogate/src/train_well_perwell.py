@@ -198,6 +198,43 @@ def r2(P, Y):
             for q in range(3)]
 
 
+ANA = "Analytic Peaceman"
+
+
+def analytic_rows(members, wells):
+    """The analytical Peaceman well model (utils/well_analytic.py, NVRS-CUDA's producer equations) on
+    the NVRS states of the given members, as (member, well) rows (len(members) n_pr, T, 3) in sm3/day,
+    the row order of the per-well data.  Nothing in it is fitted to a well, so a well it has never seen
+    is no different from a known one: its leave-wells-out score is its held-out score."""
+    from utils.well_analytic import AnalyticWells
+    conv = sio.loadmat(DATA / "conversions.mat")
+    maxK, maxP = float(np.ravel(conv["maxK"])[0]), float(np.ravel(conv["maxP"])[0])
+    with gzip.open(DATA / "data_train.pkl.gz", "rb") as f:
+        d = pickle.load(f)
+    m = np.asarray(members)
+    K = np.asarray(d["permeability"], np.float64)[m, 0] * maxK
+    P = np.asarray(d["Pressure"], np.float64)[m] * maxP
+    SW = np.asarray(d["Water_saturation"], np.float64)[m]
+    SG = np.asarray(d["Gas_saturation"], np.float64)[m]
+    days = np.asarray(d["Time"])[0, :, 0, 0, 0].astype(float)
+    del d
+    q = AnalyticWells(wells, DEV).predict(K, P, SW, SG, days)        # (n, T, 3 n_pr): oil | water | gas
+    n_pr = len(wells)
+    q = q.reshape(q.shape[0], q.shape[1], 3, n_pr).transpose(0, 3, 1, 2)  # (n, n_pr, T, 3)
+    return np.clip(q.reshape(-1, q.shape[2], 3), 0, None)
+
+
+def add_analytic(res, members, wells, Y_te):
+    """Adds the analytical model to perwell.json (scores only: the per-well hybrid still picks among
+    the learned per-well models; placement runs the analytical model as its own entrant)."""
+    pa = analytic_rows(members, wells)
+    for k, f in (("heldout", rel), ("leave_wells_out", rel), ("heldout_R2", r2), ("leave_wells_out_R2", r2)):
+        res.setdefault(k, {})[ANA] = f(pa, Y_te)
+    log(f"[analytical] {ANA}: R2 oil/water/gas {np.round(res['heldout_R2'][ANA], 3).tolist()} "
+        "(held-out members; the same on wells never seen: nothing is fitted to a well)")
+    return pa
+
+
 def main():
     X, Yw, wells, si = load()
     n_pr = len(wells)
@@ -249,6 +286,8 @@ def main():
         log(f"[leave wells out] {c}: rel L2 oil/water/gas {np.round(res['leave_wells_out'][c], 3).tolist()}, "
             f"R2 {np.round(res['leave_wells_out_R2'][c], 3).tolist()}")
     res["folds"] = [[wells[w] for w in fw] for fw in folds]
+    # the analytical well model on the same held-out rows, for the table (user, 2026-12-14)
+    add_analytic(res, np.arange(n_tr, N), wells, Yw[te])
 
     # 3. hybrid per quantity, chosen on the leave-wells-out test
     pick = {QN[q]: min(CANDS, key=lambda c: res["leave_wells_out"][c][q]) for q in range(3)}
@@ -283,5 +322,20 @@ def main():
     log(f"saved {OUTM} and {WM / 'perwell.json'}")
 
 
+def analytic_only():
+    """--analytic-only: add the analytical row to an existing perwell.json without refitting."""
+    jf = WM / "perwell.json"
+    res = json.loads(jf.read_text())
+    X, Yw, wells, si = load()
+    n_pr = len(wells)
+    N = X.shape[0] // n_pr
+    a, b = res["held_out_members"]
+    te = np.repeat(np.arange(N), n_pr) >= a
+    add_analytic(res, np.arange(a, b + 1), wells, Yw[te])
+    jf.write_text(json.dumps(res, indent=1))
+    log(f"added {ANA} to {jf}")
+
+
 if __name__ == "__main__":
-    main()
+    # main()
+    analytic_only() if "--analytic-only" in sys.argv else main()
