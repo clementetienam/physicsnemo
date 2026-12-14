@@ -170,10 +170,13 @@ torchrun --standalone --nproc_per_node=N train.py ... custom.model_Distributed=1
 torchrun --standalone --nproc_per_node=N run_inverse.py ... custom.model_Distributed=1
 ```
 
-**The simulator on its own** (any deck; Norne by default):
+**Run a single deck** (the simulator on its own, any deck; Norne if none is given). Output, fields,
+well rates, plots and `nvrs.log`, goes to `runs/nvrs_1gpu/` or `runs/nvrs_<N>gpu/`:
 
 ```bash
 bash nvrs_wf.sh nvrs                          # one GPU:  mpirun -n 1 nvrs_cuda NORNE.DATA
+bash nvrs_wf.sh nvrs my/DECK.DATA              # your own deck on one GPU
+CUDA_VISIBLE_DEVICES=2 bash nvrs_wf.sh nvrs my/DECK.DATA   # ... on GPU 2
 bash nvrs_wf.sh nvrs-mpi                      # every GPU of the node: mpirun -n <GPUs> nvrs_cuda NORNE.DATA
 bash nvrs_wf.sh nvrs-mpi my/DECK.DATA 4       # another deck on 4 GPUs
 ```
