@@ -409,6 +409,20 @@ def build_hm():
     pngs = sorted(HM.glob("*.png"), key=os.path.getmtime)
     for p in pngs:
         b += f"<h2>{html.escape(p.stem.replace('_', ' '))}</h2>" + img(p, width=1200)
+    # WOPR, WWPR and WGPR of the P10 / P50 / P90 members, every HM model (best, mean, champions) and the
+    # best / mean / aREKI models one by one (user, 2026-12-14: these were in the sub-folders, never on the page)
+    Q = ("WOPR", "WWPR", "WGPR")
+    groups = [("P10 / P50 / P90 members of the posterior ensemble", "PERCENTILE", [f"{q}.png" for q in Q] + [f"HISTOGRAM_{q}.png" for q in Q]),
+              ("Every history-matched model (best, mean, champions) against NVRS-CUDA", "HM_MODELS_PLOTS",
+               [f"{q}_models.png" for q in Q] + ["R2_models.png"]),
+              ("Best member", "BEST_RESERVOIR_MODEL", [f"{q}_MODEL.png" for q in Q]),
+              ("Ensemble mean", "MEAN_RESERVOIR_MODEL", [f"{q}_MODEL.png" for q in Q]),
+              ("aREKI", "ADAPT_REKI", [f"{q}_MODEL.png" for q in Q])]
+    for title, sub, files in groups:
+        have = [HM / sub / f for f in files if (HM / sub / f).exists()]
+        if have:
+            b += f"<h2>{html.escape(title)}</h2>" + "".join(
+                f"<h3>{html.escape(p.stem.replace('_', ' '))}</h3>" + img(p, width=1200) for p in have)
     return write("hm", page("Norne history matching", b))
 
 

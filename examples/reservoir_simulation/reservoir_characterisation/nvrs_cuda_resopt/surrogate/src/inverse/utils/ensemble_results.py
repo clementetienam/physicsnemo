@@ -579,7 +579,9 @@ def process_final_results(
     if dist.rank == 0:
         os.chdir(to_absolute_path("../RESULTS/HM_RESULTS/ADAPT_REKI"))
         #plot_rsm_single(np.squeeze(yycheck[:, :, :N_pr],         axis=0), Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_single(np.squeeze(yycheck[:, :, :N_pr],         axis=0), Time_unie1, N_pr, well_names, "WOPR")  # all three rates (user, 2026-12-14)
         #plot_rsm_single(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0), Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_single(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0), Time_unie1, N_pr, well_names, "WWPR")  # all three rates (user, 2026-12-14)
         plot_rsm_single(np.squeeze(yycheck[:, :, 2*N_pr:3*N_pr], axis=0), Time_unie1, N_pr, well_names, "WGPR")
 
         Plot_petrophysical(
@@ -661,8 +663,12 @@ def process_final_results(
                   "PhysicsNeMo", well_names, N_pr)
         # plot_rsm_percentile_model(np.squeeze(yycheck[:, :, :N_pr],         axis=0),
                                   # True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_percentile_model(np.squeeze(yycheck[:, :, :N_pr],         axis=0),
+                                  True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")  # all three rates (user, 2026-12-14)
         # plot_rsm_percentile_model(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0),
                                   # True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_percentile_model(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0),
+                                  True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")  # all three rates (user, 2026-12-14)
         plot_rsm_percentile_model(np.squeeze(yycheck[:, :, 2*N_pr:3*N_pr], axis=0),
                                   True_mat[:, 2*N_pr:3*N_pr], Time_unie1, N_pr, well_names, "WGPR")
         os.chdir(oldfolder)
@@ -723,7 +729,9 @@ def process_final_results(
     if dist.rank == 0:
         os.chdir(to_absolute_path("../RESULTS/HM_RESULTS/BEST_RESERVOIR_MODEL"))
         #plot_rsm_single(np.squeeze(yycheck[:, :, :N_pr],         axis=0), Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_single(np.squeeze(yycheck[:, :, :N_pr],         axis=0), Time_unie1, N_pr, well_names, "WOPR")  # all three rates (user, 2026-12-14)
         #plot_rsm_single(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0), Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_single(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0), Time_unie1, N_pr, well_names, "WWPR")  # all three rates (user, 2026-12-14)
         plot_rsm_single(np.squeeze(yycheck[:, :, 2*N_pr:3*N_pr], axis=0), Time_unie1, N_pr, well_names, "WGPR")
         Plot_petrophysical(
             yes_best["PERM"], yes_best["PORO"],
@@ -796,8 +804,12 @@ def process_final_results(
                   "PhysicsNeMo", well_names, N_pr)
         # plot_rsm_percentile_model(np.squeeze(yycheck[:, :, :N_pr],         axis=0),
                                   # True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_percentile_model(np.squeeze(yycheck[:, :, :N_pr],         axis=0),
+                                  True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")  # all three rates (user, 2026-12-14)
         # plot_rsm_percentile_model(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0),
                                   # True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_percentile_model(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0),
+                                  True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")  # all three rates (user, 2026-12-14)
         plot_rsm_percentile_model(np.squeeze(yycheck[:, :, 2*N_pr:3*N_pr], axis=0),
                                   True_mat[:, 2*N_pr:3*N_pr], Time_unie1, N_pr, well_names, "WGPR")
         os.chdir(oldfolder)
@@ -848,7 +860,9 @@ def process_final_results(
     if dist.rank == 0:
         os.chdir(to_absolute_path("../RESULTS/HM_RESULTS/MEAN_RESERVOIR_MODEL"))
         #plot_rsm_single(np.squeeze(yycheck[:, :, :N_pr],         axis=0), Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_single(np.squeeze(yycheck[:, :, :N_pr],         axis=0), Time_unie1, N_pr, well_names, "WOPR")  # all three rates (user, 2026-12-14)
         #plot_rsm_single(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0), Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_single(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0), Time_unie1, N_pr, well_names, "WWPR")  # all three rates (user, 2026-12-14)
         plot_rsm_single(np.squeeze(yycheck[:, :, 2*N_pr:3*N_pr], axis=0), Time_unie1, N_pr, well_names, "WGPR")
         Plot_petrophysical(
             yes_mean["PERM"], yes_mean["PORO"],
@@ -921,8 +935,12 @@ def process_final_results(
                   "PhysicsNeMo", well_names, N_pr)
         # plot_rsm_percentile_model(np.squeeze(yycheck[:, :, :N_pr],         axis=0),
                                   # True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")
+        plot_rsm_percentile_model(np.squeeze(yycheck[:, :, :N_pr],         axis=0),
+                                  True_mat[:, :N_pr],         Time_unie1, N_pr, well_names, "WOPR")  # all three rates (user, 2026-12-14)
         # plot_rsm_percentile_model(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0),
                                   # True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")
+        plot_rsm_percentile_model(np.squeeze(yycheck[:, :, N_pr:2*N_pr],   axis=0),
+                                  True_mat[:, N_pr:2*N_pr],   Time_unie1, N_pr, well_names, "WWPR")  # all three rates (user, 2026-12-14)
         plot_rsm_percentile_model(np.squeeze(yycheck[:, :, 2*N_pr:3*N_pr], axis=0),
                                   True_mat[:, 2*N_pr:3*N_pr], Time_unie1, N_pr, well_names, "WGPR")
         os.chdir(oldfolder)
