@@ -198,7 +198,9 @@ def _forward_body(base, title_note, member, rates_base=None):
         elif rates_base is not None:
             tag = " (the 10 trained steps: the 247-step run has not finished yet)"
         b += (f"<details {'open' if i == 0 else ''}><summary>{HEAD_NAME[h]}: accuracy and well rates</summary>"
-              f"{img(d / 'R2L2.png', 'Pressure and saturation accuracy per report step')}"
+              # f"{img(d / 'R2L2.png', 'Pressure and saturation accuracy per report step')}"
+              # movie at the 10 trained steps (above); R2/L2 over all 247 from the all-steps run (user 2026-12-14)
+              f"{img((rd if (rd / 'R2L2.png').exists() else d) / 'R2L2.png', 'Pressure and saturation accuracy per report step' + tag)}"
               f"{img(rd / 'WOPR.png', 'WOPR: oil production rate per well' + tag, 1800)}"
               f"{img(rd / 'WWPR.png', 'WWPR: water production rate per well' + tag, 1800)}"
               f"{img(rd / 'WGPR.png', 'WGPR: gas production rate per well' + tag, 1800)}"
