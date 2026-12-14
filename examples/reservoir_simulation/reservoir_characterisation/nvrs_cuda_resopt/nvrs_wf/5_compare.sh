@@ -24,6 +24,7 @@
 STAGE=compare; source "$(dirname "$0")/env.sh"
 banner "surrogate vs NVRS-CUDA, 10 trained steps" "Norne: ~5 min on one Ada"
 section "compare"
+bash "$H/clear_logs.sh" compare                                      # earlier compare logs to stale_logs/
 cd "$SRC"
 run env CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2
 page compare

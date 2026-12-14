@@ -256,10 +256,12 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `NGPU`, `CUDA_VISIBLE_DEVICES` | every GPU | how many and which GPUs |
 | `NTRAIN`, `NVAL` | 110, 10 | members simulated for training; how many of them are held out |
 | `NORNE_MAX_STEPS` | 300 | maximum training epochs |
-| `STATE_MODEL` | UFNO | FNO or UFNO for pressure and saturations |
+| `STATE_MODEL` | from `DECK_CONFIG.yaml` (`state_model`, UFNO) | FNO or UFNO for pressure and saturations, when training; inference always uses what was trained |
 | `ASSIM_STEPS` | 200 | history matching assimilates report steps 1 to this one |
 | `PLACE_MODEL` | AUTO | matched model used for placement: AUTO, P10, P50, P90, BEST, MEAN |
 | `NVRS_PER_GPU` | 3 | simulator runs at a time per GPU while labelling |
+| `NVRS_GPU`, `PLACE_GPU` | the first GPU in use | the GPU for the NVRS-CUDA checks (true data, history-matching champions) and for placement |
+| `NVRS_SCRATCH` | none | a fast local folder for simulator output while labelling (written straight into each run folder by default) |
 
 Example: `NGPU=4 NORNE_WALL_H=3.6 bash nvrs_wf.sh all`
 

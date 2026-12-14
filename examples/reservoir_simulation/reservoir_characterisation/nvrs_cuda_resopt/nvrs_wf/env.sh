@@ -37,6 +37,10 @@ export PYTHONPATH="$R:${PYTHONPATH:-}"                            # the resopt p
 NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}                              # GPUs to use (default: every GPU on the node)
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((NGPU - 1)))}
 GPU0=${CUDA_VISIBLE_DEVICES%%,*}                                     # the GPU single-GPU stages use
+export NVRS_GPU=${NVRS_GPU:-$GPU0}                                   # NVRS-CUDA checks (true data, HM champions); code default is GPU 1
+export PLACE_GPU=${PLACE_GPU:-$GPU0}                                 # placement services and its NVRS-CUDA check
+export NVRS_SCRATCH=${NVRS_SCRATCH:-none}                            # simulator output straight into each run folder
+                                                                     # (the default, /root/nvrs_scratch, is not writable as a normal user)
 # ── THE CASE ─────────────────────────────────────────────────────────────────────────────────────
 # The reservoir model (deck, grid, prior, wells) is set in surrogate/src/conf/DECK_CONFIG.yaml
 # (DECK:, nx/ny/nz, type_geo, the well lists).  The shipped example is Norne.  For another field,
@@ -45,8 +49,10 @@ CASE_NAME=${CASE_NAME:-$(grep -m1 '^ *DECK:' "$SRC/conf/DECK_CONFIG.yaml" | sed 
 NTRAIN=${NTRAIN:-110}                       # members simulated for training (the last NVAL are held out)
 NVAL=${NVAL:-10}
 export NORNE_VAL_FRAC=$(python -c "print($NVAL/$NTRAIN)")           # (the code's knobs keep their NORNE_ prefix)
-export NORNE_MAXP_BAR=${MAXP_BAR:-600}                              # pressure scale, bar
-export NORNE_PRESSURE_MODEL=${STATE_MODEL:-UFNO} NORNE_SATURATION_MODEL=${STATE_MODEL:-UFNO}   # FNO or UFNO
+export NORNE_MAXP_BAR=${MAXP_BAR:-600}                              # pressure scale, bar (the code's default)
+# the state networks are FNO or UFNO as DECK_CONFIG.yaml's state_model says; STATE_MODEL overrides it for
+# training only (inference always rebuilds what was trained, from MODELS/PINO/checkpoints_*/arch.json)
+[[ -n "${STATE_MODEL:-}" ]] && export NORNE_PRESSURE_MODEL=$STATE_MODEL NORNE_SATURATION_MODEL=$STATE_MODEL
 export NORNE_HM_ALL_STEPS=1 NORNE_HM_ASSIM_STEPS=${ASSIM_STEPS:-200}   # HM on every report step, assimilate up to this one
 NVRS_PER_GPU=${NVRS_PER_GPU:-3}                                     # simulator runs at a time per GPU while labelling
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -54,7 +60,7 @@ ARGS="custom.fno_type=PINO custom.ntrain=$NTRAIN custom.interest=No custom.enter
 # the well head is loaded the way it was trained (per-well or fixed), read from the checkpoint
 WH="$R/surrogate/MODELS/PINO/checkpoints_peacemann/pino_peacemann_forward_model.pth"
 if [[ -z "${NORNE_WELL_HEAD_LAYOUT:-}" && -f "$WH" ]]; then
-  export NORNE_WELL_HEAD_LAYOUT=$(python -c "import torch,sys; sd=torch.load(sys.argv[1], map_location='cpu'); print('perwell' if any(k.split('module.')[-1].startswith('inner.') for k in sd) else 'fixed')" "$WH" | tail -1)
+  export NORNE_WELL_HEAD_LAYOUT=$(python -c "import torch,sys; sd=torch.load(sys.argv[1], map_location='cuda'); print('perwell' if any(k.split('module.')[-1].startswith('inner.') for k in sd) else 'fixed')" "$WH" | tail -1)
 fi
 
 page() {     # page NAME: build runs/norne_wf/reports/NAME.html and say where it is

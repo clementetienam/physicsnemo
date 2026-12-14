@@ -25,6 +25,7 @@
 STAGE=allsteps; source "$(dirname "$0")/env.sh"
 banner "surrogate vs NVRS-CUDA, every report step" "Norne: ~15 min on one Ada"
 section "allsteps"
+bash "$H/clear_logs.sh" allsteps                                     # earlier all-steps logs to stale_logs/
 cd "$SRC"
 run env CUDA_VISIBLE_DEVICES=$GPU0 NORNE_ALL_STEPS=1 python inference.py $ARGS custom.model_Distributed=2
 page allsteps

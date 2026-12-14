@@ -106,13 +106,20 @@ class PerWellForward:
 
     SERVICE, LABEL = "perwell_service.py", "per-well hybrid"
 
-    def __init__(self, t_end=3650.0, venv="/root/physicsnemo_venv", src=None, gpu="1"):
+    # def __init__(self, t_end=3650.0, venv="/root/physicsnemo_venv", src=None, gpu="1"):
+    def __init__(self, t_end=3650.0, venv=None, src=None, gpu="1"):
+        import sys as _sys
         import threading
+        # the environment the service runs in: NORNE_VENV if set; from Windows the WSL venv; on Linux the
+        # Python running this (a venv or the container's own); activated only if it has bin/activate
+        venv = venv or os.environ.get("NORNE_VENV") or ("/root/physicsnemo_venv" if os.name == "nt" else _sys.prefix)
         src = src or _wsl_path(Path(__file__).resolve().parents[2] / "surrogate" / "src")
         # cmd = (f"source {venv}/bin/activate && cd {src} && CUDA_DEVICE_ORDER=PCI_BUS_ID "
         #        f"CUDA_VISIBLE_DEVICES={gpu} python -u perwell_service.py")
-        cmd = (f"source {venv}/bin/activate && cd {src} && CUDA_DEVICE_ORDER=PCI_BUS_ID "
-               f"CUDA_VISIBLE_DEVICES={gpu} python -u {self.SERVICE}")
+        # cmd = (f"source {venv}/bin/activate && cd {src} && CUDA_DEVICE_ORDER=PCI_BUS_ID "
+        #        f"CUDA_VISIBLE_DEVICES={gpu} python -u {self.SERVICE}")
+        cmd = (f"{{ [ -f {venv}/bin/activate ] && source {venv}/bin/activate; true; }} && cd {src} && "
+               f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} python -u {self.SERVICE}")
         argv = ["wsl", "-e", "bash", "-lc", cmd] if os.name == "nt" else ["bash", "-lc", cmd]
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         import json as _json
@@ -173,6 +180,8 @@ _SCHED = re.compile(r"^\s*SCHEDULE\b", re.M)
 
 def _wsl_path(p: Path) -> str:
     p = p.resolve()
+    if os.name != "nt":          # already a Linux path (a cluster or bare-metal run): no drive letter to map
+        return p.as_posix()
     return f"/mnt/{p.drive[0].lower()}{p.as_posix()[2:]}"
 
 

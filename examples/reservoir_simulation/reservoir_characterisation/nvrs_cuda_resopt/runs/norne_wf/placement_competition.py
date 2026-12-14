@@ -88,6 +88,9 @@ def search(kind):
 
 def main():
     from resopt.optim.forward import AnalyticForward, CRMProxy, NVRSForward, PerWellForward
+    # PLACE_GPU (nvrs_wf.sh place): the GPU for the forward services and the NVRS-CUDA check, in place of
+    # placement.yaml's perwell_gpu / workflow.gpus (GPU 1 on the workstation)
+    _PLACE_GPU = os.environ.get("PLACE_GPU", "").strip()
     from resopt.optim.npv import Economics, npv
     from resopt.optim.wells import Plan, Well
     import numpy as np
@@ -118,19 +121,22 @@ def main():
         fwds["proxy"] = CRMProxy(np.load(pf), act, t_end=c["horizon_days"],
                                  primary_rate=c.get("proxy_primary_rate", 1650.0))
     try:
-        fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+        # fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+        fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
     except Exception as ex:
         print(f"   per-well forward not available for the cross-check: {ex}", flush=True)
     if "analytic" in ENTRANTS:
         try:
-            fwds["analytic"] = AnalyticForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+            # fwds["analytic"] = AnalyticForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+            fwds["analytic"] = AnalyticForward(t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
         except Exception as ex:
             print(f"   analytical forward not available for the cross-check: {ex}", flush=True)
     # _pw = fwds.get("perwell")
     _pw = fwds.get("perwell") or fwds.get("analytic")  # both give a new producer the same oil-rate target
     nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda",
                      t_end=float(_pw.t[-1]) if _pw is not None else c["horizon_days"],
-                     gpus=pipeline.cfg()["workflow"]["gpus"], keep_history=True,
+                     # gpus=pipeline.cfg()["workflow"]["gpus"], keep_history=True,
+                     gpus=[int(_PLACE_GPU)] if _PLACE_GPU else pipeline.cfg()["workflow"]["gpus"], keep_history=True,
                      prod_orat=getattr(_pw, "orat", None))
     rows, n_nvrs = {}, 0
     for k, res in results.items():

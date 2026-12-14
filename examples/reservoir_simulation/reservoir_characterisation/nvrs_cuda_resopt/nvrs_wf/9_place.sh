@@ -27,5 +27,5 @@ banner "well placement on the ${PLACE_MODEL:-AUTO} matched model" "Norne: ~1 h o
 section "matched model -> deck"
 run env CUDA_VISIBLE_DEVICES=$GPU0 python "$H/hm_to_deck.py" --which "${PLACE_MODEL:-AUTO}"
 section "placement"
-cd "$R" && run env CUDA_VISIBLE_DEVICES=$GPU0 NVRS_GPU=0 python "$H/placement_competition.py"
+cd "$R" && run python "$H/placement_competition.py"                 # GPU: PLACE_GPU (env.sh)
 page place
