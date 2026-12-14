@@ -146,6 +146,29 @@ bash nvrs_wf.sh list            # which steps are finished, and the result pages
 bash nvrs_wf.sh reset hm        # run "hm" again next time (no data deleted)
 ```
 
+### 4. Run one reservoir deck (the simulator only)
+
+To simulate a single deck with NVRS-CUDA, without the surrogate or anything else:
+
+```bash
+bash nvrs_wf.sh nvrs path/to/MYDECK.DATA                 # one GPU
+bash nvrs_wf.sh nvrs-mpi path/to/MYDECK.DATA --gpus 4    # 4 GPUs with MPI (the grid is split between them)
+```
+
+Leave out the deck to run Norne (`bash nvrs_wf.sh nvrs`). To pick the GPU for a one-GPU run:
+`CUDA_VISIBLE_DEVICES=2 bash nvrs_wf.sh nvrs path/to/MYDECK.DATA`.
+
+| | What runs underneath | Output |
+|---|---|---|
+| `nvrs` | `mpirun -n 1 nvrs_cuda MYDECK.DATA` | `runs/nvrs_1gpu/` |
+| `nvrs-mpi ... --gpus N` | `mpirun -n N nvrs_cuda MYDECK.DATA`, one MPI rank per GPU | `runs/nvrs_<N>gpu/` |
+
+The output folder holds the fields, the well rates, the plots NVRS-CUDA draws at the end and `nvrs.log`.
+Any OPM/Eclipse-style deck NVRS-CUDA reads works; the recommended solver settings are NVRS-CUDA's
+defaults, so a plain deck runs with them. Over several nodes, call the binary with your launcher:
+`srun -N 2 --ntasks-per-node=4 --gpus-per-node=4 $NVRS_CUDA_DIR/nvrs_cuda MYDECK.DATA`. For Norne one
+GPU is fastest; several GPUs pay off from about a million cells.
+
 ### What each command does
 
 | Command | What it does | Needs | Writes | Result page |
@@ -205,20 +228,7 @@ What runs underneath (each step prints it):
 
 A run of several GPUs saves checkpoints that a single-GPU run can resume, and the other way round.
 
-**Run a single deck** (the simulator on its own, any deck; Norne if none is given). Output, fields,
-well rates, plots and `nvrs.log`, goes to `runs/nvrs_1gpu/` or `runs/nvrs_<N>gpu/`:
-
-```bash
-bash nvrs_wf.sh nvrs                          # one GPU:  mpirun -n 1 nvrs_cuda NORNE.DATA
-bash nvrs_wf.sh nvrs my/DECK.DATA              # your own deck on one GPU
-CUDA_VISIBLE_DEVICES=2 bash nvrs_wf.sh nvrs my/DECK.DATA   # ... on GPU 2
-bash nvrs_wf.sh nvrs-mpi                      # every GPU of the node: mpirun -n <GPUs> nvrs_cuda NORNE.DATA
-bash nvrs_wf.sh nvrs-mpi my/DECK.DATA 4       # another deck on 4 GPUs
-```
-
-With MPI, each rank takes one GPU and part of the grid. Over several nodes, call the binary with
-your launcher: `srun -N 2 --ntasks-per-node=4 --gpus-per-node=4 $NVRS_CUDA_DIR/nvrs_cuda DECK.DATA`.
-For Norne one GPU is fastest; several GPUs pay off from about a million cells.
+To run one deck in the simulator on one GPU or several, see step 4 above.
 
 ### See the results
 
