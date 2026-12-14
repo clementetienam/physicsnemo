@@ -228,6 +228,11 @@ class WellHybrid:
     def predict_model(self, name, X_states, fno_model, rock, fields=None):
         """Scaled prediction (N, T, 66) of one candidate."""
         kind, det = SPEC[name]
+        # X_states may carry the per-well head's extra columns (utils/well_extras.py): only the
+        # 1-D FNO reads them, every other candidate the 4 n + 2 it was trained on
+        if kind != "fno":
+            from utils.well_extras import base
+            X_states = base(X_states, self.max_out.size // 3)
         if kind == "analytic":
             return self._analytic(det, fields)
         if kind == "fno":

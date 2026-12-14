@@ -1371,11 +1371,20 @@ def Forward_model_ensemble(
     # the allocations below are for the well model's steps (all report steps when compact)
     _steppi_keep = steppi
     steppi = _S_out
+    # the per-well head also reads well-cell pressure and the controls: 5 n more columns, built
+    # below as in training (utils/well_extras.py); every other well model reads the first n_chan
+    from utils.well_extras import extras_on as _xon, N_EXTRA as _NX
+    _extras = run_fno and _xon()
+    n_chan_fno = n_chan + (_NX * N_pr if _extras else 0)
     if run_fno:
-        innn_fno_full  = np.zeros((N, n_chan, steppi))
-        innn_fno_local = (np.zeros((N_local, n_chan, steppi))
+        # innn_fno_full  = np.zeros((N, n_chan, steppi))
+        # innn_fno_local = (np.zeros((N_local, n_chan, steppi))
+        #                   if N_local > 0
+        #                   else np.zeros((0, n_chan, steppi)))
+        innn_fno_full  = np.zeros((N, n_chan_fno, steppi))
+        innn_fno_local = (np.zeros((N_local, n_chan_fno, steppi))
                           if N_local > 0
-                          else np.zeros((0, n_chan, steppi)))
+                          else np.zeros((0, n_chan_fno, steppi)))
     if run_ccr:
         innn_ccr_full  = np.zeros((N, steppi, n_chan))
         innn_ccr_local = (np.zeros((N_local, steppi, n_chan))
@@ -1415,6 +1424,17 @@ def Forward_model_ensemble(
             # time in days, as the well models were trained (Get_data_FFNN, then / max_inn_fcn)
             a4[k, 0] = Time_usee[k, :, :, :][0, 0, 0] * float(np.ravel(maxT)[0])
         inn1 = np.hstack((permxx, a1, a5, a2, a3, a4))   # shape (steppi, n_chan)
+        if _extras:  # well-cell pressure (as So / Sg / Sw) and the controls at each row's report step
+            from utils.well_extras import well_pressure as _wpr, controls as _wctl, steps_of_days as _wsd
+            _pw = _wpr(presure_use[:_steppi_keep], well_indices,
+                       lambda T, wi, f: _get_dyna_gpu(T, wi, f, device))
+            _rd = _days_full if _compact else a4[:, 0]
+            try:
+                from hydra.utils import to_absolute_path as _tap2
+                _deck = _tap2(cfg.custom.DECK)
+            except Exception:
+                _deck = None
+            _ext1 = (_to_all_steps(_pw) if _compact else _pw, _wctl(_wsd(_rd, _deck), list(well_indices), _deck))
         if _compact:  # anchors -> every report step; the time column is the exact day
             inn1 = _to_all_steps(inn1)
             inn1[:, -1] = _days_full
@@ -1427,7 +1447,10 @@ def Forward_model_ensemble(
         if run_fno:
             inn1_fno = fit_operation(inn1, target_min, target_max,
                                      min_inn_fcn, max_inn_fcn)
-            innn_fno_local[local_idx, :, :] = inn1_fno.T   # (n_chan, steppi)
+            # innn_fno_local[local_idx, :, :] = inn1_fno.T   # (n_chan, steppi)
+            if _extras:
+                inn1_fno = np.hstack([inn1_fno, _ext1[0], _ext1[1]])
+            innn_fno_local[local_idx, :, :] = inn1_fno.T   # (n_chan_fno, steppi)
         if run_ccr:
             inn1_ccr = fit_operation(inn1, target_min, target_max,min_inn_fcn, max_inn_fcn)
             innn_ccr_local[local_idx, :, :] = inn1_ccr     # (steppi, n_chan)
@@ -1485,7 +1508,9 @@ def Forward_model_ensemble(
             temp = innn_fno_t[indices_local[c0:c0 + 256]]   # (b, n_chan, steppi)
             with torch.no_grad():
                 if modelPl is not None:  # (b, steppi, n_chan) -> (b, steppi, 66) -> (b, 66, steppi)
-                    out1 = (modelPl(temp.transpose(1, 2)).transpose(1, 2)).detach().cpu().numpy() * rate_scale_on_axis(max_out_fcn, 1, 3)
+                    # out1 = (modelPl(temp.transpose(1, 2)).transpose(1, 2)).detach().cpu().numpy() * rate_scale_on_axis(max_out_fcn, 1, 3)
+                    # the LSTM reads the 4 n + 2 columns only (the extras are the per-well FNO's)
+                    out1 = (modelPl(temp[:, :n_chan].transpose(1, 2)).transpose(1, 2)).detach().cpu().numpy() * rate_scale_on_axis(max_out_fcn, 1, 3)
                 else:
                     out1 = modelPe(temp).detach().cpu().numpy() * rate_scale_on_axis(max_out_fcn, 1, 3)
             ouut_local.append(out1)

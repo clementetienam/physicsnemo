@@ -665,6 +665,12 @@ def load_and_setup_training_data(
     data2n = {key: value.transpose(0, 2, 1) for key, value in data2.items()}
     for key in data2n:
         data2n[key][data2n[key] <= 0] = 0
+    # the per-well head also reads well-cell pressure and the well controls (utils/well_extras.py)
+    from utils.well_extras import extras_on, extend_saved
+    if extras_on():
+        data2n["X"] = extend_saved(data2n["X"], "data_train.pkl.gz")
+        if dist.rank == 0:
+            logger.info(f"  well-model inputs + well-cell pressure and controls: {data2n['X'].shape}")
     # extract_data.py writes the same members to data_train and data_test (only the gzip header,
     # which stores the file name, differs).  When the compressed payloads are identical, reuse the
     # training arrays instead of loading and processing a second copy: at 200 members that copy
@@ -983,6 +989,8 @@ def load_and_setup_training_data(
     data2n_test = {key: value.transpose(0, 2, 1) for key, value in data2_test.items()}
     for key in data2n_test:
         data2n_test[key][data2n_test[key] <= 0] = 0
+    if extras_on():
+        data2n_test["X"] = extend_saved(data2n_test["X"], "data_train.pkl.gz" if _test_is_train else "data_test.pkl.gz")
     input_keys = []
     if "PERM" in input_variables:
         input_keys.append("perm")

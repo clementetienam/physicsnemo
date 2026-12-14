@@ -173,6 +173,14 @@ def main():
         F_ana["sur"].append((ps, sws, sgs))
         F_ana["days"] = t[:, 0, 0, 0]
     X_nvrs, X_sur = np.stack(X_nvrs), np.stack(X_sur)
+    # the per-well 1-D FNO also reads well-cell pressure and the controls (utils/well_extras.py),
+    # built as in training and inference from each input's own pressure
+    from utils import well_extras as wex
+    EXT = {}
+    if wex.extras_on():
+        _ctl = wex.controls(wex.steps_of_days(F_ana["days"]), list(wi))
+        for X, key in ((X_nvrs, "nv"), (X_sur, "sur")):
+            EXT[id(X)] = np.stack([np.hstack([wex.well_pressure(f[0], wi), _ctl]) for f in F_ana[key]])
     dx = np.abs(X_nvrs - X_saved[mem]).max()
     print(f"input builder vs saved training inputs: max |diff| {dx:.2e} (scaled units)", flush=True)
     # if dx > 1e-3:
@@ -208,6 +216,8 @@ def main():
     lstm = load_lstm_well_model(str(lstm_p), dev) if lstm_p.exists() else None
 
     def run_fno(X):
+        if id(X) in EXT:
+            X = np.concatenate([X, EXT[id(X)]], -1)
         with torch.no_grad():
             out = fno(torch.tensor(X.transpose(0, 2, 1), dtype=torch.float32, device=dev)).cpu().numpy()
         return np.clip(out.transpose(0, 2, 1) * max_out, 0, None)

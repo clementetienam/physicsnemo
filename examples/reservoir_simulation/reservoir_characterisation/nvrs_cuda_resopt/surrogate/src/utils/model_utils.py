@@ -337,22 +337,35 @@ class PerWellFNO(Module):
     Sw_w, t]; one FNO maps it to (n_q, T); output (B, n_q n, T) in the block order [q0 wells, q1 wells,
     ...] the targets use.  n is read from the input at every call, so the number of wells is free."""
 
-    def __init__(self, n_q, output_shape, device, **kw):
+    def __init__(self, n_q, output_shape, device, n_extra=0, **kw):
         super().__init__()
         self.n_q = int(n_q)
-        self.inner = FNOModel(input_dim=6, steppi=self.n_q, output_shape=output_shape, device=device,
-                              num_layers=4, dimension=1, **kw)
+        # n_extra (utils/well_extras.py, 2026-12-14): per-well columns after the 4 n + 2, here
+        # well-cell pressure, open flag and scheduled ORAT / WRAT / GRAT (X: 9 n + 2)
+        self.n_extra = int(n_extra)
+        # self.inner = FNOModel(input_dim=6, steppi=self.n_q, output_shape=output_shape, device=device,
+        #                       num_layers=4, dimension=1, **kw)
+        self.inner = FNOModel(input_dim=6 + self.n_extra, steppi=self.n_q, output_shape=output_shape,
+                              device=device, num_layers=4, dimension=1, **kw)
         self.meta = type("", (), {})()
         self.meta.name = "perwell_fno_model"
 
     def forward(self, x):
         B, C, T = x.shape
-        n = (C - 2) // 4
+        # n = (C - 2) // 4
+        n = (C - 2) // (4 + self.n_extra)
+        if C != (4 + self.n_extra) * n + 2:
+            raise ValueError(f"per-well head: {C} input columns, expected {4 + self.n_extra} n + 2 "
+                             f"(n_extra {self.n_extra}); build the inputs with utils/well_extras.py")
         k, p = x[:, :n], x[:, n:n + 1]
         so, sg, sw = x[:, n + 1:2 * n + 1], x[:, 2 * n + 1:3 * n + 1], x[:, 3 * n + 1:4 * n + 1]
         t = x[:, 4 * n + 1:4 * n + 2]
-        rows = torch.stack([k, p.expand(B, n, T), so, sg, sw, t.expand(B, n, T)], 2)  # (B, n, 6, T)
-        y = self.inner(rows.reshape(B * n, 6, T))                                   # (B n, n_q o, T)
+        ch = [k, p.expand(B, n, T), so, sg, sw, t.expand(B, n, T)]
+        for e in range(self.n_extra):  # well-cell pressure, open, ORAT, WRAT, GRAT: n columns each
+            c0 = 4 * n + 2 + e * n
+            ch.append(x[:, c0:c0 + n])
+        rows = torch.stack(ch, 2)                                                   # (B, n, 6 + e, T)
+        y = self.inner(rows.reshape(B * n, len(ch), T))                             # (B n, n_q o, T)
         y = y.reshape(B, n, -1, T).transpose(1, 2)                                  # (B, n_q o, n, T)
         return y.reshape(B, -1, T)
 
@@ -421,7 +434,9 @@ def create_fno_model(
     if dimension == 1 and perwell and well_head_layout() == "perwell" and input_dim > 2 and (input_dim - 2) % 4 == 0:
         n_pr = (input_dim - 2) // 4
         if steppi % n_pr == 0:
-            return PerWellFNO(steppi // n_pr, output_shape, device, decoder_layers=decoder_layers,
+            from utils.well_extras import N_EXTRA, extras_on
+            return PerWellFNO(steppi // n_pr, output_shape, device, n_extra=N_EXTRA if extras_on() else 0,
+                              decoder_layers=decoder_layers,
                               decoder_layer_size=decoder_layer_size, latent_channels=latent_channels,
                               num_fno_layers=num_fno_layers, padding=padding, num_fno_modes=num_fno_modes)
     return FNOModel(

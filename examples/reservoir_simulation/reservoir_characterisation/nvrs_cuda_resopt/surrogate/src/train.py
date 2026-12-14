@@ -1113,6 +1113,14 @@ def training_step(
         # innn is (N, steppi, features); max_inn_fcn is (1, features), one scale per quantity:
         # scale on the features axis first, then to the model layout (N, features, steppi)
         inn = (to_torch(innn) / max_inn_fcn.to(device=device, dtype=torch.float32)).transpose(1, 2).contiguous()
+        # the per-well head also reads well-cell pressure and the controls (utils/well_extras.py), here
+        # from the predicted pressure, as the NVRS rows get them from the NVRS pressure
+        from utils.well_extras import extras_on, well_pressure, controls, trained_steps
+        if extras_on():
+            _ctrl = controls(trained_steps(), list(well_indices))                      # (steppi, 4 n)
+            _ext = np.stack([np.hstack([well_pressure(pressure_all_np[i], well_indices, get_dyna), _ctrl])
+                             for i in range(perm_all_np.shape[0])])                   # (N, steppi, 5 n)
+            inn = torch.cat([inn, to_torch(_ext.astype(np.float32)).transpose(1, 2)], 1).contiguous()
 
         peacemann_pred_prev = model(inn, mode="peacemann")["peacemann"]
         # learned weights per output block and per input source (cfg.loss.well_loss)
