@@ -1,4 +1,4 @@
-# NVRS_CUDA_RESOPT — Reservoir Simulation, Surrogates, History Matching and Optimisation on GPUs
+# NVRS_CUDA_RESOPT: Reservoir Simulation, Surrogates, History Matching and Optimisation on GPUs
 
 **Author:** Clement Etienam
 
@@ -17,8 +17,9 @@ One self-contained application for the whole reservoir workflow on NVIDIA GPUs:
 * **optimise**: well placement, completions and rates by GA, PSO, EnOpt (StoSAG) or GA+EnOpt on NPV,
   over the history-matched realisations, with the best plans confirmed in NVRS.
 
-Everything is driven by **one YAML deck**, `config/resopt.yaml`, from the command line or from a
-**browser app** in which every value of that deck is a button, toggle or stepper. The case is
+From the command line everything goes through one script, **`nvrs_wf.sh`** (next section): install,
+the whole workflow, any single step, or one deck in the simulator. A YAML deck (`config/resopt.yaml`)
+and a browser app drive the same work for those who prefer them; both are optional. The case is
 Equinor's Norne field throughout: the simulator runs, the surrogate, the history match and the
 well-placement study are all on Norne.
 
@@ -29,8 +30,10 @@ them into `surrogate/`.
 
 ```
 nvrs_cuda_resopt/
-├── install.sh            ← installs everything (Python env, PhysicsNeMo, NVRS-CUDA build, Norne data)
-├── startup.sh            ← installs what is missing, then runs the deck or opens the app
+├── nvrs_wf.sh            ← START HERE: install, run the whole workflow or any step, run one deck
+├── nvrs_wf/              ←   one script per step (1_label.sh ... 9_place.sh) and run_all.sh
+├── install.sh            ←   the installer that `bash nvrs_wf.sh install` calls
+├── startup.sh            ← optional: the YAML deck runner and the browser app
 ├── build_container.sh    ← NVIDIA HPC SDK container with this folder mounted
 ├── config/
 │   └── resopt.yaml       ← THE DECK: which tasks to run and every setting they use
@@ -61,9 +64,34 @@ One script, `nvrs_wf.sh`, installs everything and runs the whole workflow or any
 Docker and bare metal use the same commands. The reservoir model is the one set in
 `surrogate/src/conf/DECK_CONFIG.yaml` (Norne as shipped; see "Another reservoir model" below).
 
-### 0. Go to the folder
+### 0. Get the code, start the container, go to the folder
 
-You start in the folder that holds the three folders (`/workspace/project` in Docker):
+**Get the code** (the three folders):
+
+```bash
+git clone --branch feature/norne-examples --single-branch --filter=blob:none --sparse \
+  https://github.com/clementetienam/physicsnemo.git
+cd physicsnemo
+git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt \
+  examples/reservoir_simulation/reservoir_characterisation/norne \
+  examples/reservoir_simulation/reservoir_characterisation/reservoir_simulator
+cd examples/reservoir_simulation/reservoir_characterisation
+```
+
+You are now in `examples/reservoir_simulation/reservoir_characterisation/`, the folder that holds the three folders.
+
+**Docker** (skip on bare metal):
+
+```bash
+cd nvrs_cuda_resopt && ./build_container.sh
+```
+
+It builds the NVIDIA HPC SDK image matched to your driver's CUDA version (the first build downloads
+about 7 GB) and opens a shell in `/workspace/project`, which is the folder with the three folders,
+mounted. Running it again in another terminal joins the same container. On a cluster, use your site's
+Docker launcher instead and mount the folder that holds the three folders at `/workspace/project`.
+
+**Then, in the container or on bare metal:**
 
 ```bash
 ls                       # norne  nvrs_cuda_resopt  reservoir_simulator
@@ -244,13 +272,12 @@ deck (`DECK:`), the grid (`nx`, `ny`, `nz`), the prior (`type_geo`) and the well
 your field, set `NTRAIN`/`NVAL` (and `ASSIM_STEPS` for your history), then run the same commands. The
 banner of every step prints the case it is running.
 
-### Docker on GB200 (aarch64, sm_100)
+### GB200 (aarch64, sm_100)
 
-On a workstation, `./build_container.sh` builds the image and opens a shell in `/workspace/project`
-with the three folders. On a cluster, use your site's Docker launcher and mount the folder that holds
-the three folders at `/workspace/project`. The image must be built for aarch64: the one from
-`simulator/Dockerfile` and NVIDIA's PyTorch container (`nvcr.io/nvidia/pytorch`) both are. Then do steps 0 to 3. Keep
-the folder on persistent storage so the install happens once.
+The image must be built for aarch64: the one from `simulator/Dockerfile` and NVIDIA's PyTorch
+container (`nvcr.io/nvidia/pytorch`) both are. `bash nvrs_wf.sh install` builds NVRS-CUDA for sm_100
+by itself (set `CUDA_ARCH=100` if the build node has no GPU). Keep the folder on persistent storage so
+the install happens once. To check that PyTorch sees the GB200:
 
 ```bash
 python -c "import torch; print(torch.cuda.get_device_capability())"    # (10, 0) on GB200
@@ -258,102 +285,41 @@ python -c "import torch; print(torch.cuda.get_device_capability())"    # (10, 0)
 
 ### Bare metal (machines without the Docker rule)
 
-You need an NVIDIA driver, the CUDA toolkit (`nvcc`), Open MPI, `cmake`, `git` and Python 3.10+.
-Put the three folders in one folder, `cd` into it, and do steps 0 to 3.
+On Linux or WSL 2 (Ubuntu 22.04/24.04), x86_64 or aarch64, you need:
+- an NVIDIA driver and the CUDA toolkit (`nvcc` on PATH);
+- Open MPI (`apt install libopenmpi-dev openmpi-bin`);
+- `cmake`, `git`, Python 3.10+ with `venv`;
+- the Boost and BLAS/LAPACK development packages (the full list is in `simulator/Dockerfile`).
+
+Then do steps 0 to 3 without the container. On WSL with the folder on a Windows drive the build goes to
+`~/.resopt` on the Linux filesystem, because building on `/mnt/<drive>` is very slow.
 
 ---
 
-## Run it: step by step
+## Optional: the YAML deck and the browser app
 
-Do these in order on a Linux machine with an NVIDIA GPU, Docker or Podman, and `nvidia-smi`
-working. You do not choose a CUDA version or a GPU architecture: both are taken from your machine.
+Everything above runs from `nvrs_wf.sh`; nothing in this section is needed for it. It uses the same
+install (`bash nvrs_wf.sh install`).
 
-**1. Get the code.** This folder and `norne`, which holds the surrogate's training data:
-
-```bash
-git clone --branch feature/norne-examples --single-branch --filter=blob:none --sparse \
-  https://github.com/clementetienam/physicsnemo.git
-cd physicsnemo
-git sparse-checkout set examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt examples/reservoir_simulation/reservoir_characterisation/norne
-cd examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt
-```
-
-**2. Start the container.** You land in a shell at `/workspace/project`, the folder above this one
-(with `norne/`, `nvrs_cuda_resopt/` and `reservoir_simulator/`), mounted. Then `cd nvrs_cuda_resopt`:
+**The YAML deck.** Switch tasks on or off under `run:` in `config/resopt.yaml` (the next section lists
+every setting), then:
 
 ```bash
-./build_container.sh
-```
-
-It reads the CUDA version your driver supports from `nvidia-smi` and builds on the matching
-[NVIDIA HPC SDK](https://developer.nvidia.com/hpc-sdk) image (nvcc, CUDA libraries, NCCL and a
-CUDA-aware Open MPI). The first build downloads about 7 GB. Running it again in another terminal
-joins the same container. `./build_container.sh check` proves MPI can send a GPU buffer.
-
-**3. Install everything.** Inside the container, so that everything is compiled for your GPU:
-
-```bash
-./install.sh
-```
-
-| Part | What it does | Time |
-|---|---|---|
-| `python` | `.venv` with PyTorch (CUDA wheels) and `requirements.txt` | minutes |
-| `surrogate` | PhysicsNeMo and the surrogate's packages, into the same `.venv` | minutes |
-| `nvrs` | copies `simulator/` to an ext4 build tree and runs its installer: HYPRE, AmgX, Ginkgo, OPM Flow (from source), Nsight, `nvrs_cuda`, `nvrs_cuda_fp64`, `nvrs_cuda_tc` | 30-90 min the first time |
-| `data` | Equinor's open Norne model (about 50 MB) and runnable copies of `decks/` | 1 min |
-| `check` | what is ready: GPUs, compilers, binaries, data, packages | seconds |
-
-The Norne surrogate (`surrogate/`) also needs its training tensors: `bash scripts/get_surrogate_data.sh`
-(from `../norne`, Git LFS).
-
-It resumes after a failure, and only does what is missing. One part at a time:
-`./install.sh nvrs`, `./install.sh check`. `TENSORCORE=0 ./install.sh` skips the Tensor Core
-binary.
-
-**4. Check what is ready.**
-
-```bash
-./install.sh check
-```
-
-**5. Choose what to do in the deck.** Open `config/resopt.yaml` and switch tasks on or off under
-`run:`. Out of the box it simulates Norne, builds a prior ensemble, runs it, trains the timestep and
-Newton-start models, history matches and optimises the wells.
-
-```yaml
-run:
-  build: Yes
-  simulate: Yes
-  surrogate: No          # the Norne PINO/FNO surrogate, all six steps
-  history_matching: Yes
-  optimise: Yes
-  ...
-```
-
-**6. Run the deck.**
-
-```bash
-./startup.sh deck                           # installs anything missing first
-python -m resopt.pipeline deck              # the same, with the venv active
-python -m resopt.pipeline deck --config my_study.yaml
+source .venv/bin/activate
+python -m resopt.pipeline deck                          # the tasks switched on in config/resopt.yaml
+python -m resopt.pipeline deck --config my_study.yaml   # another deck
 ```
 
 Results go to `runs/`, and `runs/report.html` collects the tables and figures.
 
-**7. Or use the browser app.** For people who would rather click than type:
+**The browser app.**
 
 ```bash
 ./startup.sh --gui
 ```
 
-Open **http://127.0.0.1:8770**. Inside the container the app listens on port 8765, and
-`build_container.sh` publishes it as port 8770 on your machine. If the GPU machine is remote, run
-this on your laptop first, then open the same address:
-
-```bash
-ssh -L 8770:127.0.0.1:8770 user@gpu-machine
-```
+Open **http://127.0.0.1:8770**. If the GPU machine is remote, first run
+`ssh -L 8770:127.0.0.1:8770 user@gpu-machine` on your laptop, then open the same address.
 
 | Tab | What it is for |
 |---|---|
@@ -365,21 +331,9 @@ ssh -L 8770:127.0.0.1:8770 user@gpu-machine
 | Jobs | live logs of everything started, with Stop |
 | Results | every figure, movie and report the stages wrote |
 
-### Without a container
-
-On a Linux machine or WSL 2 (Ubuntu 22.04/24.04), you need:
-- an NVIDIA driver;
-- the CUDA toolkit, so that `nvcc` is on PATH;
-- Open MPI (`apt install libopenmpi-dev openmpi-bin`);
-- `cmake`, `git`, Python 3.10+ with `venv`;
-- the Boost and BLAS/LAPACK development packages (the full list is in `simulator/Dockerfile`).
-
-Then steps 3-7 are the same. On WSL with this folder on a Windows drive, the build goes to `~/.resopt`
-on the Linux filesystem, because building on `/mnt/<drive>` is very slow.
-
 ### Where things go
 
-Everything `install.sh` builds or downloads goes under **`RESOPT_HOME`**. By default that is
+Everything `bash nvrs_wf.sh install` builds or downloads goes under **`RESOPT_HOME`**. By default that is
 `nvrs_cuda_resopt/.resopt` (gitignored), or `~/.resopt` for a checkout on a Windows drive.
 
 ```
@@ -388,12 +342,7 @@ $RESOPT_HOME/data/NORNE/    Equinor's Norne model
 $RESOPT_HOME/decks/         decks/ with FIELDDECK made absolute, ready for nvrs_cuda
 ```
 
-To run the simulator by hand:
-
-```bash
-source scripts/nvrs_env.sh
-mpirun -n 1 $NVRS_CUDA_DIR/nvrs_cuda $RESOPT_HOME/decks/NORNE.DATA
-```
+To run one deck in the simulator: `bash nvrs_wf.sh nvrs my/DECK.DATA` (see "One GPU or several").
 
 ---
 
@@ -416,15 +365,16 @@ mpirun -n 1 $NVRS_CUDA_DIR/nvrs_cuda $RESOPT_HOME/decks/NORNE.DATA
 Every key carries a comment, and the app shows that comment as help text beside the control.
 Keep several decks for several studies and pass one with `--config`.
 
-### Every stage on its own
+### The deck runner's stages (`python -m resopt.pipeline`)
 
-Each task is also a stage you can run directly. These take `--case`, `--deck`, `--backends`,
+For the YAML deck route, each task is also a stage you can run directly (the command-line
+workflow above is `nvrs_wf.sh`). These take `--case`, `--deck`, `--backends`,
 `--gpu`, `--ranks`, `--limit`, `--force` and `--config`:
 
 | Stage | What it does |
 |---|---|
 | `check` | GPUs, WSL, binaries, Python packages |
-| `build` | `./install.sh nvrs data` |
+| `build` | the NVRS-CUDA build and the data (as in `bash nvrs_wf.sh install`) |
 | `nvrs` | one deck on one GPU with the chosen backends |
 | `regression` | Norne with AmgX: mixed precision vs fully FP64 vs Tensor Core Jacobian |
 | `solvers` | Norne on one GPU: AmgX vs HYPRE vs Ginkgo |
@@ -486,7 +436,9 @@ GPU (`workflow.gpus`).
 
 ## The Norne surrogate (`surrogate/`)
 
-The PhysicsNeMo Norne example, inside resopt. It has six steps (`surrogate/src/well_modeling.sh`):
+The PhysicsNeMo Norne example, inside resopt. From the command line these scripts are run by
+`nvrs_wf.sh` (`label`, `train`, `metrics`, `wells`, `compare`, `hm`); `surrogate/src/well_modeling.sh`
+runs the same six in one go:
 
 | Step | Script | What it does |
 |---|---|---|
@@ -505,7 +457,7 @@ realisation, `surrogate/scripts/run_nvrs.sh` does three things:
 3. runs one realisation per GPU at a time.
 
 Every labelling run also writes `dt_sequence.txt`, which the ML timestep model trains on.
-`numerical_solver: flow` uses OPM Flow, built from source by `./install.sh nvrs`.
+`numerical_solver: flow` uses OPM Flow, built from source by `bash nvrs_wf.sh install`.
 
 The surrogate's mathematics, its configuration keys and its reproduced results are in
 [`surrogate/README.md`](surrogate/README.md). Its deck is the Norne surrogate tab of the app.
@@ -518,23 +470,23 @@ Every stage runs on Norne (46 x 112 x 22 corner-point cells, 44,431 active, 3,31
 history). The chain is the PhysicsNeMo Norne workflow with NVRS-CUDA as the simulator, followed by
 the optimisation:
 
-| Step | Stage | What it does |
+| Step | Command | What it does |
 |---|---|---|
-| 1 | `sur-data` | 200 prior members (100 from `sgsim.out`, 100 from Equinor's `NorneInitialEnsemble`), each with its own permeability, porosity and 53 fault multipliers, run in NVRS-CUDA and packed into training tensors |
-| 2 | `sur-train` | the PINO surrogate of pressure and saturations, physics loss always on, DDP over the GPUs |
-| 3 | `sur-infer` | the surrogate and its learned well model (CCR or LSTM, `Train_Moe`) against NVRS-CUDA on held-out members; the forward on the reference rock is checked before any history match |
-| 4 | `sur-hm` | aREKI through the surrogate on permeability (as k/k<sub>max</sub>), porosity and the fault multipliers; the best member is run once in NVRS-CUDA |
-| 5 | `optimise` | new-well locations and the rates of every well, by GA, PSO, EnOpt or GA+EnOpt, on NPV over the matched members; the top plans are confirmed in NVRS-CUDA |
-| 6 | `report` | `runs/report.html` |
+| 1 | `bash nvrs_wf.sh label` | 110 prior members, each with its own permeability, porosity and 53 fault multipliers, run in NVRS-CUDA and packed into training tensors (10 held out) |
+| 2 | `bash nvrs_wf.sh train` | the PINO surrogate of pressure and saturations, physics loss always on, DDP over the GPUs |
+| 3 | `bash nvrs_wf.sh metrics` | training curves |
+| 4 | `bash nvrs_wf.sh wells` | the 13 learned well models and the per-quantity hybrid |
+| 5-6 | `bash nvrs_wf.sh compare`, `allsteps` | the surrogate and its well model against NVRS-CUDA on held-out members, at the 10 trained steps and on every report step |
+| 7 | `bash nvrs_wf.sh truedata` | the observed data from the reference model in NVRS-CUDA |
+| 8 | `bash nvrs_wf.sh hm` | aREKI through the surrogate on permeability (as k/k<sub>max</sub>), porosity and the fault multipliers; the champions are run in NVRS-CUDA |
+| 9 | `bash nvrs_wf.sh place` | new-well locations and rates on NPV over the matched model; the best plan is confirmed in NVRS-CUDA |
 
 ```bash
-python -m resopt.pipeline sur-data            # label: about five hours for 200 members on one GPU
-python -m resopt.pipeline sur-train --ranks 2
-python -m resopt.pipeline sur-infer
-python -m resopt.pipeline sur-hm
-python -m resopt.pipeline optimise
-python -m resopt.pipeline report
+bash nvrs_wf.sh all          # the nine steps in order; or one at a time as above
 ```
+
+The YAML deck runner has the same chain as stages (`python -m resopt.pipeline sur-data`, `sur-train`,
+`sur-infer`, `sur-hm`, `optimise`, `report`); see "Optional: the YAML deck and the browser app".
 
 **Forward model.** As in the Norne example (`ensemble_pytorch` then `Forward_model_ensemble`), the
 whole ensemble is gathered into tensors and run through the states surrogate, and a learned well
@@ -571,15 +523,14 @@ and others.
 
 ## Running on a GPU cluster (GB200 and others)
 
-```bash
-./build_container.sh                     # or load an HPC SDK module instead
-./install.sh
-python -m resopt.pipeline deck --config config/resopt.yaml
-```
+Everything is in [The workflow from the command line](#the-workflow-from-the-command-line-cluster-docker-or-bare-metal):
+Docker, aarch64 and sm_100, `torchrun` over the node's GPUs for training and history matching, `mpirun`
+for the simulator, and `NORNE_WALL_H` for sessions with a time limit. In short:
 
-* Ensembles (`forward`, `sur-data`) place one run per GPU (`workflow.gpus`).
-* Training (`sur-train`, `ar`) uses `torchrun` DDP over `surrogate.ranks` / `ar_surrogate.ranks`.
-* `workflow.ranks > 1` splits a single large model over GPUs.
+```bash
+bash nvrs_wf.sh install                 # once
+NORNE_WALL_H=3.6 bash nvrs_wf.sh all    # every session, until it says all stages are done
+```
 
 ## Tests
 
