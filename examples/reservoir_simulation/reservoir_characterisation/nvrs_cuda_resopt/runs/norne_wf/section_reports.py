@@ -839,8 +839,7 @@ def build_oot():
          f"were trained on, with the last well controls held. {j['n_steps']} report steps in all, "
          f"{j['n_steps'] - j['n_trained_range']} of them past the trained range. Every well model is scored on "
          f"them against NVRS-CUDA; R<sup>2</sup> in %, <b>score</b> = mean R<sup>2</sup> past the trained range "
-         f"over oil, water and gas. State models are listed twice: on the surrogate's states (the inference "
-         f"chain) and on NVRS-CUDA's (the well model alone). Every model is read at the anchor steps inference uses "
+         f"over oil, water and gas. State models read the surrogate's states, as the inference chain runs. Every model is read at the anchor steps inference uses "
          f"({j.get('anchor_steps')}): the trained report steps (inside) and one every 60 days past the trained range "
          f"(past). The deployed hybrid's oil and gas come from the 1-D FNO run "
          f"in the chain; the 1-D FNO and LSTM run outside the chain are not ranked, as they did not reproduce it.</p>")

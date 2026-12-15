@@ -327,8 +327,12 @@ def score_models(out, member, last):
         if (SUR / folder / "clustersizescost.mat").exists():
             for mode in ("hard", "soft"):
                 sm.append((f"CCR {tag} {mode}", lambda x, s, f=folder, e=experts, md=mode: run_ccr(x, f, e, md)))
+    # (2026-12-15, user) out of time is scored on the surrogate's states only, as the deployed chain runs;
+    # NVRS-CUDA's states feed only the input-builder check above.  OOT_NVRS_STATES=1 adds them back.
+    SRCS = ("surrogate states",) + (("NVRS states",) if os.environ.get("OOT_NVRS_STATES", "0") == "1" else ())
     for name, fn in sm:
-        for src in ("surrogate states", "NVRS states"):
+        # for src in ("surrogate states", "NVRS states"):
+        for src in SRCS:
             try:
                 preds[f"{name} | {src}"] = fn(X[src], src)
             except Exception as e:
@@ -336,7 +340,8 @@ def score_models(out, member, last):
     try:
         from utils.well_analytic import AnalyticWells, load_corrector
         aw, corr = AnalyticWells(wells, dev), load_corrector(dev)
-        for src, w in (("surrogate states", "pred"), ("NVRS states", "true")):
+        # for src, w in (("surrogate states", "pred"), ("NVRS states", "true")):
+        for src, w in [(x, {"surrogate states": "pred", "NVRS states": "true"}[x]) for x in SRCS]:
             for name, c in (("Analytic Peaceman", None), ("Analytic + correction", corr)):
                 if name != "Analytic Peaceman" and c is None:
                     continue
