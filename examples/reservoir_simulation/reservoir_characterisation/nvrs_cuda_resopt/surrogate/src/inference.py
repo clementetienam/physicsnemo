@@ -1541,7 +1541,11 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
                 **{f"{k}_{w}": _f16(a) for k, (pr, tr) in (("pressure", (pressure, pressure_true)),
                                                          ("water", (Swater, Swater_true)),
                                                          ("oil", (Soil, Soil_true)), ("gas", (Sgas, Sgas_true)))
-                   for w, a in (("pred", pr), ("true", tr))})
+                   for w, a in (("pred", pr), ("true", tr))},
+                # the unmasked surrogate fields the well models read in the forward (utils/ccr_utils.py)
+                **{f"{k}_pred_raw": _f16(simout[r]) for k, r in (("pressure", "RAW_PRESSURE"), ("water", "RAW_SWAT"),
+                                                                  ("oil", "RAW_SOIL"), ("gas", "RAW_SGAS"))
+                   if r in simout})
             logger.info(f"states at every report step written to {_dump} (NORNE_DUMP_STATES)")
         except Exception as _e:  # the dump is an extra; the comparison still runs
             logger.info(f"NORNE_DUMP_STATES: not written ({_e})")

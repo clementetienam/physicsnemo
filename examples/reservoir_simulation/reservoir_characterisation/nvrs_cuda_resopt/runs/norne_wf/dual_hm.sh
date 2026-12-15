@@ -6,7 +6,8 @@ H="$(cd "$(dirname "$0")" && pwd)"; R="$(cd "$H/../.." && pwd)"
 cd "$H"; source /root/physicsnemo_venv/bin/activate
 while pgrep -f "oot_members.sh" >/dev/null || pgrep -f "oot_extrapolate.py" >/dev/null; do sleep 20; done
 echo "== dual HM starts $(date)"
-python oot_pick.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
+# python oot_pick.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
+python oot_pool.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
 mkdir -p "$R/surrogate/RESULTS/HM_DUAL"
 if [[ -d "$R/surrogate/RESULTS/HM_RESULTS" ]]; then
   mv "$R/surrogate/RESULTS/HM_RESULTS" "$R/surrogate/RESULTS/stale_HM_RESULTS_$(date +%m%d_%H%M)"

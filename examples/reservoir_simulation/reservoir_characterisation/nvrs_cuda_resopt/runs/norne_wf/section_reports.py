@@ -834,6 +834,42 @@ def build_oot():
     j = json.loads(runs[-1].read_text())
     sc, rank, last = j["scores"], j["ranking"], j["last_trained_day"]
     pc = lambda v: "" if v is None or v != v else f"{100 * v:.1f}"  # noqa: E731
+    sys.path.insert(0, str(HERE))
+    from oot_pool import name_of
+    pooled = SUR / "RESULTS" / "OOT" / f"pooled_d{j['end_day']:g}.json"
+    pb = ""
+    if pooled.exists():
+        P = json.loads(pooled.read_text())
+        S, Qs = P["scores"], ("WOPR", "WWPR", "WGPR")
+        pb += (f"<h2>Well models out of time, held-out members {', '.join(map(str, P['members']))}</h2>"
+               f"<p>Scored as the Well-models competition: the rows of every member pooled ({P['n_rows_inside']} inside, "
+               f"{P['n_rows_past']} past day {last:g}), relative L2, R<sup>2</sup> and RMSE per rate against NVRS-CUDA, "
+               f"on the surrogate's states. <b>Inside</b> is the competition's own test; <b>past</b> is every anchor step "
+               f"after day {last:g}.</p>")
+        ck = P.get("check_vs_competition") or {}
+        if ck:
+            dmax = max(abs(a - b_) for v in ck.values() for a, b_ in v.values())
+            pb += (f"<p class='note'>Inside against the competition's predictions of the same members: largest R<sup>2</sup> "
+                   f"difference {100 * dmax:.2f} points.</p>")
+        for part, lab in (("in", f"Inside the trained range (to day {last:g})"), ("past", f"Past day {last:g}")):
+            rk = sorted(S, key=lambda nm: np.mean([S[nm][q][part][0] for q in Qs]))
+            pb += (f"<h3>{lab}</h3><table><tr><th>rank</th><th>Well model</th>" +
+                   "".join(f"<th>{q} rel L2</th><th>{q} R\u00b2</th><th>{q} RMSE</th>" for q in Qs) + "</tr>" +
+                   "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if nm.startswith('HYBRID') else ''}>"
+                           f"<td>{i + 1}</td><td>{html.escape(nm)}</td>" +
+                           "".join(f"<td>{S[nm][q][part][0]:.3f}</td><td>{S[nm][q][part][1]:.3f}</td>"
+                                   f"<td>{S[nm][q][part][2]:.0f}</td>" for q in Qs) + "</tr>"
+                           for i, nm in enumerate(rk)) + "</table>")
+        mr = lambda nm, q: 0.5 * (S[nm][q]["in"][1] + S[nm][q]["past"][1])  # noqa: E731
+        rk = sorted(S, key=lambda nm: -np.mean([mr(nm, q) for q in Qs]))
+        pb += ("<h3>Inside and past together: R<sup>2</sup> (the HM combos are picked on the mean)</h3><table><tr>"
+               "<th>Well model</th>" + "".join(f"<th>{q} inside</th><th>{q} past</th><th>{q} mean</th>" for q in Qs) + "</tr>" +
+               "".join(f"<tr><td>{html.escape(nm)}</td>" + "".join(
+                   f"<td>{S[nm][q]['in'][1]:.3f}</td><td>{S[nm][q]['past'][1]:.3f}</td><td><b>{mr(nm, q):.3f}</b></td>"
+                   for q in Qs) + "</tr>" for nm in rk) + "</table>")
+        for tag, pq in (P.get("picks") or {}).items():
+            pb += (f"<p><b>{'AI' if tag == 'ai' else 'Analytical'} combo:</b> " +
+                   ", ".join(f"{q} {html.escape(m)}" for q, m in pq.items()) + "</p>")
     b = (f"<p>Member {j['member']} run with the surrogate and with NVRS-CUDA to day {j['end_day']:g}: report steps "
          f"every {j['dt']:g} days past day {last:g}, the end of the time range the surrogate and the well models "
          f"were trained on, with the last well controls held. {j['n_steps']} report steps in all, "
@@ -843,12 +879,13 @@ def build_oot():
          f"({j.get('anchor_steps')}): the trained report steps (inside) and one every 60 days past the trained range "
          f"(past). The deployed hybrid's oil and gas come from the 1-D FNO run "
          f"in the chain; the 1-D FNO and LSTM run outside the chain are not ranked, as they did not reproduce it.</p>")
-    b += ("<h2>Well models ranked on extrapolation</h2><table><tr><th>#</th><th>Model</th>"
+    b = pb + b.replace("<p>Member", f"<h2>Member {j['member']}</h2><p>Member", 1)
+    b += ("<h3>Well models on this member</h3><table><tr><th>#</th><th>Model</th>"
           "<th>oil inside</th><th>oil past</th><th>water inside</th><th>water past</th><th>gas inside</th>"
           "<th>gas past</th><th>score</th></tr>")
     for i, k in enumerate(rank, 1):
         r = sc[k]
-        b += (f"<tr><td>{i}</td><td>{html.escape(k)}</td>" + "".join(
+        b += (f"<tr><td>{i}</td><td>{html.escape(name_of(k))}</td>" + "".join(
             f"<td>{pc(r[f'{q}_R2_in'])}</td><td><b>{pc(r[f'{q}_R2_oot'])}</b></td>" for q in ("WOPR", "WWPR", "WGPR"))
             + f"<td><b>{pc(r['score_oot'])}</b></td></tr>")
     b += "</table>"
@@ -865,11 +902,14 @@ def build_oot():
         b += (f"<h2>Field maps at {len(fr)} report steps</h2><p class='muted'>Steps {j['map_steps']}; "
               f"past the trained range from step {j['n_trained_range'] + 1}. Columns NVRS-CUDA, surrogate, difference.</p>")
         b += gif([str(f) for f in fr], width=1000, ms=900)
-        b += "".join(img(f, f"report step {int(re.findall(r'(\d+)', f.name)[-1]) + 1}", width=1200) for f in fr)
+        # b += "".join(img(f, f"report step {int(re.findall(r'(\d+)', f.name)[-1]) + 1}", width=1200) for f in fr)
+        # (user, 2026-12-15: the GIF alone, no static maps)
     b += "<h2>Well rates at every report step</h2>"
     for q in ("WOPR", "WWPR", "WGPR"):
-        b += img(d / f"production_{q}.png", f"{q}: NVRS-CUDA (dots), the deployed hybrid and the best extrapolator",
-                 width=1400)
+        # b += img(d / f"production_{q}.png", f"{q}: NVRS-CUDA (dots), the deployed hybrid and the best extrapolator",
+        #          width=1400)
+        b += img(d / f"production_{q}.png", f"{q}: NVRS-CUDA (red dots and line) and the deployed hybrid (blue dashed) "
+                 f"at every report step; dashed line: end of the trained range", width=1400)
     return write("oot", page("Norne: out-of-time inference", b))
 
 

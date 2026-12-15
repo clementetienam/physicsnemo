@@ -187,6 +187,13 @@ def score_models(out, member, last):
     perm = np.reshape(np.asarray(z["perm"], np.float64), (nx, ny, nz), "F")
     st = {w: {k: _xyz(z[f"{k}_{w}"], nx, ny, nz) for k, _ in FIELDS} for w in ("true", "pred")}
     act = st["true"]["pressure"] > 0
+    # the surrogate fields the chain's well models read: unmasked (inference NORNE_DUMP_STATES *_pred_raw); the
+    # ACTNUM-masked ones zero 3471 cells NVRS-CUDA computes (15 producer completions).  Same on ACTNUM.
+    if all(f"{k}_pred_raw" in z.files for k, _ in FIELDS):
+        st["pred"] = {k: _xyz(z[f"{k}_pred_raw"], nx, ny, nz) for k, _ in FIELDS}
+        say("  surrogate states: the unmasked fields the chain's well models read")
+    else:
+        say("  surrogate states: ACTNUM-masked dump (older run): 15 producer completions read 0, rerun for the raw fields")
     # NVRS-CUDA's oil saturation as training built it: 1 - Sw - Sg on its active cells (inference's Soil_true
     # uses the forward's cell mask, in another cell order); checked against the saved training inputs below
     st["true"]["oil"] = np.clip(act * (1.0 - st["true"]["water"] - st["true"]["gas"]), 0.0, 1.0)
@@ -219,6 +226,7 @@ def score_models(out, member, last):
     A = np.asarray(A, int)
     say(f"  anchor steps (as inference): {[int(i) + 1 for i in A]}")
     days_all, Y_all = days, Y
+    HYB_ALL["Y"] = np.clip(np.asarray(Yh, float), 0, None)  # the deployed hybrid at every report step (inference)
     days, Yh = days[A], Yh[A]
     for w in st:
         for k in st[w]:
@@ -362,6 +370,8 @@ def score_models(out, member, last):
     # the deck's open/shut flag of each producer and phase, as the deployed chain applies it (ccr_utils
     # apply_open_mask): a shut or not yet drilled well has no rate.  The deployed hybrid has it already.
     try:
+        if os.environ.get("OOT_OPEN_MASK", "0") != "1":  # (2026-12-15) the competition scores without it
+            raise RuntimeError("off, as the competition (OOT_OPEN_MASK=1 turns it on)")
         from utils.well_open_mask import phase_mask, steps_from_days
         _deck = str(SUR / "simulator_data_oot_gui" / "FULLNORNE.DATA")
         M = phase_mask(_deck, list(wells), steps_from_days(_deck, days))  # at the anchors
@@ -386,12 +396,31 @@ def rock_models(member, days, last, n_pr, dev, max_out):
     import train_rate_proxy as trp
     import compare_well_models as cwm
     out = {}
-    hist = report_days(SUR / "simulator_data" / "FULLNORNE.DATA")
-    Tt = len(hist)
-    dlast = float(np.mean(np.diff(hist[-10:])))
-    k_eff = np.where(days <= hist[-1], np.interp(days, hist, np.arange(1, Tt + 1)), Tt + (days - hist[-1]) / dlast)
-    tt = (k_eff / Tt).astype(np.float32)
+    # hist = report_days(SUR / "simulator_data" / "FULLNORNE.DATA")
+    # Tt = len(hist)
+    # dlast = float(np.mean(np.diff(hist[-10:])))
+    # k_eff = np.where(days <= hist[-1], np.interp(days, hist, np.arange(1, Tt + 1)), Tt + (days - hist[-1]) / dlast)
+    # tt = (k_eff / Tt).astype(np.float32)
+    # (2026-12-15) as train_rate_proxy.py and the competition: time = trained-step index / 10 (0.1 .. 1.0); past the
+    # trained range the index goes on at the last trained spacing in days
+    tr = days[days <= last + 1e-6]
+    ntr = len(tr)
+    dlast = float(tr[-1] - tr[-2])
+    k_eff = np.where(days <= last + 1e-6, np.arange(1, len(days) + 1), ntr + (days - tr[-1]) / dlast)
+    tt = (k_eff / ntr).astype(np.float32)
     T = len(days)
+    # the sequences each model reads: the 10 trained steps; past them, the last 9 and that anchor
+    SEQ = [np.arange(ntr)] + [np.r_[np.arange(1, ntr), j] for j in range(ntr, T)]
+
+    def by_seq(f):
+        o = np.zeros((T, 3 * n_pr))
+        for kk, ix in enumerate(SEQ):
+            r = f(ix)
+            if kk == 0:
+                o[:ntr] = r
+            else:
+                o[ntr + kk - 1] = r[-1]
+        return o
     try:
         st = cwm.load(DATA / "static.pkl.gz")
         Y0 = np.asarray(cwm.load(DATA / "data_train_peaceman.pkl.gz")["Y"], np.float32)
@@ -420,34 +449,58 @@ def rock_models(member, days, last, n_pr, dev, max_out):
             Sn = (S[member:member + 1] - ck["feat_mu"]) / ck["feat_sd"]
             eye = np.eye(n_pr, dtype=np.float32)[None]
             base = np.concatenate([Sn, eye], -1)[:, :, None, :]
-            Xw = np.concatenate([np.broadcast_to(base, (1, n_pr, T, base.shape[-1])),
-                                 np.broadcast_to(tt[None, None, :, None], (1, n_pr, T, 1))], -1).astype(np.float32)
+            Xw_all = np.concatenate([np.broadcast_to(base, (1, n_pr, T, base.shape[-1])),
+                                     np.broadcast_to(tt[None, None, :, None], (1, n_pr, T, 1))], -1).astype(np.float32)
             if tag == "lstm":
                 net = trp.RateProxyLSTM(ck["arch"]["n_in"], 3, ck["arch"]["hidden"], ck["arch"]["layers"]).to(dev)
             else:
                 net = trp.RateProxyFNO1d(ck["arch"]["n_in"], ck["arch"]["T"], dev).to(dev)
             net.load_state_dict(ck["state_dict"])
             net.eval()
+            # gp = ck.get("gp")
+            # x = torch.tensor(Xw, device=dev).reshape(-1, T, Xw.shape[-1])
+            # box = {}
+            # hk = net.head[-1].register_forward_hook(lambda m, i, o: box.__setitem__("h", i[0])) if gp is not None else None
+            # with torch.no_grad():
+            # o = net(x)
+            # if gp is not None:
+            # from resopt.generic_ar.gp_heads import ExactGP
+            # hk.remove()
+            # gps = [ExactGP.from_state(s, dev) for s in gp["gps"]]
+            # Hh = box["h"].reshape(-1, box["h"].shape[-1]).double()
+            # zz = ((Hh - gp["h_mu"].to(dev).double()) / gp["h_sd"].to(dev).double()) @ gp["pca"].to(dev).double()
+            # o = o + torch.stack([g.predict(zz)[0] for g in gps], -1).reshape(o.shape).float()
+            # o = o.reshape(1, n_pr, T, 3).cpu().numpy()
             gp = ck.get("gp")
-            x = torch.tensor(Xw, device=dev).reshape(-1, T, Xw.shape[-1])
-            box = {}
-            hk = net.head[-1].register_forward_hook(lambda m, i, o: box.__setitem__("h", i[0])) if gp is not None else None
-            with torch.no_grad():
-                o = net(x)
-                if gp is not None:
-                    from resopt.generic_ar.gp_heads import ExactGP
-                    hk.remove()
-                    gps = [ExactGP.from_state(s, dev) for s in gp["gps"]]
-                    Hh = box["h"].reshape(-1, box["h"].shape[-1]).double()
-                    zz = ((Hh - gp["h_mu"].to(dev).double()) / gp["h_sd"].to(dev).double()) @ gp["pca"].to(dev).double()
-                    o = o + torch.stack([g.predict(zz)[0] for g in gps], -1).reshape(o.shape).float()
-            o = o.reshape(1, n_pr, T, 3).cpu().numpy()
-            out[f"{name} | rock"] = np.clip(np.concatenate([o[0, :, :, q].T for q in range(3)], -1) * max_out, 0, None)
+            gps = None
+            if gp is not None:
+                from resopt.generic_ar.gp_heads import ExactGP
+                gps = [ExactGP.from_state(s_, dev) for s_ in gp["gps"]]
+
+            def _one(ix, net=net, gp=gp, gps=gps):
+                Xw = np.ascontiguousarray(Xw_all[:, :, ix])
+                Tn = len(ix)
+                x = torch.tensor(Xw, device=dev).reshape(-1, Tn, Xw.shape[-1])
+                box = {}
+                hk = net.head[-1].register_forward_hook(lambda m, i, o: box.__setitem__("h", i[0])) if gp is not None else None
+                with torch.no_grad():
+                    o = net(x)
+                    if gp is not None:
+                        hk.remove()
+                        Hh = box["h"].reshape(-1, box["h"].shape[-1]).double()
+                        zz = ((Hh - gp["h_mu"].to(dev).double()) / gp["h_sd"].to(dev).double()) @ gp["pca"].to(dev).double()
+                        o = o + torch.stack([g.predict(zz)[0] for g in gps], -1).reshape(o.shape).float()
+                o = o.reshape(1, n_pr, Tn, 3).cpu().numpy()
+                return np.concatenate([o[0, :, :, q].T for q in range(3)], -1)
+            # out[f"{name} | rock"] = np.clip(np.concatenate([o[0, :, :, q].T for q in range(3)], -1) * max_out, 0, None)
+            out[f"{name} | rock"] = np.clip(by_seq(_one) * max_out, 0, None)
         except Exception as e:
             say(f"  {name}: cannot run past the trained range ({str(e)[:120]})")
     try:
         rows = cwm.load(DATA / "data_rock_ccr.pkl.gz")["X"]
+        # xr = np.concatenate([np.broadcast_to(rows[member, :1, :-1], (T, rows.shape[-1] - 1)), tt[:, None]], -1)
         xr = np.concatenate([np.broadcast_to(rows[member, :1, :-1], (T, rows.shape[-1] - 1)), tt[:, None]], -1)
+        xr[:ntr] = rows[member]  # the trained rows exactly as saved (their time column is 0.1 .. 1.0)
     except Exception as e:
         say(f"  rock CCR rows not available: {e}")
         return out
@@ -545,6 +598,9 @@ def main():
     say(f"  wrote {out}")
 
 
+HYB_ALL = {}
+
+
 def plots(out, cfg, res, rank, preds, Y, wells, days, last, fr, A):
     import matplotlib
     matplotlib.use("Agg")
@@ -587,35 +643,96 @@ def plots(out, cfg, res, rank, preds, Y, wells, days, last, fr, A):
     fig.tight_layout()
     fig.savefig(out / "fields_r2.png", dpi=110)
     plt.close(fig)
-    # 3. production: NVRS-CUDA dots at every report step, the deployed hybrid and the best extrapolator as lines
-    best = next((k for k in rank if k != "Hybrid (as deployed)"), None)
+    # # 3. production: NVRS-CUDA dots at every report step, the deployed hybrid and the best extrapolator as lines
+    # best = next((k for k in rank if k != "Hybrid (as deployed)"), None)
+    # for q, qn in enumerate(QN):
+    #     cols = 4
+    #     rows = int(math.ceil(n / cols))
+    #     fig, axs = plt.subplots(rows, cols, figsize=(4.8 * cols, 3.3 * rows + 1.0), squeeze=False)
+    #     for j, w in enumerate(wells):
+    #         ax = axs[j // cols][j % cols]
+    #         c = q * n + j
+    #         ax.plot(days, Y[:, c], "o", color="#d62728", ms=3.2, label="NVRS-CUDA")
+    #         ax.plot(days[A], preds["Hybrid (as deployed)"][:, c], "-s", color="#000000", lw=1.8, ms=4,
+    #                 label="Hybrid (as deployed), anchor steps")
+    #         if best:
+    #             ax.plot(days[A], preds[best][:, c], "--^", color="#1f77b4", lw=1.8, ms=4,
+    #                     label=f"Best extrapolator: {best}")
+    #         ax.axvline(last, color="0.3", ls="--", lw=1)
+    #         ax.set_title(w, fontsize=13, fontweight="bold")
+    #         ax.tick_params(labelsize=10)
+    #         if j % cols == 0:
+    #             ax.set_ylabel(f"{qn} (sm$^3$/day)", fontsize=11)
+    #         if j // cols == rows - 1 or j + cols >= n:
+    #             ax.set_xlabel("Time (days)", fontsize=11)
+    #     for j in range(n, rows * cols):
+    #         axs[j // cols][j % cols].axis("off")
+    #     h, l = axs[0][0].get_legend_handles_labels()
+    #     fig.legend(h, l, loc="lower center", ncol=3, fontsize=13, markerscale=2)
+    #     fig.suptitle(f"{qn}: every report step to day {days[-1]:g}; dashed line: end of the trained range (day {last:g})",
+    #                  fontsize=17)
+    #     fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+    #     fig.savefig(out / f"production_{qn}.png", dpi=90)
+    #     plt.close(fig)
+    # 3. production, the layout of the all-steps stress test (compare/sequential/misc_operations.py
+    #    plot_rsm_percentile): NVRS-CUDA red dots joined by a thin red line, the deployed hybrid at every report
+    #    step (blue dashed), R2 per well, dashed line at the end of the trained range (user, 2026-12-15)
+    from matplotlib import gridspec
+    from matplotlib.ticker import MaxNLocator
+    sys.path.insert(0, str(SRC))
+    from compare.sequential.misc_operations import _well_label
+    CLR_TRUE, CLR_PRED, CLR_FILL = "#C0392B", "#2471A3", "#AED6F1"
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.weight": "bold", "axes.labelweight": "bold",
+                         "axes.titleweight": "bold", "axes.linewidth": 1.4, "xtick.major.width": 1.2,
+                         "ytick.major.width": 1.2, "xtick.direction": "in", "ytick.direction": "in",
+                         "legend.framealpha": 0.85, "legend.edgecolor": "#CCCCCC"})
+    VC = {"WOPR": (r"$Q_{oil}\ (sm^3/day)$", r"Oil Production Rate: $Q_{oil}$"),
+          "WWPR": (r"$Q_{water}\ (sm^3/day)$", r"Water Production Rate: $Q_{water}$"),
+          "WGPR": (r"$Q_{gas}\ (sm^3/day)$", r"Gas Production Rate: $Q_{gas}$")}
+    Yh = HYB_ALL.get("Y")
+    if Yh is None or len(Yh) != len(days):
+        Yh = np.stack([np.interp(days, days[A], preds["Hybrid (as deployed)"][:, c]) for c in range(Y.shape[1])], 1)
+    r2 = lambda y, p: float(1 - ((y - p) ** 2).sum() / (((y - y.mean()) ** 2).sum() + 1e-12))  # noqa: E731
+    inn = days <= last + 1e-6
     for q, qn in enumerate(QN):
-        cols = 4
-        rows = int(math.ceil(n / cols))
-        fig, axs = plt.subplots(rows, cols, figsize=(4.8 * cols, 3.3 * rows + 1.0), squeeze=False)
-        for j, w in enumerate(wells):
-            ax = axs[j // cols][j % cols]
-            c = q * n + j
-            ax.plot(days, Y[:, c], "o", color="#d62728", ms=3.2, label="NVRS-CUDA")
-            ax.plot(days[A], preds["Hybrid (as deployed)"][:, c], "-s", color="#000000", lw=1.8, ms=4,
-                    label="Hybrid (as deployed), anchor steps")
-            if best:
-                ax.plot(days[A], preds[best][:, c], "--^", color="#1f77b4", lw=1.8, ms=4,
-                        label=f"Best extrapolator: {best}")
-            ax.axvline(last, color="0.3", ls="--", lw=1)
-            ax.set_title(w, fontsize=13, fontweight="bold")
-            ax.tick_params(labelsize=10)
-            if j % cols == 0:
-                ax.set_ylabel(f"{qn} (sm$^3$/day)", fontsize=11)
-            if j // cols == rows - 1 or j + cols >= n:
-                ax.set_xlabel("Time (days)", fontsize=11)
-        for j in range(n, rows * cols):
-            axs[j // cols][j % cols].axis("off")
-        h, l = axs[0][0].get_legend_handles_labels()
-        fig.legend(h, l, loc="lower center", ncol=3, fontsize=13, markerscale=2)
-        fig.suptitle(f"{qn}: every report step to day {days[-1]:g}; dashed line: end of the trained range (day {last:g})",
-                     fontsize=17)
-        fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+        sl = slice(q * n, (q + 1) * n)
+        # the stress test's look in the compact 4-column layout of the earlier page (user, 2026-12-15)
+        ncols = min(n, 4)
+        nrows = int(math.ceil(n / ncols))
+        fig = plt.figure(figsize=(4.8 * ncols, 3.4 * nrows + 1.2), constrained_layout=True)
+        gs = gridspec.GridSpec(nrows, ncols, figure=fig)
+        for k, w in enumerate(wells):
+            row, col = divmod(k, ncols)
+            ax = fig.add_subplot(gs[row, col])
+            yt, yp = Y[:, q * n + k], Yh[:, q * n + k]
+            ax.fill_between(days, yt, yp, alpha=0.18, color=CLR_FILL, label="_nolegend_")
+            ax.plot(days, yt, "-o", color=CLR_TRUE, lw=0.7, ms=2.4, label="NVRS-CUDA (truth)", zorder=4)
+            ax.plot(days, yp, color=CLR_PRED, lw=1.6, ls="--", label="PhysicsNeMo (surrogate)", zorder=5)
+            ax.axvline(last, color="0.25", ls="--", lw=1.0, zorder=3)
+            ax.annotate(_well_label(yt, yp, 100 * r2(yt, yp), float(np.nanmax(np.abs(Y[:, sl])))),
+                        xy=(0.97, 0.05), xycoords="axes fraction", ha="right", va="bottom", fontsize=9,
+                        fontweight="heavy", color="#0B2E4F", zorder=10,
+                        bbox=dict(boxstyle="round,pad=0.3", facecolor="white", edgecolor="#1A5276", linewidth=1.2,
+                                  alpha=0.95))
+            if row == nrows - 1 or k + ncols >= n:
+                ax.set_xlabel("Time (days)", fontsize=10, fontweight="bold")
+            if col == 0:
+                ax.set_ylabel(VC[qn][0], fontsize=10, fontweight="bold")
+            ax.set_title(w, fontsize=13, fontweight="heavy", pad=4, color="#0B2E4F")
+            ax.set_xlim(left=0)
+            ax.set_ylim(bottom=0)
+            ax.xaxis.set_major_locator(MaxNLocator(6))
+            ax.yaxis.set_major_locator(MaxNLocator(6))
+            ax.tick_params(which="both", length=3, labelsize=9)
+            ax.grid(True, linestyle="--", linewidth=0.55, alpha=0.45, color="#AAAAAA")
+            ax.spines[["top", "right"]].set_visible(False)
+            if k == 0:
+                leg = ax.legend(loc="upper left", frameon=True, fontsize=9, handlelength=2.0, borderpad=0.4)
+                for t in leg.get_texts():
+                    t.set_fontweight("bold")
+        fig.suptitle(f"{VC[qn][1]}\nOverall R\u00b2 inside {100 * r2(Y[inn][:, sl], Yh[inn][:, sl]):.1f} %, "
+                     f"past day {last:g} {100 * r2(Y[~inn][:, sl], Yh[~inn][:, sl]):.1f} %  (dashed line: day {last:g})",
+                     fontsize=15, fontweight="heavy", color="#0B2E4F")
         fig.savefig(out / f"production_{qn}.png", dpi=90)
         plt.close(fig)
 

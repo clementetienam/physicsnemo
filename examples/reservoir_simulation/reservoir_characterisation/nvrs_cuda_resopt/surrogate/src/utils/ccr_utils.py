@@ -1330,12 +1330,19 @@ def Forward_model_ensemble(
         resultss["SOIL"]     = soil * active_mask_3d
     if "SGAS" in output_variables:
         resultss["SGAS"]     = sgas * active_mask_3d
+    # NORNE_DUMP_STATES (out-of-time test, 2026-12-15): the unmasked fields too, the ones the well models read
+    # below (presure_use = pressure[i]), so the test scores the well models on what the chain feeds them.
+    # Off unless set; nothing else changes.
+    if os.environ.get("NORNE_DUMP_STATES", "").strip():
+        for _k, _a in (("PRESSURE", pressure), ("SWAT", swater), ("SOIL", soil), ("SGAS", sgas)):
+            resultss["RAW_" + _k] = np.asarray(_a, np.float32)
 
     if _compact:
         _big = N * _steppi_full * int(np.prod(np.asarray(active_mask_3d).shape)) * 4 * 4
         if _big < 6e9:  # a few members (compare, best / mean member): the fields at every step too
             # (in memory only: every save to disk keeps the 10 trained steps, utils/fields_10.py)
-            for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS"):
+            # for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS"):
+            for _k in ("PRESSURE", "SWAT", "SOIL", "SGAS", "RAW_PRESSURE", "RAW_SWAT", "RAW_SOIL", "RAW_SGAS"):
                 if _k in resultss:
                     _a = resultss[_k]
                     resultss[_k] = np.stack([_to_all_steps(_a[m]) for m in range(_a.shape[0])]).astype(np.float32)
