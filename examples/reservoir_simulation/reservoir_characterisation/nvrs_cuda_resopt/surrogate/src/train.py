@@ -295,6 +295,53 @@ def cap_near_well(l_nw, field_losses):
     return l_nw * (frac * field / nw)
 
 
+_FG = {"w": 0.0, "w_nw": 0.0}
+
+
+def front_grad_settings(cfg):
+    """Saturation-front gradient loss (2026-12-15, user): custom.front_grad_weight (0 = off) and
+    custom.front_grad_near_well_weight (extra weight inside the near-well bubble); env NORNE_FRONT_GRAD_WEIGHT /
+    NORNE_FRONT_GRAD_NW_WEIGHT override them.  Never capped."""
+    _FG["w"] = float(os.environ.get("NORNE_FRONT_GRAD_WEIGHT", getattr(cfg.custom, "front_grad_weight", 0.0)))
+    _FG["w_nw"] = float(os.environ.get("NORNE_FRONT_GRAD_NW_WEIGHT", getattr(cfg.custom, "front_grad_near_well_weight", 0.0)))
+    if _FG["w"] > 0 and not _FG.get("shown"):
+        _FG["shown"] = True
+        from utils.setup_table import table as _st_table
+        _st_table(logging.getLogger(__name__), "Saturation-front gradient loss", [
+            ("quantities", "Sw, So, Sg neighbour differences along k, i, j"),
+            ("weighting", "|true jump| (fronts count most), active-cell pairs"),
+            ("weight", f"{_FG['w']}"), ("near-well extra", f"{_FG['w_nw']}"), ("cap", "none")])
+    return _FG["w"]
+
+
+def front_grad_loss(predictions, target_chunks, actnum, nwm=None):
+    """Sw, So, Sg: differences between neighbouring active cells along k, i and j, predicted against true.
+    Each pair's squared error is weighted by the size of the true jump (|dS_true|, plus a small floor), so
+    the moving fronts count most and flat regions little; normalised by the weighted spread of the true
+    differences (as the near-well terms), summed over the three saturations and the three directions.
+    Inside the near-well bubble (nwm) the pairs are weighted (1 + front_grad_near_well_weight) times."""
+    tot = 0.0
+    act = (actnum > 0.5).float()
+    for pk, tk, sub in (("water", "saturation", "water_sat"), ("oil", "oil", "oil_sat"), ("gas", "gas", "gas_sat")):
+        if pk not in predictions or tk not in target_chunks:
+            continue
+        y, yh = target_chunks[tk][sub], predictions[pk]
+        for ax in (-3, -2, -1):
+            n_ = y.shape[ax]
+            if n_ < 2:
+                continue
+            a0, a1 = (lambda t: t.narrow(ax, 0, n_ - 1)), (lambda t: t.narrow(ax, 1, n_ - 1))
+            pair = (a0(act) * a1(act)).expand_as(a1(y))
+            if nwm is not None and _FG["w_nw"] > 0:
+                pair = pair * (1.0 + _FG["w_nw"] * torch.maximum(a0(nwm), a1(nwm)))
+            dy, dyh = a1(y) - a0(y), a1(yh) - a0(yh)
+            wf = (dy.detach().abs() + 1e-3) * pair                      # weight toward the fronts
+            sw = wf.sum().clamp(min=1e-8)
+            vdy = ((dy ** 2) * wf).sum() / sw
+            tot = tot + (((dyh - dy) ** 2) * wf).sum() / sw / vdy.clamp(min=1e-6)
+    return _FG["w"] * tot
+
+
 def training_step(
     model,
     inputin,
@@ -414,6 +461,8 @@ def training_step(
     _nw_rings, _nw_w = near_well_settings(cfg)
     if _nw_rings >= 0:
         metrics_accumulator["near_well_loss"] = 0.0
+    if front_grad_settings(cfg) > 0:
+        metrics_accumulator["front_grad_loss"] = 0.0
 
     if cfg.custom.fno_type == "PINO":
         pino_metrics = {
@@ -583,6 +632,12 @@ def training_step(
                     l_nw = cap_near_well(l_nw, [_lc.get(k) for k in ("pressure_loss", "water_loss", "oil_loss", "gas_loss")])
                     step_loss = step_loss + l_nw
                     metrics_accumulator["near_well_loss"] += l_nw.item()
+                # --------- saturation-front gradient loss (no cap) ----------
+                if _FG["w"] > 0:
+                    l_fg = front_grad_loss(predictions, target_chunks, neededM["actnum"],
+                                           near_well_mask(neededM, _nw_rings) if _nw_rings >= 0 else None)
+                    step_loss = step_loss + l_fg
+                    metrics_accumulator["front_grad_loss"] += l_fg.item()
 
                 # --------- PINO physics loss ----------
                 prof("physics")
@@ -775,6 +830,12 @@ def training_step(
                     l_nw = cap_near_well(l_nw, [_lc.get(k) for k in ("pressure_loss", "water_loss", "oil_loss", "gas_loss")])
                     step_loss = step_loss + l_nw
                     metrics_accumulator["near_well_loss"] += l_nw.item()
+                # --------- saturation-front gradient loss (no cap) ----------
+                if _FG["w"] > 0:
+                    l_fg = front_grad_loss(predictions, target_chunks, neededM["actnum"],
+                                           near_well_mask(neededM, _nw_rings) if _nw_rings >= 0 else None)
+                    step_loss = step_loss + l_fg
+                    metrics_accumulator["front_grad_loss"] += l_fg.item()
 
                 # PINO physics loss
                 if (

@@ -446,6 +446,10 @@ custom:
   near_well_rings_k: 1          # and this many layers above and below (a 3-D bubble; 0 = same layer only)
   near_well_completion_weight: 3.0  # extra weight on the completion cells themselves (0 = off)
   near_well_dp_weight: 1.0      # pressure differences between neighbouring completion cells (0 = off)
+  # near_well_max_frac: 0.5     # (2026-12-14 cap: near-well loss at most this x the field loss; code default)
+  near_well_max_frac: 0.0       # 2026-12-15 (user): no cap, the near-well loss always at full weight (0 = off)
+  front_grad_weight: 1.0        # 2026-12-15 (user): Sw/So/Sg neighbour-difference loss weighted to the fronts (0 = off, no cap)
+  front_grad_near_well_weight: 2.0  # front pairs inside the near-well bubble count (1 + this) times
   fno_type: "FNO"              # variant : "FNO" (data-driven) | "PINO" (physics-informed)
 
   # ── Autoregressive training ────────────────────────────────────────────────

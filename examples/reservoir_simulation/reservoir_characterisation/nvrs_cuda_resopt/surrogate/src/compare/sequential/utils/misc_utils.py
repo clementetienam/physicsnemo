@@ -836,6 +836,14 @@ def compare_and_analyze_results(
             zorder=4,
         )
 
+        # OOT_VLINE_DAY (out-of-time test only, 2026-12-15): a dashed black line at the end of the trained
+        # range, inside to its left, time extrapolation to its right.  Unset elsewhere: nothing changes.
+        _vl = os.environ.get("OOT_VLINE_DAY", "").strip()
+        if _vl:
+            ax.axvline(float(_vl), color="black", linestyle="--", linewidth=1.6, zorder=5)
+            if r == 0 and c == 0:
+                ax.annotate("inside | extrapolation", xy=(float(_vl), 1.0), xycoords=("data", "axes fraction"),
+                            ha="center", va="bottom", fontsize=9, fontweight="bold", color="black")
         # Mean line for quick visual reference
         mean_val = float(np.nanmean(series))
         ax.axhline(

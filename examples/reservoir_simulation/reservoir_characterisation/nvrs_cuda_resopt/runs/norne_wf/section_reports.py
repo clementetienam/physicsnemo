@@ -846,6 +846,17 @@ def build_oot():
                f"{P['n_rows_past']} past day {last:g}), relative L2, R<sup>2</sup> and RMSE per rate against NVRS-CUDA, "
                f"on the surrogate's states. <b>Inside</b> is the competition's own test; <b>past</b> is every anchor step "
                f"after day {last:g}.</p>")
+        # what the hybrid is (user, 2026-12-15)
+        try:
+            _pq = json.loads((WM / "well_model_choice.json").read_text())["per_quantity"]
+            pb += ("<p class='note'><b>HYBRID (per quantity)</b> is not a separate model. It is the well model the "
+                   "history match, placement and inference use: for each rate, the candidate that scored best on the "
+                   "held-out members in the Well-models competition. Here it is "
+                   + ", ".join(f"<b>{q}</b> from {html.escape(m)}" for q, m in _pq.items())
+                   + ". Its rates on this page are the ones the inference chain itself produced for each member, "
+                   "so its row shows the deployed well model, out of time as it runs.</p>")
+        except Exception:
+            pass
         ck = P.get("check_vs_competition") or {}
         if ck:
             dmax = max(abs(a - b_) for v in ck.values() for a, b_ in v.values())
@@ -893,7 +904,23 @@ def build_oot():
     b += "<h2>States: pressure and saturations</h2><table><tr><th>Field</th><th>R<sup>2</sup> inside</th><th>R<sup>2</sup> past</th></tr>"
     for lab, v in j["fields"].items():
         b += f"<tr><td>{html.escape(lab)}</td><td>{pc(v['mean_in'])}</td><td><b>{pc(v['mean_oot'])}</b></td></tr>"
-    b += "</table>" + img(d / "fields_r2.png", "R2 of the surrogate states at every report step", width=1200)
+    # b += "</table>" + img(d / "fields_r2.png", "R2 of the surrogate states at every report step", width=1200)
+    # the Compare tab's accuracy-over-time graph (inference's R2L2.png) for this run's 259 report steps (user, 2026-12-15)
+    _rl = sorted(d.joinpath("allsteps").rglob("R2L2.png"))
+    b += "</table>" + (img(_rl[0], f"R\u00b2 (top) and L\u00b2 (bottom) of the surrogate states at every report step, "
+                               f"as on the Compare tab; the trained range ends at day {last:g}", width=1400) if _rl else
+                       img(d / "fields_r2.png", "R2 of the surrogate states at every report step", width=1200))
+    if (d / "fields_vs_wellcells.png").exists():
+        b += ("<h3>Why a good field R<sup>2</sup> and weaker well rates go together</h3><p>The field R<sup>2</sup> is taken "
+              "over every active cell; a well model reads only the cells its producers are completed in. The black curves "
+              "are the same states scored on the producer completion cells alone. There the saturations are clearly worse "
+              "than over the field, and past the trained range the oil saturation in those cells falls much further than "
+              "the field average shows. Norne's producers are on rate control, so the total rate is set by the control and "
+              "the well-cell saturations decide how it splits into oil, water and gas: errors in those few cells go straight "
+              "into the rates. (Pressure in the producer cells has a small spread, so its R<sup>2</sup> there swings a lot; "
+              "with rate control it moves the rates little.)</p>"
+              + img(d / "fields_vs_wellcells.png", "R\u00b2 per report step: whole field (colour) against the producer "
+                    "completion cells (black); dashed line: end of the trained range", width=1400))
     fr = []
     for hd in sorted(d.joinpath("allsteps").rglob("Dynamic*.png")):
         fr.append(hd)
