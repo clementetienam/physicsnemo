@@ -841,6 +841,43 @@ def _posterior_perm(act):
     return full.reshape(nz, ny, nx).transpose(2, 1, 0)
 
 
+def _corner_columns(top, bot, egrid=None):
+    """Corner points of every active column for the GUI's 3-D view: the 4 top corners of its first active
+    layer and the 4 bottom corners of its last, (x, y, depth) in metres from the EGRID COORD / ZCORN
+    (pillars interpolated to the corner depth).  {"cols": [[i, j, x00, y00, z00, ... 24 values], ...]}
+    with corners ordered (i, j), (i+1, j), (i+1, j+1), (i, j+1), top then bottom.  None without an EGRID."""
+    try:
+        from resopt.generic_ar.eclio import read_records
+        if egrid is None:
+            cands = sorted((paths.NORNE / "simulator_data").glob("*.EGRID"))
+            if not cands:
+                return None
+            egrid = cands[0]
+        rec = {kw: a for kw, a in read_records(Path(egrid)) if kw in ("GRIDHEAD", "COORD", "ZCORN")}
+        nx, ny, nz = (int(v) for v in rec["GRIDHEAD"][1:4])
+        if (nx, ny) != top.shape:
+            return None
+        coord = np.asarray(rec["COORD"], float).reshape(ny + 1, nx + 1, 6)
+        zc = np.asarray(rec["ZCORN"], float).reshape(2 * nz, 2 * ny, 2 * nx)
+        x0, y0 = coord[..., 0].min(), coord[..., 1].min()
+        out = []
+        for i in range(nx):
+            for j in range(ny):
+                if top[i, j] < 0:
+                    continue
+                vals = []
+                for kz, layer in ((0, top[i, j]), (1, bot[i, j])):
+                    for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                        z = zc[2 * layer + kz, 2 * j + b, 2 * i + a]
+                        x1, y1, z1, x2, y2, z2 = coord[j + b, i + a]
+                        f = (z - z1) / (z2 - z1) if abs(z2 - z1) > 1e-9 else 0.0
+                        vals += [round(x1 + f * (x2 - x1) - x0, 1), round(y1 + f * (y2 - y1) - y0, 1), round(z, 1)]
+                out.append([i, j] + vals)
+        return {"source": Path(egrid).name, "cols": out}
+    except Exception:
+        return None  # the view falls back to the layer-index box
+
+
 class _Live:
     """runs/optimise/live.json: the best plan of every generation/iteration, for the GUI's placement movie.
     The map is the top view of the model (log10 of the mean permeability over the active layers)."""
@@ -862,6 +899,9 @@ class _Live:
         self.d["nz"] = int(nz)
         self.d["top"] = [[int(top[i, j]) if top[i, j] >= 0 else None for i in range(nx)] for j in range(ny)]
         self.d["bot"] = [[int(bot[i, j]) if bot[i, j] >= 0 else None for i in range(nx)] for j in range(ny)]
+        cp = _corner_columns(top, bot)
+        if cp is not None:
+            self.d["cp"] = cp
         self._write()
 
     def _write(self):
