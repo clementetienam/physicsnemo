@@ -383,7 +383,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
         <span class="muted mono" id="lv_label"></span>
       </div>
       <div class="live">
-        <div class="cvwrap"><canvas id="livecv" width="300" height="300"></canvas><div class="cbar"><span id="cb_hi"></span><canvas id="cbcv" width="14" height="200"></canvas><span id="cb_lo"></span><span>log10 k, mD</span></div><div class="tip" id="lv_tip"></div></div>
+        <div><div class="cvwrap"><canvas id="livecv" width="300" height="300"></canvas><div class="cbar"><span id="cb_hi"></span><canvas id="cbcv" width="14" height="200"></canvas><span id="cb_lo"></span><span>log10 k, mD</span></div><div class="tip" id="lv_tip"></div></div>
+        <div style="margin-top:8px"><div class="muted" style="font-size:12px">3-D view (azimuth 45&deg;, elevation 30&deg;; drag to turn). Wells: white stick, perforated layers thick.</div><canvas id="live3d" width="560" height="440" style="background:#000;border:1px solid var(--line);border-radius:4px;cursor:grab"></canvas></div></div>
         <div>
           <div class="legend"><span>● producer</span><span>▲ injector</span><span>faint line: where the well was in earlier generations</span></div>
           <div class="chart" id="npvchart"></div>
@@ -1172,13 +1173,14 @@ function drawLive(){
   const img = g.createImageData(nx * s, ny * s);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const v = LV.map[j][i], c = v == null ? [17, 17, 17] : jet((v - lo) / (hi - lo || 1));
-    for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) { const o = 4 * ((j * s + dy) * nx * s + i * s + dx); img.data[o] = c[0]; img.data[o+1] = c[1]; img.data[o+2] = c[2]; img.data[o+3] = 255; }
+    const jr = ny - 1 - j;  // was j: the map was drawn upside down (user 2026-12-15)
+    for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) { const o = 4 * ((jr * s + dy) * nx * s + i * s + dx); img.data[o] = c[0]; img.data[o+1] = c[1]; img.data[o+2] = c[2]; img.data[o+3] = 255; }
   }
   g.putImageData(img, 0, 0);
   const cb = $("#cbcv"), cg = cb.getContext("2d");
   for (let y = 0; y < 200; y++) { const c = jet(1 - y / 199); cg.fillStyle = `rgb(${c})`; cg.fillRect(0, y, 14, 1); }
   $("#cb_hi").textContent = hi.toFixed(1); $("#cb_lo").textContent = lo.toFixed(1);
-  const F = LV.frames, f = F[LVI], P = (w) => [(w.i - 0.5) * s, (w.j - 0.5) * s];
+  const F = LV.frames, f = F[LVI], P = (w) => [(w.i - 0.5) * s, (ny - w.j + 0.5) * s];  // flipped: north up
   // trails: each well's path over the generations up to this one
   const names = f.wells.map(w => w.name);
   g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,0.55)";
@@ -1194,6 +1196,7 @@ function drawLive(){
     const lx = x + r + 3 + tw > cv.width ? x - r - 3 - tw : x + r + 3, ly = Math.min(cv.height - 3, Math.max(12, y + 4));
     g.lineWidth = 3; g.strokeStyle = "#000"; g.strokeText(w.name, lx, ly); g.fillStyle = "#fff"; g.fillText(w.name, lx, ly);
   });
+  draw3D(f, lo, hi);
   $("#lv_label").textContent = `${f.phase} ${f.phase === "EnOpt" ? "iteration" : "generation"} ${f.step} · best NPV ${(f.npv / 1e6).toFixed(1)} M$ · frame ${LVI + 1}/${F.length} · ${LV.status}`;
   const vlines = []; F.forEach((fr, k) => { if (k && fr.phase !== F[k-1].phase) vlines.push([k + 1, fr.phase]); });
   lineChart($("#npvchart"), [{name:"best NPV, M$", color:"#76b900", pts:F.map((fr, k) => [k + 1, fr.npv / 1e6])}],
@@ -1210,13 +1213,56 @@ $("#lv_play").onclick = () => {
 };
 $("#livecv").onmousemove = ev => {
   if (!LV.map || !LV.frames.length) return;
-  const s = cellPx(), r = ev.target.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left) / r.width * LV.nx), j = Math.floor((ev.clientY - r.top) / r.height * LV.ny);
+  const s = cellPx(), r = ev.target.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left) / r.width * LV.nx), j = LV.ny - 1 - Math.floor((ev.clientY - r.top) / r.height * LV.ny);  // flipped map
   const v = LV.map[j]?.[i], w = LV.frames[LVI].wells.find(w => Math.abs(w.i - 1 - i) <= 1 && Math.abs(w.j - 1 - j) <= 1);
   const tip = $("#lv_tip");
   tip.innerHTML = w ? `<b>${esc(w.name)}</b> ${w.kind === "INJ" ? "injector" : "producer"}<br>i ${w.i}, j ${w.j}, layers ${w.k1}-${w.k2}${w.kind === "INJ" ? `<br>rate ${Math.round(w.rate)}` : ""}` : `i ${i + 1}, j ${j + 1}<br>${v == null ? "inactive" : "log10 k " + v.toFixed(2)}`;
   tip.style.display = "block"; tip.style.left = (ev.clientX - r.left + 14) + "px"; tip.style.top = (ev.clientY - r.top + 10) + "px";
 };
 $("#livecv").onmouseleave = () => $("#lv_tip").style.display = "none";
+// 3-D view of the model: every active column from its first to its last active layer, top coloured by
+// log10 k (jet), sides shaded; wells as sticks with the perforated layers thick.  Painter's order.
+let AZ3 = 45, EL3 = 30;
+function draw3D(f, lo, hi){
+  const cv = $("#live3d"); if (!cv) return; const g = cv.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
+  if (!LV.top || !LV.bot) { g.fillStyle = "#9a9a9a"; g.font = "13px system-ui"; g.fillText("3-D view: the next placement run writes the layer data.", 12, 30); return; }
+  const nx = LV.nx, ny = LV.ny, ZS = 0.45;  // vertical exaggeration: cells per layer (Norne is thin)
+  const a = AZ3 * Math.PI / 180, e = EL3 * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), se = Math.sin(e), ce = Math.cos(e);
+  const pr = (x, y, z) => { const u = x * ca - y * sa, v = x * sa + y * ca; return [u, -v * se + z * ZS * ce, v]; };
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const [x, y] of [[0,0],[nx,0],[0,ny],[nx,ny]]) for (const z of [0, LV.nz]) { const [X, Y] = pr(x, y, z); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+  y0 -= 6;  // room for the well sticks above the top
+  const sc = Math.min((cv.width - 30) / (x1 - x0), (cv.height - 30) / (y1 - y0));
+  const S = (x, y, z) => { const [X, Y] = pr(x, y, z); return [15 + (X - x0) * sc, 15 + (Y - y0) * sc]; };
+  const poly = (pts, col) => { g.beginPath(); pts.forEach(([X, Y], k) => k ? g.lineTo(X, Y) : g.moveTo(X, Y)); g.closePath(); g.fillStyle = col; g.fill(); };
+  const cols = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (LV.top[j][i] != null) cols.push([i, j, pr(i + 0.5, j + 0.5, 0)[2]]);
+  cols.sort((p, q) => q[2] - p[2]);  // far (large v) first
+  // const sx = ca > 0 ? 0 : 1, sy = sa > 0 ? 1 : 0;
+  const sx = sa > 0 ? 0 : 1, sy = ca > 0 ? 0 : 1;  // the side faces turned to the viewer (normal with v < 0)
+  for (const [i, j] of cols) {
+    const zt = LV.top[j][i], zb = LV.bot[j][i] + 1, v = LV.map[j][i];
+    const c = v == null ? [90, 90, 90] : jet((v - lo) / (hi - lo || 1)), rgb = k => `rgb(${c.map(x => Math.round(x * k))})`;
+    const xf = i + sx, yf = j + sy;
+    poly([S(xf, j, zt), S(xf, j + 1, zt), S(xf, j + 1, zb), S(xf, j, zb)], rgb(0.55));
+    poly([S(i, yf, zt), S(i + 1, yf, zt), S(i + 1, yf, zb), S(i, yf, zb)], rgb(0.72));
+    poly([S(i, j, zt), S(i + 1, j, zt), S(i + 1, j + 1, zt), S(i, j + 1, zt)], rgb(1));
+  }
+  f.wells.forEach(w => {
+    const x = w.i - 0.5, y = w.j - 0.5, [Xa, Ya] = S(x, y, -5), [Xb, Yb] = S(x, y, w.k2), [Xp, Yp] = S(x, y, w.k1 - 1);
+    g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(Xa, Ya); g.lineTo(Xb, Yb); g.stroke();
+    g.lineWidth = 6; g.strokeStyle = w.kind === "INJ" ? "#4fc3f7" : "#ffffff"; g.beginPath(); g.moveTo(Xp, Yp); g.lineTo(Xb, Yb); g.stroke();
+    g.font = "bold 12px system-ui"; g.lineWidth = 3; g.strokeStyle = "#000"; g.strokeText(w.name, Xa + 4, Ya); g.fillStyle = "#fff"; g.fillText(w.name, Xa + 4, Ya);
+  });
+  const [Nx, Ny] = S(nx * 0.5, ny + 6, -2), [Nx0, Ny0] = S(nx * 0.5, ny, -2);
+  g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(Nx0, Ny0); g.lineTo(Nx, Ny); g.stroke(); g.fillStyle = "#fff"; g.font = "bold 12px system-ui"; g.fillText("N", Nx + 3, Ny);
+}
+(() => { const cv = $("#live3d"); if (!cv) return; let dn = null;
+  cv.onmousedown = ev => { dn = [ev.clientX, ev.clientY, AZ3, EL3]; cv.style.cursor = "grabbing"; };
+  window.addEventListener("mouseup", () => { dn = null; cv.style.cursor = "grab"; });
+  cv.onmousemove = ev => { if (!dn || !LV.frames.length) return; AZ3 = dn[2] + (ev.clientX - dn[0]) * 0.5; EL3 = Math.max(5, Math.min(85, dn[3] - (ev.clientY - dn[1]) * 0.3)); drawLive(); };
+})();
 
 // -------------------------------------------------------------- guide
 let GUIDE_DONE = false;
