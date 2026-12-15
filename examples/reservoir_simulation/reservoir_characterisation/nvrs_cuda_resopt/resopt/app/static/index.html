@@ -1118,9 +1118,20 @@ async function loadSummary(){
     : `<p class="muted">No history match yet. Its ranking appears here when it finishes.</p>`;
   const p = s.placement;
   $("#placecheck").style.display = p ? "" : "none";
-  if (p) $("#placecheck").innerHTML = `<h3>Best plan, checked in NVRS-CUDA</h3><div class="kv"><span>NPV in NVRS-CUDA</span><b>${(p.nvrs_npv / 1e6).toFixed(1)} M$ (${p.nvrs_seconds} s)</b>
-      <span>NPV on the proxy</span><b>${p.proxy_npv != null ? (p.proxy_npv / 1e6).toFixed(1) + " M$" : "n/a"}</b><span>Optimiser (${esc(p.optimiser)})</span><b>${p.optimiser_npv != null ? (p.optimiser_npv / 1e6).toFixed(1) + " M$" : ""}</b></div>
-      <table class="list" style="margin-top:8px"><thead><tr><th>Well</th><th>Type</th><th>i</th><th>j</th><th>Layers</th><th>Rate</th></tr></thead><tbody>${p.wells.map(w => `<tr><td>${esc(w.name)}</td><td>${w.kind === "INJ" ? "injector" : "producer"}</td><td class="num">${w.i}</td><td class="num">${w.j}</td><td class="num">${w.k1}-${w.k2}</td><td class="num">${w.kind === "INJ" ? Math.round(w.rate) : ""}</td></tr>`).join("")}</tbody></table>`;
+  // the same plan scored three ways, with the NVRS-CUDA breakdown, so a gap explains itself (user 2026-12-15)
+  const M = v => v != null ? (v / 1e6).toLocaleString(undefined, {maximumFractionDigits: 1}) + " M$" : "n/a", ni = p && p.nvrs_info || {};
+  if (p) $("#placecheck").innerHTML = `<h3>Best plan, checked in NVRS-CUDA</h3>
+      <table class="list"><thead><tr><th>Same plan scored by</th><th>NPV</th></tr></thead><tbody>
+      <tr><td>Optimiser's model<br><span class="muted" style="font-size:11px">${esc(p.forward || p.optimiser)}, used in the search</span></td><td class="num">${M(p.optimiser_npv)}</td></tr>
+      <tr><td>CRM proxy</td><td class="num">${M(p.proxy_npv)}</td></tr>
+      <tr><td><b>NVRS-CUDA</b> <span class="muted" style="font-size:11px">${p.nvrs_seconds} s</span></td><td class="num"><b>${M(p.nvrs_npv)}</b></td></tr></tbody></table>
+      ${ni.revenue != null ? `<table class="list" style="margin-top:8px"><thead><tr><th>NVRS-CUDA NPV breakdown</th><th></th></tr></thead><tbody>
+      <tr><td>oil and gas revenue</td><td class="num">${M(ni.revenue)}</td></tr><tr><td>water handling cost</td><td class="num">-${M(ni.water_cost)}</td></tr>
+      <tr><td>well cost (capex)</td><td class="num">-${M(ni.capex)}</td></tr>
+      <tr><td>penalty, water over capacity</td><td class="num">-${M(ni.penalty)}</td></tr>
+      <tr><td>peak water prod / inj, sm3/day</td><td class="num">${Math.round(ni.max_water_prod)} / ${Math.round(ni.max_water_inj)}</td></tr>
+      <tr><td>within the water limits</td><td class="num" style="color:${ni.feasible ? "#76b900" : "#e5534b"}"><b>${ni.feasible ? "yes" : "no"}</b></td></tr></tbody></table>` : ""}
+      <table class="list" style="margin-top:8px"><thead><tr><th>Well</th><th>Type</th><th>i</th><th>j</th><th>Layers</th><th>Control</th></tr></thead><tbody>${p.wells.map(w => `<tr><td>${esc(w.name)}</td><td>${w.kind === "INJ" ? "injector" : "producer"}</td><td class="num">${w.i}</td><td class="num">${w.j}</td><td class="num">${w.k1}-${w.k2}</td><td class="num">${w.kind === "INJ" ? Math.round(w.rate) + " sm3/day" : "BHP 150 bar"}</td></tr>`).join("")}</tbody></table>`;
 }
 // one HTML page per section (runs/norne_wf/section_reports.py), shown in a frame; never loose PNGs
 async function loadSection(el, quiet){
