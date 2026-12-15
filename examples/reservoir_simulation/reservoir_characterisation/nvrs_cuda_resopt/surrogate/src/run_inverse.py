@@ -228,6 +228,21 @@ def main(cfg: DictConfig) -> None:
     """Main function for inverse problem solving."""
     # Initialize environment and logging
     gpu_available, logger = initialize_environment()
+    # NCCL collective timeout (2026-12-15): the default 10 min killed the two-GPU history match while
+    # rank 0 ran a 961 s NVRS-CUDA check and rank 1 waited at the next collective.  DistributedManager
+    # passes no timeout to init_process_group, so it is set here; NORNE_HM_NCCL_TIMEOUT_S (default 3 h).
+    import datetime as _dt
+    import torch.distributed as _tdist
+    if not getattr(_tdist.init_process_group, "_hm_timeout", False):
+        _ipg0 = _tdist.init_process_group
+        _hm_to = _dt.timedelta(seconds=float(os.environ.get("NORNE_HM_NCCL_TIMEOUT_S", "10800")))
+
+        def _ipg(*a, **k):
+            k.setdefault("timeout", _hm_to)
+            return _ipg0(*a, **k)
+        _ipg._hm_timeout = True
+        _tdist.init_process_group = _ipg
+    # DistributedManager.initialize()
     DistributedManager.initialize()
     dist = DistributedManager()
 
