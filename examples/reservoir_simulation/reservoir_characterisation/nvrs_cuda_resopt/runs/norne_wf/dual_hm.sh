@@ -6,23 +6,12 @@ H="$(cd "$(dirname "$0")" && pwd)"; R="$(cd "$H/../.." && pwd)"
 cd "$H"; source /root/physicsnemo_venv/bin/activate
 while pgrep -f "oot_members.sh" >/dev/null || pgrep -f "oot_extrapolate.py" >/dev/null; do sleep 20; done
 echo "== dual HM starts $(date)"
-# 2026-12-15 (user): oil from the oil network ("head") or 1 - Sw - Sg ("derived"), member 105 run both ways;
-# the winner (deployed hybrid, mean of inside and past WOPR R2) is the oil source for the HMs and placement
+# 2026-12-15 (user): oil from the oil network ("head") or 1 - Sw - Sg ("derived"), both run out of time on the
+# 10 held-out members; oil_pick.py pools them like the competition and the winner (deployed hybrid, mean of inside
+# and past pooled WOPR R2) is the oil source for the HMs and placement
 O="$R/surrogate/RESULTS/OOT"
-export NORNE_OIL_FROM=$(python -c "
-import json, sys
-def sc(p):
-    try:
-        s = json.load(open(p))['scores']['Hybrid (as deployed)']
-        return 0.5 * (s['WOPR_R2_in'] + s['WOPR_R2_oot']), s
-    except Exception:
-        return None, None
-h, sh = sc('$O/oot_d3650_m105/oot.json'); d, sd = sc('$O/oot_d3650_m105_oil_derived/oot.json')
-win = 'derived' if (h is not None and d is not None and d > h) else 'head'
-json.dump({'winner': win, 'head': sh, 'derived': sd, 'rule': 'deployed hybrid, mean of inside and past WOPR R2, member 105'},
-          open('$O/oil_source.json', 'w'), indent=1)
-print(win, file=sys.stdout)
-print(f'oil source: head {h}, derived {d} -> {win}', file=sys.stderr)")
+python "$H/oil_pick.py" "${OOT_END_DAY:-3650}"
+export NORNE_OIL_FROM=$(python -c "import json; print(json.load(open('$O/oil_source.json'))['winner'])" 2>/dev/null || echo head)
 echo "== oil source for the HMs and placement: $NORNE_OIL_FROM ($O/oil_source.json)"
 # python oot_pick.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
 python oot_pool.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
