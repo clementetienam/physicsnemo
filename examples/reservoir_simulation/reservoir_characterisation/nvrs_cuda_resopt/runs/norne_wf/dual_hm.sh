@@ -11,11 +11,19 @@ echo "== dual HM starts $(date)"
 # and past pooled WOPR R2) is the oil source for the HMs and placement
 O="$R/surrogate/RESULTS/OOT"
 python "$H/oil_pick.py" "${OOT_END_DAY:-3650}"
-python "$H/section_reports.py" oot > /dev/null 2>&1   # the out-of-time page with both oil sources
 export NORNE_OIL_FROM=$(python -c "import json; print(json.load(open('$O/oil_source.json'))['winner'])" 2>/dev/null || echo head)
 echo "== oil source for the HMs and placement: $NORNE_OIL_FROM ($O/oil_source.json)"
 # python oot_pick.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
-python oot_pool.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
+# python oot_pool.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
+# both oil sources pooled for the page; the AI and analytical combos come from the winning oil source's runs
+if [[ "$NORNE_OIL_FROM" == "derived" ]]; then
+  python oot_pool.py "${OOT_END_DAY:-3650}" --no-picks
+  python oot_pool.py "${OOT_END_DAY:-3650}" _oil_derived || { echo "== combo pick failed"; exit 1; }
+else
+  python oot_pool.py "${OOT_END_DAY:-3650}" _oil_derived --no-picks
+  python oot_pool.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
+fi
+python "$H/section_reports.py" oot > /dev/null 2>&1   # the out-of-time page with both oil sources
 mkdir -p "$R/surrogate/RESULTS/HM_DUAL"
 if [[ -d "$R/surrogate/RESULTS/HM_RESULTS" ]]; then
   mv "$R/surrogate/RESULTS/HM_RESULTS" "$R/surrogate/RESULTS/stale_HM_RESULTS_$(date +%m%d_%H%M)"

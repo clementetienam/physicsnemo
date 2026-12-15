@@ -59,12 +59,15 @@ def stats(P, Y, sl):
             float(np.sqrt(((a - t) ** 2).mean())))
 
 
-def member_runs(end):
+def member_runs(end, tag=""):
+    """tag "" = the default runs (oot_d<end>_m<id>); "_oil_derived" = oil = 1 - Sw - Sg (2026-12-15)"""
     out = []
     for d in sorted(OOT.glob(f"oot_d{end}_m*")):
-        m = d.name.split("_m")[-1]
-        if m.isdigit() and (d / "well_preds.npz").exists() and (d / "oot.json").exists():
-            out.append((int(m), d))
+        # m = d.name.split("_m")[-1]
+        m = d.name[len(f"oot_d{end}_m"):]
+        mid = m.split("_")[0]
+        if mid.isdigit() and m == mid + tag and (d / "well_preds.npz").exists() and (d / "oot.json").exists():
+            out.append((int(mid), d))
     return out
 
 
@@ -72,8 +75,8 @@ def comp_key(row):
     return re.sub(r"[^A-Za-z0-9]", "_", str(row).replace("+", "p").replace(" | ", "__"))
 
 
-def main(end="3650"):
-    runs = member_runs(end)
+def main(end="3650", tag="", write_picks=True):
+    runs = member_runs(end, tag)
     if not runs:
         raise SystemExit(f"no out-of-time runs under {OOT} for day {end}")
     rows_in, rows_out, Yin, Yout, members = {}, {}, [], [], []
@@ -125,21 +128,25 @@ def main(end="3650"):
     def mean_r2(nm, q):
         return 0.5 * (S[nm][q]["in"][1] + S[nm][q]["past"][1])
     picks = {}
-    for tag, pool in (("ai", [x for x in names if x != HYB and x not in ANALYTIC]),
-                      ("analytic", [x for x in names if x in ANALYTIC])):
+    for ptag, pool in (("ai", [x for x in names if x != HYB and x not in ANALYTIC]),
+                       ("analytic", [x for x in names if x in ANALYTIC])):
         if not pool:
             continue
         pq = {q: max(pool, key=lambda x: mean_r2(x, q)) for q in Q}
-        picks[tag] = pq
-        (WM / f"well_model_choice_oot_{tag}.json").write_text(json.dumps({
+        picks[ptag] = pq
+        if not write_picks:
+            continue
+        (WM / f"well_model_choice_oot_{ptag}.json").write_text(json.dumps({
             "per_quantity": pq, "use": "per_quantity", "source": "oot_pool.py: mean of R2 inside and past",
+            "oil_source": "derived" if tag == "_oil_derived" else "head",
             "members": members, "end_day": int(end),
             "scores": {q: {"model": pq[q], "R2_in": S[pq[q]][q]["in"][1], "R2_past": S[pq[q]][q]["past"][1],
                            "mean": mean_r2(pq[q], q)} for q in Q}}, indent=1))
 
     res = {"end_day": int(end), "members": members, "n_rows_inside": int(len(Yin)), "n_rows_past": int(len(Yout)),
            "scores": S, "check_vs_competition": check, "picks": picks}
-    (OOT / f"pooled_d{end}.json").write_text(json.dumps(res, indent=1))
+    res["oil_source"] = "derived" if tag == "_oil_derived" else "head"
+    (OOT / f"pooled_d{end}{tag}.json").write_text(json.dumps(res, indent=1))
 
     line = "-" * 110
     print(line)
@@ -158,10 +165,13 @@ def main(end="3650"):
             bad = [q for q, (a, b) in v.items() if abs(a - b) > 0.01]
             if bad:
                 print(f"    {nm:32s} differs on {bad}: " + ", ".join(f"{q} {100 * v[q][0]:.1f} vs {100 * v[q][1]:.1f}" for q in bad))
-    for tag, pq in picks.items():
-        print(f"  {tag.upper():9s} combo: " + ", ".join(f"{q} {pq[q]} ({100 * mean_r2(pq[q], q):.1f})" for q in Q))
+    for ptag, pq in picks.items():
+        print(f"  {ptag.upper():9s} combo: " + ", ".join(f"{q} {pq[q]} ({100 * mean_r2(pq[q], q):.1f})" for q in Q))
     print(line)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "3650")
+    # main(sys.argv[1] if len(sys.argv) > 1 else "3650")
+    # usage: oot_pool.py [end_day] [tag, e.g. _oil_derived] [--no-picks]
+    _a = [x for x in sys.argv[1:] if x != "--no-picks"]
+    main(_a[0] if _a else "3650", _a[1] if len(_a) > 1 else "", "--no-picks" not in sys.argv)
