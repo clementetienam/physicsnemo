@@ -670,13 +670,16 @@ def Add_marker(plt, XX, YY, locc):
             )
 
 
-def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2"):
+# def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2"):
+def _well_label(y_true, y_pred, r2_pct, scale, prefix="R\u00b2", frac=0.05):
     """Per-well box text. R² divides by the spread of the truth, so for a well that is almost
     shut (truth spread under 5 % of the largest rate of any well) it explodes on a few bbl/day:
     such wells show their mean absolute error instead. The pooled overall R² is unchanged."""
     import numpy as _np
     yt = _np.asarray(y_true, float); yp = _np.asarray(y_pred, float)
-    if scale > 0 and _np.ptp(yt) < 0.05 * scale:
+    # if scale > 0 and _np.ptp(yt) < 0.05 * scale:
+    # frac (2026-12-15): the out-of-time plots pass 0.15, so low-rate wells that open late show MAE too
+    if scale > 0 and _np.ptp(yt) < frac * scale:
         return f"near-shut, MAE = {_np.mean(_np.abs(yp - yt)):,.1f}"
     return f"{prefix} = {r2_pct:.1f}%"
 

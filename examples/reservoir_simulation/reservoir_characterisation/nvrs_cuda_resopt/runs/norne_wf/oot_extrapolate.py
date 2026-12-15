@@ -783,7 +783,9 @@ def plots(out, cfg, res, rank, preds, Y, wells, days, last, fr, A):
             ax.plot(days, yt, "-o", color=CLR_TRUE, lw=0.7, ms=2.4, label="NVRS-CUDA (truth)", zorder=4)
             ax.plot(days, yp, color=CLR_PRED, lw=1.6, ls="--", label="PhysicsNeMo (surrogate)", zorder=5)
             ax.axvline(last, color="0.25", ls="--", lw=1.0, zorder=3)
-            ax.annotate(_well_label(yt, yp, 100 * r2(yt, yp), float(np.nanmax(np.abs(Y[:, sl])))),
+            # ax.annotate(_well_label(yt, yp, 100 * r2(yt, yp), float(np.nanmax(np.abs(Y[:, sl])))),
+            ax.annotate(_well_label(yt, yp, 100 * r2(yt, yp), float(np.nanmax(np.abs(Y[:, sl]))),
+                                    frac=float(os.environ.get("OOT_NEAR_SHUT_FRAC", 0.15))),
                         xy=(0.97, 0.05), xycoords="axes fraction", ha="right", va="bottom", fontsize=9,
                         fontweight="heavy", color="#0B2E4F", zorder=10,
                         bbox=dict(boxstyle="round,pad=0.3", facecolor="white", edgecolor="#1A5276", linewidth=1.2,
