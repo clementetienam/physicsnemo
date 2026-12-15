@@ -368,7 +368,8 @@ def run_history_matching_loop(
         chunk = max(1, int(os.environ.get("NORNE_HM_CHUNK", "24")))
         if N_all <= chunk:
             out = _forward_chunk(ensemblepy, N_all, Time)
-            return {"sim": out["sim"], "ouut_p": out["ouut_p"]}
+            # return {"sim": out["sim"], "ouut_p": out["ouut_p"]}
+            return _same_on_all_ranks({"sim": out["sim"], "ouut_p": out["ouut_p"]})
         sims, outs = [], []
         _t0 = time.time()
         for lo in range(0, N_all, chunk):
@@ -384,7 +385,21 @@ def run_history_matching_loop(
         if int(os.environ.get("RANK", "0")) == 0 and os.environ.get("NORNE_HM_QUIET_FWD") != "1":  # once, not per torchrun rank
             logger.info(f"  surrogate forward: {N_all} members in {N_all // chunk + (N_all % chunk > 0)} chunks, "
                         f"{time.time() - _t0:.1f} s (no NVRS-CUDA)")
-        return {"sim": np.hstack(sims), "ouut_p": np.concatenate(outs, axis=0)}
+        # return {"sim": np.hstack(sims), "ouut_p": np.concatenate(outs, axis=0)}
+        return _same_on_all_ranks({"sim": np.hstack(sims), "ouut_p": np.concatenate(outs, axis=0)})
+
+    def _same_on_all_ranks(res):
+        """Rank 0's forward result on every rank (2026-12-15).  The states are gathered, but each rank
+        computes the well rates on its own GPU; the Ada and the A6000 round differently, so the misfits
+        differed in the last digits, L-BFGS's line search took a different number of steps per rank and
+        the next all_gather paired a 1-member forward with a 61-member one (NCCL "message truncated").
+        With rank 0's numbers everywhere every rank makes the same decisions and calls."""
+        import torch.distributed as _td
+        if not (_td.is_available() and _td.is_initialized()) or _td.get_world_size() == 1:
+            return res
+        box = [{k: np.asarray(_to_np(v)) for k, v in res.items()} if _td.get_rank() == 0 else None]
+        _td.broadcast_object_list(box, src=0)
+        return box[0]
 
     def _forward_chunk(ensemblepy, N_chunk, Time):
         return Forward_model_ensemble(
