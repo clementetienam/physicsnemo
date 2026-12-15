@@ -11,6 +11,7 @@ echo "== dual HM starts $(date)"
 # and past pooled WOPR R2) is the oil source for the HMs and placement
 O="$R/surrogate/RESULTS/OOT"
 python "$H/oil_pick.py" "${OOT_END_DAY:-3650}"
+python "$H/section_reports.py" oot > /dev/null 2>&1   # the out-of-time page with both oil sources
 export NORNE_OIL_FROM=$(python -c "import json; print(json.load(open('$O/oil_source.json'))['winner'])" 2>/dev/null || echo head)
 echo "== oil source for the HMs and placement: $NORNE_OIL_FROM ($O/oil_source.json)"
 # python oot_pick.py "${OOT_END_DAY:-3650}" || { echo "== combo pick failed"; exit 1; }
