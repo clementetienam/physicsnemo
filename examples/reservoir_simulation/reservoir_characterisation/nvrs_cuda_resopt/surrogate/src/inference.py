@@ -668,7 +668,19 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             for _f in os.listdir(path_out):
                 if _f.startswith("FULLNORNE") and os.path.isfile(os.path.join(path_out, _f)):
                     shutil.copy2(os.path.join(path_out, _f), os.path.join(_save, _f))
-    elapsed_time_secs = (time.time() - start_time_plots1) / 2
+    # elapsed_time_secs = (time.time() - start_time_plots1) / 2
+    # 2026-12-15 (user): the /2 was a rough guess; the speed-up uses the simulator's own run time, the
+    # "simulation finished in X s" line of nvrs.log (no launch, deck reading or output writing); wall clock if absent
+    elapsed_time_secs = time.time() - start_time_plots1
+    try:
+        import re as _re
+        with open(os.path.join(path_out, "nvrs.log"), errors="ignore") as _fh:
+            _m = _re.findall(r"simulation finished in\s+([0-9.]+)\s*s", _fh.read())
+        if _m:
+            logger.info(f"  NVRS-CUDA wall clock {elapsed_time_secs:.2f} s, of which the simulation {float(_m[-1]):.2f} s (used for the speed-up)")
+            elapsed_time_secs = float(_m[-1])
+    except OSError:
+        pass
     msg = "Reservoir simulation with NVRS-CUDA took: {} secs (Wall clock time)".format(timedelta(
         seconds=round(elapsed_time_secs)
     ))
