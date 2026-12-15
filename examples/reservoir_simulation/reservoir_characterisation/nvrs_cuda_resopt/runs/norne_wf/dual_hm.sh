@@ -13,7 +13,11 @@ if [[ -d "$R/surrogate/RESULTS/HM_RESULTS" ]]; then
   mv "$R/surrogate/RESULTS/HM_RESULTS" "$R/surrogate/RESULTS/stale_HM_RESULTS_$(date +%m%d_%H%M)"
 fi
 T="$R/surrogate/RESULTS/HM_DUAL/timing.tsv"; : > "$T"
-for tag in ai analytic; do
+# 2026-12-15 (user): a third HM with the well models picked on the held-out inside scores alone (the
+# competition's per-quantity hybrid, well_model_choice.json)
+cp "$H/well_models_110/well_model_choice.json" "$H/well_models_110/well_model_choice_oot_inside.json"
+# for tag in ai analytic; do
+for tag in ai analytic inside; do
   TAG=$(echo $tag | tr a-z A-Z)
   echo "== HM with the $TAG combo starts $(date)"
   t0=$(date +%s)

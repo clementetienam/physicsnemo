@@ -23,7 +23,8 @@ if tsv.exists():
             tag, rc, t0, t1 = ln.split("\t")
             T[tag] = (int(rc), int(t0), int(t1))
 out = {}
-for tag in ("ai", "analytic"):
+# for tag in ("ai", "analytic"):
+for tag in ("ai", "analytic", "inside"):
     log = H / f"hm_{tag}.log"
     if not log.exists():
         continue
@@ -63,14 +64,15 @@ for tag in ("ai", "analytic"):
 (RES / "HM_DUAL" / "dual_hm.json").write_text(json.dumps(out, indent=1))
 f = lambda v, fmt="{:.0f}": "-" if v is None else fmt.format(v)
 line = "-" * 84
-print(line); print("  Two history matches: AI well-model combo against the analytical combo"); print(line)
+print(line); print("  Three history matches: AI combo and analytical combo (inside + past), and the inside-only hybrid"); print(line)
 rows = [("exit code", "exit", "{}"), ("wall clock, s", "wall_s", "{:.0f}"), ("time to solution (champion saved), s", "time_to_solution_s", "{:.0f}"),
         ("surrogate forward, 200 members, s", "surrogate_forward_s_mean", "{:.1f}"), ("per member forward, ms", "per_member_forward_ms", "{:.0f}"),
         ("aREKI iteration, s", "iteration_s_mean", "{:.0f}"), ("aREKI total, s", "aREKI_total_s", "{:.0f}"),
         ("NVRS-CUDA checks, s", "nvrs_check_total_s", "{:.0f}"), ("best NVRS-CUDA data RMSE", "best_nvrs_rmse", "{:.4f}")]
-print(f"  {'':40s} {'AI combo':>18s} {'analytical combo':>18s}")
+print(f"  {'':40s} {'AI combo':>18s} {'analytical combo':>18s} {'inside-only':>18s}")
 for lab, k, fmt in rows:
-    print(f"  {lab:40s} {f(out.get('ai', {}).get(k), fmt):>18s} {f(out.get('analytic', {}).get(k), fmt):>18s}")
+    print(f"  {lab:40s} {f(out.get('ai', {}).get(k), fmt):>18s} {f(out.get('analytic', {}).get(k), fmt):>18s} "
+          f"{f(out.get('inside', {}).get(k), fmt):>18s}")
 for tag in out:
     print(f"  {tag:9s} well models: " + ", ".join(f"{q} {m}" for q, m in out[tag]["well_choice"].items()))
 print(line)

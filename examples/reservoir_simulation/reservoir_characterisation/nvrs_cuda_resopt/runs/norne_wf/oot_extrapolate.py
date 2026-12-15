@@ -131,7 +131,7 @@ def plot_steps(n_hist, n_all):
 
 
 def run(deck, n_all, member, dump, steps10, gpu):
-    env = dict(os.environ, NORNE_INFER_MEMBER=str(member), NORNE_ALL_STEPS="1", NORNE_ALL_STEPS_N=str(n_all),
+    env = dict(os.environ, OOT_VLINE_DAY=f"{float(report_days(SUR / 'simulator_data' / 'FULLNORNE.DATA')[-1]):g}", NORNE_INFER_MEMBER=str(member), NORNE_ALL_STEPS="1", NORNE_ALL_STEPS_N=str(n_all),
                NORNE_DUMP_STATES=str(dump), NORNE_COMPARE_PLOT_STEPS=",".join(map(str, steps10)),
                NVRS_EXTRA=f"TEND      {report_days(deck)[-1]:g}", MPLBACKEND="Agg", CUDA_DEVICE_ORDER="PCI_BUS_ID",
                CUDA_VISIBLE_DEVICES=str(gpu), NVRS_GPU=str(gpu), PYTHONUNBUFFERED="1", MLFLOW_ALLOW_FILE_STORE="true",
@@ -262,6 +262,13 @@ def score_models(out, member, last):
     # thing it sees is the later time.  (An interpolated chain-style series did not reproduce the deployed
     # hybrid, R2 48 %; that try is in git history.)
     ntr = int((days <= last + 1e-6).sum())                       # anchors 0..ntr-1 are the trained steps
+    # OOT_TIME_HOLD=1: past the trained range the time input stays at the last trained day, as the deployed
+    # chain does (ccr_utils, NORNE_OOT_RESTART_DAY); default 0: the real day (the model extrapolates in time)
+    TIME_HOLD = os.environ.get("OOT_TIME_HOLD", "0") == "1"
+    if TIME_HOLD:
+        for _src in X:
+            X[_src][:, -1] = np.minimum(X[_src][:, -1], last / max_inn[0, -1])
+        say(f"  time input held at day {last:g} past the trained range (OOT_TIME_HOLD=1)")
     def _seqs(Xa):
         out = [np.arange(ntr)]
         for j in range(ntr, T):
@@ -408,6 +415,8 @@ def rock_models(member, days, last, n_pr, dev, max_out):
     dlast = float(tr[-1] - tr[-2])
     k_eff = np.where(days <= last + 1e-6, np.arange(1, len(days) + 1), ntr + (days - tr[-1]) / dlast)
     tt = (k_eff / ntr).astype(np.float32)
+    if os.environ.get("OOT_TIME_HOLD", "0") == "1":
+        tt = np.minimum(tt, 1.0).astype(np.float32)  # the rock models' time held at the last trained step
     T = len(days)
     # the sequences each model reads: the 10 trained steps; past them, the last 9 and that anchor
     SEQ = [np.arange(ntr)] + [np.r_[np.arange(1, ntr), j] for j in range(ntr, T)]
@@ -595,10 +604,73 @@ def main():
                                               "anchor_steps": [int(i) + 1 for i in A],
                                               "scores": res, "fields": fr, "n_models": len(preds)}, indent=1, default=float))
     plots(out, cfg, res, rank, preds, Y, wells, days, last, fr, A)
+    try:
+        wellcell_plot(out, wells, last)
+    except Exception as e:
+        say(f"  field vs producer-cell R2 plot not drawn: {e}")
     say(f"  wrote {out}")
 
 
 HYB_ALL = {}
+
+
+def wellcell_plot(out, wells, last):
+    """Why good field R2 and poor well rates go together: R2 of each surrogate state at every report step over the
+    whole field (Norne ACTNUM, as the Compare tab) and over the producer completion cells only (the cells the well
+    models read).  Dashed black line: end of the trained range.  Writes fields_vs_wellcells.png and a json."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import torch
+    from utils.well_analytic import AnalyticWells
+    z = np.load(out / "states.npz")
+    nx, ny, nz = int(z["nx"]), int(z["ny"]), int(z["nz"])
+    days = np.asarray(z["days"], float)
+    raw = all(f"{k}_pred_raw" in z.files for k in ("pressure", "water", "oil", "gas"))
+    f = lambda k, w: _xyz(z[f"{k}_{w}_raw" if (w == "pred" and raw) else f"{k}_{w}"], nx, ny, nz)  # noqa: E731
+    T = {k: f(k, "true") for k in ("pressure", "water", "gas")}
+    act = T["pressure"] > 0
+    T["oil"] = np.clip(act * (1 - T["water"] - T["gas"]), 0, 1)
+    Pp = {k: f(k, "pred") * act for k in ("pressure", "water", "oil", "gas")}  # on NVRS-CUDA's active cells
+    an = SUR / "simulator_data" / "actnum.out"
+    actnum = np.reshape(np.genfromtxt(an, dtype=float), (nx, ny, nz), "F") > 0
+    aw = AnalyticWells(list(wells), torch.device("cuda"))
+    I, J, K = (np.asarray(v.cpu() if hasattr(v, "cpu") else v, int) for v in (aw.I, aw.J, aw.K))
+    r2 = lambda y, p: float(1 - ((y - p) ** 2).sum() / (((y - y.mean()) ** 2).sum() + 1e-12))  # noqa: E731
+    res = {"days": days.tolist(), "n_cells_field": int(actnum.sum()), "n_cells_wells": int(len(I))}
+    fig, axs = plt.subplots(1, 4, figsize=(20, 4.8), constrained_layout=True)
+    for ax, (k, lab, clr) in zip(axs, (("pressure", "Pressure", "#C0392B"), ("water", "Water saturation", "#2471A3"),
+                                        ("oil", "Oil saturation", "#1E8449"), ("gas", "Gas saturation", "#D68910"))):
+        rf = [r2(T[k][i][actnum], Pp[k][i][actnum]) for i in range(len(days))]
+        rw = [r2(T[k][i][I, J, K], Pp[k][i][I, J, K]) for i in range(len(days))]
+        res[k] = {"field": rf, "wells": rw}
+        ax.plot(days, rf, "-", color=clr, lw=2.2, label=f"whole field ({int(actnum.sum())} cells)")
+        ax.plot(days, rw, "-o", color="0.2", lw=1.0, ms=2.5, label=f"producer cells ({len(I)})")
+        ax.axvline(last, color="black", ls="--", lw=1.6)
+        ax.set_title(lab, fontsize=13, fontweight="bold")
+        ax.set_xlabel("Time (days)", fontsize=11, fontweight="bold")
+        # ax.set_ylim(max(-1.0, min(min(rw), min(rf)) - 0.05), 1.02)   # clipped the worst steps (user, 2026-12-15)
+        ax.set_ylim(min(min(rw), min(rf)) - 0.05, 1.02)
+        _im = int(np.argmin(rw))
+        _e = np.abs(T[k][_im][I, J, K] - Pp[k][_im][I, J, K])
+        ax.annotate(f"min {rw[_im]:.2f} at day {days[_im]:.0f}\nmean |error| {_e.mean():.3g}, true spread {T[k][_im][I, J, K].std():.3g}",
+                    xy=(days[_im], rw[_im]), xytext=(0.35, 0.08), textcoords="axes fraction", fontsize=9,
+                    arrowprops=dict(arrowstyle="->", lw=0.8))
+        ax.grid(True, ls="--", lw=0.6, alpha=0.45)
+        ax.spines[["top", "right"]].set_visible(False)
+    axs[0].set_ylabel("R\u00b2", fontsize=12, fontweight="bold")
+    # axs[0].legend(loc="lower left", fontsize=10)
+    axs[1].legend(loc="lower left", fontsize=10)   # empty corner; the pressure panel carries its minimum label
+    fig.suptitle(f"R\u00b2 of the surrogate states: whole field against the producer completion cells "
+                 f"(dashed: day {last:g}, inside | extrapolation)", fontsize=14, fontweight="bold", color="#1A5276")
+    fig.savefig(out / "fields_vs_wellcells.png", dpi=110)
+    plt.close(fig)
+    (out / "fields_vs_wellcells.json").write_text(json.dumps(res))
+    inn = days <= last + 1e-6
+    for k in ("pressure", "water", "oil", "gas"):
+        rf, rw = np.asarray(res[k]["field"]), np.asarray(res[k]["wells"])
+        say(f"  {k:9s} R2 whole field inside {100 * rf[inn].mean():6.1f} past {100 * rf[~inn].mean():6.1f} | "
+            f"producer cells inside {100 * rw[inn].mean():6.1f} past {100 * rw[~inn].mean():6.1f}")
 
 
 def plots(out, cfg, res, rank, preds, Y, wells, days, last, fr, A):
