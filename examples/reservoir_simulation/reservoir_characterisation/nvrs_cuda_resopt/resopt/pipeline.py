@@ -854,6 +854,14 @@ class _Live:
         self.d = {"nx": int(nx), "ny": int(ny), "optimiser": str(optimiser), "status": "running",
                   "map": [[None if not np.isfinite(m[i, j]) else round(float(m[i, j]), 3) for i in range(nx)]
                           for j in range(ny)], "frames": []}
+        # first and last active layer of every column (None: inactive column), for the GUI's 3-D view
+        nz = act.shape[2]
+        anyc = act.any(axis=2)
+        top = np.where(anyc, np.argmax(act, axis=2), -1)
+        bot = np.where(anyc, nz - 1 - np.argmax(act[:, :, ::-1], axis=2), -1)
+        self.d["nz"] = int(nz)
+        self.d["top"] = [[int(top[i, j]) if top[i, j] >= 0 else None for i in range(nx)] for j in range(ny)]
+        self.d["bot"] = [[int(bot[i, j]) if bot[i, j] >= 0 else None for i in range(nx)] for j in range(ny)]
         self._write()
 
     def _write(self):
