@@ -28,3 +28,20 @@ for tag in ai analytic; do
 done
 python "$H/dual_hm_report.py"
 echo "== dual HM done $(date)"
+# 2026-12-15 (user): placement on the better of the two history matches (lower NVRS-CUDA data RMSE of its
+# champions, aREKI then L-BFGS), with that run's well models
+WIN=$(python -c "
+import json; d=json.load(open('$R/surrogate/RESULTS/HM_DUAL/dual_hm.json'))
+c={k: v.get('best_nvrs_rmse') for k, v in d.items() if v.get('best_nvrs_rmse') is not None}
+print(min(c, key=c.get) if c else '')")
+if [[ -z "$WIN" ]]; then echo "== no NVRS-CUDA check in either HM: placement not run"; exit 1; fi
+WTAG=$(echo $WIN | tr a-z A-Z)
+echo "== placement on the $WTAG history match starts $(date)"
+rm -rf "$R/surrogate/RESULTS/HM_RESULTS"; cp -r "$R/surrogate/RESULTS/HM_RESULTS_$WTAG" "$R/surrogate/RESULTS/HM_RESULTS"
+t0=$(date +%s)
+NORNE_WELL_CHOICE="$H/well_models_110/well_model_choice_oot_${WIN}.json" DONE_TAG="placement_$WIN" \
+  SKIP=' plot_metrics_run.py moe_ccr.py inference.py all_steps make_true_data.py run_inverse.py ' \
+  bash "$H/post_train.sh" > "$H/placement_${WIN}.log" 2>&1
+rc=$?; t1=$(date +%s)
+echo -e "placement_$WIN\t$rc\t$t0\t$t1" >> "$T"
+echo "== placement exit $rc, wall $((t1 - t0)) s $(date)"
