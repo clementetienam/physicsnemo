@@ -707,10 +707,21 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     High_K, Low_K, High_P, Low_P = perm_high, perm_low, poro_high, poro_low
 
     # Recreate RESULTS/HM_RESULTS — rank 0 only, then barrier
+    # if dist.rank == 0:
+    #     target = to_absolute_path("../RESULTS/HM_RESULTS")
+    #     if os.path.exists(target):
+    #         shutil.rmtree(target)
+    #     os.makedirs(target, exist_ok=True)
+    # 2026-12-15 (user): never delete an earlier HM.  The two-GPU fallback rerun wiped a finished inside HM
+    # (champions, NVRS-CUDA checks, posterior plots); a non-empty HM_RESULTS is now moved aside to
+    # RESULTS/stale_HM_RESULTS_<mmdd_HHMMSS> and only an empty one is reused.
     if dist.rank == 0:
         target = to_absolute_path("../RESULTS/HM_RESULTS")
-        if os.path.exists(target):
-            shutil.rmtree(target)
+        if os.path.isdir(target) and os.listdir(target):
+            import time as _time
+            _old = to_absolute_path("../RESULTS/stale_HM_RESULTS_" + _time.strftime("%m%d_%H%M%S"))
+            shutil.move(target, _old)
+            logger.info(f"  earlier HM_RESULTS kept as {os.path.basename(_old)} (not deleted)")
         os.makedirs(target, exist_ok=True)
     _barrier()
 

@@ -674,6 +674,26 @@ def main(cfg: DictConfig) -> None:
         flow=flow,
     )
 
+    # 2026-12-15 (user): the post-HM analysis (best and mean model forwards, plots, percentiles, HM_MODELS)
+    # runs on rank 0 alone.  With two ranks each held ~26 GB and WSL (62 GB) killed one at "Analysis of the
+    # mean reservoir model" (AI and inside HMs).  The group is closed here, so every collective after this
+    # point (Forward_model_ensemble's all_gather, the barriers) takes its single-process path on rank 0.
+    import gc
+    import torch.distributed as _tdist
+    if _tdist.is_available() and _tdist.is_initialized() and _tdist.get_world_size() > 1:
+        _tdist.barrier()
+        _rk = _tdist.get_rank()
+        _tdist.destroy_process_group()
+        if _rk != 0:
+            logger.info(f"  rank {_rk}: HM done, the analysis continues on rank 0 alone; leaving")
+            del ensemble, ensemblep, ensemblef, ensemble_dict
+            gc.collect()
+            torch.cuda.empty_cache()
+            return
+        logger.info("  analysis on rank 0 alone (process group closed, rank 1 released its memory)")
+    gc.collect()
+    torch.cuda.empty_cache()
+
     yes_best = {}
     ensemble_best = {}
     yes_mean = {}
