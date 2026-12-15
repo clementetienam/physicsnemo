@@ -1,0 +1,23 @@
+fp64    trial 1 rc=0  simulator    65.53 s  wall   79.35 s  Newton/substep 2.994  substeps 510  chops 1
+mixed   trial 1 rc=0  simulator    57.47 s  wall   58.77 s  Newton/substep 2.704  substeps 507  chops 3
+ew      trial 1 rc=0  simulator    55.19 s  wall   56.41 s  Newton/substep 3.520  substeps 619  chops 31
+prior   trial 1 rc=0  simulator    49.53 s  wall   50.75 s  Newton/substep 3.162  substeps 525  chops 9
+dt      trial 1 rc=0  simulator    43.07 s  wall   44.34 s  Newton/substep 2.909  substeps 492  chops 4
+all     trial 1 rc=0  simulator    47.09 s  wall   48.34 s  Newton/substep 3.162  substeps 518  chops 11
+all     trial 2 rc=0  simulator    46.34 s  wall   47.58 s  Newton/substep 3.162  substeps 518  chops 11
+dt      trial 2 rc=0  simulator    42.70 s  wall   44.99 s  Newton/substep 2.909  substeps 492  chops 4
+prior   trial 2 rc=0  simulator    47.33 s  wall   48.59 s  Newton/substep 3.162  substeps 525  chops 9
+ew      trial 2 rc=0  simulator    58.76 s  wall   60.04 s  Newton/substep 3.520  substeps 619  chops 31
+mixed   trial 2 rc=0  simulator    56.53 s  wall   57.84 s  Newton/substep 2.704  substeps 507  chops 3
+fp64    trial 2 rc=0  simulator    62.32 s  wall   63.67 s  Newton/substep 2.994  substeps 510  chops 1
+tc      trial 1 rc=0  simulator    85.09 s  wall   96.96 s  Newton/substep 3.558  substeps 557  chops 19
+all_tc  trial 1 rc=0  simulator    52.16 s  wall   53.48 s  Newton/substep 2.893  substeps 507  chops 5
+all_tc  trial 2 rc=0  simulator    55.88 s  wall   57.46 s  Newton/substep 2.893  substeps 507  chops 5
+tc      trial 2 rc=0  simulator    84.70 s  wall   85.96 s  Newton/substep 3.558  substeps 557  chops 19
+fp64_dt  trial 1 rc=0  simulator    39.09 s  wall   40.51 s  Newton/substep 2.716  substeps 490  chops 3
+fp64_all trial 1 rc=0  simulator    49.47 s  wall   51.31 s  Newton/substep 3.363  substeps 510  chops 9
+fp64_all trial 2 rc=0  simulator    49.63 s  wall   50.88 s  Newton/substep 3.363  substeps 510  chops 9
+fp64_dt  trial 2 rc=0  simulator    40.61 s  wall   41.88 s  Newton/substep 2.716  substeps 490  chops 3
+DONE
+MERGED
+FP64_MERGED

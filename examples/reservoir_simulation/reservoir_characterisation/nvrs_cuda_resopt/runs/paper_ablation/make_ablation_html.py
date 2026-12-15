@@ -1,7 +1,8 @@
 """ablation.html from summary.txt (2026-12-15): mean of the trials per arm, bars with values at the tips."""
-import re, statistics as st, html
+import re, statistics as st, html, base64, os
 D = {}
-for l in open('summary.txt', encoding='utf-8'):
+SRC = ['summary.txt'] + [f for f in ['summary_fp64b.txt'] if os.path.exists(f)]  # 2026-12-15: FP64 without dt
+for l in (l for f in SRC for l in open(f, encoding='utf-8')):
     if 'trial' not in l:
         continue
     m = re.search(r'simulator\s+([\d.]+) s\s+wall\s+([\d.]+) s\s+Newton/substep ([\d.]+)\s+substeps (\d+)\s+chops (\d+)', l)
@@ -10,7 +11,9 @@ what = {'fp64': 'all FP64, linear tolerance cap 1e-4', 'mixed': 'mixed precision
         'tc': 'mixed + tensor-core Jacobian (FP32, no CUTLASS)', 'ew': 'mixed + Eisenstat-Walker cap 1e-2',
         'prior': 'ew + online Newton prior', 'dt': 'ew + online time-step control', 'all': 'ew + prior + dt',
         'all_tc': 'all + tensor-core Jacobian', 'fp64_dt': 'FP64 + EW cap 1e-2 + online time step',
-        'fp64_all': 'FP64 + EW cap 1e-2 + prior + dt'}
+        'fp64_all': 'FP64 + EW cap 1e-2 + prior + dt', 'fp64_ew': 'FP64 + EW cap 1e-2', 'fp64_prior': 'FP64 + EW cap 1e-2 + online prior'}
+for _a in ('tc', 'all_tc'):  # 2026-12-15 (user): tensor-core results removed
+    what.pop(_a)
 order = [a for a in what if a in D]
 base = st.mean(r[0] for r in D['fp64'])
 M = {a: (st.mean(r[0] for r in D[a]), min(r[0] for r in D[a]), max(r[0] for r in D[a]), D[a][0][2], int(D[a][0][3]), int(D[a][0][4]), len(D[a])) for a in order}
@@ -32,10 +35,17 @@ page = f'''<!DOCTYPE html><html><head><meta charset="utf-8"><title>NVRS-CUDA abl
 {''.join(svg)}
 <table><tr><th>arm</th><th>what it switches on</th><th>simulator (s)</th><th>range</th><th>speed-up</th><th>Newton / substep</th><th>substeps</th><th>chops</th><th>trials</th></tr>{tr}</table>
 <h3>Reading it</h3><ul>
-<li><b>Online time-step control is the one that pays</b>: FP64 + dt 39.9 s (1.60x) and mixed + dt 42.9 s (1.49x). With dt on, mixed precision no longer helps: FP64 + dt is 3 s faster, with fewer Newton iterations per substep (2.72 against 2.91).</li>
-<li><b>Eisenstat-Walker cap</b> alone gives nothing (57.0 s against 57.0 s for mixed): cheaper linear solves, but 3.52 Newton iterations per substep, 619 substeps and 31 cuts.</li>
-<li><b>Online prior</b> helps on its own (48.4 s) but hurts on top of dt: all 46.7 s against dt 42.9 s; FP64 + all 49.5 s against FP64 + dt 39.9 s.</li>
-<li><b>Tensor-core Jacobian</b> (built without CUTLASS, so FP32 CUDA cores): slower, tc 84.9 s against mixed 57.0 s, and all_tc 54.0 s against all 46.7 s.</li>
-</ul></body></html>'''
+<li><b>Online time-step control pays most</b>: FP64 + EW + dt 39.9 s (1.60x) and mixed + EW + dt 42.9 s (1.49x).</li>
+<li><b>The Eisenstat-Walker cap on its own</b> halves the AMG V-cycle time (18.4 to 9.5 s in FP64) but the looser solves cost Newton convergence: 3.8 Newton per substep, 597 substeps and 26 chops against 510 and 1, so the run only falls from 63.9 to 57.3 s (FP64) and stays at 57.0 s (mixed).</li>
+<li><b>The online prior</b> repairs that: FP64 + EW + prior 44.8 s with 3 chops, mixed + EW + prior 48.4 s. On top of dt it hurts in both precisions (49.5 against 39.9 s, 46.7 against 42.9 s).</li>
+<li><b>Mixed precision</b> saves 6.9 s at a fixed tolerance (63.9 to 57.0 s), but once the tolerance follows Newton the FP64 arms are as fast or faster: 57.3 against 57.0, 44.8 against 48.4, 39.9 against 42.9 s.</li>
+<li><b>Stage 2</b> of the CPR preconditioner is block-Jacobi on each cell's 3x3 block (pressure, S<sub>w</sub>, S<sub>g</sub> or R<sub>s</sub>), applied after the AMG pressure V-cycle (stage 1).</li>
+</ul>
+<h3>Where the time goes</h3>
+<p>From each run's own timers, mean of the two trials. The solver times the AMG V-cycles, the AMG setup, the second CPR stage, the operator with its halo, the CGS2 orthogonalisation, the well-control refresh and the output; the rest (residual and Jacobian assembly, properties, line search, the well model) is shown as one remainder.</p>
+{{IMG}}
+</body></html>'''
+IMG = ''.join(f'<p><img style="max-width:100%" src="data:image/png;base64,{base64.b64encode(open(n + ".png", "rb").read()).decode()}"></p>' for n in ['abl_phase_stack', 'abl_phase_pies', 'abl_step_hist', 'abl_cum_wall'] if os.path.exists(n + '.png'))
+page = page.replace('{IMG}', IMG)
 open('ablation.html', 'w', encoding='utf-8', newline='\n').write(page)
 print({a: round(M[a][0], 1) for a in order}, 'best', best)

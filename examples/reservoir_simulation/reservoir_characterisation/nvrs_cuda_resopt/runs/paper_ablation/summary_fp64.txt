@@ -1,0 +1,5 @@
+fp64_dt  trial 1 rc=0  simulator    39.09 s  wall   40.51 s  Newton/substep 2.716  substeps 490  chops 3
+fp64_all trial 1 rc=0  simulator    49.47 s  wall   51.31 s  Newton/substep 3.363  substeps 510  chops 9
+fp64_all trial 2 rc=0  simulator    49.63 s  wall   50.88 s  Newton/substep 3.363  substeps 510  chops 9
+fp64_dt  trial 2 rc=0  simulator    40.61 s  wall   41.88 s  Newton/substep 2.716  substeps 490  chops 3
+DONE
