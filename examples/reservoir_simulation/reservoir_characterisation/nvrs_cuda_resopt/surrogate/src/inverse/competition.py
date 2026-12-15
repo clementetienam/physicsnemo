@@ -56,7 +56,9 @@ if str(_R) not in sys.path:
 
 ENSEMBLE_METHODS = ("EnRML", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF, IES removed 2026-12-12
 # rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
-REFINERS = ("L-BFGS",)
+# REFINERS = ("L-BFGS",)
+# rule (2026-12-15, user): L-BFGS removed completely; the champions are the best member and the mean of aREKI
+REFINERS = ()
 
 
 def rock_ssim(z, truth, layout, win=7, parts=False):
@@ -613,8 +615,9 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         nv = ent[k]["nvrs"]
         log(f"    {k:6s} {ent[k]['rm'][ent[k]['best']]:.4f} | {'-' if nv is None else f'{nv:.4f}'}")
     _nvb = ent[bob]["nvrs"]
-    log(f"  best of the best: {bob} (NVRS-CUDA data RMSE {'-' if _nvb is None else f'{_nvb:.4f}'}); refining it with L-BFGS "
-        f"(at most {int(cfg.get('lbfgs_iters', 100))} iterations)")
+    # log(f"  best of the best: {bob} (NVRS-CUDA data RMSE {'-' if _nvb is None else f'{_nvb:.4f}'}); refining it with L-BFGS "
+    #     f"(at most {int(cfg.get('lbfgs_iters', 100))} iterations)")
+    log(f"  best of the best: {bob} (NVRS-CUDA data RMSE {'-' if _nvb is None else f'{_nvb:.4f}'})")
 
     t = Target(sub, z_bob, fwd, d, sd)
     ens_xi = sub.coords(ent[bob]["Z"])
