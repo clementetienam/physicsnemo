@@ -538,7 +538,9 @@ def main():
     ap.add_argument("--gpu", default=os.environ.get("GPU", "1"))
     ap.add_argument("--score-only", action="store_true")
     a = ap.parse_args()
-    out = SUR / "RESULTS" / "OOT" / f"oot_d{int(a.end_day)}_m{a.member}"
+    # out = SUR / "RESULTS" / "OOT" / f"oot_d{int(a.end_day)}_m{a.member}"
+    # OOT_TAG (2026-12-15): a side run in its own folder, e.g. oot_d3650_m105_oil_derived (not pooled)
+    out = SUR / "RESULTS" / "OOT" / (f"oot_d{int(a.end_day)}_m{a.member}" + (f"_{os.environ['OOT_TAG']}" if os.environ.get("OOT_TAG") else ""))
     say(LINE + f"\n  Out-of-time inference to day {a.end_day:g}, member {a.member}, report steps every {a.dt:g} days"
         f"   ({time.strftime('%c')})\n" + LINE)
     last = float(report_days(SUR / "simulator_data" / "FULLNORNE.DATA")[-1])

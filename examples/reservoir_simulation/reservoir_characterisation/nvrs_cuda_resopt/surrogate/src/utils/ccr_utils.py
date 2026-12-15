@@ -1211,6 +1211,11 @@ def Forward_model_ensemble(
                 swbefore = swuse[:, None]
             if "SOIL" in output_variables and modelO is not None:
                 souse = soafter[:nb, 0]
+                # NORNE_OIL_FROM (2026-12-15): "head" = the oil network's output (default so far); "derived" =
+                # 1 - Sw - Sg from this step's water and gas, as NVRS-CUDA defines oil and as the well models and
+                # the oil network were trained; it also feeds the next restart step
+                if os.environ.get("NORNE_OIL_FROM", "head").strip() == "derived" and "swafter" in locals() and "sgafter" in locals():
+                    souse = torch.clamp(1.0 - swafter[:nb, 0] - sgafter[:nb, 0], 0.0, 1.0)
                 soil_local[loc, t] = souse
                 sobefore = souse[:, None]
             if "SGAS" in output_variables and modelG is not None:
