@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from oot_pool import OOT, Q, HYB, name_of, stats
+from oot_pool import ANALYTIC, OOT, Q, HYB, name_of, stats
 
 
 def pooled(end, tag):
@@ -50,8 +50,21 @@ def main(end="3650"):
     md, Sd = pooled(end, "_oil_derived")
     if sorted(mh) != sorted(md):
         print(f"  note: members differ, oil network {mh}, 1 - Sw - Sg {md}")
-    sc = lambda S: 0.5 * (S[HYB]["WOPR"]["R2_in"] + S[HYB]["WOPR"]["R2_past"]) if HYB in S else None  # noqa: E731
-    h, d = sc(Sh), sc(Sd)
+    # sc = lambda S: 0.5 * (S[HYB]["WOPR"]["R2_in"] + S[HYB]["WOPR"]["R2_past"]) if HYB in S else None  # noqa: E731
+    # h, d = sc(Sh), sc(Sd)
+    # win = "derived" if (h is not None and d is not None and d > h) else "head"
+    # 2026-12-15 (user): the hybrid is the best ML combo under the better oil strategy.  For each oil source the
+    # best ML well model per rate (mean of pooled inside and past R2); the source whose combo scores higher
+    # (mean over oil, water and gas) wins
+    mr = lambda S, nm, q: 0.5 * (S[nm][q]["R2_in"] + S[nm][q]["R2_past"])  # noqa: E731
+    def combo(S):
+        pool = [nm for nm in S if nm != HYB and nm not in ANALYTIC]
+        if not pool:
+            return None, None
+        pq = {q: max(pool, key=lambda nm: mr(S, nm, q)) for q in Q}
+        return pq, float(np.mean([mr(S, pq[q], q) for q in Q]))
+    ch, h = combo(Sh)
+    cd, d = combo(Sd)
     win = "derived" if (h is not None and d is not None and d > h) else "head"
     line = "-" * 104
     print(line); print(f"  Oil source, pooled over held-out members: oil network {mh} | 1 - Sw - Sg {md}"); print(line)
@@ -63,9 +76,14 @@ def main(end="3650"):
             a, b = Sh[nm][q], Sd[nm][q]
             print(f"  {nm:32s} {q:5s} {100*a['R2_in']:10.1f}% {100*b['R2_in']:10.1f}% {100*a['R2_past']:12.1f}% {100*b['R2_past']:12.1f}%")
     print(line)
-    print(f"  deployed hybrid, mean of inside and past WOPR R2: oil network {h}, 1 - Sw - Sg {d} -> {win}")
-    (OOT / "oil_source.json").write_text(json.dumps({"winner": win, "rule": "deployed hybrid, mean of inside and past pooled WOPR R2",
-                                                     "members_head": mh, "members_derived": md, "head": Sh, "derived": Sd}, indent=1))
+    for lab, c, v in (("oil network", ch, h), ("1 - Sw - Sg", cd, d)):
+        if c:
+            print(f"  best ML combo, {lab:12s}: " + ", ".join(f"{q} {c[q]}" for q in Q) + f"  -> mean R2 {v:.3f}")
+    print(f"  winner: {'1 - Sw - Sg' if win == 'derived' else 'oil network'} (best ML combo, mean of inside and past R2 over the three rates)")
+    (OOT / "oil_source.json").write_text(json.dumps({
+        "winner": win, "rule": "best ML combo per oil source (per rate, mean of pooled inside and past R2), higher mean over the three rates",
+        "combo_head": ch, "score_head": h, "combo_derived": cd, "score_derived": d,
+        "members_head": mh, "members_derived": md, "head": Sh, "derived": Sd}, indent=1))
     return win
 
 

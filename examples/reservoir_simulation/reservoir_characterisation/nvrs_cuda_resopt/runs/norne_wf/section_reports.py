@@ -935,9 +935,14 @@ def _oot_page(d, j, member_only=False):
                 _o = json.loads(_os.read_text())
                 pb += ("<h2>Oil source: oil network against 1 &minus; Sw &minus; Sg</h2><p>Every held-out member run out of "
                        "time both ways and pooled like the competition (" + str(len(_o.get("members_head", []))) + " and "
-                       + str(len(_o.get("members_derived", []))) + " members). Winner, on the hybrid's mean of inside and "
-                       "past WOPR R<sup>2</sup>: <b>" + ("1 &minus; Sw &minus; Sg" if _o["winner"] == "derived" else "oil network")
-                       + "</b>.</p><table><tr><th rowspan=2>Well model</th><th rowspan=2>rate</th><th colspan=2>oil network</th>"
+                       + str(len(_o.get("members_derived", []))) + " members). For each oil source the best ML combo (per rate, the "
+                       "best mean of inside and past R<sup>2</sup>); the hybrid is the better combo with its oil source: <b>"
+                       + ("1 &minus; Sw &minus; Sg" if _o["winner"] == "derived" else "oil network") + "</b>.</p>"
+                       + "".join(f"<p><b>{lab}</b>: " + ", ".join(f"{q} {html.escape(m)}" for q, m in (c or {}).items())
+                                 + (f", mean R<sup>2</sup> {v:.3f}" if v is not None else "") + "</p>"
+                                 for lab, c, v in (("oil network", _o.get("combo_head"), _o.get("score_head")),
+                                                   ("1 &minus; Sw &minus; Sg", _o.get("combo_derived"), _o.get("score_derived"))))
+                       + "<p><table><tr><th rowspan=2>Well model</th><th rowspan=2>rate</th><th colspan=2>oil network</th>"
                        "<th colspan=2>oil = 1 &minus; Sw &minus; Sg</th></tr><tr><th>R<sup>2</sup> inside</th><th>R<sup>2</sup> past</th>"
                        "<th>R<sup>2</sup> inside</th><th>R<sup>2</sup> past</th></tr>")
                 for nm, v in _o["head"].items():
