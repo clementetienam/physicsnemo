@@ -54,6 +54,7 @@ deck          the tasks switched on in config/resopt.yaml `run:`         -
 
 from __future__ import annotations
 
+import warnings  # live-map nanmean (2026-12-15)
 import argparse
 import json
 import re
@@ -885,7 +886,11 @@ class _Live:
     def __init__(self, act, perm, optimiser):
         self.f = run_dir("optimise") / "live.json"
         nx, ny, _ = act.shape
-        with np.errstate(all="ignore"):
+        # with np.errstate(all="ignore"):
+        # errstate does not stop nanmean's "Mean of empty slice" RuntimeWarning (inactive columns): it reached
+        # the placement log through PowerShell's stderr wrapping (2026-12-15)
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
             k = np.where(act, np.log10(np.maximum(perm, 1e-6)), np.nan)
             m = np.nanmean(k, axis=2)
         self.d = {"nx": int(nx), "ny": int(ny), "optimiser": str(optimiser), "status": "running",

@@ -41,6 +41,15 @@ from pathlib import Path
 import numpy as np
 import scipy.io as sio
 
+INFO = []  # (label, value) rows of the summary box (2026-12-15)
+
+
+def _rel(x):
+    """a path relative to nvrs_cuda_resopt, for the log"""
+    x = str(x).replace("\\", "/")
+    k = x.find("nvrs_cuda_resopt/")
+    return x[k + len("nvrs_cuda_resopt/"):] if k >= 0 else x
+
 R = Path(__file__).resolve().parents[2]          # nvrs_cuda_resopt
 SUR = R / "surrogate"
 sys.path.insert(0, str(SUR / "src"))
@@ -61,7 +70,9 @@ def load_model(which, member):
         import joblib
         J = joblib.load(hmj)
         name = J["meta"].get("best_by_r2", "BEST") if which == "AUTO" else which
-        print(f"matched model: {name} from {hmj}" + (" (best R2 against the true data)" if which == "AUTO" else ""))
+        # print(f"matched model: {name} from {hmj}" + (" (best R2 against the true data)" if which == "AUTO" else ""))
+        INFO.append(("matched model", f"{name}" + (" (best R2 against the true data)" if which == "AUTO" else "")))
+        INFO.append(("from", _rel(hmj)))
         d = J[name]
         return d["PERM"], d["PORO"], d["FAULT"], f"{hmj}:{name}"
     f = SUR / "RESULTS" / "HM_RESULTS" / f"{which}_RESERVOIR_MODEL" / f"{which}_RESERVOIR_MODEL.pkl.gz"
@@ -81,7 +92,8 @@ def main():
     assert k.size == N and p.size == N, (k.size, p.size)
     if k.max() <= 1.0 + 1e-6:  # the HM works on k / maxK (as the surrogate's input): back to mD
         maxK = float(np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["maxK"])[0])
-        print(f"perm given as k/maxK: x maxK = {maxK:g} mD")
+        # print(f"perm given as k/maxK: x maxK = {maxK:g} mD")
+        INFO.append(("permeability scale", f"k/maxK, times maxK = {maxK:g} mD"))
         k = k * maxK
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -116,9 +128,18 @@ def main():
         hm = R / "runs" / "hm"
         hm.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(hm / "posterior_norne110.npz", perm=P.astype(np.float32))
-        print(f"  posterior ensemble: {P.shape[0]} members -> {hm / 'posterior_norne110.npz'} (EnOpt realisations)")
-    print(f"{src}\n  -> {out / 'NVRS_FULLNORNE.DATA'}\n  perm {k.min():.4g}..{k.max():.4g} mD, "
-          f"poro {p[p > 0].min():.3g}..{p.max():.3g}, faults {f.min():.3g}..{f.max():.3g} ({f.size})")
+        # print(f"  posterior ensemble: {P.shape[0]} members -> {hm / 'posterior_norne110.npz'} (EnOpt realisations)")
+        INFO.append(("posterior ensemble", f"{P.shape[0]} members -> {_rel(hm / 'posterior_norne110.npz')}"))
+    # print(f"{src}\n  -> {out / 'NVRS_FULLNORNE.DATA'}\n  perm {k.min():.4g}..{k.max():.4g} mD, "
+    #       f"poro {p[p > 0].min():.3g}..{p.max():.3g}, faults {f.min():.3g}..{f.max():.3g} ({f.size})")
+    # 2026-12-15 (user: not elegant on the GUI): one aligned box, paths relative to nvrs_cuda_resopt
+    INFO.extend([("deck", _rel(out / "NVRS_FULLNORNE.DATA")), ("permeability", f"{k.min():.4g} to {k.max():.4g} mD"),
+             ("porosity", f"{p[p > 0].min():.3g} to {p.max():.3g}"),
+             ("fault multipliers", f"{f.min():.3g} to {f.max():.3g} ({f.size} faults)")])
+    print("-" * 78 + "\n  Matched model for well placement\n" + "-" * 78)
+    for a, b in INFO:
+        print(f"  {a:<35}{b}")
+    print("-" * 78)
 
 
 if __name__ == "__main__":

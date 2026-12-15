@@ -29,6 +29,7 @@ over Server-Sent Events, so the browser can be closed and reopened mid-run.
 
 from __future__ import annotations
 
+import re  # _tidy (2026-12-15)
 import argparse
 import json
 import os
@@ -659,7 +660,8 @@ def norne_status():
 _EXT = {"lines": [], "steps": [], "t": 0.0}
 # the out-of-time test first: its inference.py run (deck simulator_data_oot_gui) is not the Compare step
 _EXT_STEP = [("oot_extrapolate.py", "oot"), ("simulator_data_oot_gui", "oot"), ("extract_data.py", "label"), ("train.py", "train"), ("moe_ccr.py", "ccr"), ("NORNE_ALL_STEPS", "allsteps"),
-             ("inference.py", "compare"), ("make_true_data.py", "truedata"), ("run_inverse.py", "hm")]
+             ("inference.py", "compare"), ("make_true_data.py", "truedata"), ("run_inverse.py", "hm"),
+             ("placement.ps1", "place")]  # placement.ps1 added 2026-12-15
 
 
 def _ext_poll():
@@ -769,7 +771,70 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
             if k >= 0:
                 txt = txt[k:]
     lines = _undouble([ln.split("\r")[-1] for ln in txt.splitlines()][-3 * int(n):])
-    return {"file": str(f), "lines": lines[-int(n):]}
+    # return {"file": str(f), "lines": lines[-int(n):]}
+    return {"file": _TIDY_ROOT.sub("", str(f)),
+            "lines": _tidy(lines[-int(n):])}  # tidied for the page (2026-12-15)
+
+
+_TIDY_ROOT = re.compile(r"(/mnt/g/|G:[\\/])NVIDIA[\\/]DevTech_work[\\/]physicsnemo_src[\\/]examples[\\/]"
+                        r"reservoir_simulation[\\/]nvrs_cuda_resopt[\\/]")
+_PS_NOISE = ("python.exe :", "At ", "char:", "+ ", "    + CategoryInfo", "    + FullyQualifiedErrorId")
+
+
+def _tidy(lines):
+    """2026-12-15 (user: the placement log does not look elegant): paths relative to nvrs_cuda_resopt, and no
+    PowerShell stderr wrapping or Python warnings (the file:line, the warning and its source line)."""
+    out, drop_src = [], False
+    for ln in lines:
+        s = ln.rstrip()
+        if s.startswith(_PS_NOISE) or s == "At":
+            continue
+        if re.search(r"\.py:\d+:\s*$", s) or re.search(r"\.py:\d+: \w*Warning", s) or re.search(r"\.ps1:\d+\s*$", s):
+            continue
+        if re.match(r"^\s*\w*Warning: ", s):
+            drop_src = True
+            continue
+        if drop_src and s.strip():
+            drop_src = False
+            continue
+        if not s.strip() and out and not out[-1].strip():
+            continue
+        out.append(_TIDY_ROOT.sub("", s))
+    while out and not out[0].strip():
+        out.pop(0)
+    return _box_matched(out)
+
+
+def _box_matched(lines):
+    """hm_to_deck.py's summary from before 2026-12-15 (loose lines) as the aligned box it prints now"""
+    rows, keep, i0 = [], [], None
+    for ln in lines:
+        m = re.match(r"^matched model: (\S+) from (\S+)(.*)$", ln)
+        if m:
+            i0 = len(keep) if i0 is None else i0
+            rows += [("matched model", m.group(1) + m.group(3).rstrip()), ("from", m.group(2))]
+            continue
+        m = re.match(r"^\s+posterior ensemble: (\d+) members -> (\S+)", ln)
+        if m:
+            rows.append(("posterior ensemble", f"{m.group(1)} members -> {m.group(2)}"))
+            continue
+        if rows and re.match(r"^\S+\.joblib:\w+\s*$", ln):
+            continue
+        m = re.match(r"^\s+-> (\S+)\s*$", ln)
+        if rows and m:
+            rows.append(("deck", m.group(1)))
+            continue
+        m = re.match(r"^\s+perm (\S+)\.\.(\S+) mD, poro (\S+)\.\.(\S+), faults (\S+)\.\.(\S+) \((\d+)\)", ln)
+        if rows and m:
+            g = m.groups()
+            rows += [("permeability", f"{g[0]} to {g[1]} mD"), ("porosity", f"{g[2]} to {g[3]}"),
+                     ("fault multipliers", f"{g[4]} to {g[5]} ({g[6]} faults)")]
+            continue
+        keep.append(ln)
+    if not rows:
+        return lines
+    box = ["-" * 78, "  Matched model for well placement", "-" * 78] + [f"  {a:<35}{b}" for a, b in rows] + ["-" * 78]
+    return keep[:i0] + box + keep[i0:]
 
 
 def _undouble(lines, kmax=400):

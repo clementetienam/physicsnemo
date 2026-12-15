@@ -19,7 +19,9 @@
 #
 # The Norne steps running on this machine, one line each: "PID COMMAND [NORNE_ALL_STEPS]".
 # The GUI calls it to show steps started outside the page (norne110.sh, post_train.sh).
-for p in $(pgrep -f '(extract_data|train|moe_ccr|inference|run_inverse|make_true_data)\.py'); do
+# for p in $(pgrep -f '(extract_data|train|moe_ccr|inference|run_inverse|make_true_data)\.py'); do
+# placement.ps1 added 2026-12-15: placement runs through powershell.exe, the GUI showed it as finished
+for p in $(pgrep -f '((extract_data|train|moe_ccr|inference|run_inverse|make_true_data)\.py|placement\.ps1)'); do
   [[ "$p" == "$$" ]] && continue
   a=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) || continue
   case "$a" in *pgrep*|*torchrun*|*norne_ps.sh*|"") continue ;; esac
@@ -27,6 +29,8 @@ for p in $(pgrep -f '(extract_data|train|moe_ccr|inference|run_inverse|make_true
   tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q '^NORNE_ALL_STEPS=1' && e=" NORNE_ALL_STEPS"
   # the out-of-time test's inference.py (oot_extrapolate.py sets NORNE_DUMP_STATES): tagged first, before the cut
   tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q '^NORNE_DUMP_STATES=' && a="oot_extrapolate.py $a"
+  # placement.ps1 sits past column 200 of the powershell.exe command line: tagged first (2026-12-15)
+  case "$a" in *placement.ps1*) a="placement.ps1 $a" ;; esac
   echo "$p $a$e" | cut -c1-200
 done
 exit 0
