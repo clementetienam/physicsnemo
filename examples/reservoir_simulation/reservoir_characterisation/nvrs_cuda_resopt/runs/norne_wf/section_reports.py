@@ -823,6 +823,60 @@ def build_place():
 BUILD.update({"ccr": build_ccr, "simulate": build_simulate, "place": build_place})
 
 
+# ── out-of-time inference (oot_extrapolate.py, 2026-12-15) ─────────────────────────────────────────
+def build_oot():
+    """The newest out-of-time test: the well models ranked on extrapolation, the states' R2 against time, the
+    10 field maps and every report step of the three rates."""
+    runs = sorted((SUR / "RESULTS" / "OOT").glob("oot_d*_m*/oot.json"), key=os.path.getmtime)
+    if not runs:
+        return None
+    d = runs[-1].parent
+    j = json.loads(runs[-1].read_text())
+    sc, rank, last = j["scores"], j["ranking"], j["last_trained_day"]
+    pc = lambda v: "" if v is None or v != v else f"{100 * v:.1f}"  # noqa: E731
+    b = (f"<p>Member {j['member']} run with the surrogate and with NVRS-CUDA to day {j['end_day']:g}: report steps "
+         f"every {j['dt']:g} days past day {last:g}, the end of the time range the surrogate and the well models "
+         f"were trained on, with the last well controls held. {j['n_steps']} report steps in all, "
+         f"{j['n_steps'] - j['n_trained_range']} of them past the trained range. Every well model is scored on "
+         f"them against NVRS-CUDA; R<sup>2</sup> in %, <b>score</b> = mean R<sup>2</sup> past the trained range "
+         f"over oil, water and gas. State models are listed twice: on the surrogate's states (the inference "
+         f"chain) and on NVRS-CUDA's (the well model alone). Every model is read at the anchor steps inference uses "
+         f"({j.get('anchor_steps')}): the trained report steps (inside) and one every 60 days past the trained range "
+         f"(past). The deployed hybrid's oil and gas come from the 1-D FNO run "
+         f"in the chain; the 1-D FNO and LSTM run outside the chain are not ranked, as they did not reproduce it.</p>")
+    b += ("<h2>Well models ranked on extrapolation</h2><table><tr><th>#</th><th>Model</th>"
+          "<th>oil inside</th><th>oil past</th><th>water inside</th><th>water past</th><th>gas inside</th>"
+          "<th>gas past</th><th>score</th></tr>")
+    for i, k in enumerate(rank, 1):
+        r = sc[k]
+        b += (f"<tr><td>{i}</td><td>{html.escape(k)}</td>" + "".join(
+            f"<td>{pc(r[f'{q}_R2_in'])}</td><td><b>{pc(r[f'{q}_R2_oot'])}</b></td>" for q in ("WOPR", "WWPR", "WGPR"))
+            + f"<td><b>{pc(r['score_oot'])}</b></td></tr>")
+    b += "</table>"
+    b += img(d / "ranking.png", "R2 past the trained range per rate (bars) and inside it (black ticks)", width=1300)
+    b += "<h2>States: pressure and saturations</h2><table><tr><th>Field</th><th>R<sup>2</sup> inside</th><th>R<sup>2</sup> past</th></tr>"
+    for lab, v in j["fields"].items():
+        b += f"<tr><td>{html.escape(lab)}</td><td>{pc(v['mean_in'])}</td><td><b>{pc(v['mean_oot'])}</b></td></tr>"
+    b += "</table>" + img(d / "fields_r2.png", "R2 of the surrogate states at every report step", width=1200)
+    fr = []
+    for hd in sorted(d.joinpath("allsteps").rglob("Dynamic*.png")):
+        fr.append(hd)
+    fr = sorted({f.name: f for f in fr}.values(), key=lambda f: int(re.findall(r"(\d+)", f.name)[-1]))
+    if fr:
+        b += (f"<h2>Field maps at {len(fr)} report steps</h2><p class='muted'>Steps {j['map_steps']}; "
+              f"past the trained range from step {j['n_trained_range'] + 1}. Columns NVRS-CUDA, surrogate, difference.</p>")
+        b += gif([str(f) for f in fr], width=1000, ms=900)
+        b += "".join(img(f, f"report step {int(re.findall(r'(\d+)', f.name)[-1]) + 1}", width=1200) for f in fr)
+    b += "<h2>Well rates at every report step</h2>"
+    for q in ("WOPR", "WWPR", "WGPR"):
+        b += img(d / f"production_{q}.png", f"{q}: NVRS-CUDA (dots), the deployed hybrid and the best extrapolator",
+                 width=1400)
+    return write("oot", page("Norne: out-of-time inference", b))
+
+
+BUILD["oot"] = build_oot
+
+
 if __name__ == "__main__":
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     for k in (BUILD if which == "all" else [which]):

@@ -24,6 +24,7 @@
 #   metrics   training curves (plot_metrics_run.py)
 #   ccr       learned well models, CCR mixture of experts (moe_ccr.py); needs the trained surrogate
 #   compare   surrogate against NVRS-CUDA on the trained report steps (inference.py)
+#   oot       out-of-time inference to any day past the trained range, every well model ranked (oot_extrapolate.py)
 #   allsteps  every report step of the deck, autoregressive, on a random training member (inference.py)
 #   truedata  the observed data: one NVRS-CUDA run of the true model (make_true_data.py)
 #   hm        history matching on the surrogate (run_inverse.py): the competition, or one method
@@ -126,6 +127,11 @@ allsteps)
   need "$R/surrogate/ML_MACHINE" "build the well models first (Well models tab)"
   export CUDA_VISIBLE_DEVICES=$GPU NVRS_GPU=$GPU NORNE_ALL_STEPS=1 NORNE_ALL_STEPS_N=${NORNE_ALL_STEPS_N:-}
   python inference.py $OV ;;
+oot)  # out-of-time inference: the surrogate and every well model past the trained time range
+  need "$MODEL" "train the surrogate first (Train surrogate tab)"
+  need "$R/surrogate/ML_MACHINE" "build the well models first (Well models tab)"
+  export CUDA_VISIBLE_DEVICES=$GPU NVRS_GPU=$GPU
+  python "$H/oot_extrapolate.py" --end-day "${OOT_END_DAY:-3650}" --dt "${OOT_DT:-30}" --member "${OOT_MEMBER:-105}" --gpu "$GPU" ;;
 truedata)
   if [[ -f "$R/surrogate/TRUE_MODEL_NVRS/FULLNORNE.UNSMRY" && "${FORCE:-0}" != "1" ]]; then
     echo "surrogate/TRUE_MODEL_NVRS already holds the true-model NVRS-CUDA run behind Flow.xlsx; nothing to do."

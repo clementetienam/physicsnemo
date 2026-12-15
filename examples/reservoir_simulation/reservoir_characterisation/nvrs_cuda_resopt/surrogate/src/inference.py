@@ -1525,6 +1525,27 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     physicsnemo_time = elapsed_time_secs2
     flow_time = elapsed_time_secs
 
+    # NORNE_DUMP_STATES=<file.npz> (2026-12-15, the out-of-time test, runs/norne_wf/oot_extrapolate.py): the
+    # NVRS-CUDA and surrogate states at every report step, the member's rock and the report days, so every
+    # well model can be scored on them afterwards.  Off unless set; nothing else changes.
+    _dump = os.environ.get("NORNE_DUMP_STATES", "").strip()
+    if _dump and dist.rank == 0:
+        try:
+            _f16 = lambda a: None if a is None else np.asarray(  # noqa: E731
+                a.detach().cpu().numpy() if torch.is_tensor(a) else a, np.float32)[0]
+            _tt = np.asarray(Time, np.float64)
+            _days = _tt.reshape(_tt.shape[0], _tt.shape[1], -1)[0, :, 0]
+            np.savez_compressed(
+                _dump, perm=np.asarray(perm_ensemble[:, index], np.float32), maxK=np.float64(np.ravel(maxK)[0]),
+                days=_days, nx=nx, ny=ny, nz=nz,
+                **{f"{k}_{w}": _f16(a) for k, (pr, tr) in (("pressure", (pressure, pressure_true)),
+                                                         ("water", (Swater, Swater_true)),
+                                                         ("oil", (Soil, Soil_true)), ("gas", (Sgas, Sgas_true)))
+                   for w, a in (("pred", pr), ("true", tr))})
+            logger.info(f"states at every report step written to {_dump} (NORNE_DUMP_STATES)")
+        except Exception as _e:  # the dump is an extra; the comparison still runs
+            logger.info(f"NORNE_DUMP_STATES: not written ({_e})")
+
     compare_and_analyze_results(
         timing=CompareTiming(
             physicsnemo_time=physicsnemo_time,

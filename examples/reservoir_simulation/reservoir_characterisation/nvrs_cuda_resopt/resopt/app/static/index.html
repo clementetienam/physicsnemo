@@ -343,6 +343,24 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
     <div class="card"><h3>All-steps stress test</h3><div class="secframe" data-section="allsteps"></div></div>
   </section>
 
+  <!-- ============================================================ 5b out-of-time inference -->
+  <section id="oot">
+    <p class="intro"><b>Out-of-time inference.</b> Predict to any day past the time range the surrogate and the well models were trained on, and see how far they hold. One member is run with the surrogate and with NVRS-CUDA to the day you choose (the last well controls held); the pressure and saturations are drawn at 10 report steps, the well rates at every report step, and every well model is ranked on how well it extrapolates.</p>
+    <div class="two">
+      <div>
+        <div class="card">
+          <h3>Settings</h3>
+          <div class="field"><div class="k">Predict to day<small>past the last trained day (3312 for Norne)</small></div><div><input id="oot_end" type="number" value="3650" min="3320" step="10" style="width:110px"></div></div>
+          <div class="field"><div class="k">Report step every<small>days, past the trained range</small></div><div><input id="oot_dt" type="number" value="30" min="5" step="5" style="width:110px"></div></div>
+          <div class="field"><div class="k">Member<small>100 to 109 are held out (never trained on)</small></div><div><input id="oot_member" type="number" value="105" min="0" step="1" style="width:110px"></div></div>
+        </div>
+        <div class="card stage" data-step="oot"></div>
+      </div>
+      <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
+    </div>
+    <div class="card"><h3>Out-of-time report: ranking, states, rates</h3><div class="secframe" data-section="oot"></div></div>
+  </section>
+
   <!-- ============================================================ 6 history matching -->
   <section id="hm">
     <p class="intro"><b>History matching.</b> The observed production is matched by changing the rock: ensemble methods (aREKI, ES-MDA, EnRML, IES2) and gradient methods (L-BFGS on the surrogate, NVRS adjoints). On Norne the surrogate runs inside the loops and NVRS-CUDA only checks the best results (at most 11 runs).</p>
@@ -447,7 +465,7 @@ const fmtNum = v => v == null ? "" : (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 
 // ---------------------------------------------------------------- tabs
 const TABS = [["dash","Dashboard"],["studio","Deck Studio"],"|",
   ["solver","Simulate",1],["label","Label data",2],["train","Train surrogate",3],["ccr","Well models",4],
-  ["compare","Compare",5],["hm","History matching",6],["place","Well placement",7],"|",
+  ["compare","Compare",5],["oot","Out-of-time","5b"],["hm","History matching",6],["place","Well placement",7],"|",
   ["workflow","Workflow (any deck)"],["jobs","Jobs"],["results","Results"],["guide","Guide"]];
 let TAB = "dash";
 function show(id){
@@ -463,7 +481,7 @@ function show(id){
   document.querySelectorAll(`#${id} .secframe`).forEach(el => loadSection(el));
   if (id === "place") loadLive();
   if (id === "dash") { loadExternal(); loadDashTrain(); }
-  if (["label","train","ccr","compare","hm","place"].includes(id)) { loadSummary(); attachTabLog(id); }
+  if (["label","train","ccr","compare","oot","hm","place"].includes(id)) { loadSummary(); attachTabLog(id); }
   loadNorneStatus();
 }
 $("#tabs").innerHTML = TABS.map(t => t === "|" ? `<span class="sep"></span>` :
@@ -505,6 +523,8 @@ const STEPS = {
             desc:"Surrogate and well models against one NVRS-CUDA run of a member: pressure, saturation maps and well rates at the report steps used in training."},
   allsteps:{tab:"compare", title:"Every report step of the deck", needs:["train","ccr"],
             desc:"The same comparison rolled out over every report step of the deck, on a training member and a held-out member: how far the surrogate holds beyond its training steps."},
+  oot:     {tab:"oot",     title:"Out-of-time inference", needs:["train","ccr"],
+            desc:"The surrogate, the deployed hybrid and every well model run to the day above on one member, against one NVRS-CUDA run; ranked on R2 past the trained time range. About 15-30 min on the GPU."},
   truedata:{tab:"hm",      title:"Observed data", needs:[], force:"Run the true model again",
             desc:"One NVRS-CUDA run of the true Norne model; its oil, water and gas rates at the trained report steps are the data to match (Flow.xlsx). Skipped when it exists."},
   hm:      {tab:"hm",      title:"History match", needs:["train","ccr","truedata"],
@@ -512,7 +532,7 @@ const STEPS = {
   place:   {tab:"place",   title:"Place the wells", needs:["hm"],
             desc:"Turns the champion into a deck, runs the optimiser in the settings below on the proxy, then one NVRS-CUDA run of the best plan."},
 };
-const TITLE_OF_TAB = {label:"2 · Label data", train:"3 · Train surrogate", ccr:"4 · Well models", compare:"5 · Compare", hm:"6 · History matching", place:"7 · Well placement"};
+const TITLE_OF_TAB = {label:"2 · Label data", train:"3 · Train surrogate", ccr:"4 · Well models", compare:"5 · Compare", oot:"5b · Out-of-time", hm:"6 · History matching", place:"7 · Well placement"};
 let NST = {done:{}, jobs:{}, settings:{}};
 function stepState(s){
   const j = NST.jobs[s], d = NST.done[s];
@@ -542,7 +562,7 @@ function renderSteps(){
 }
 const FLOW = [["solver","1","Simulate","one NVRS-CUDA run of a deck",null],["label","2","Label data","the ensemble in NVRS-CUDA or OPM Flow","label"],
   ["train","3","Train surrogate","PINO, with MLflow","train"],["ccr","4","Well models","CCR and LSTM rates","ccr"],
-  ["compare","5","Compare","surrogate vs NVRS-CUDA","compare"],["hm","6","History matching","ensemble, L-BFGS, adjoint","hm"],
+  ["compare","5","Compare","surrogate vs NVRS-CUDA","compare"],["oot","5b","Out-of-time","extrapolation in time","oot"],["hm","6","History matching","ensemble, L-BFGS, adjoint","hm"],
   ["place","7","Well placement","GA/PSO + EnOpt, live","place"]];
 function renderFlow(){
   $("#flow").innerHTML = FLOW.map(([t,n,ti,d,s], i) => {
@@ -557,7 +577,10 @@ async function loadNorneStatus(){
 async function runNorne(step, force){
   await saveAll();
   const tab = STEPS[step].tab;
-  try { const j = await api("/api/norne/run", {step, force:!!force}); streamTo(tab, j.id, j.name); }
+  // try { const j = await api("/api/norne/run", {step, force:!!force}); streamTo(tab, j.id, j.name); }
+  const body = {step, force:!!force};
+  if (step === "oot") Object.assign(body, {end_day:+$("#oot_end").value, dt:+$("#oot_dt").value, member:+$("#oot_member").value});
+  try { const j = await api("/api/norne/run", body); streamTo(tab, j.id, j.name); }
   catch(e) { logMsg(tab, e.message); }
   loadNorneStatus();
 }
@@ -1455,7 +1478,8 @@ loadStatus(); loadDecks(); loadConfig("resopt"); loadConfig("norne"); loadConfig
 loadNorneStatus().then(() => { renderNset(); show(start); });
 setInterval(loadJobs, 3000); setInterval(loadStatus, 15000);
 setInterval(() => { loadNorneStatus(); if (TAB === "place") loadLive(); }, 4000);
-setInterval(() => { if (["label","train","ccr","compare","hm","place"].includes(TAB)) attachExtLog(TAB); }, 10000);
+// setInterval(() => { if (["label","train","ccr","compare","hm","place"].includes(TAB)) attachExtLog(TAB); }, 10000);
+setInterval(() => { if (["label","train","ccr","compare","oot","hm","place"].includes(TAB)) attachExtLog(TAB); }, 10000);
 setInterval(() => { if (TAB === "train") loadMlflow(); if (TAB === "dash") { loadExternal(); loadDashTrain(); } if (["hm","place","train","compare"].includes(TAB)) loadSummary(); }, 30000);
 </script>
 </body>

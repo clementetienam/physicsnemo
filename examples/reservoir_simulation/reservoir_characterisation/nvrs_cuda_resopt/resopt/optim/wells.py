@@ -79,7 +79,10 @@ class Plan:
             out.append(f"  '{w.name}' 'G1' {w.i} {w.j} 1* '{ph}' /")
         out += ["/", "COMPDAT"] + [w.compdat() for w in self.wells] + ["/", "WCONPROD"]
         if prod_orat:
-            out += [f"  '{w.name}' 'OPEN' 'ORAT' {prod_orat:.1f} 4* {prod_bhp} /" for w in self.wells
+            # out += [f"  '{w.name}' 'OPEN' 'ORAT' {prod_orat:.1f} 4* {prod_bhp} /" for w in self.wells
+            #         if w.kind == "PROD"]
+            # a producer with its own rate (> 0, set by the rate optimiser) keeps it; otherwise the shared target
+            out += [f"  '{w.name}' 'OPEN' 'ORAT' {(w.rate or prod_orat):.1f} 4* {prod_bhp} /" for w in self.wells
                     if w.kind == "PROD"]
         else:
             out += [f"  '{w.name}' 'OPEN' 'BHP' 5* {prod_bhp} /" for w in self.wells if w.kind == "PROD"]

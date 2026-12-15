@@ -25,6 +25,8 @@ for p in $(pgrep -f '(extract_data|train|moe_ccr|inference|run_inverse|make_true
   case "$a" in *pgrep*|*torchrun*|*norne_ps.sh*|"") continue ;; esac
   e=""
   tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q '^NORNE_ALL_STEPS=1' && e=" NORNE_ALL_STEPS"
+  # the out-of-time test's inference.py (oot_extrapolate.py sets NORNE_DUMP_STATES): tagged first, before the cut
+  tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q '^NORNE_DUMP_STATES=' && a="oot_extrapolate.py $a"
   echo "$p $a$e" | cut -c1-200
 done
 exit 0

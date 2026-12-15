@@ -39,6 +39,10 @@ Set-Location $R
 # Windows PowerShell turns any stderr line of a native command into a terminating error under "Stop"
 # (the per-well service logs its status on stderr): Continue for this call, the exit code decides
 $ErrorActionPreference = "Continue"
-& "$R\.venv\Scripts\python.exe" "$R\runs\norne_wf\placement_competition.py" 2>&1 |
+# & "$R\.venv\Scripts\python.exe" "$R\runs\norne_wf\placement_competition.py" 2>&1 |
+# (2026-12-15) NVRS-CUDA forward: GA on locations, then SLSQP on rates, under an hour on both GPUs.
+# NORNE_PLACE_MODE=surrogate runs the earlier surrogate competition instead.
+$script = if ($env:NORNE_PLACE_MODE -eq "surrogate") { "placement_competition.py" } else { "placement_nvrs.py" }
+& "$R\.venv\Scripts\python.exe" "$R\runs\norne_wf\$script" 2>&1 |
     Tee-Object -FilePath "$R\runs\norne_wf\placement.log"
 if ($LASTEXITCODE -ne 0) { throw "placement failed" }

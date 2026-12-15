@@ -398,6 +398,8 @@ def _section_sources(name: str) -> list[Path]:
         if list(saved.glob("allsteps_*/member.json")):
             return list(saved.glob("allsteps_*/member.json")) + list(saved.glob("allsteps_*/PINO/**/R2L2.png"))
         return list(cmp.glob("PINO/ALL_STEPS_*/RESULTS/COMPARE_RESULTS/**/R2L2.png"))
+    if name == "oot":  # out-of-time inference (runs/norne_wf/oot_extrapolate.py)
+        return list((N / "RESULTS" / "OOT").glob("oot_d*_m*/oot.json"))
     if name == "ccr":  # the 12-way well-model competition (moe_ccr.py -> hybrid_well_select.py)
         wm = N.parent / "runs" / "norne_wf" / "well_models_110"
         return [wm / f for f in ("well_model_choice.json", "well_models_heldout.npz", "well_model_hybrid_heldout.npz", "perwell.json")
@@ -485,7 +487,8 @@ def stop_job(jid: str):
 # One tab per step of the Norne surrogate workflow (surrogate/src/well_modeling.sh), each run on its own by
 # resopt/app/norne_stage.sh with the environment and overrides of the full chain.
 NORNE_STAGE_SH = Path(__file__).with_name("norne_stage.sh")
-NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
+# NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
+NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "oot", "truedata", "hm", "place"]
 NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1],
                   "pressure_model": "UFNO", "saturation_model": "UFNO"}  # state networks: FNO or UFNO
 
@@ -534,6 +537,11 @@ def put_norne_settings(upd: dict):
 class NorneRun(BaseModel):
     step: str
     force: bool = False
+    # out-of-time inference (step "oot"): the last day to predict, the report-step spacing past the
+    # trained range and the member
+    end_day: float | None = None
+    dt: float | None = None
+    member: int | None = None
 
 
 @app.post("/api/norne/run")
@@ -556,6 +564,9 @@ def norne_run(req: NorneRun):
         kv["RESOPT_NVRS_HOME"] = os.environ["RESOPT_NVRS_HOME"]
     if req.force:
         kv["FORCE"] = 1
+    if req.step == "oot":
+        kv.update({"OOT_END_DAY": float(req.end_day or 3650), "OOT_DT": float(req.dt or 30),
+                   "OOT_MEMBER": int(req.member if req.member is not None else 105)})
     cmd = f"bash {paths.to_wsl(NORNE_STAGE_SH)} {req.step} " + " ".join(f"{k}={v}" for k, v in kv.items())
     return start_job(f"norne:{req.step}", paths.shell(cmd))
 
@@ -616,6 +627,7 @@ def norne_status():
         "allsteps": max([v for v in ((allsteps[-1].stat().st_mtime if allsteps else None),
                                      _newest(N / "RESULTS" / "COMPARE_SAVED", "allsteps_*/member.json"))
                          if v] or [None], key=lambda v: v or 0),
+        "oot": _newest(N / "RESULTS" / "OOT", "oot_d*_m*/oot.json"),
         "truedata": _newest(N / "TRUE_MODEL_NVRS" / "FULLNORNE.UNSMRY"),
         "hm": _newest(hm / "COMPETITION" / "competition.json") or _newest(hm / "CHAMPION_RESERVOIR_MODEL"),
         "place": _newest(paths.RUNS / "optimise" / "nvrs_check.json"),
@@ -629,7 +641,8 @@ def norne_status():
 # Norne steps running anywhere (also norne110.sh / post_train.sh outside the GUI), refreshed by one
 # background thread every 20 s so the status calls never wait on WSL.
 _EXT = {"lines": [], "steps": [], "t": 0.0}
-_EXT_STEP = [("extract_data.py", "label"), ("train.py", "train"), ("moe_ccr.py", "ccr"), ("NORNE_ALL_STEPS", "allsteps"),
+# the out-of-time test first: its inference.py run (deck simulator_data_oot_gui) is not the Compare step
+_EXT_STEP = [("oot_extrapolate.py", "oot"), ("simulator_data_oot_gui", "oot"), ("extract_data.py", "label"), ("train.py", "train"), ("moe_ccr.py", "ccr"), ("NORNE_ALL_STEPS", "allsteps"),
              ("inference.py", "compare"), ("make_true_data.py", "truedata"), ("run_inverse.py", "hm")]
 
 
@@ -670,6 +683,17 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
     """The last n lines of the log of a Norne step started outside the GUI (norne110.sh, post_train.sh):
     labelling writes runs/norne_wf/label*.log, every other step runs/norne_wf/norne110.log."""
     wf = paths.RUNS / "norne_wf"
+    if step == "oot":  # oot_extrapolate.py: its own summary log, and inference.py's while that runs
+        f = wf / "oot_run.log"
+        lines = _undouble(f.read_text(errors="replace").splitlines()[-int(n):]) if f.exists() else []
+        inf = wf / "inference_oot.log"
+        if lines and "running the surrogate" in lines[-1] and inf.exists():
+            with open(inf, "rb") as fh:
+                fh.seek(0, 2); size = fh.tell(); fh.seek(max(0, size - 100_000))
+                txt = fh.read().decode(errors="replace")
+            lines += ["", f"---- {inf.name} (the run in progress) ----"] + \
+                _undouble([x.split("\r")[-1] for x in txt.splitlines()][-int(n):])
+        return {"file": str(f), "lines": lines}
     if step == "label":
         logs = sorted(wf.glob("label*.log"), key=lambda f: f.stat().st_mtime)
         f = logs[-1] if logs else wf / "norne110.log"
@@ -679,7 +703,9 @@ def norne_extlog(step: str, n: int = 150, section: int = 0):
         # an inference rerun outside the chain (runs/norne_wf/inference_*.log) newer than the chain's
         # own compare section: show that one, it wrote the figures on the page
         import datetime as _dt
-        man = sorted((g for g in wf.glob("inference_*.log") if ("allsteps" in g.name) == (step == "allsteps")),
+        # man = sorted((g for g in wf.glob("inference_*.log") if ("allsteps" in g.name) == (step == "allsteps")),
+        man = sorted((g for g in wf.glob("inference_*.log") if ("allsteps" in g.name) == (step == "allsteps")
+                      and "oot" not in g.name),
                      key=lambda g: g.stat().st_mtime)
         if man:
             k = f.read_bytes().rfind(_EXT_MARK[step][1].encode())
