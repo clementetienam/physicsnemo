@@ -167,6 +167,13 @@ def setup_logging() -> logging.Logger:
 logger = setup_logging()
 
 
+def _hm_row_scale(True_data):
+    """(n, 1) row scaling of the HM iterations (ensemble_generation.compute_rowwise_scaling)."""
+    from inverse.utils.ensemble_generation import compute_rowwise_scaling
+    return np.asarray(compute_rowwise_scaling(np.reshape(np.asarray(True_data, np.float64), (-1, 1))),
+                      np.float64).reshape(-1, 1)
+
+
 def process_final_results(
     cfg, dist, device, oldfolder: str,
     input_variables: list, output_variables: list,
@@ -512,7 +519,11 @@ def process_final_results(
     _barrier()
 
     # ── data mismatch summary ────────────────────────────────────────────────
-    _aa, _bb, cc = compute_data_mismatch(simDatafinal, True_data)
+    # _aa, _bb, cc = compute_data_mismatch(simDatafinal, True_data)
+    # scored as in every HM iteration (history_matching.py): rows scaled to one digit, so the posterior
+    # bars are in the prior bars' units (unscaled, the gas rates made the posterior RMSE ~1700, 15 Dec 2026)
+    _rs = _hm_row_scale(True_data)
+    _aa, _bb, cc = compute_data_mismatch(simDatafinal * _rs, np.reshape(True_data, (-1, 1)) * _rs)
     muv = np.argmin(cc)
 
     controlbest = {}
@@ -681,7 +692,9 @@ def process_final_results(
 
 
     yycheck = simout["sim"][rows_to_remove]
-    cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
+    # cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
+    _rs = _hm_row_scale(True_data)  # the HM iterations' row scaling (see the posterior mismatch above)
+    cc = ((np.sum((((yycheck * _rs) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
     if dist.rank == 0:
         logger.info("RMSE OF MLE_RESERVOIR_MODEL   =  %s", str(cc))
 
@@ -827,7 +840,9 @@ def process_final_results(
     # yycheck = yycheck[0, :, : lenwels * N_pr]
     # usesim = np.reshape(yycheck, (-1, 1), "F")
     yycheck = simout["sim"][rows_to_remove]
-    cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
+    # cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
+    _rs = _hm_row_scale(True_data)  # the HM iterations' row scaling (see the posterior mismatch above)
+    cc = ((np.sum((((yycheck * _rs) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
     if dist.rank == 0:
         logger.info("RMSE OF BEST RESERVOIR MODEL  =  %s", str(cc))
 
@@ -962,25 +977,45 @@ def process_final_results(
     # yycheck = yycheck[0, :, : lenwels * N_pr]
     # usesim = np.reshape(yycheck, (-1, 1), "F")
     yycheck = simout["sim"][rows_to_remove]
-    cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
+    # cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
+    _rs = _hm_row_scale(True_data)  # the HM iterations' row scaling (see the posterior mismatch above)
+    cc = ((np.sum((((yycheck * _rs) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
     if dist.rank == 0:
         logger.info("RMSE of MAP RESERVOIR MODEL  =  %s", str(cc))
         os.chdir(to_absolute_path("../RESULTS/HM_RESULTS"))
         os.chdir(oldfolder)
 
+    # P10/P50/P90 were the best member, the posterior mean and the worst member (worst by the unscaled,
+    # gas-dominated RMSE). Now true percentile members: posterior members ranked by the scaled data
+    # mismatch cc of the HM iterations, P10 the 10th percentile (good), P50 the median, P90 the 90th (poor).
+    # Best and mean are still plotted as "aREKI best" and "aREKI MAP".  (user 2026-12-15)
+    _order = np.argsort(np.asarray(cc, np.float64).ravel())
+    _pk = {q: int(_order[int(round(q / 100.0 * (len(_order) - 1)))]) for q in (10, 50, 90)}
+    if dist.rank == 0:
+        logger.info("P10 / P50 / P90 members (rank by scaled mismatch): %d / %d / %d", _pk[10], _pk[50], _pk[90])
+    _pm = lambda key, q: np.reshape(ensemble[key][:, _pk[q]], (-1, 1), "F")
     return {
         "PERM_Reali": ensemble["PERM"],
         "FAULT_Reali": ensemble["FAULT"],
         "PORO_Reali": ensemble["PORO"],
-        "P10_Perm": controlbest["PERM"],
-        "P50_Perm": controljj["PERM"],
-        "P90_Perm": controlbad["PERM"],
-        "P10_Poro": controlbest["PORO"],
-        "P50_Poro": controljj["PORO"],
-        "P90_Poro": controlbad["PORO"],
-        "P10_Fault": controlbest["FAULT"],
-        "P50_Fault": controljj["FAULT"],
-        "P90_Fault": controlbad["FAULT"],
+        # "P10_Perm": controlbest["PERM"],
+        # "P50_Perm": controljj["PERM"],
+        # "P90_Perm": controlbad["PERM"],
+        # "P10_Poro": controlbest["PORO"],
+        # "P50_Poro": controljj["PORO"],
+        # "P90_Poro": controlbad["PORO"],
+        # "P10_Fault": controlbest["FAULT"],
+        # "P50_Fault": controljj["FAULT"],
+        # "P90_Fault": controlbad["FAULT"],
+        "P10_Perm": _pm("PERM", 10),
+        "P50_Perm": _pm("PERM", 50),
+        "P90_Perm": _pm("PERM", 90),
+        "P10_Poro": _pm("PORO", 10),
+        "P50_Poro": _pm("PORO", 50),
+        "P90_Poro": _pm("PORO", 90),
+        "P10_Fault": _pm("FAULT", 10),
+        "P50_Fault": _pm("FAULT", 50),
+        "P90_Fault": _pm("FAULT", 90),
         "Simulated_data": simDatafinal,
         "Simulated_data_plots": predMatrix,
         "Pressures": pressure_ensemble,

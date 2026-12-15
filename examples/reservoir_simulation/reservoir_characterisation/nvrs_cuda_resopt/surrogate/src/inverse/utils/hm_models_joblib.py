@@ -74,7 +74,15 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
     n_pr = nq // 3
     t = np.arange(T) if times is None else np.asarray(times, float).ravel()[:T]
     names = list(well_names) if well_names is not None else [f"P{i + 1}" for i in range(n_pr)]
-    cols = {m: matplotlib.colormaps["jet"](v) for m, v in zip(models, np.linspace(0.05, 0.95, len(models)))}
+    # cols = {m: matplotlib.colormaps["jet"](v) for m, v in zip(models, np.linspace(0.05, 0.95, len(models)))}
+    # fixed, clearly distinct colours and dash styles per model (user 2026-12-15: jet shades looked alike);
+    # red is kept for the true data only
+    _fix = {"BEST": ("#000000", "-"), "MEAN": ("#ff7f0e", "--"), "P10": ("#1f77b4", "-."),
+            "P50": ("#2ca02c", ":"), "P90": ("#9467bd", "--"), "CHAMPION": ("#17becf", "-")}
+    _spare = ["#8c564b", "#e377c2", "#7f7f7f", "#bcbd22"]
+    cols, styl = {}, {}
+    for i, m in enumerate(models):
+        cols[m], styl[m] = _fix.get(m, (_spare[i % len(_spare)], "--"))
     pdir = os.path.join(hm_dir, "HM_MODELS_PLOTS")
     os.makedirs(pdir, exist_ok=True)
     r2 = {m: {} for m in models}
@@ -99,7 +107,8 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
             # ax.plot(t, Y[:, w], "k-", lw=2.4, label="True")
             for m in models:
                 P = np.asarray(out[m]["WELLS"], float)[:T, q * n_pr + w]
-                ax.plot(t, P, "--", color=cols[m], lw=1.5, label=f"{m} (R2 {r2[m][qn]:.3f})")
+                # ax.plot(t, P, "--", color=cols[m], lw=1.5, label=f"{m} (R2 {r2[m][qn]:.3f})")
+                ax.plot(t, P, styl[m], color=cols[m], lw=2.0, label=f"{m} (R2 {r2[m][qn]:.3f})")
             # the true data as on every HM plot: red dots on a thin red line, dashed line at the end of
             # the assimilated data (user rules, 2026-12-12 / 2026-12-14)
             ax.plot(t, Y[:, w], color="#d62728", lw=0.8, zorder=5)
@@ -107,10 +116,19 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
             if _ad is not None:
                 _mark_assim(ax, _ad, words=(w == 0))
             # ax.set_title(names[w], fontsize=10)
-            ax.set_title(names[w], fontsize=10, pad=(20 if (w == 0 and _ad is not None) else 6))  # clear of the assimilated/predicted words
+            # ax.set_title(names[w], fontsize=10, pad=(20 if (w == 0 and _ad is not None) else 6))  # clear of the assimilated/predicted words
+            ax.set_title(names[w], fontsize=15, fontweight="bold", pad=(24 if (w == 0 and _ad is not None) else 6))
+            ax.tick_params(labelsize=11)
+            if w % 5 == 0:
+                ax.set_ylabel(f"{qn} (sm$^3$/day)", fontsize=12, fontweight="bold")
+            if w >= n_pr - 5:
+                ax.set_xlabel("Time (days)", fontsize=12, fontweight="bold")
             ax.grid(alpha=0.3)
         h, lb = axs.ravel()[0].get_legend_handles_labels()
-        fig.legend(h, lb, loc="lower right", bbox_to_anchor=(0.98, 0.04), fontsize=12)
+        # fig.legend(h, lb, loc="lower right", bbox_to_anchor=(0.98, 0.04), fontsize=12)
+        _lg = fig.legend(h, lb, loc="lower right", bbox_to_anchor=(0.98, 0.04), fontsize=15, markerscale=2.5)
+        for _ln in _lg.get_lines():
+            _ln.set_linewidth(3.5)
         # fig.suptitle(f"{qn}: history-matched models against the true data (sm3/day)", fontsize=16)
         # the well rates are always on every report step (247 for Norne; user rule 2026-12-14): say so
         # loudly on the figure and in the log when they are not
@@ -127,34 +145,79 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
     mean_nrmse = {m: float(np.mean([nrmse[m][qn] for qn in QN])) for m in models}
     # highest mean R2; a tie goes to the lower mean relative RMSE
     best = max(models, key=lambda m: (round(mean_r2[m], 6), -mean_nrmse[m]))
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(18, 6))
-    x = np.arange(len(QN) + 1)
+    # fig, (a1, a2) = plt.subplots(1, 2, figsize=(18, 6))
+    # x = np.arange(len(QN) + 1)
+    # wd = 0.8 / len(models)
+    # for i, m in enumerate(models):
+    #     a1.bar(x + i * wd, [r2[m][qn] for qn in QN] + [mean_r2[m]], wd, color=cols[m],
+    #            label=m + ("  (best)" if m == best else ""),
+    #            edgecolor="red" if m == best else "none", linewidth=3 if m == best else 0)
+    # a1.set_xticks(x + 0.4 - wd / 2, list(QN) + ["mean"])
+    # a1.set_ylabel("R2 against the true data")
+    # lo = min(0.0, min(min(r2[m].values()) for m in models)) - 0.05
+    # a1.set_ylim(lo, 1.45)
+    # a1.legend(loc="upper right", fontsize=9, ncol=2)
+    # a1.text(0.02, 0.97, f"Best model: {best}\nR2 = {100 * mean_r2[best]:.1f} %  (mean of WOPR, WWPR, WGPR)\n"
+    #         + "RMSE  " + ",  ".join(f"{qn} {rmse[best][qn]:.4g}" for qn in QN) + "  sm3/day\n"
+    #         + f"relative RMSE = {100 * mean_nrmse[best]:.1f} %",
+    #         transform=a1.transAxes, va="top", ha="left", fontsize=10, color="red",
+    #         bbox=dict(facecolor="white", edgecolor="red", linewidth=2.5, boxstyle="round,pad=0.4"))
+    # a1.grid(axis="y", alpha=0.3)
+    # for m in models:
+    #     v = np.concatenate([np.asarray(r2_well[m][qn], float) for qn in QN])
+    #     a2.hist(np.clip(v[np.isfinite(v)], -1, 1), bins=30, alpha=0.45, color=cols[m],
+    #             label=m + ("  (best)" if m == best else ""),
+    #             edgecolor="red" if m == best else None, linewidth=1.5 if m == best else 0)
+    # a2.set_xlabel("per-well R2 (WOPR, WWPR, WGPR; clipped at -1)")
+    # a2.set_ylabel("count")
+    # a2.legend(loc="upper left")
+    # fig.suptitle(f"Accuracy of the history-matched models; best: {best} (R2 {100 * mean_r2[best]:.1f} %, "
+    #              f"relative RMSE {100 * mean_nrmse[best]:.1f} %)")
+    # fig.tight_layout()
+    # fig.savefig(os.path.join(pdir, "R2_models.png"), dpi=110)
+    # plt.close(fig)
+    # clearer summary (user 2026-12-15: the overlaid histograms and jet bars were confusing):
+    # (a) R2 per quantity with the values printed, (b) relative RMSE per quantity, (c) per-well R2 boxes
+    _qx = list(QN) + ["mean"]
+    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(24, 7.5))
+    x = np.arange(len(_qx))
     wd = 0.8 / len(models)
     for i, m in enumerate(models):
-        a1.bar(x + i * wd, [r2[m][qn] for qn in QN] + [mean_r2[m]], wd, color=cols[m],
-               label=m + ("  (best)" if m == best else ""),
-               edgecolor="red" if m == best else "none", linewidth=3 if m == best else 0)
-    a1.set_xticks(x + 0.4 - wd / 2, list(QN) + ["mean"])
-    a1.set_ylabel("R2 against the true data")
-    lo = min(0.0, min(min(r2[m].values()) for m in models)) - 0.05
-    a1.set_ylim(lo, 1.45)
-    a1.legend(loc="upper right", fontsize=9, ncol=2)
-    a1.text(0.02, 0.97, f"Best model: {best}\nR2 = {100 * mean_r2[best]:.1f} %  (mean of WOPR, WWPR, WGPR)\n"
-            + "RMSE  " + ",  ".join(f"{qn} {rmse[best][qn]:.4g}" for qn in QN) + "  sm3/day\n"
-            + f"relative RMSE = {100 * mean_nrmse[best]:.1f} %",
-            transform=a1.transAxes, va="top", ha="left", fontsize=10, color="red",
-            bbox=dict(facecolor="white", edgecolor="red", linewidth=2.5, boxstyle="round,pad=0.4"))
-    a1.grid(axis="y", alpha=0.3)
-    for m in models:
-        v = np.concatenate([np.asarray(r2_well[m][qn], float) for qn in QN])
-        a2.hist(np.clip(v[np.isfinite(v)], -1, 1), bins=30, alpha=0.45, color=cols[m],
-                label=m + ("  (best)" if m == best else ""),
-                edgecolor="red" if m == best else None, linewidth=1.5 if m == best else 0)
-    a2.set_xlabel("per-well R2 (WOPR, WWPR, WGPR; clipped at -1)")
-    a2.set_ylabel("count")
-    a2.legend(loc="upper left")
-    fig.suptitle(f"Accuracy of the history-matched models; best: {best} (R2 {100 * mean_r2[best]:.1f} %, "
-                 f"relative RMSE {100 * mean_nrmse[best]:.1f} %)")
+        v1 = [100 * r2[m][qn] for qn in QN] + [100 * mean_r2[m]]
+        v2 = [100 * nrmse[m][qn] for qn in QN] + [100 * mean_nrmse[m]]
+        for ax, v in ((a1, v1), (a2, v2)):
+            bb = ax.bar(x + i * wd, v, wd, color=cols[m], edgecolor="white", linewidth=0.8,
+                        label=m + ("  (best)" if m == best else ""))
+            for r, val in zip(bb, v):
+                ax.text(r.get_x() + r.get_width() / 2, r.get_height(), f"{val:.1f}", rotation=90,
+                        ha="center", va="bottom", fontsize=9, fontweight="bold")
+    _lo = min(100 * min(min(r2[m].values()) for m in models), 100.0)
+    a1.set_ylim(max(_lo - 10, -100), 106)
+    a1.set_ylabel("R$^2$ against the true data (%)", fontsize=14, fontweight="bold")
+    a1.set_title("(a) R$^2$, higher is better", fontsize=15, fontweight="bold")
+    a2.set_ylim(0, 1.2 * max(100 * max(nrmse[m].values()) for m in models))
+    a2.set_ylabel("RMSE / mean true rate (%)", fontsize=14, fontweight="bold")
+    a2.set_title("(b) relative RMSE, lower is better", fontsize=15, fontweight="bold")
+    for ax in (a1, a2):
+        ax.set_xticks(x + 0.4 - wd / 2, _qx)
+        ax.tick_params(labelsize=13)
+        ax.grid(axis="y", alpha=0.3)
+    a1.legend(loc="lower left", fontsize=12, ncol=3, framealpha=0.95)
+    _bx = [np.clip(np.concatenate([np.asarray(r2_well[m][qn], float) for qn in QN]), -1, 1) for m in models]
+    _bx = [v[np.isfinite(v)] for v in _bx]
+    bp = a3.boxplot(_bx, patch_artist=True, widths=0.6, showfliers=True)
+    for pt, m in zip(bp["boxes"], models):
+        pt.set_facecolor(cols[m]); pt.set_alpha(0.75)
+    for md in bp["medians"]:
+        md.set_color("#d62728"); md.set_linewidth(2.5)
+    a3.set_xticks(np.arange(1, len(models) + 1), [m + ("\n(best)" if m == best else "") for m in models])
+    a3.tick_params(labelsize=13)
+    a3.set_ylabel("per-well R$^2$ (clipped at -1)", fontsize=14, fontweight="bold")
+    a3.set_title("(c) per-well R$^2$ over WOPR, WWPR, WGPR", fontsize=15, fontweight="bold")
+    a3.grid(axis="y", alpha=0.3)
+    fig.suptitle(f"History-matched models against the true data.  Best: {best}  (mean R$^2$ "
+                 f"{100 * mean_r2[best]:.1f} %, relative RMSE {100 * mean_nrmse[best]:.1f} %)",
+                 fontsize=17, fontweight="bold")
     fig.tight_layout()
     fig.savefig(os.path.join(pdir, "R2_models.png"), dpi=110)
     plt.close(fig)

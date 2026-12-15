@@ -906,12 +906,19 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
 
     # ── palette & style ───────────────────────────────────────────────────────
     CURVES = [
-        (P10,       "#2471A3", "-",  2.2, "P10 model"),
-        (P50,       "#1ABC9C", "-",  2.2, "P50 model"),
-        (P90,       "#27AE60", "-",  2.2, "P90 model"),
-        (arekibest, "#2C3E50", "--", 2.0, "aREKI cum-best"),
-        (amean,     "#8E44AD", "--", 2.0, "aREKI cum-MAP"),
-        (base,      "#D68910", ":",  2.0, "Base case"),
+        # (P10,       "#2471A3", "-",  2.2, "P10 model"),
+        # (P50,       "#1ABC9C", "-",  2.2, "P50 model"),
+        # (P90,       "#27AE60", "-",  2.2, "P90 model"),
+        # (arekibest, "#2C3E50", "--", 2.0, "aREKI cum-best"),
+        # (amean,     "#8E44AD", "--", 2.0, "aREKI cum-MAP"),
+        # distinct colours (user 2026-12-15: the blue/teal/green looked alike); red is the truth only
+        (P10,       "#1f77b4", "-.", 2.0, "P10 model"),
+        (P50,       "#2ca02c", "-",  2.0, "P50 model"),
+        (P90,       "#9467bd", "--", 2.0, "P90 model"),
+        (arekibest, "#000000", "-",  2.0, "aREKI cum-best"),
+        (amean,     "#ff7f0e", "--", 2.0, "aREKI cum-MAP"),
+        # (base,      "#D68910", ":",  2.0, "Base case"),
+        (base,      "#8c564b", ":",  2.2, "Prior mean"),  # base_k is the prior ensemble mean
     ]
     CLR_TRUE = "#C0392B"
 
@@ -936,9 +943,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     # ── per-variable config ───────────────────────────────────────────────────
     # FIX: WWPR was saving to WOPR.png — corrected
     vcfg = {
-        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",     "suptitle": r"Oil Production Rate: $Q_{oil}$",       "fname": "WOPR.png", "fname2": "HISTOGRAM_WOPR.png"},
-        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",   "suptitle": r"Water Production Rate: $Q_{water}$",   "fname": "WWPR.png", "fname2": "HISTOGRAM_WWPR.png"},   # FIX
-        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",     "suptitle": r"Gas Production Rate: $Q_{gas}$",       "fname": "WGPR.png", "fname2": "HISTOGRAM_WGPR.png"},
+        "WOPR":      {"ylabel": r"$Q_{oil}\ (sm^3/day)$",     "suptitle": r"Oil Production Rate: $Q_{oil}$",       "fname": "WOPR.png", "fname2": "HISTOGRAM_WOPR.png"},
+        "WWPR":      {"ylabel": r"$Q_{water}\ (sm^3/day)$",   "suptitle": r"Water Production Rate: $Q_{water}$",   "fname": "WWPR.png", "fname2": "HISTOGRAM_WWPR.png"},   # FIX
+        "WGPR":      {"ylabel": r"$Q_{gas}\ (sm^3/day)$",     "suptitle": r"Gas Production Rate: $Q_{gas}$",       "fname": "WGPR.png", "fname2": "HISTOGRAM_WGPR.png"},
     }
 
     if ope_f not in vcfg:
@@ -970,12 +977,17 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         """
         p = np.reshape(pred, (-1, 1), "F")
         t = np.reshape(true, (-1, 1), "F")
-        return float(((np.sum((p - t) ** 2)) ** 0.5) / t.shape[0])
+        # return float(((np.sum((p - t) ** 2)) ** 0.5) / t.shape[0])
+        return float(np.sqrt(np.mean((p - t) ** 2)))  # a true RMSE, in the rate's units (sm3/day)
 
     # ── multi-curve subplot figure ────────────────────────────────────────────
-    ncols = min(N_pr, 5)
+    # ncols = min(N_pr, 5)
+    # nrows = int(np.ceil(N_pr / ncols))
+    # fig   = plt.figure(figsize=(8.0 * ncols, 6.0 * nrows), constrained_layout=True)
+    # 4 columns of compact panels (user 2026-12-15: labels unreadable at 8 x 6 in per panel)
+    ncols = min(N_pr, 4)
     nrows = int(np.ceil(N_pr / ncols))
-    fig   = plt.figure(figsize=(8.0 * ncols, 6.0 * nrows), constrained_layout=True)
+    fig   = plt.figure(figsize=(4.8 * ncols, 3.7 * nrows + 0.8), constrained_layout=True)
     gs    = gridspec.GridSpec(nrows, ncols, figure=fig)
 
     for k in range(N_pr):
@@ -1009,17 +1021,19 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
             _well_label(True_mat[:, k], arekibest[:, k], r2_best, float(np.nanmax(np.abs(True_mat))),
                         prefix="aREKI best R\u00b2"),
             xy=(0.97, 0.05), xycoords="axes fraction",
-            ha="right", va="bottom", fontsize=14, fontweight="heavy",
+            ha="right", va="bottom", fontsize=11, fontweight="heavy",  # was 14 on 8 x 6 in panels
             color="#0B2E4F",
-            bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
+            bbox=dict(boxstyle="round,pad=0.3", facecolor="white",
                       edgecolor="#1A5276", linewidth=2, alpha=0.95),
             zorder=10,  # box drawn over the curves
         )
 
-        ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
-        # ax.set_ylabel(vc["ylabel"],   fontsize=13, fontweight="bold", labelpad=5)
-        ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=13, fontweight="bold", labelpad=5)  # panel [0, 0] only
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
+        # ax.set_xlabel("Time  (days)", fontsize=13, fontweight="bold", labelpad=5)
+        # ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=13, fontweight="bold", labelpad=5)  # panel [0, 0] only
+        # ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
+        ax.set_xlabel("Time (days)", fontsize=12, fontweight="bold", labelpad=3)
+        ax.set_ylabel(vc["ylabel"] if col == 0 else "", fontsize=12, fontweight="bold", labelpad=3)  # first column
+        ax.set_title(well_names[k], fontsize=15, fontweight="bold", pad=(26 if (k == 0 and _assim_day() is not None) else 6))
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -1028,19 +1042,28 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         ax.grid(True, linestyle="--", linewidth=0.5, alpha=0.45, color="#AAAAAA")
         ax.spines[["top", "right"]].set_visible(False)
 
-        leg = ax.legend(loc="upper left", frameon=True,
-                        handlelength=2.0, borderpad=0.6,
-                        ncol=2, fontsize=8.5)
-        for text in leg.get_texts():
-            text.set_fontweight("bold")
-        if k != 0:  # the legend is the same on every panel: panel [0, 0] only
-            leg.remove()
+        # leg = ax.legend(loc="upper left", frameon=True,
+        #                 handlelength=2.0, borderpad=0.6,
+        #                 ncol=2, fontsize=8.5)
+        # for text in leg.get_texts():
+        #     text.set_fontweight("bold")
+        # if k != 0:  # the legend is the same on every panel: panel [0, 0] only
+        #     leg.remove()
+        if k == 0:  # one legend for the figure, above the panels, readable (was 8.5 pt inside panel [0, 0])
+            _h, _l = ax.get_legend_handles_labels()
 
     for extra in range(N_pr, nrows * ncols):
         row, col = divmod(extra, ncols)
         fig.add_subplot(gs[row, col]).set_visible(False)
 
-    fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold")  # no y: constrained layout keeps it clear of the panel titles
+    # fig.suptitle(vc["suptitle"], fontsize=24, fontweight="bold")  # no y: constrained layout keeps it clear of the panel titles
+    fig.suptitle(vc["suptitle"], fontsize=20, fontweight="bold")
+    _lg = fig.legend(_h, _l, loc="outside lower center", ncol=len(_l), fontsize=13, frameon=True,  # below the panels, clear of the title
+                     handlelength=2.4, markerscale=2.0)
+    for text in _lg.get_texts():
+        text.set_fontweight("bold")
+    for _ln in _lg.get_lines():
+        _ln.set_linewidth(3.0)
     plt.savefig(vc["fname"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
     plt.clf()
@@ -1065,10 +1088,11 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     logger.info(f"  P90            : {cc90:.6f}")
     logger.info(f"  aREKI cum-best : {cc99:.6f}")
     logger.info(f"  aREKI cum-MAP  : {ccmean:.6f}")
-    logger.info(f"  Base case      : {ccbase:.6f}")
+    logger.info(f"  Prior mean     : {ccbase:.6f}")
 
     values      = [cc10, cc50, cc90, cc99, ccmean, ccbase]
-    model_names = ["P10", "P50", "P90", "aREKI\nbest", "aREKI\nMAP", "Base\ncase"]
+    # model_names = ["P10", "P50", "P90", "aREKI\nbest", "aREKI\nMAP", "Base\ncase"]
+    model_names = ["P10", "P50", "P90", "aREKI\nbest", "aREKI\nMAP", "Prior\nmean"]
     best_idx    = int(np.argmin(values))
     best_model  = model_names[best_idx].replace("\n", " ")
     logger.info("-" * 58)
@@ -1076,7 +1100,8 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     logger.info("=" * 58)
 
     # ── elegant histogram ─────────────────────────────────────────────────────
-    bar_colors = ["#2471A3", "#1ABC9C", "#27AE60", "#2C3E50", "#8E44AD", "#D68910"]
+    # bar_colors = ["#2471A3", "#1ABC9C", "#27AE60", "#2C3E50", "#8E44AD", "#D68910"]
+    bar_colors = ["#1f77b4", "#2ca02c", "#9467bd", "#000000", "#ff7f0e", "#8c564b"]  # same as the curves
 
     fig2, ax2 = plt.subplots(figsize=(11, 6), constrained_layout=True)
     fig2.patch.set_facecolor("white")
@@ -1098,7 +1123,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
             bar.get_height() + y_max * 0.015,
             f"{v:.5f}",
             ha="center", va="bottom",
-            fontsize=10, fontweight="bold", color="#2C3E50",
+            fontsize=13, fontweight="bold", color="#2C3E50",  # was 10
         )
 
     # star + "best" label on the lowest bar
@@ -1112,7 +1137,8 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
     )
 
     ax2.set_xlabel("Reservoir model",    fontsize=14, fontweight="bold", labelpad=8)
-    ax2.set_ylabel("RMSE",               fontsize=14, fontweight="bold", labelpad=8)
+    # ax2.set_ylabel("RMSE",               fontsize=14, fontweight="bold", labelpad=8)
+    ax2.set_ylabel("RMSE, all 247 steps (sm$^3$/day)", fontsize=14, fontweight="bold", labelpad=8)
     ax2.set_title(
         f"RMSE comparison: {ope_f}\nBest: {best_model}  (RMSE = {values[best_idx]:.5f})",
         fontsize=15, fontweight="bold", pad=12,
@@ -1130,13 +1156,14 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, N_pr, well_names, ope_f):
         Patch(facecolor=bar_colors[i], edgecolor="white", label=model_names[i].replace("\n", " "))
         for i in range(len(model_names))
     ]
-    leg2 = ax2.legend(handles=legend_handles,
-                      loc="upper left", frameon=True,
-                      fontsize=10, framealpha=0.88,
-                      edgecolor="#CCCCCC", title="Models",
-                      title_fontsize=10)
-    for text in leg2.get_texts():
-        text.set_fontweight("bold")
+    # leg2 = ax2.legend(handles=legend_handles,
+    #                   loc="upper left", frameon=True,
+    #                   fontsize=10, framealpha=0.88,
+    #                   edgecolor="#CCCCCC", title="Models",
+    #                   title_fontsize=10)
+    # for text in leg2.get_texts():
+    #     text.set_fontweight("bold")
+    # no legend (user 2026-12-15: it covered the P10 value); the x axis names every bar
 
     plt.savefig(vc["fname2"], bbox_inches="tight", dpi=200,
                 facecolor="white", edgecolor="none")
@@ -1189,17 +1216,17 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
 
     vcfg = {
         "WOPR":      {
-            "ylabel":   r"$Q_{oil}\ (bbl/day)$",
+            "ylabel":   r"$Q_{oil}\ (sm^3/day)$",
             "suptitle": r"Oil Production Rate: $Q_{oil}$",
             "fname":    "WOPR_MODEL.png",
         },
         "WWPR":      {
-            "ylabel":   r"$Q_{water}\ (bbl/day)$",
+            "ylabel":   r"$Q_{water}\ (sm^3/day)$",
             "suptitle": r"Water Production Rate: $Q_{water}$",
             "fname":    "WWPR_MODEL.png",
         },
         "WGPR":      {
-            "ylabel":   r"$Q_{gas}\ (scf/day)$",
+            "ylabel":   r"$Q_{gas}\ (sm^3/day)$",
             "suptitle": r"Gas Production Rate: $Q_{gas}$",
             "fname":    "WGPR_MODEL.png",
         },
@@ -1348,17 +1375,17 @@ def plot_rsm_singleT(True_mat, timezz, N_pr, well_names, ope_f):
     # ── variable config ───────────────────────────────────────────────────────
     vcfg = {
         "WOPR":      {
-            "ylabel":   r"$Q_{oil}\ (bbl/day)$",
+            "ylabel":   r"$Q_{oil}\ (sm^3/day)$",
             "suptitle": r"Oil Production Rate: $Q_{oil}$",
             "fname":    "WOPR_HISTORY.png",
         },
         "WWPR":      {
-            "ylabel":   r"$Q_{water}\ (bbl/day)$",
+            "ylabel":   r"$Q_{water}\ (sm^3/day)$",
             "suptitle": r"Water Production Rate: $Q_{water}$",
             "fname":    "WWPR_HISTORY.png",
         },
         "WGPR":      {
-            "ylabel":   r"$Q_{gas}\ (scf/day)$",
+            "ylabel":   r"$Q_{gas}\ (sm^3/day)$",
             "suptitle": r"Gas Production Rate: $Q_{gas}$",
             "fname":    "WGPR_HISTORY.png",
         },
@@ -1470,9 +1497,9 @@ def plot_rsm_single(True_mat, timezz, N_pr, well_names, ope_f):
     # ── config per variable ───────────────────────────────────────────────────
     # FIX: WWPR was saving to WOPR_SINGLE.png — corrected fname
     vcfg = {
-        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",      "suptitle": r"Oil Production Rate: $Q_{oil}$",        "fname": "WOPR_SINGLE.png"},
-        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",    "suptitle": r"Water Production Rate: $Q_{water}$",    "fname": "WWPR_SINGLE.png"},
-        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",      "suptitle": r"Gas Production Rate: $Q_{gas}$",        "fname": "WGPR_SINGLE.png"},
+        "WOPR":      {"ylabel": r"$Q_{oil}\ (sm^3/day)$",      "suptitle": r"Oil Production Rate: $Q_{oil}$",        "fname": "WOPR_SINGLE.png"},
+        "WWPR":      {"ylabel": r"$Q_{water}\ (sm^3/day)$",    "suptitle": r"Water Production Rate: $Q_{water}$",    "fname": "WWPR_SINGLE.png"},
+        "WGPR":      {"ylabel": r"$Q_{gas}\ (sm^3/day)$",      "suptitle": r"Gas Production Rate: $Q_{gas}$",        "fname": "WGPR_SINGLE.png"},
     }
     #vc = vcfg.get(ope_f, vcfg["WWCT_CUM"])
     vc = vcfg[ope_f]
@@ -1736,17 +1763,17 @@ def plot_rsm(predMatrix, True_mat, Namesz, Ne, timezz, N_pr, well_names, ope_f,
     # ── variable config ───────────────────────────────────────────────────────
     vcfg = {
         "WOPR":      {
-            "ylabels":  [r"$Q_{oil}\ (bbl/day)$"]       * N_pr,
+            "ylabels":  [r"$Q_{oil}\ (sm^3/day)$"]       * N_pr,
             "fname":    "WOPR_OIL",
             "suptitle": r"Oil Production Rate: $Q_{oil}$",
         },
         "WWPR":      {
-            "ylabels":  [r"$Q_{water}\ (bbl/day)$"]     * N_pr,
+            "ylabels":  [r"$Q_{water}\ (sm^3/day)$"]     * N_pr,
             "fname":    "WWPR_WATER",
             "suptitle": r"Water Production Rate: $Q_{water}$",
         },
         "WGPR":      {
-            "ylabels":  [r"$Q_{gas}\ (scf/day)$"]     * N_pr,
+            "ylabels":  [r"$Q_{gas}\ (sm^3/day)$"]     * N_pr,
             "fname":    "WGPR_WATER",
             "suptitle": r"Gas Production Rate: $Q_{gas}$",
         },
