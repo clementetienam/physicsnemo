@@ -88,7 +88,9 @@ def main():
     # the champion, as placement picks it
     hm = joblib.load(SUR / "RESULTS" / "HM_RESULTS" / "HM_MODELS.joblib")
     # the champion's rock (its NVRS-CUDA run exists); the forward itself is the one placement uses
-    name = "CHAMPION" if "CHAMPION" in hm else (hm["meta"].get("best_by_r2") or "BEST")
+#   name = "CHAMPION" if "CHAMPION" in hm else (hm["meta"].get("best_by_r2") or "BEST")
+    # 2026-12-15 (user): the same model the placement services use (NORNE_PLACEMENT_MODEL, else best by R2)
+    name = os.environ.get("NORNE_PLACEMENT_MODEL") or hm["meta"].get("best_by_r2") or ("CHAMPION" if "CHAMPION" in hm else "BEST")
     M = hm[name]
     conv = sio.loadmat(SUR / "data" / "conversions.mat")
     maxK, maxP = float(np.ravel(conv["maxK"])[0]), float(np.ravel(conv["maxP"])[0])
@@ -172,9 +174,14 @@ def main():
 
     # NVRS-CUDA of the same rock: the HM's check run of the champion
     cj = json.loads((SUR / "RESULTS" / "HM_RESULTS" / "COMPETITION" / "competition.json").read_text())
-    cm = cj["champion"]["method"]
+    # cm = cj["champion"]["method"]
+    # 2026-12-15: the NVRS-CUDA run of the model placed (the mean champion when the mean is placed)
+    cm = cj["champion_mean"]["method"] if (name == "MEAN" and "champion_mean" in cj) else cj["champion"]["method"]
     nroot = SUR / "RESULTS" / "HM_RESULTS" / "COMPETITION" / "NVRS"
+#   tag = cm if (nroot / cm).is_dir() else cj["best_of_best"]["method"]
     tag = cm if (nroot / cm).is_dir() else cj["best_of_best"]["method"]
+    if name == "MEAN" and (nroot / f"{tag}_mean").is_dir():  # 2026-12-15: e.g. aREKI_mean
+        tag = f"{tag}_mean"
     nd = nroot / tag
     # the same well model on NVRS-CUDA's own states of this rock (teacher-forced): separates the well model's
     # error from the surrogate's state error

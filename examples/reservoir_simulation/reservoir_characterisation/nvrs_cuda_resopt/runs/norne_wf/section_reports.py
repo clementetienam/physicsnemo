@@ -405,7 +405,8 @@ def _hm_rmse_from_log():
                               (meth.get(champ) or {}).get("best")), nvrs=nv.get(champ if champ != "best of the best" else "aREKI")))
 
 
-def build_hm():
+# def build_hm():  # one HM_RESULTS folder; now _hm_body(), called per history match by build_hm below (2026-12-15)
+def _hm_body():
     f = HM / "COMPETITION" / "competition.json"
     b = ""
     if f.exists() and (json.loads(f.read_text()).get("rmse") or _hm_rmse_from_log()):
@@ -455,6 +456,113 @@ def build_hm():
         if have:
             b += f"<h2>{html.escape(title)}</h2>" + "".join(
                 f"<h3>{html.escape(p.stem.replace('_', ' '))}</h3>" + img(p, width=1200) for p in have)
+    # return write("hm", page("Norne history matching", b))
+    return b
+
+
+_tt = lambda t: "AI" if t == "AI" else t.title()  # noqa: E731
+
+
+def build_hm():
+    """2026-12-15 (user): the dual HM renames HM_RESULTS to HM_RESULTS_<TAG> when each finishes, so the page
+    showed headings with no images.  One page: a comparison table, then each history match in full."""
+    global HM
+    base, keep = SUR / "RESULTS", HM
+    tags = [t for t in ("AI", "INSIDE", "ANALYTIC") if (base / f"HM_RESULTS_{t}").is_dir()]
+    if not tags:
+        return write("hm", page("Norne history matching", _hm_body()))
+    name = {"AI": "AI well models chosen on the out-of-time test", "INSIDE": "well models chosen inside the history",
+            "ANALYTIC": "analytical well model"}
+    tim = {}
+    tsv = base / "HM_DUAL" / "timing.tsv"
+    if tsv.exists():
+        for ln in tsv.read_text().split("\n"):
+            if ln.count("\t") == 3:
+                t_, rc_, a_, b_ = ln.split("\t")
+                tim[t_.upper()] = int(b_) - int(a_)
+    n4 = lambda v: "-" if v is None else f"{v:.4f}"  # noqa: E731
+    rows = ""
+    for t in tags:
+        cj = base / f"HM_RESULTS_{t}" / "COMPETITION" / "competition.json"
+        c = json.loads(cj.read_text()) if cj.exists() else {}
+        ch, cm = c.get("champion") or {}, c.get("champion_mean") or {}
+        wc = base / f"HM_RESULTS_{t}" / f"well_model_choice_oot_{t.lower()}.json"
+        w = json.loads(wc.read_text()).get("per_quantity", {}) if wc.exists() else {}
+        rows += (f"<tr><td>{_tt(t)}: {html.escape(name.get(t, t))}</td><td>{html.escape(', '.join(f'{k} {v}' for k, v in w.items()))}</td>"
+                 f"<td>{n4(ch.get('nvrs'))}</td><td>{n4(cm.get('nvrs'))}</td><td><b>{n4(min([v for v in (ch.get('nvrs'), cm.get('nvrs')) if v is not None], default=None))}</b></td>"
+                 f"<td>{num_s(tim.get(t))}</td></tr>")
+    b = ("<p class='note'>Each history match is aREKI on the surrogate; its two champions (best member and ensemble mean) are "
+         "run once in NVRS-CUDA and scored by data RMSE. Placement uses the lower of the two history matches.</p>"
+         "<table><tr><th>History match</th><th>Well model per rate</th><th>Best member, NVRS-CUDA RMSE</th>"
+         "<th>Ensemble mean, NVRS-CUDA RMSE</th><th>Best</th><th>Wall clock, s</th></tr>" + rows + "</table>")
+    # side by side, AI | Inside, every panel against the true model / true data (user 2026-12-15)
+    # (first version: each HM's own CHAMPION / W*PR_models figures in two columns; kept below as comments)
+    #     if len(tags) > 1:
+    #         pairs = [("Permeability: true, champion, posterior mean, prior mean", "CHAMPION_PERM.png"),
+    #                  ("Porosity: true, champion, posterior mean, prior mean", "CHAMPION_PORO.png"),
+    #                  ("WOPR: matched models against the true data", "HM_MODELS_PLOTS/WOPR_models.png"),
+    #                  ("WWPR: matched models against the true data", "HM_MODELS_PLOTS/WWPR_models.png"),
+    #                  ("WGPR: matched models against the true data", "HM_MODELS_PLOTS/WGPR_models.png"),
+    #                  ("WOPR posterior ensemble against the true data", "WOPR_OIL_POSTERIOR_ENSEMBLE_WOPR.png"),
+    #                  ("WWPR posterior ensemble against the true data", "WWPR_WATER_POSTERIOR_ENSEMBLE_WWPR.png"),
+    #                  ("WGPR posterior ensemble against the true data", "WGPR_WATER_POSTERIOR_ENSEMBLE_WGPR.png"),
+    #                  ("Data RMSE per entrant", "COMPETITION_RMSE.png"), ("Cost function", "Cost_Function.png")]
+    #         b += "<h1>Side by side: " + " | ".join(_tt(t) for t in tags) + "</h1>"
+    #         for title, f in pairs:
+    #             fs = [base / f"HM_RESULTS_{t}" / f for t in tags]
+    #             if any(x.exists() for x in fs):
+    #                 b += (f"<h2>{html.escape(title)}</h2><div class='g{len(tags)}'>" + "".join(
+    #                     f"<div><h3>{_tt(t)}</h3>" + (img(x, width=1000) if x.exists() else "<p class='muted'>not made</p>") + "</div>"
+    #                     for t, x in zip(tags, fs)) + "</div>")
+    # second version (user 2026-12-15): runs/norne_wf/hm_side_by_side.py draws PERM and PORO as 2 x 2
+    # (prior mean, true, AI, Inside) and WOPR, WWPR, WGPR against the true data, for the best members and
+    # then for the mean models; the winner (lowest NVRS-CUDA data RMSE) goes to well placement.
+    side = base / "HM_DUAL" / "side"
+    sj = side / "side.json"
+    if sj.exists():
+        sd = json.loads(sj.read_text())
+        w = sd["winner"]
+        b += (f"<h1>Side by side: AI and Inside against the truth</h1><p class='note'>Winner, by NVRS-CUDA data RMSE: "
+              f"<b>{html.escape(name.get(w['hm'], w['hm']))}, {w['model'].lower()} model ({w['nvrs_rmse']:.4f})</b>. "
+              "It goes to well placement.</p>")
+        b += ("<table><tr><th>Model</th><th>History match</th><th>NVRS-CUDA data RMSE</th><th>WOPR R<sup>2</sup></th>"
+              "<th>WWPR R<sup>2</sup></th><th>WGPR R<sup>2</sup></th></tr>" + "".join(
+                  f"<tr><td>{m.title()}</td><td>{_tt(tg)}</td><td>{n4(sd['nvrs_rmse'][tg][m])}</td>"
+                  + "".join(f"<td>{sd['models'][m][tg][q]:.3f}</td>" for q in ("WOPR", "WWPR", "WGPR")) + "</tr>"
+                  for m in ("BEST", "MEAN") for tg in sd["tags"]) + "</table>"
+              "<p class='muted'>R<sup>2</sup>: the history match's forward model (surrogate and its well model) on the matched "
+              "rock, all 247 steps, against the true NVRS-CUDA data.</p>")
+        for m, lab in (("BEST", "Best member"), ("MEAN", "Mean model")):
+            b += f"<h2>{lab}: permeability and porosity (prior mean, true, AI, Inside)</h2><div class='g2'>" + "".join(
+                img(side / f"{k}_{m}.png", width=1000) for k in ("PERM", "PORO") if (side / f"{k}_{m}.png").exists()) + "</div>"
+            for q in ("WOPR", "WWPR", "WGPR"):
+                if (side / f"{q}_{m}.png").exists():
+                    b += f"<h2>{lab}: {q}, AI and Inside against the true data</h2>" + img(side / f"{q}_{m}.png", width=1400)
+        # ensembles (user 2026-12-15): one prior (the same 200 rock members), then the AI and Inside
+        # posteriors side by side, their P10 / P50 / P90 members, and alpha and the cost function per iteration
+        H0 = base / f"HM_RESULTS_{sd['tags'][0]}"
+        qf = {"WOPR": "WOPR_OIL", "WWPR": "WWPR_WATER", "WGPR": "WGPR_WATER"}
+        b += "<h1>Ensembles: one prior, AI and Inside posteriors</h1>"
+        for q in ("WOPR", "WWPR", "WGPR"):
+            f0 = H0 / f"{qf[q]}_PRIOR_ENSEMBLE_{q}.png"
+            if f0.exists():
+                b += f"<h2>{q}: prior ensemble against the true data</h2>" + img(f0, width=1200)
+            b += f"<h2>{q}: posterior ensemble, " + " | ".join(_tt(t) for t in sd["tags"]) + f"</h2><div class='g{len(sd['tags'])}'>" + "".join(
+                f"<div><h3>{_tt(t)}</h3>" + img(base / f"HM_RESULTS_{t}" / f"{qf[q]}_POSTERIOR_ENSEMBLE_{q}.png", width=1000) + "</div>"
+                for t in sd["tags"] if (base / f"HM_RESULTS_{t}" / f"{qf[q]}_POSTERIOR_ENSEMBLE_{q}.png").exists()) + "</div>"
+        for q in ("WOPR", "WWPR", "WGPR"):
+            fs = [(t, base / f"HM_RESULTS_{t}" / "PERCENTILE" / f"{q}.png") for t in sd["tags"]]
+            if any(f.exists() for _, f in fs):
+                b += f"<h2>{q}: P10 / P50 / P90 members, " + " | ".join(_tt(t) for t, _ in fs) + f"</h2><div class='g{len(fs)}'>" + "".join(
+                    f"<div><h3>{_tt(t)}</h3>" + (img(f, width=1000) if f.exists() else "<p class='muted'>not made</p>") + "</div>" for t, f in fs) + "</div>"
+        for f_, lab in (("alpha.png", "aREKI step size alpha per iteration"), ("Cost_Function.png", "Cost function per iteration")):
+            b += f"<h2>{lab}, " + " | ".join(_tt(t) for t in sd["tags"]) + f"</h2><div class='g{len(sd['tags'])}'>" + "".join(
+                f"<div><h3>{_tt(t)}</h3>" + img(base / f"HM_RESULTS_{t}" / f_, width=1000) + "</div>"
+                for t in sd["tags"] if (base / f"HM_RESULTS_{t}" / f_).exists()) + "</div>"
+    for t in tags:
+        HM = base / f"HM_RESULTS_{t}"
+        b += f"<h1>History match: {html.escape(name.get(t, t))}</h1>" + _hm_body()
+    HM = keep
     return write("hm", page("Norne history matching", b))
 
 
@@ -1004,12 +1112,26 @@ def _oot_page(d, j, member_only=False):
         # what the hybrid is (user, 2026-12-15)
         try:
             _pq = json.loads((WM / "well_model_choice.json").read_text())["per_quantity"]
-            pb += ("<p class='note'><b>HYBRID (per quantity)</b> is not a separate model. It is the well model the "
-                   "history match, placement and inference use: for each rate, the candidate that scored best on the "
-                   "held-out members in the Well-models competition. Here it is "
-                   + ", ".join(f"<b>{q}</b> from {html.escape(m)}" for q, m in _pq.items())
-                   + ". Its rates on this page are the ones the inference chain itself produced for each member, "
-                   "so its row shows the deployed well model, out of time as it runs.</p>")
+            # pb += ("<p class='note'><b>HYBRID (per quantity)</b> is not a separate model. It is the well model the "
+            #        "history match, placement and inference use: ...")
+            # 2026-12-15 (user): two combos exist; say which one each HM uses
+            _ai = {}
+            try:
+                _ai = json.loads((WM / "well_model_choice_oot_ai.json").read_text())
+            except Exception:
+                pass
+            pb += ("<p class='note'><b>HYBRID (per quantity)</b> is the competition's hybrid: for each rate, the candidate "
+                   "that scored best <i>inside</i> the trained range on the held-out members ("
+                   + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in _pq.items())
+                   + "). Its rows here are the rates the inference chain produced, out of time. It is the well model of "
+                   "the <b>inside-only</b> history match.")
+            if _ai.get("per_quantity"):
+                pb += (" The <b>AI combo</b> is picked on the mean of inside and past R<sup>2</sup> with the better oil "
+                       "source (" + ", ".join(f"<b>{q}</b> {html.escape(m)}" for q, m in _ai["per_quantity"].items())
+                       + f", oil {'1 - Sw - Sg' if _ai.get('oil_source') == 'derived' else 'from the oil network'}); "
+                       "it is the well model of the <b>AI</b> history match. Placement uses the well model of whichever "
+                       "history match has the lowest NVRS-CUDA RMSE.")
+            pb += "</p>"
         except Exception:
             pass
         ck = P.get("check_vs_competition") or {}

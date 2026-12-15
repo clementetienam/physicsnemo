@@ -411,8 +411,22 @@ def _section_sources(name: str) -> list[Path]:
     if name == "place":
         return [f for f in (paths.RUNS / "optimise" / "live.json", paths.RUNS / "optimise" / "nvrs_check.json") if f.exists()]
     if name == "hm":
-        return list((N / "RESULTS" / "HM_RESULTS").glob("*.png")) + list((N / "RESULTS" / "HM_RESULTS").glob("COMPETITION/competition.json"))
+        # return list((N / "RESULTS" / "HM_RESULTS").glob("*.png")) + list((N / "RESULTS" / "HM_RESULTS").glob("COMPETITION/competition.json"))
+        return [f for d in _hm_dirs() for f in list(d.glob("*.png")) + list(d.glob("COMPETITION/competition.json"))]
     raise HTTPException(404, f"unknown section {name}")
+
+
+def _hm_dirs():
+    """2026-12-15: the dual HM renames HM_RESULTS to HM_RESULTS_<TAG> (AI, INSIDE, ANALYTIC) when each finishes;
+    the HM tab reads every one of them, and HM_RESULTS while an HM is running."""
+    R = paths.NORNE / "RESULTS"
+    return [d for d in [R / "HM_RESULTS"] + sorted(R.glob("HM_RESULTS_*")) if d.is_dir()]
+
+
+def _hm_main():
+    """The folder whose competition.json the summary shows: the running HM, else the newest finished one."""
+    ds = [d for d in _hm_dirs() if (d / "COMPETITION" / "competition.json").exists()]
+    return max(ds, key=lambda d: (d / "COMPETITION" / "competition.json").stat().st_mtime) if ds else paths.NORNE / "RESULTS" / "HM_RESULTS"
 
 
 def _inference_running():
@@ -589,7 +603,8 @@ def norne_summary():
     out = {}
     pngs = sorted((N / "MODELS" / "PINO").glob("metrics_grid_*.png"), key=lambda f: f.stat().st_mtime)
     out["metrics_png"] = str(pngs[-1]) if pngs else None
-    f = N / "RESULTS" / "HM_RESULTS" / "COMPETITION" / "competition.json"
+    # f = N / "RESULTS" / "HM_RESULTS" / "COMPETITION" / "competition.json"
+    f = _hm_main() / "COMPETITION" / "competition.json"
     out["competition"] = json.loads(f.read_text()) if f.exists() else None
     f = paths.RUNS / "optimise" / "nvrs_check.json"
     out["placement"] = json.loads(f.read_text()) if f.exists() else None
@@ -608,7 +623,8 @@ def _newest(p: Path, pattern="*"):
 @app.get("/api/norne/status")
 def norne_status():
     N = paths.NORNE
-    hm = N / "RESULTS" / "HM_RESULTS"
+    # hm = N / "RESULTS" / "HM_RESULTS"
+    hm = _hm_main()
     allsteps = sorted((N / "RESULTS" / "COMPARE_RESULTS").glob("*/ALL_STEPS_*/index.html"))
     out = {
         "preview": _newest(N / "data" / "mps_preview.png"),

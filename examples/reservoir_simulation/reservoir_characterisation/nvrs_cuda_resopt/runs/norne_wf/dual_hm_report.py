@@ -48,6 +48,8 @@ for tag in ("ai", "analytic", "inside"):
             comp = json.loads(cj.read_text())
         except Exception:
             comp = {}
+    if not nv and comp:  # 2026-12-15: hm_<tag>.log is empty (output goes to norne110.log); the checks are in competition.json
+        nv = [(k_, (comp.get(k_) or {}).get("nvrs"), 0) for k_ in ("champion", "champion_mean") if (comp.get(k_) or {}).get("nvrs") is not None]
     out[tag] = {
         "exit": rc, "wall_s": (t1 - t0) if t0 else None, "time_to_solution_s": t_sol,
         "surrogate_forward_s_mean": float(np.mean(fw)) if fw else None, "n_forwards": len(fw),
