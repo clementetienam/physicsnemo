@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from oot_pool import ANALYTIC, OOT, Q, HYB, name_of, stats
+from oot_pool import ANALYTIC, OOT, Q, HYB, deployed, name_of, stats
 
 
 def pooled(end, tag):
@@ -56,7 +56,11 @@ def main(end="3650"):
     # 2026-12-15 (user): the hybrid is the best ML combo under the better oil strategy.  For each oil source the
     # best ML well model per rate (mean of pooled inside and past R2); the source whose combo scores higher
     # (mean over oil, water and gas) wins
-    mr = lambda S, nm, q: 0.5 * (S[nm][q]["R2_in"] + S[nm][q]["R2_past"])  # noqa: E731
+    # mr = lambda S, nm, q: 0.5 * (S[nm][q]["R2_in"] + S[nm][q]["R2_past"])  # noqa: E731
+    # the model the hybrid deploys on a rate is scored as the chain (and so the HM) runs it: the hybrid row
+    dep = deployed()
+    mr = lambda S, nm, q: 0.5 * (S[HYB if (dep.get(q) == nm and HYB in S) else nm][q]["R2_in"]  # noqa: E731
+                                 + S[HYB if (dep.get(q) == nm and HYB in S) else nm][q]["R2_past"])
     def combo(S):
         pool = [nm for nm in S if nm != HYB and nm not in ANALYTIC]
         if not pool:

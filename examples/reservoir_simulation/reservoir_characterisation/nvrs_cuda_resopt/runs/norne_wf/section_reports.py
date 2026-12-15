@@ -883,6 +883,51 @@ def _oot_r2l2_dual(d, dd, last):
     return out
 
 
+def _oot_rank_dual(d, dd, j, jd, rank, name_of):
+    """The ranking bar chart with both oil sources (2026-12-15, user): per model and rate, R2 past the trained
+    range with oil from the oil network (solid) and oil = 1 - Sw - Sg (hatched), inside as black ticks; rows in
+    the order of the table (ranked on N).  Cached as ranking_dual.png."""
+    out = d / "ranking_dual.png"
+    if out.exists() and out.stat().st_mtime > max((d / "oot.json").stat().st_mtime, (dd / "oot.json").stat().st_mtime):
+        return out
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    clr = {"WOPR": "#2CA02C", "WWPR": "#1F77B4", "WGPR": "#D62728"}
+    lab = {"WOPR": "oil", "WWPR": "water", "WGPR": "gas"}
+    n = len(rank)
+    fig, ax = plt.subplots(figsize=(13, 0.95 * n + 1.6), constrained_layout=True)
+    cl = lambda v: float(np.clip(100 * v, -100, 100)) if v is not None else np.nan  # noqa: E731
+    h = 0.13
+    for i, k in enumerate(rank):
+        y0 = n - 1 - i
+        r, rd = j["scores"][k], jd["scores"].get(k, {})
+        for qi, q in enumerate(("WGPR", "WWPR", "WOPR")):
+            yy = y0 + (qi - 1) * 2.2 * h
+            ax.barh(yy + h / 2, cl(r[f"{q}_R2_oot"]), height=h, color=clr[q])
+            ax.barh(yy - h / 2, cl(rd.get(f"{q}_R2_oot")), height=h, color="white", edgecolor=clr[q], hatch="////", lw=0.8)
+            ax.plot([cl(r[f"{q}_R2_in"])] * 2, [yy - h, yy + h], "k-", lw=1.8)
+    ax.set_yticks(range(n))
+    ax.set_yticklabels([f"{i + 1}. {name_of(k)}  (N {100 * j['scores'][k]['score_oot']:.0f} %, "
+                        f"D {100 * jd['scores'].get(k, {}).get('score_oot', float('nan')):.0f} %)" for i, k in enumerate(rank)][::-1],
+                       fontsize=10)
+    ax.axvline(0, color="0.4", lw=0.8)
+    ax.set_xlim(-100, 100)
+    ax.grid(True, axis="x", alpha=0.3)
+    ax.set_xlabel("R\u00b2 against NVRS-CUDA (%), clipped to \u00b1100", fontsize=11)
+    from matplotlib.patches import Patch
+    from matplotlib.lines import Line2D
+    hd = [Patch(color=clr[q], label=f"{lab[q]} past, oil network (N)") for q in ("WOPR", "WWPR", "WGPR")]
+    hd += [Patch(facecolor="white", edgecolor="0.3", hatch="////", label="past, oil = 1 - Sw - Sg (D)"),
+           Line2D([0], [0], color="k", lw=1.8, label="inside the trained range (N)")]
+    ax.legend(handles=hd, loc="lower left", fontsize=9)
+    ax.set_title(f"Well models on R\u00b2 past day {j['last_trained_day']:g} (to day {j['end_day']:g}), member {j['member']}: "
+                 f"oil network (solid) and 1 - Sw - Sg (hatched)", fontsize=12)
+    fig.savefig(out, dpi=100)
+    plt.close(fig)
+    return out
+
+
 def build_oot():
     """Out-of-time page (2026-12-15, user: all 10 held-out members, not the newest one): the pooled tables once,
     then one section per member, each opening on click."""
@@ -1092,7 +1137,15 @@ def _oot_page(d, j, member_only=False):
                 f"<td>{pc(r[f'{q}_R2_in'])}</td><td><b>{pc(r[f'{q}_R2_oot'])}</b></td>" for q in ("WOPR", "WWPR", "WGPR"))
                 + f"<td><b>{pc(r['score_oot'])}</b></td></tr>")
         b += "</table>"
-    b += img(d / "ranking.png", "R2 past the trained range per rate (bars) and inside it (black ticks)", width=1300)
+    # b += img(d / "ranking.png", "R2 past the trained range per rate (bars) and inside it (black ticks)", width=1300)
+    if jd:
+        try:
+            b += img(_oot_rank_dual(d, dd, j, jd, rank, name_of), "R2 past the trained range per rate: oil network "
+                     "(solid) and oil = 1 - Sw - Sg (hatched); black ticks: inside; same order as the table", width=1300)
+        except Exception as e:
+            b += f"<p class='note'>dual ranking chart not drawn: {html.escape(str(e))}</p>"
+    else:
+        b += img(d / "ranking.png", "R2 past the trained range per rate (bars) and inside it (black ticks)", width=1300)
     # b += "<h2>States: pressure and saturations</h2><table><tr><th>Field</th><th>R<sup>2</sup> inside</th><th>R<sup>2</sup> past</th></tr>"
     # for lab, v in j["fields"].items():
     #     b += f"<tr><td>{html.escape(lab)}</td><td>{pc(v['mean_in'])}</td><td><b>{pc(v['mean_oot'])}</b></td></tr>"

@@ -47,6 +47,18 @@ NAME = {
 ANALYTIC = {"FNO-Analytic Peaceman", "FNO-Analytic + correction"}
 
 
+def deployed():
+    """The deployed hybrid's model per rate (the competition's well_model_choice.json).  2026-12-15 (user): the HM runs
+    its well models through the chain (ccr_utils, every report step interpolated from the surrogate's states), as the
+    deployed hybrid is scored out of time; the stand-alone rows feed the sequence models the competition way past the
+    trained range.  So for the model the hybrid deploys on a rate, the pick uses the hybrid row (what the HM gets)."""
+    f = WM / "well_model_choice.json"
+    try:
+        return dict(json.loads(f.read_text()).get("per_quantity", {}))
+    except Exception:
+        return {}
+
+
 def name_of(row):
     return NAME.get(str(row), str(row))
 
@@ -127,12 +139,18 @@ def main(end="3650", tag="", write_picks=True):
     # the HM combos: per rate, the best mean of R2 inside and R2 past
     def mean_r2(nm, q):
         return 0.5 * (S[nm][q]["in"][1] + S[nm][q]["past"][1])
+    dep = deployed()
+
+    def pick_r2(nm, q):  # the chain's score for the model the hybrid deploys on q
+        src = HYB if (dep.get(q) == nm and HYB in S) else nm
+        return 0.5 * (S[src][q]["in"][1] + S[src][q]["past"][1])
     picks = {}
     for ptag, pool in (("ai", [x for x in names if x != HYB and x not in ANALYTIC]),
                        ("analytic", [x for x in names if x in ANALYTIC])):
         if not pool:
             continue
-        pq = {q: max(pool, key=lambda x: mean_r2(x, q)) for q in Q}
+        # pq = {q: max(pool, key=lambda x: mean_r2(x, q)) for q in Q}
+        pq = {q: max(pool, key=lambda x: pick_r2(x, q)) for q in Q}
         picks[ptag] = pq
         if not write_picks:
             continue
@@ -141,7 +159,7 @@ def main(end="3650", tag="", write_picks=True):
             "oil_source": "derived" if tag == "_oil_derived" else "head",
             "members": members, "end_day": int(end),
             "scores": {q: {"model": pq[q], "R2_in": S[pq[q]][q]["in"][1], "R2_past": S[pq[q]][q]["past"][1],
-                           "mean": mean_r2(pq[q], q)} for q in Q}}, indent=1))
+                           "mean": mean_r2(pq[q], q), "mean_as_hm_runs_it": pick_r2(pq[q], q)} for q in Q}}, indent=1))
 
     res = {"end_day": int(end), "members": members, "n_rows_inside": int(len(Yin)), "n_rows_past": int(len(Yout)),
            "scores": S, "check_vs_competition": check, "picks": picks}
@@ -166,7 +184,9 @@ def main(end="3650", tag="", write_picks=True):
             if bad:
                 print(f"    {nm:32s} differs on {bad}: " + ", ".join(f"{q} {100 * v[q][0]:.1f} vs {100 * v[q][1]:.1f}" for q in bad))
     for ptag, pq in picks.items():
-        print(f"  {ptag.upper():9s} combo: " + ", ".join(f"{q} {pq[q]} ({100 * mean_r2(pq[q], q):.1f})" for q in Q))
+        # print(f"  {ptag.upper():9s} combo: " + ", ".join(f"{q} {pq[q]} ({100 * mean_r2(pq[q], q):.1f})" for q in Q))
+        print(f"  {ptag.upper():9s} combo: " + ", ".join(f"{q} {pq[q]} ({100 * pick_r2(pq[q], q):.1f})" for q in Q)
+              + "   (mean of inside and past R2; the hybrid's model on a rate scored as the chain runs it)")
     print(line)
 
 
