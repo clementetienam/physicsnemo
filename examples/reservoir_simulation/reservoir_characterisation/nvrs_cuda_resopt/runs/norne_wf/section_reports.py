@@ -90,7 +90,7 @@ def img(path, cap=None, width=1400):
     return f"<figure style='margin:0'>{c}<img src='{_jpeg(path, width)}'></figure>"
 
 
-def gif(frames, width=900, max_frames=60, ms=450):
+def gif(frames, width=900, max_frames=60, ms=450, cap=None):
     """The field evolution as one small GIF: at most max_frames frames (evenly spaced, first and
     last kept), width px wide, 128 colours."""
     from PIL import Image
@@ -108,9 +108,14 @@ def gif(frames, width=900, max_frames=60, ms=450):
         ims.append(im.quantize(colors=128, method=Image.MEDIANCUT, dither=Image.NONE))
     buf = io.BytesIO()
     ims[0].save(buf, "GIF", save_all=True, append_images=ims[1:], duration=ms, loop=0, optimize=True)
+    # return ("<img src='data:image/gif;base64," + base64.b64encode(buf.getvalue()).decode() + "'>"
+    #         f"<p class='muted' style='text-align:center'>{len(ims)} of {n} report steps; columns NVRS-CUDA, "
+    #         "PhysicsNeMo, difference; rows pressure and water, oil, gas saturation</p>")
+    if cap is None:
+        cap = (f"{len(ims)} of {n} report steps; columns NVRS-CUDA, PhysicsNeMo, difference; rows pressure and "
+               "water, oil, gas saturation")
     return ("<img src='data:image/gif;base64," + base64.b64encode(buf.getvalue()).decode() + "'>"
-            f"<p class='muted' style='text-align:center'>{len(ims)} of {n} report steps; columns NVRS-CUDA, "
-            "PhysicsNeMo, difference; rows pressure and water, oil, gas saturation</p>")
+            f"<p class='muted' style='text-align:center'>{html.escape(cap)}</p>")
 
 
 def page(title, body):
@@ -848,7 +853,155 @@ def build_simulate():
 OPT = ROOT / "runs" / "optimise"
 
 
+def _place_log():
+    """GA generations and SLSQP iterations from runs/norne_wf/placement.log (PowerShell writes it UTF-16)."""
+    import re
+    f = ROOT / "runs" / "norne_wf" / "placement.log"
+    if not f.exists():
+        return [], []
+    raw = f.read_bytes()
+    t = raw.decode("utf-16", errors="replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode(errors="replace")
+    t = t.replace("\x00", "")
+    ga, sq, stage = [], [], ""
+    for ln in t.splitlines():
+        if "Stage 1" in ln:
+            stage = "GA"
+        elif "Stage 2" in ln:
+            stage = "SQP"
+        elif "Placement answer" in ln:
+            stage = ""
+        m = re.match(r"^\s+(\d+)\s+([-\d.]+)\s+([-\d.]+)\s+(\d+)/(\d+)\s+(\d+)\s+([\d.]+)\s*$", ln)
+        if stage == "GA" and m:
+            ga.append(dict(n=int(m[1]), best=float(m[2]), mean=float(m[3]), feas=f"{m[4]}/{m[5]}", runs=int(m[6]), mins=float(m[7])))
+        m = re.match(r"^\s+(\d+)\s+([-\d.]+)\s+([-\d.]+)\s+(\d+)\s+(\d+)\s+(yes|no)\s+(\d+)\s+([\d.]+)\s*$", ln)
+        if stage == "SQP" and m:
+            sq.append(dict(n=int(m[1]), npv=float(m[2]), raw=float(m[3]), qw=int(m[4]), qi=int(m[5]), feas=m[6],
+                           runs=int(m[7]), mins=float(m[8])))
+    return ga, sq
+
+
 def build_place():
+    """Well placement page (NVRS-CUDA forward, GA then SLSQP): summary, NPV per generation / iteration, the search
+    log, water against the limits, the final controls and the live movie. Values at the bar tips."""
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    figs = OUT / "_fig"
+    figs.mkdir(parents=True, exist_ok=True)
+    chk = json.loads((OPT / "nvrs_check.json").read_text()) if (OPT / "nvrs_check.json").exists() else {}
+    pj = json.loads((OPT / "placement_nvrs.json").read_text()) if (OPT / "placement_nvrs.json").exists() else {}
+    if not (chk or pj or (OPT / "live.json").exists()):
+        return None
+    try:
+        import yaml
+        ec = (yaml.safe_load((ROOT / "runs" / "norne_wf" / "placement.yaml").read_text()) or {}).get("optimisation", {})
+    except Exception:
+        ec = {}
+    W, I = float(ec.get("water_treatment_capacity", 9500.0)), float(ec.get("injection_capacity", 14300.0))
+    ga, sq = _place_log()
+    info = chk.get("nvrs_info", {})
+    b = ""
+    tr = lambda k, v: f"<tr><td>{html.escape(k)}</td><td style='text-align:right'>{html.escape(v)}</td></tr>"  # noqa: E731
+    rows = []
+    if chk.get("nvrs_npv") is not None:
+        rows.append(tr("NPV", f"{chk['nvrs_npv'] / 1e6:,.1f} M$"))
+    if info:
+        rows += [tr("within the water limits", "yes" if info.get("feasible") else "no"),
+                 tr("revenue", f"{info['revenue'] / 1e6:,.1f} M$"), tr("water cost", f"{info['water_cost'] / 1e6:,.1f} M$"),
+                 tr("penalty", f"{info['penalty'] / 1e6:,.1f} M$"), tr("well cost", f"{info['capex'] / 1e6:,.1f} M$"),
+                 tr("peak water produced / limit", f"{info['max_water_prod']:,.0f} / {W:,.0f} sm3/day"),
+                 tr("peak water injected / limit", f"{info['max_water_inj']:,.0f} / {I:,.0f} sm3/day")]
+    if pj:
+        rows += [tr("found by", str(pj.get("best_stage", ""))), tr("SLSQP stopped", str(pj.get("stop", ""))),
+                 tr("NVRS-CUDA runs", f"{pj.get('nvrs_runs', 0)} (mean {pj.get('run_seconds_mean', 0):.0f} s each)"),
+                 tr("wall clock", f"{pj.get('minutes', 0):.1f} min"),
+                 tr("GPUs", f"{', '.join(map(str, pj.get('gpus', [])))} ({pj.get('slots_per_gpu', '')} runs per GPU at once)")]
+    rows.append(tr("forward model", "NVRS-CUDA, every plan (history wells kept)"))
+    b += "<h2>Placement answer (an NVRS-CUDA result)</h2><table>" + "".join(rows) + "</table>"
+
+    if ga or sq:
+        lab = [f"GA {g['n']}" for g in ga] + [f"SQP {q['n']}" for q in sq]
+        val = [g["best"] for g in ga] + [q["npv"] for q in sq]
+        fig, ax = plt.subplots(figsize=(10, 3.8))
+        bb = ax.bar(range(len(val)), val, color=["0.6"] * len(ga) + ["#1f5fbf"] * len(sq))
+        ax.bar_label(bb, fmt="%.1f", fontsize=9, padding=2)
+        ax.set_xticks(range(len(val))); ax.set_xticklabels(lab)
+        ax.set_ylabel("best NPV, M$"); ax.set_ylim(min(0, min(val)) * 1.1, max(val) * 1.15)
+        ax.set_title("Best plan after each GA generation (grey) and SLSQP iteration (blue)")
+        ax.spines[["top", "right"]].set_visible(False)
+        fig.savefig(figs / "place_npv.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+        b += "<h2>Real-time decisions: NPV of the best plan</h2>" + img(figs / "place_npv.png", width=1000)
+        b += ("<h3>Stage 1, locations (GA)</h3><table><tr><th>gen</th><th>best NPV, M$</th><th>mean NPV, M$</th>"
+              "<th>feasible</th><th>runs</th><th>min</th></tr>"
+              + "".join(f"<tr><td>{g['n']}</td><td>{g['best']:,.1f}</td><td>{g['mean']:,.1f}</td><td>{g['feas']}</td>"
+                        f"<td>{g['runs']}</td><td>{g['mins']:.1f}</td></tr>" for g in ga) + "</table>")
+        b += ("<h3>Stage 2, rates (SLSQP)</h3><table><tr><th>iter</th><th>NPV, M$</th><th>peak water produced</th>"
+              "<th>peak water injected</th><th>feasible</th><th>runs</th><th>min</th></tr>"
+              + "".join(f"<tr><td>{q['n']}</td><td>{q['npv']:,.1f}</td><td>{q['qw']:,}</td><td>{q['qi']:,}</td>"
+                        f"<td>{q['feas']}</td><td>{q['runs']}</td><td>{q['mins']:.1f}</td></tr>" for q in sq) + "</table>")
+        if sq:
+            x = np.arange(len(sq)); w = 0.38
+            fig, ax = plt.subplots(figsize=(8, 3.6))
+            b1 = ax.bar(x - w / 2, [q["qw"] for q in sq], w, color="#2e7d32", label="water produced")
+            b2 = ax.bar(x + w / 2, [q["qi"] for q in sq], w, color="#1f5fbf", label="water injected")
+            ax.bar_label(b1, fmt="%.0f", fontsize=9, padding=2); ax.bar_label(b2, fmt="%.0f", fontsize=9, padding=2)
+            ax.axhline(W, color="#2e7d32", ls="--", lw=1); ax.axhline(I, color="#1f5fbf", ls="--", lw=1)
+            ax.text(len(sq) - 0.5, W, f"limit {W:,.0f}", ha="right", va="bottom", color="#2e7d32", fontsize=9)
+            ax.text(len(sq) - 0.5, I, f"limit {I:,.0f}", ha="right", va="bottom", color="#1f5fbf", fontsize=9)
+            ax.set_xticks(x); ax.set_xticklabels([f"SQP {q['n']}" for q in sq]); ax.set_ylim(0, 1.2 * max(I, W))
+            ax.set_ylabel("peak, sm3/day"); ax.set_title("New wells' peak water against the limits")
+            ax.legend(frameon=False, loc="upper left", ncol=2); ax.spines[["top", "right"]].set_visible(False)
+            fig.savefig(figs / "place_water.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+            b += img(figs / "place_water.png", width=800)
+
+    wl = chk.get("wells") or pj.get("wells") or []
+    if wl:
+        b += ("<h2>Final plan</h2><table><tr><th>well</th><th>type</th><th>i</th><th>j</th><th>layers</th><th>control</th></tr>"
+              + "".join(f"<tr><td>{html.escape(w['name'])}</td><td>{'producer' if w['kind'] == 'PROD' else 'injector'}</td>"
+                        f"<td>{w['i']}</td><td>{w['j']}</td><td>{w['k1']}-{w['k2']}</td><td>"
+                        + (f"oil target {w['rate']:,.0f} sm3/day, BHP floor 150 bar" if w["kind"] == "PROD"
+                           else f"water {w['rate']:,.0f} sm3/day") + "</td></tr>" for w in wl) + "</table>")
+        fig, ax = plt.subplots(figsize=(7, 3.6))
+        bb = ax.bar([w["name"] for w in wl], [w["rate"] for w in wl],
+                    color=["#2e7d32" if w["kind"] == "PROD" else "#1f5fbf" for w in wl])
+        ax.bar_label(bb, fmt="%.0f", fontsize=9, padding=2)
+        ax.set_ylabel("sm3/day"); ax.set_title("Final controls: oil targets (green), injection rates (blue)")
+        ax.set_ylim(0, 1.15 * max(w["rate"] for w in wl)); ax.spines[["top", "right"]].set_visible(False)
+        fig.savefig(figs / "place_rates.png", dpi=90, bbox_inches="tight"); plt.close(fig)
+        b += img(figs / "place_rates.png", width=700)
+
+    live = OPT / "live.json"
+    if live.exists():
+        d = json.loads(live.read_text())
+        fr = d.get("frames", [])
+        if fr:
+            m = np.array([[np.nan if v is None else v for v in row] for row in d["map"]], float)
+            frames = []
+            for k, f in enumerate(fr):
+                fig, ax = plt.subplots(figsize=(4.6, 8))
+                im = ax.imshow(m, origin="lower", cmap="jet", interpolation="nearest")
+                for w in f["wells"]:
+                    inj = w["kind"] == "INJ"
+                    # the map is 0-based, the well indices 1-based (cells i, j)
+                    ax.plot(w["i"] - 1, w["j"] - 1, "^" if inj else "o", ms=10, mec="k", mfc="white")
+                    ax.text(w["i"] + 0.6, w["j"] + 0.6, w["name"], fontsize=9, color="k", weight="bold",
+                            bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.8))
+                ax.set_title(f"{f['phase']} {f['step']}: NPV {f['npv'] / 1e6:,.1f} M$", fontsize=11)
+                ax.set_xlabel("i"); ax.set_ylabel("j")
+                fig.colorbar(im, ax=ax, shrink=0.6, label="column mean log10 k (mD)")
+                p = figs / f"place_{k:04d}.png"
+                fig.savefig(p, dpi=80, bbox_inches="tight"); plt.close(fig)
+                frames.append(str(p))
+            b += ("<h2>Movie: the plan as the optimiser decides</h2>"
+                  + gif(frames, 420, 60, 700, cap=f"{len(frames)} decisions, the best plan after each GA generation and "
+                                                  "SLSQP iteration; circles producers, triangles injectors, on the "
+                                                  "matched model's column mean of log10 k (jet)"))
+    return write("place", page("Well placement", b))
+
+
+def _build_place_old():
+    """The placement page before 2026-12-15 (generic optimiser output), kept."""
     import numpy as np
     import matplotlib
     matplotlib.use("Agg")
