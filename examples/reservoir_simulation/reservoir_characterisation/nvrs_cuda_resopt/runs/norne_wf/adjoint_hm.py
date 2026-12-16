@@ -438,11 +438,17 @@ def main():
     Fl = np.log(np.clip(Fall, 1e-4, 1.0))
     x0 = np.concatenate([Km.mean(1), Pm.mean(1), Fl.mean(1)])
     sp = np.concatenate([np.maximum(Km.std(1), 1e-3), np.maximum(Pm.std(1), 5e-3), np.maximum(Fl.std(1), 0.1)])
-    lo = np.concatenate([np.full(case.na, 50.0 / case.maxK), np.full(case.na, 0.01), np.full(len(case.fnames), np.log(1e-4))])
+    # lo = np.concatenate([np.full(case.na, 50.0 / case.maxK), np.full(case.na, 0.01), np.full(len(case.fnames), np.log(1e-4))])
+    # (2026-12-16) user: aREKI's bounds.  k in [minK, maxK] (conversions.mat, 0 and 4914.8 mD), with
+    # 1e-3 mD for minK = 0 (the transmissibility gradient is undefined at k = 0); porosity in aREKI's
+    # [Low_P, High_P] = [0.05, 0.5] (ensemble_generation.py); faults in [1e-4, 1]
+    minK = float(np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["minK"])[0])
+    lo = np.concatenate([np.full(case.na, max(minK, 1e-3) / case.maxK), np.full(case.na, 0.05), np.full(len(case.fnames), np.log(1e-4))])
     # hi = np.concatenate([np.full(case.na, 20000.0 / case.maxK), np.full(case.na, 0.6), np.zeros(len(case.fnames))])
     # (2026-12-16) aREKI's bounds: k/maxK <= 1 (maxK = 4914.8 mD, conversions.mat), porosity <= 0.6, faults <= 1;
     # its lower k bound is minK = 0, here minn = 50 mD (a zero k has no log-gradient)
-    hi = np.concatenate([np.ones(case.na), np.full(case.na, 0.6), np.zeros(len(case.fnames))])
+    # hi = np.concatenate([np.ones(case.na), np.full(case.na, 0.6), np.zeros(len(case.fnames))])
+    hi = np.concatenate([np.ones(case.na), np.full(case.na, 0.5), np.zeros(len(case.fnames))])
     x0 = np.clip(x0, lo, hi)
     na, nf = case.na, len(case.fnames)
     say(f"  prior: {Km.shape[1]} labelled members, mean and spread per cell "
@@ -458,8 +464,7 @@ def main():
         xs = np.clip(np.concatenate([mc, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
         say(f"  start = champion of the HM competition (aREKI best): {Path(src).name}")
         if n_low:
-            say(f"  {n_low} active cells of the champion are below the HM's lower bound (minn 50 mD, most of them 0 mD); "
-                "they start at 50 mD")
+            say(f"  {n_low} active cells of the champion are at 0 mD (aREKI's minK); they start at 1e-3 mD")
     else:
         say("  start = prior mean")
     np.savez_compressed(work / "start_model.npz", x=xs)
