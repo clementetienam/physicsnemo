@@ -227,14 +227,22 @@ __global__ void k_carry(Real* __restrict__ carry, const Real* __restrict__ lam,
   }
   carry[(size_t)bs * c + v] = (Real)(s / (double)h[c]);
 }
+// gas_old (optional, the old-state meaning of the third primary): the old-time accumulation takes
+// the saturated branch once the old gas saturation exceeds SG_OLD_SWITCH (assemble_blackoil.cu,
+// rsmax_n).  A step of +1e-7 from Sg_old ~ 0 crosses that switch and the quotient becomes a jump
+// over h (observed: carry wrong by 2e2..2e4 on the gas column, lambda growing 1e4 per substep).
+// The derivative is taken on the branch the forward used: step down when Sg_old is at or below it.
+#define SG_OLD_SWITCH ((Real)1e-7)
 __global__ void k_perturb_col(Real* __restrict__ u, const Real* __restrict__ base,
-                              Real* __restrict__ h, int cells, int bs, int v) {
+                              Real* __restrict__ h, int cells, int bs, int v,
+                              const Real* __restrict__ gas_old = nullptr) {
   const int c = blockIdx.x * blockDim.x + threadIdx.x;
   if (c >= cells) return;
   const Real x = base[(size_t)bs * c + v];
   // Saturations and the third primary perturbed absolutely, pressure relatively.
-  const Real hh = v == 0 ? (Real)1e-6 * fmax((Real)1, fabs(x))
-                         : (Real)1e-7 * fmax((Real)1, fabs(x));
+  Real hh = v == 0 ? (Real)1e-6 * fmax((Real)1, fabs(x))
+                   : (Real)1e-7 * fmax((Real)1, fabs(x));
+  if (gas_old && v == 2 && gas_old[c] < (Real)0.5 && x <= SG_OLD_SWITCH) hh = -hh;
   h[c] = hh;
   u[(size_t)bs * c + v] = x + hh;
 }
@@ -1228,7 +1236,7 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
                   "others max|R| %.3e at cell %d (|R|dt/PV %.3e)\n", s, mw, cw, mo, argo, co);
     }
     for (int v = 0; v < bs; ++v) {
-      k_perturb_col<<<nb(cells), kT>>>(r.u_old, d_uo0, d_h, cells, bs, v);
+      k_perturb_col<<<nb(cells), kT>>>(r.u_old, d_uo0, d_h, cells, bs, v, r.gas_primary_old);
       assemble_blackoil(r, sys);
       k_carry<<<nb(cells), kT>>>(d_carry, d_lam, sys.b, d_b0, d_h, cells, bs, v);
       if (diag_here) {
@@ -1273,6 +1281,11 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
         const double sc = v == 0 ? 1e-6 * std::max(1.0, std::fabs((double)uo[i]))
                                  : 1e-7 * std::max(1.0, std::fabs((double)uo[i]));
         z[i] = (col < 0 || v == col) ? (Real)(rnd * sc) : (Real)0;
+        if (v == 2 && i / bs < (int)a.gpo.size() && a.gpo[i / bs] < (Real)0.5) {  // stay on the forward's branch
+          const double x = uo[i];
+          if (x <= 1e-7) z[i] = -(Real)std::fabs((double)z[i]);
+          else if (x - std::fabs((double)z[i]) <= 1e-7) z[i] = (Real)std::fabs((double)z[i]);
+        }
         up[i] = uo[i] + z[i];
         cz += (double)cr[i] * (double)z[i];
       }
@@ -1299,7 +1312,8 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
           if (v > vm) { vm = v; cm = c; }
         }
         if (cm >= 0) {
-          const double x = uo[(size_t)bs * cm + 2], h = 1e-7 * std::max(1.0, std::fabs(x));
+          const double x = uo[(size_t)bs * cm + 2];
+          const double h = (cm < (int)a.gpo.size() && a.gpo[cm] < (Real)0.5 && x <= 1e-7 ? -1.0 : 1.0) * 1e-7 * std::max(1.0, std::fabs(x));
           up = uo; up[(size_t)bs * cm + 2] = (Real)(x + h);
           cudaMemcpy(r.u_old, up.data(), sizeof(Real) * n, cudaMemcpyHostToDevice);
           assemble_blackoil(r, sys);
