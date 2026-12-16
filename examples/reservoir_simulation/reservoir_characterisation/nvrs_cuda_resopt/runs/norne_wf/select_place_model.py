@@ -18,7 +18,8 @@ fold = {lab: fd for lab, fd in C.RUNS if fd is not None}
 # (12-16, user) the candidates are the prior-DCT adjoint, the aREKI-mean-DCT adjoint and the aREKI mean of the
 # inside HM; each one's WOPR, WWPR and WGPR in NVRS-CUDA over the history steps against the true data; the
 # lowest error, mean of 1 - R2 over the three rates (normalised MSE), goes to placement
-CAND = ("prior + DCT adjoint", "aREKI mean + DCT adjoint", "aREKI mean")
+# CAND = ("prior + DCT adjoint", "aREKI mean + DCT adjoint", "aREKI mean")
+CAND = ("prior + DCT adjoint", "aREKI mean + DCT adjoint", "prior + PCA adjoint", "aREKI mean + PCA adjoint", "aREKI mean")  # + PCA (user 23:10)
 cand, parts = {}, {}
 for m in CAND:
     d = met.get(m)
