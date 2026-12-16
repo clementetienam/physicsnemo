@@ -3579,6 +3579,21 @@ int main(int argc, char** argv) {
         w->state = keep;
         return inj ? 1 : 2;
       };
+      adj.well_cells = [&](int sched, const std::string& wn) -> std::vector<int> {
+        std::vector<int> out;
+        if (sched < 0 || sched >= field->schedule.n_steps()) return out;
+        for (const auto& x : field->schedule.step(sched).wells)
+          if (x.name == wn)
+            for (const auto& cp : x.completions)
+              if (cp.cell >= 0) out.push_back(cp.cell);
+        return out;
+      };
+      adj.well_bhp_limit = [&](int sched, const std::string& wn) -> double {
+        if (sched < 0 || sched >= field->schedule.n_steps()) return 0;
+        for (const auto& x : field->schedule.step(sched).wells)
+          if (x.name == wn) return (double)x.state.bhp_limit;
+        return 0;
+      };
     }
     if (adj.enabled) adj.backward(res, sys, solver, deck.out_dir, rank);
     if (adj.enabled) adj.tangent(res, sys, solver, deck.out_dir, rank);

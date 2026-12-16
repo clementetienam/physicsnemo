@@ -87,6 +87,30 @@ __global__ void k_ptrans_w(PrecReal* __restrict__ pT, const Real* __restrict__ a
   }
   pT[k] = (PrecReal)s;
 }
+// (2026-12-16) s_c = 1 / |Ap_cc| from the forward pressure matrix, and the scaled weights s_c w_c.
+// AmgX then sees Ap^T S (unit diagonal) rather than Ap^T, whose columns carry the quasi-IMPES weights'
+// orders-of-magnitude spread and lose row dominance; W^T S (Ap^T S)^-1 = W^T Ap^-T, so only the
+// V-cycle approximation changes.
+__global__ void k_pdiag_scale(PrecReal* __restrict__ sc, const PrecReal* __restrict__ pval,
+                              const int* __restrict__ prow, const int* __restrict__ pcol, int cells) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= cells) return;
+  PrecReal d = 0;
+  for (int k = prow[c]; k < prow[c + 1]; ++k) if (pcol[k] == c) d = pval[k];
+  const PrecReal a = d < 0 ? -d : d;
+  sc[c] = a > (PrecReal)1e-30 ? (PrecReal)1 / a : (PrecReal)1;
+}
+__global__ void k_scale_pcols(PrecReal* __restrict__ pT, const int* __restrict__ pcol,
+                              const PrecReal* __restrict__ sc, long long pnnz) {
+  const long long k = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (k < pnnz) pT[k] *= sc[pcol[k]];
+}
+__global__ void k_scale_w(PrecReal* __restrict__ out, const PrecReal* __restrict__ w,
+                          const PrecReal* __restrict__ sc, int cells, int bs) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= cells) return;
+  for (int a = 0; a < bs; ++a) out[(size_t)bs * c + a] = w[(size_t)bs * c + a] * sc[c];
+}
 __global__ void k_e0_weights(PrecReal* __restrict__ w, int cells, int bs) {
   const int c = blockIdx.x * blockDim.x + threadIdx.x;
   if (c >= cells) return;
@@ -497,6 +521,31 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
           if (ci[q] == bs * cc) { pmap3[(size_t)k * bs + a] = q; break; }
       }
     }
+  // (2026-12-16) k_right_T reads the bs columns of a cell block as aT[k..k+bs-1]: check that
+  // every row stores them contiguously and in order.
+  {
+    long long bad = 0, blocks = 0;
+    for (int row = 0; row < n; ++row)
+      for (int k = rp[row]; k < rp[row + 1]; ++k)
+        if (ci[k] >= 0 && ci[k] % bs == 0) {
+          ++blocks;
+          for (int b = 1; b < bs; ++b)
+            if (k + b >= rp[row + 1] || ci[k + b] != ci[k] + b) { ++bad; break; }
+        }
+    std::printf("  [adjoint] block layout: %lld of %lld cell blocks not contiguous in their row\n", bad, blocks);
+    // (2026-12-16) duplicates within a row, and how often each entry is the mirror of another
+    long long dup = 0, unref = 0, multi = 0, nomirror = 0;
+    std::vector<int> refs(nnz, 0);
+    for (int row = 0; row < n; ++row) {
+      std::unordered_map<int, int> seen;
+      for (int k = rp[row]; k < rp[row + 1]; ++k) if (seen[ci[k]]++) ++dup;
+    }
+    for (long long k = 0; k < nnz; ++k) { if (perm[k] >= 0) ++refs[perm[k]]; else ++nomirror; }
+    for (long long k = 0; k < nnz; ++k) { if (refs[k] == 0) ++unref; else if (refs[k] > 1) ++multi; }
+    int colmax = 0; for (long long k = 0; k < nnz; ++k) colmax = std::max(colmax, ci[k]);
+    std::printf("  [adjoint] transpose map: n %d n_ext %d max col %d; %lld duplicate (row,col), %lld without mirror, "
+                "%lld never a mirror, %lld mirror more than once\n", n, sys.n_ext, colmax, dup, nomirror, unref, multi);
+  }
   std::vector<int> dmap(cells, -1);
   for (int c = 0; c < cells; ++c)
     for (int q = rp[bs * c]; q < rp[bs * c + 1]; ++q)
@@ -513,9 +562,12 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
   cudaMemcpy(d_prow, prow.data(), sizeof(int) * pnnz, cudaMemcpyHostToDevice);
   int* d_pmap = nullptr;
   PrecReal* d_wT = nullptr;
+  PrecReal *d_psc = nullptr, *d_wS = nullptr, *d_pW = nullptr;   // pressure scaling and scaled forward weights (TCPR)
   cudaMalloc(&d_pmap, sizeof(int) * pnnz);
   cudaMemcpy(d_pmap, pmap.data(), sizeof(int) * pnnz, cudaMemcpyHostToDevice);
   cudaMalloc(&d_wT, sizeof(PrecReal) * (size_t)cells * bs);
+  cudaMalloc(&d_psc, sizeof(PrecReal) * (size_t)cells);
+  cudaMalloc(&d_wS, sizeof(PrecReal) * (size_t)cells * bs);
   k_e0_weights<<<nb(cells), kT>>>(d_wT, cells, bs);
   int *d_perm = nullptr, *d_pperm = nullptr;
   Real* d_aT = nullptr;
@@ -573,6 +625,9 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
   cudaMalloc(&d_lam, sizeof(Real) * sys.n_ext);
   cudaMalloc(&d_b0, sizeof(Real) * n);
   cudaMalloc(&d_carry, sizeof(Real) * n);
+  Real *d_hu = nullptr, *d_hg = nullptr;   // scratch for the history carry
+  cudaMalloc(&d_hu, sizeof(Real) * n);
+  cudaMalloc(&d_hg, sizeof(Real) * (cells > 0 ? cells : 1));
   cudaMalloc(&d_uo0, sizeof(Real) * n);
   cudaMalloc(&d_h, sizeof(Real) * cells);
   cudaMalloc(&d_rhs, sizeof(Real) * n);
@@ -792,6 +847,10 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
 
   const bool no_transpose = std::getenv("NVRS_ADJ_NOTRANSPOSE") &&
                             std::getenv("NVRS_ADJ_NOTRANSPOSE")[0] == '1';
+  // (2026-12-16) transposed CPR: solve J^T lam = g directly with M^-T, the exact transpose of the
+  // forward CPR (stage 1 AmgX on Ap^T, stage 2 D^-T).  CPR applied to J^T T stalled (45 of 45 solves
+  // at 1500 iterations).  NVRS_ADJ_TCPR=0 returns to the J^T T path.
+  const bool tcpr = !no_transpose && !(std::getenv("NVRS_ADJ_TCPR") && std::getenv("NVRS_ADJ_TCPR")[0] == '0');
   int s_stop = 0;
   if (const char* e = std::getenv("NVRS_ADJ_STEPS"))
     s_stop = std::max(0, (int)rec.size() - std::atoi(e));
@@ -999,6 +1058,38 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
     for (int i = 0; i < n; ++i) rhs_scale = std::max(rhs_scale, std::fabs((double)rhs[i]));
     if (!(rhs_scale > 0)) rhs_scale = 1;
     for (int i = 0; i < n; ++i) rhs[i] = (Real)(rhs[i] / rhs_scale);
+    // (2026-12-16) where the scaled rhs lives: count and max per slot, and the largest entry's row
+    if (std::getenv("NVRS_ADJ_RHSMAP") && (std::getenv("NVRS_ADJ_RHSMAP")[0] == '2' ||
+        (std::getenv("NVRS_ADJ_RHSMAP")[0] == '1' && s >= (int)rec.size() - 3))) {
+      long long cnt[3] = {0, 0, 0}; double mx[3] = {0, 0, 0}; int imax = 0;
+      for (int i = 0; i < n; ++i) {
+        const double v = std::fabs((double)rhs[i]);
+        if (v > 1e-12) { ++cnt[i % bs]; mx[i % bs] = std::max(mx[i % bs], v); }
+        if (v > std::fabs((double)rhs[imax])) imax = i;
+      }
+      std::vector<Real> hrow(nnz);
+      cudaMemcpy(hrow.data(), sys.aval64, sizeof(Real) * nnz, cudaMemcpyDeviceToHost);
+      double dg = 0, rowsum = 0;
+      for (int q = rp[imax]; q < rp[imax + 1]; ++q) { rowsum += std::fabs((double)hrow[q]); if (ci[q] == imax) dg = hrow[q]; }
+      // (2026-12-16) the J column at the rhs rows (= rows of J^T), and the cell's diagonal block
+      {
+        long long zerocol = 0; double colmin = 1e300;
+        std::vector<double> colsum(n, 0.0);
+        for (int r2 = 0; r2 < n; ++r2) for (int q = rp[r2]; q < rp[r2 + 1]; ++q) colsum[ci[q]] += std::fabs((double)hrow[q]);
+        for (int i = 0; i < n; ++i) if (std::fabs((double)rhs[i]) > 1e-12) {
+          colmin = std::min(colmin, colsum[i]); if (colsum[i] == 0) ++zerocol; }
+        const int cc = imax / bs; double blk[9] = {0};
+        for (int a = 0; a < bs && a < 3; ++a)
+          for (int q = rp[bs * cc + a]; q < rp[bs * cc + a + 1]; ++q)
+            if (ci[q] / bs == cc && ci[q] % bs < 3) blk[a * 3 + ci[q] % bs] = hrow[q];
+        std::printf("  [adjoint] substep %d rhs rows: %lld with an empty J column (min column sum %.3e); column sum at row %d "
+                    "%.3e; diag block of cell %d: [%.3e %.3e %.3e; %.3e %.3e %.3e; %.3e %.3e %.3e]\n", s, zerocol, colmin,
+                    imax, colsum[imax], cc, blk[0], blk[1], blk[2], blk[3], blk[4], blk[5], blk[6], blk[7], blk[8]);
+      }
+      std::printf("  [adjoint] substep %d rhs map: nonzeros per slot %lld %lld %lld, max %.2e %.2e %.2e; largest at row %d "
+                  "(cell %d slot %d), J diag there %.3e, row sum|J| %.3e\n", s, cnt[0], cnt[1], cnt[2], mx[0], mx[1], mx[2],
+                  imax, imax / bs, imax % bs, dg, rowsum);
+    }
 
     // transposed system in place: values, pressure matrix, stage-2 inverses
     if (no_transpose) {  // debug: solve with J itself through the same path
@@ -1035,6 +1126,79 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
         }
         std::printf("  [adjoint] check: sum|J| %.6e sum|J^T| %.6e; sum|Ap| %.6e sum|Ap^T-qimpes| %.6e "
                     "(%lld non-finite)\n", s1, s2, spf, sp, nanp);
+        // (2026-12-16) the gathered Ap^T against the pressure block of J^T T read directly
+        PrecReal* d_px = nullptr;
+        cudaMalloc(&d_px, sizeof(PrecReal) * pnnz);
+        k_ptrans<<<nb(pnnz), kT>>>(d_px, d_aT, d_pmap, pnnz);
+        std::vector<PrecReal> hx(pnnz);
+        cudaMemcpy(hx.data(), d_px, sizeof(PrecReal) * pnnz, cudaMemcpyDeviceToHost);
+        cudaFree(d_px);
+        double dd = 0, nn = 0, dmax = 0; long long negdiag = 0;
+        std::vector<int> prp2(cells + 1), pci2(pnnz);
+        cudaMemcpy(prp2.data(), sys.prowptr, sizeof(int) * (cells + 1), cudaMemcpyDeviceToHost);
+        cudaMemcpy(pci2.data(), sys.pcolind, sizeof(int) * pnnz, cudaMemcpyDeviceToHost);
+        for (int c = 0; c < cells; ++c)
+          for (int k = prp2[c]; k < prp2[c + 1]; ++k) {
+            const double e = (double)hp[k] - (double)hx[k];
+            dd += e * e; nn += (double)hx[k] * (double)hx[k]; dmax = std::max(dmax, std::fabs(e));
+            if (pci2[k] == c && (double)hx[k] <= 0) ++negdiag;
+          }
+        // (2026-12-16) k_diag_inv on J itself against the forward's own sys.dinv: same convention?
+        {
+          PrecReal* d_dJ = nullptr;
+          cudaMalloc(&d_dJ, sizeof(PrecReal) * (size_t)cells * bs * bs);
+          k_diag_inv<<<nb(cells), kT>>>(d_dJ, sys.aval64, sys.rowptr, d_dmap, cells, bs);
+          std::vector<PrecReal> a1((size_t)cells * bs * bs), a2((size_t)cells * bs * bs);
+          cudaMemcpy(a1.data(), d_dJ, sizeof(PrecReal) * a1.size(), cudaMemcpyDeviceToHost);
+          cudaMemcpy(a2.data(), sys.dinv, sizeof(PrecReal) * a2.size(), cudaMemcpyDeviceToHost);
+          cudaFree(d_dJ);
+          double e = 0, eT = 0, nr = 0;
+          for (int c = 0; c < cells; ++c)
+            for (int i = 0; i < bs; ++i)
+              for (int j = 0; j < bs; ++j) {
+                const size_t o = (size_t)c * bs * bs;
+                const double x = a2[o + i * bs + j];
+                e += std::pow(x - (double)a1[o + i * bs + j], 2); eT += std::pow(x - (double)a1[o + j * bs + i], 2); nr += x * x;
+              }
+          std::printf("  [adjoint] check: forward dinv vs inv(diag block of J): rel diff %.3e as stored, %.3e transposed\n",
+                      std::sqrt(e / std::max(nr, 1e-300)), std::sqrt(eT / std::max(nr, 1e-300)));
+        }
+        std::printf("  [adjoint] check: |Ap^T(gathered) - (J^T T)_pp| / |(J^T T)_pp| %.3e (max %.3e); "
+                    "%lld non-positive diagonals in (J^T T)_pp\n", std::sqrt(dd / std::max(nn, 1e-300)), dmax, negdiag);
+      }
+    }
+    if (tcpr) {  // J^T itself, D^-T; Ap^T and e0 as above
+      cudaMemcpy(d_aT, d_aP, sizeof(Real) * nnz, cudaMemcpyDeviceToDevice);
+      k_transpose_blocks<<<nb(cells), kT>>>(d_dT, sys.dinv, cells, bs);
+      // (2026-12-16) NVRS_ADJ_TCPRW=const (default): weights constant across cells, w_a = median_c of the
+      // forward quasi-IMPES w_c[a].  Each phase's flux Jacobian in pressure is near symmetric across a
+      // connection; per-cell weights break that, and Ap^T then has 46% of its rows not diagonally
+      // dominant (AmgX V-cycle 0.57 against 0.13 on Ap).  NVRS_ADJ_TCPRW=fwd keeps the forward weights.
+      const char* twe = std::getenv("NVRS_ADJ_TCPRW");
+      const bool wconst = !(twe && std::string(twe) == "fwd");
+      if (wconst) {
+        std::vector<PrecReal> hw((size_t)cells * bs);
+        cudaMemcpy(hw.data(), sys.pweight, sizeof(PrecReal) * hw.size(), cudaMemcpyDeviceToHost);
+        std::vector<PrecReal> wc(bs), col(cells);
+        for (int a = 0; a < bs; ++a) {
+          for (int c = 0; c < cells; ++c) col[c] = hw[(size_t)bs * c + a];
+          std::nth_element(col.begin(), col.begin() + cells / 2, col.end());
+          wc[a] = col[cells / 2];
+        }
+        for (int c = 0; c < cells; ++c) for (int a = 0; a < bs; ++a) hw[(size_t)bs * c + a] = wc[a];
+        cudaMemcpy(d_wS, hw.data(), sizeof(PrecReal) * hw.size(), cudaMemcpyHostToDevice);
+        if (!d_pW) cudaMalloc(&d_pW, sizeof(PrecReal) * pnnz);
+        k_ptrans_w<<<nb(pnnz), kT>>>(d_pW, sys.aval64, d_pmap3, d_prow, d_wS, pnnz, bs);  // W J P
+        k_gather_f<<<nb(pnnz), kT>>>(d_pT, d_pW, d_pperm, pnnz);                           // its transpose
+        if (s == (int)rec.size() - 1 && std::getenv("NVRS_ADJ_VERBOSE"))
+          std::printf("  [adjoint] TCPR constant weights:%s %.4e %.4e %.4e\n", "", (double)wc[0],
+                      bs > 1 ? (double)wc[1] : 0.0, bs > 2 ? (double)wc[2] : 0.0);
+      } else if (!(std::getenv("NVRS_ADJ_PSCALE") && std::getenv("NVRS_ADJ_PSCALE")[0] == '0')) {
+        k_pdiag_scale<<<nb(cells), kT>>>(d_psc, sys.pval, sys.prowptr, sys.pcolind, cells);
+        k_scale_pcols<<<nb(pnnz), kT>>>(d_pT, sys.pcolind, d_psc, pnnz);
+        k_scale_w<<<nb(cells), kT>>>(d_wS, sys.pweight, d_psc, cells, bs);
+      } else {
+        cudaMemcpy(d_wS, sys.pweight, sizeof(PrecReal) * (size_t)cells * bs, cudaMemcpyDeviceToDevice);
       }
     }
     // In place, not by swapping pointers: the solver replays CUDA graphs
@@ -1068,7 +1232,9 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       }
       WellSchurEntry* we = (WellSchurEntry*)const_cast<void*>(ws);
       cudaMemcpy(bk_ws, we, sizeof(WellSchurEntry) * wsc, cudaMemcpyDeviceToDevice);
-      k_schur_T<<<nb(wsc), kT>>>(we, bk_ws, wsc, bk_w, bs, sys.well_schur_modes);
+      // k_schur_T<<<nb(wsc), kT>>>(we, bk_ws, wsc, bk_w, bs, sys.well_schur_modes);
+      // e0 weights give the plain transpose U V^T -> V U^T (for J^T, the TCPR path)
+      k_schur_T<<<nb(wsc), kT>>>(we, bk_ws, wsc, tcpr ? d_wT : bk_w, bs, sys.well_schur_modes);
     } else {
       sys.well_schur = nullptr;
       sys.well_schur_count = 0;
@@ -1076,13 +1242,37 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
     cudaMemcpy(sys.b, rhs.data(), sizeof(Real) * n, cudaMemcpyHostToDevice);
     cudaMemset(d_lam, 0, sizeof(Real) * sys.n_ext);
     solver.invalidate_amg();
+    // (2026-12-16) NVRS_ADJ_PCCHECK=1: one preconditioner application on g, |A M^-1 g - g|/|g|
+    if (std::getenv("NVRS_ADJ_PCCHECK") && std::getenv("NVRS_ADJ_PCCHECK")[0] == '1' && s >= (int)rec.size() - 3) {
+      const char* names[4] = {"full CPR", "stage 1 only", "stage 2 only", "AMG only"};
+      const char* vals[4] = {"0", "1", "2", "3"};
+      for (int t = 0; t < 4; ++t) {
+        if (t > 0) unsetenv("NVRS_PC_GMRES");
+        setenv("NVRS_PC_STAGE", vals[t], 1);
+        Real zn = 0;
+        solver.set_transpose_cpr(tcpr ? d_wS : nullptr);
+        const Real q = solver.precond_check(sys, sys.b, &zn);
+        solver.set_transpose_cpr(nullptr);
+        std::printf("  [adjoint] substep %d preconditioner %s (%s): |A M^-1 g - g|/|g| %.3e, |M^-1 g| %.3e\n", s,
+                    names[t], no_transpose ? "J" : (tcpr ? "J^T, M^-T" : "J^T T"), (double)q, (double)zn);
+        solver.invalidate_amg();
+      }
+      unsetenv("NVRS_PC_STAGE");
+    }
+    solver.set_transpose_cpr(tcpr ? d_wS : nullptr);
+    // (2026-12-16) Build the AmgX hierarchy and stage-2 data for the swapped-in system.  solve() never
+    // calls setup() (only the Newton loop does) and invalidate_amg() only clears the reuse flags, so
+    // every transposed solve before this ran the forward's last hierarchy, built on Ap, not Ap^T.
+    solver.setup(sys);
     const SolveStats st = solver.solve(sys, d_lam, true);
+    solver.set_transpose_cpr(nullptr);
     lin_iters += st.iters;
     res_max = std::max(res_max, (double)st.final_residual);
     res_sum += (double)st.final_residual;
     ++nsolves;
     if (!st.converged) ++notconv;
-    if (!no_transpose) k_back_T<<<nb(cells), kT>>>(d_lam, bk_w, cells, bs);
+    // if (!no_transpose) k_back_T<<<nb(cells), kT>>>(d_lam, bk_w, cells, bs);
+    if (!no_transpose && !tcpr) k_back_T<<<nb(cells), kT>>>(d_lam, bk_w, cells, bs);
     k_scale_all<<<nb(n), kT>>>(d_lam, n, (Real)rhs_scale);
     // NVRS_ADJ_CHECKSOLVE=1: ||J^T lam - rhs|| and ||J lam - rhs|| (relative), from the plain
     // transposed values d_aP and the restored J, independent of the solver (2026-12-16)
@@ -1123,14 +1313,114 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
     // b+- after the simulator's own well update at this substep's state with the target
     // scaled by 1 +- eps (2026-12-16)
     if (!ctrl_wells.empty() && well_update && a.sched >= 0) {
-      std::vector<WellCell> wnow(cells);
+      std::vector<WellCell> wnow(cells), whook1(cells), wsg(cells);
       for (size_t iw = 0; iw < ctrl_wells.size(); ++iw) {
         double val[2] = {0, 0}, dir[2] = {0, 0};
         bool ok = true;
+        // (2026-12-16) The hook recomputes every well at this state and does not give back the
+        // recorded completions (a zero-rate injector the forward left inactive comes back on BHP,
+        // 18 cells on Norne): lam.(b_hook(1) - b_rec) was 1.4e6-3e6 per substep and the +- pair
+        // was evaluated on that other well set.  Only completions that the scaling itself moves
+        // (hook(1 +- eps) != hook(1)) and that are live in the record take the hook's values;
+        // everything else stays as recorded.  NVRS_ADJ_CTRLMIX=0 restores the hook-only path.
+        const bool ctrl_mix = !(std::getenv("NVRS_ADJ_CTRLMIX") && std::getenv("NVRS_ADJ_CTRLMIX")[0] == '0');
+        if (ctrl_mix) {
+          upload_wells(1);
+          restore_schur(a);
+          if (!well_update(a.sched, ctrl_wells[iw], 1.0)) ok = false;
+          cudaMemcpy(whook1.data(), r.wellcells, sizeof(WellCell) * cells, cudaMemcpyDeviceToHost);
+        }
         for (int sg = 0; sg < 2 && ok; ++sg) {
           upload_wells(1);
           restore_schur(a);
+          // (2026-12-16) Injectors: the hook cannot move them.  apply_injector_rate_targets takes each
+          // well's total from a static cache of the host completions filled once per schedule step, not
+          // from the target, so a scaled target changed nothing and every control gradient came out 0.
+          // The injector derivative is taken on the record itself: the well's recorded completion rates
+          // scaled by 1 +- eps at the recorded allocation, zero while the recorded BHP sits on the
+          // well's ceiling (the rate is then set by the pressure, not the target).
+          // NVRS_ADJ_CTRLMODE=hook keeps the hook for injectors as well.
+          const bool inj_rec = !(std::getenv("NVRS_ADJ_CTRLMODE") && std::string(std::getenv("NVRS_ADJ_CTRLMODE")) == "hook");
+          if (inj_rec && well_cells) {
+            std::vector<int> own = well_cells(a.sched, ctrl_wells[iw]);
+            int ninj = 0; double bhp_rec = 0;
+            for (int c : own) if (c >= 0 && c < cells && wfull[c].is_inj) { ++ninj; bhp_rec = std::max(bhp_rec, (double)wfull[c].bhp); }
+            if (ninj > 0) {
+              const double lim = well_bhp_limit ? well_bhp_limit(a.sched, ctrl_wells[iw]) : 0.0;
+              const bool on_limit = lim > 0 && bhp_rec >= lim - 0.5;
+              const double f = on_limit ? 1.0 : (sg ? 1 - eps_c : 1 + eps_c);
+              std::vector<WellCell> wmix = wfull;
+              for (int c : own)
+                if (c >= 0 && c < cells && wfull[c].is_inj) {
+                  wmix[c].qw_inj *= (Real)f; wmix[c].qo_inj *= (Real)f; wmix[c].qg_inj *= (Real)f;
+                }
+              cudaMemcpy(r.wellcells, wmix.data(), sizeof(WellCell) * cells, cudaMemcpyHostToDevice);
+              if (std::getenv("NVRS_ADJ_CTRLDIAG") && std::getenv("NVRS_ADJ_CTRLDIAG")[0] == '1' && sg == 0)
+                std::printf("  [ctrl-diag] s %d %s injector on the record: %d completions, bhp %.2f limit %.2f%s\n", s,
+                            ctrl_wells[iw].c_str(), ninj, bhp_rec, lim, on_limit ? " (on the limit: 0)" : "");
+              r.assembly_pvt_ready = 0;
+              assemble_blackoil(r, sys);
+              val[sg] = dot_diff(sys.b);
+              if (npv_mode) {
+                std::vector<int> clp;
+                double qi = 0;
+                for (int c = 0; c < cells; ++c) {
+                  if (wmix[c].is_prod) clp.push_back(c);
+                  if (wmix[c].is_inj) qi += (double)wmix[c].qw_inj;
+                }
+                std::vector<double> qq((size_t)n, 0.0);
+                std::swap(wfull, wmix);
+                completion_rates(qq, clp);
+                dir[sg] = wdt * (cash_of(qq, clp) - cinj * qi);
+                std::swap(wfull, wmix);
+              }
+              continue;
+            }
+          }
           if (!well_update(a.sched, ctrl_wells[iw], sg ? 1 - eps_c : 1 + eps_c)) { ok = false; break; }
+          if (ctrl_mix) {
+            cudaMemcpy(wsg.data(), r.wellcells, sizeof(WellCell) * cells, cudaMemcpyDeviceToHost);
+            if (std::getenv("NVRS_ADJ_CTRLDIAG") && std::getenv("NVRS_ADJ_CTRLDIAG")[0] == '1') {
+              double tr[3] = {0, 0, 0}, th[3] = {0, 0, 0}, ts[3] = {0, 0, 0};
+              int nm = 0, nlive = 0, ninj = 0;
+              for (int c = 0; c < cells; ++c)
+                if (std::memcmp(&wsg[c], &whook1[c], sizeof(WellCell)) != 0) {
+                  ++nm; nlive += (wfull[c].is_inj || wfull[c].is_prod); ninj += wsg[c].is_inj;
+                  tr[0] += wfull[c].qw_inj; tr[1] += wfull[c].qg_inj; tr[2] += wfull[c].bhp;
+                  th[0] += whook1[c].qw_inj; th[1] += whook1[c].qg_inj; th[2] += whook1[c].bhp;
+                  ts[0] += wsg[c].qw_inj; ts[1] += wsg[c].qg_inj; ts[2] += wsg[c].bhp;
+                }
+              std::printf("  [ctrl-diag] s %d sg %d: %d moved cells (%d live in record, %d inj); qw/qg/sum-bhp rec %.5g %.5g %.6g "
+                          "hook1 %.5g %.5g %.6g hook+- %.5g %.5g %.6g\n", s, sg, nm, nlive, ninj, tr[0], tr[1], tr[2],
+                          th[0], th[1], th[2], ts[0], ts[1], ts[2]);
+            }
+            // only the control well's own completions: the hook's producer allocation is an
+            // iterative solve whose last digits move between calls, and those producer cells
+            // times lambda gave 1e11 at substeps where C-4H itself did not move at all
+            std::vector<WellCell> wmix = wfull;
+            std::vector<int> own = well_cells ? well_cells(a.sched, ctrl_wells[iw]) : std::vector<int>();
+            for (int c : own)
+              if (c >= 0 && c < cells && (wfull[c].is_inj || wfull[c].is_prod) &&
+                  std::memcmp(&wsg[c], &whook1[c], sizeof(WellCell)) != 0)
+                wmix[c] = wsg[c];
+            if (std::getenv("NVRS_ADJ_CTRLDIAG") && std::getenv("NVRS_ADJ_CTRLDIAG")[0] == '1') {
+              int nl = 0, nmv = 0;
+              for (int c : own) if (c >= 0 && c < cells) {
+                nl += (wfull[c].is_inj || wfull[c].is_prod);
+                nmv += std::memcmp(&wsg[c], &whook1[c], sizeof(WellCell)) != 0;
+              }
+              std::printf("  [ctrl-diag] s %d sg %d own %zu cells (first %d): %d live, %d moved; rec qg %.5g hook1 qg %.5g hook qg %.5g inj %d %d %d\n",
+                          s, sg, own.size(), own.empty() ? -1 : own[0], nl, nmv,
+                          own.empty() ? 0.0 : (double)wfull[own[0]].qg_inj, own.empty() ? 0.0 : (double)whook1[own[0]].qg_inj,
+                          own.empty() ? 0.0 : (double)wsg[own[0]].qg_inj, own.empty() ? 0 : wfull[own[0]].is_inj,
+                          own.empty() ? 0 : whook1[own[0]].is_inj, own.empty() ? 0 : wsg[own[0]].is_inj);
+            }
+            // old: every moved live completion
+            // for (int c = 0; c < cells; ++c)
+            //   if ((wfull[c].is_inj || wfull[c].is_prod) && std::memcmp(&wsg[c], &whook1[c], sizeof(WellCell)) != 0)
+            //     wmix[c] = wsg[c];
+            cudaMemcpy(r.wellcells, wmix.data(), sizeof(WellCell) * cells, cudaMemcpyHostToDevice);
+          }
           r.assembly_pvt_ready = 0;
           assemble_blackoil(r, sys);
           val[sg] = dot_diff(sys.b);
@@ -1148,6 +1438,36 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
             dir[sg] = wdt * (cash_of(qq, clp) - cinj * qi);
             std::swap(wfull, wnow);
           }
+        }
+        // NVRS_ADJ_CTRLDIAG=1: the hook at scale 1 must give back the recorded completions
+        if (ok && std::getenv("NVRS_ADJ_CTRLDIAG") && std::getenv("NVRS_ADJ_CTRLDIAG")[0] == '1') {
+          upload_wells(1);
+          restore_schur(a);
+          well_update(a.sched, ctrl_wells[iw], 1.0);
+          std::vector<WellCell> w1(cells);
+          cudaMemcpy(w1.data(), r.wellcells, sizeof(WellCell) * cells, cudaMemcpyDeviceToHost);
+          r.assembly_pvt_ready = 0;
+          assemble_blackoil(r, sys);
+          const double v1 = dot_diff(sys.b);
+          upload_wells(1);
+          restore_schur(a);
+          r.assembly_pvt_ready = 0;
+          assemble_blackoil(r, sys);
+          const double v0 = dot_diff(sys.b);
+          int nd = 0, c0 = -1; double md = 0;
+          for (int c = 0; c < cells; ++c) {
+            const WellCell& x = wfull[c]; const WellCell& y = w1[c];
+            const double d = std::max({std::fabs((double)x.qw_inj - y.qw_inj), std::fabs((double)x.qg_inj - y.qg_inj),
+                                       std::fabs((double)x.bhp - y.bhp), std::fabs((double)x.pwf - y.pwf),
+                                       std::fabs((double)x.is_inj - y.is_inj), std::fabs((double)x.is_prod - y.is_prod)});
+            if (d > 0) { ++nd; if (d > md) { md = d; c0 = c; } }
+          }
+          std::printf("  [ctrl-diag] s %d %s: hook(1) vs recorded: %d cells differ, max %.4e at %d (rec qw %.4g qg %.4g bhp %.6g "
+                      "-> %.4g %.4g %.6g); lam.(b_hook - b_rec) %.6e; +- %.6e %.6e; direct %.4e %.4e\n",
+                      s, ctrl_wells[iw].c_str(), nd, md, c0, c0 >= 0 ? (double)wfull[c0].qw_inj : 0.0,
+                      c0 >= 0 ? (double)wfull[c0].qg_inj : 0.0, c0 >= 0 ? (double)wfull[c0].bhp : 0.0,
+                      c0 >= 0 ? (double)w1[c0].qw_inj : 0.0, c0 >= 0 ? (double)w1[c0].qg_inj : 0.0,
+                      c0 >= 0 ? (double)w1[c0].bhp : 0.0, v1 - v0, val[0], val[1], dir[0], dir[1]);
         }
         if (!ok) { ++ctrl_skipped; continue; }
         const double g_dir = (dir[0] - dir[1]) / (2 * eps_c);
@@ -1235,10 +1555,65 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       std::printf("  [adjoint] replay residual at substep %d: completion cells max|R| %.3e (|R|dt/PV %.3e); "
                   "others max|R| %.3e at cell %d (|R|dt/PV %.3e)\n", s, mw, cw, mo, argo, co);
     }
+    // (2026-12-16) NVRS_ADJ_CELL=c: trace one cell; J self block (before the perturbed assemblies
+    // overwrite sys), carry block C = dR_n/du^{n-1} (3 columns), lambda, states.
+    const int tcell = std::getenv("NVRS_ADJ_CELL") ? std::atoi(std::getenv("NVRS_ADJ_CELL")) : -1;
+    double tJ[9] = {0}, tC[9] = {0};
+    if (tcell >= 0 && tcell < cells && bs == 3) {
+      for (int q = 0; q < 3; ++q) {
+        const int row = 3 * tcell + q, len = rp[row + 1] - rp[row];
+        std::vector<Real> rv(len);
+        cudaMemcpy(rv.data(), sys.aval64 + rp[row], sizeof(Real) * len, cudaMemcpyDeviceToHost);
+        for (int k = 0; k < len; ++k) if (ci[rp[row] + k] / 3 == tcell) tJ[q * 3 + ci[rp[row] + k] % 3] = rv[k];
+      }
+    }
+    // (2026-12-16) The history arrays R_s reads (Rs cap under DRSDT, So max, Carlson maxima) were
+    // updated from the converged u^{s-1}: rs_cap = min(cap, rs_sat(p^{s-1})), sg_hy = max(sg_hy, Sg^{s-1}),
+    // ...  R_s depends on u^{s-1} through them as well as through its accumulation term, and the carry
+    // left that out.  Per column: rebuild the history from the record before s-1 with the forward's own
+    // update kernels applied to the perturbed u^{s-1}, assemble, then put the recorded history back.
+    // NVRS_ADJ_HISTCARRY=0 restores the accumulation-only carry.
+    const bool hist_carry = s > 0 && !(std::getenv("NVRS_ADJ_HISTCARRY") && std::getenv("NVRS_ADJ_HISTCARRY")[0] == '0') &&
+                            (r.rs_cap || r.so_max || (r.sg_hy && r.use_hysteresis));
+    const std::vector<double>& hist_pre = s > 1 ? rec[s - 2].hist : hist0;
+    const std::vector<double>& hist_cur = rec[s - 1 >= 0 ? s - 1 : 0].hist;
+    auto rebuild_hist = [&](const Real* u_src) {
+      hist_load(r, cells, hist_pre);
+      cudaMemcpy(d_hu, r.u, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+      cudaMemcpy(r.u, u_src, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+      if (r.gas_primary && !rec[s - 1].gp.empty()) {
+        cudaMemcpy(d_hg, r.gas_primary, sizeof(Real) * cells, cudaMemcpyDeviceToDevice);
+        cudaMemcpy(r.gas_primary, rec[s - 1].gp.data(), sizeof(Real) * cells, cudaMemcpyHostToDevice);
+      }
+      drsdt_update(r, (Real)rec[s - 1].dt);
+      vappars_update(r);
+      hyst_update(r);
+      cudaMemcpy(r.u, d_hu, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+      if (r.gas_primary && !rec[s - 1].gp.empty())
+        cudaMemcpy(r.gas_primary, d_hg, sizeof(Real) * cells, cudaMemcpyDeviceToDevice);
+    };
+    if (hist_carry && s == (int)rec.size() - 1) {  // the rebuild must reproduce the recorded history
+      rebuild_hist(d_uo0);
+      std::vector<double> hr;
+      hist_save(r, cells, hr);
+      double md = 0;
+      for (size_t i = 0; i < hr.size() && i < hist_cur.size(); ++i) md = std::max(md, std::fabs(hr[i] - hist_cur[i]));
+      std::printf("  [adjoint] history carry on: rebuilt history vs recorded, max |diff| %.3e over %zu entries\n", md, hr.size());
+      hist_load(r, cells, hist_cur);
+    }
     for (int v = 0; v < bs; ++v) {
       k_perturb_col<<<nb(cells), kT>>>(r.u_old, d_uo0, d_h, cells, bs, v, r.gas_primary_old);
+      if (hist_carry) rebuild_hist(r.u_old);
       assemble_blackoil(r, sys);
+      if (hist_carry) hist_load(r, cells, hist_cur);
       k_carry<<<nb(cells), kT>>>(d_carry, d_lam, sys.b, d_b0, d_h, cells, bs, v);
+      if (tcell >= 0 && tcell < cells && bs == 3) {
+        Real hb[3], hb0[3], hhc;
+        cudaMemcpy(hb, sys.b + 3 * tcell, sizeof(Real) * 3, cudaMemcpyDeviceToHost);
+        cudaMemcpy(hb0, d_b0 + 3 * tcell, sizeof(Real) * 3, cudaMemcpyDeviceToHost);
+        cudaMemcpy(&hhc, d_h + tcell, sizeof(Real), cudaMemcpyDeviceToHost);
+        for (int q = 0; q < 3; ++q) tC[q * 3 + v] = -((double)hb[q] - (double)hb0[q]) / (double)hhc;
+      }
       if (diag_here) {
         // dR/du_old column v against the self block's column v of J
         cudaMemcpy(hbv.data(), sys.b, sizeof(Real) * n, cudaMemcpyDeviceToHost);
@@ -1263,6 +1638,69 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
                     v, pct(0.5), pct(0.99), ratio.empty() ? 0.0 : ratio.back(), cmax);
       }
       cudaMemcpy(r.u_old, d_uo0, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+    }
+    if (tcell >= 0 && tcell < cells && bs == 3) {
+      Real lm[3];
+      cudaMemcpy(lm, d_lam + 3 * tcell, sizeof(Real) * 3, cudaMemcpyDeviceToHost);
+      // local gain: x = J^{-T} C^T, i.e. solve J^T x = C^T column by column (3x3, Cramer)
+      auto det3 = [](const double* m) { return m[0]*(m[4]*m[8]-m[5]*m[7]) - m[1]*(m[3]*m[8]-m[5]*m[6]) + m[2]*(m[3]*m[7]-m[4]*m[6]); };
+      double JT[9]; for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) JT[i*3+j] = tJ[j*3+i];
+      const double dJ = det3(JT); double G[9] = {0};
+      for (int col = 0; col < 3; ++col) {
+        double rhs3[3] = {tC[col*3+0], tC[col*3+1], tC[col*3+2]};  // column col of C^T = row col of C
+        for (int k = 0; k < 3; ++k) { double M[9]; for (int i = 0; i < 9; ++i) M[i] = JT[i];
+          for (int i = 0; i < 3; ++i) M[i*3+k] = rhs3[i]; G[k*3+col] = dJ != 0 ? det3(M) / dJ : 0; }
+      }
+      double gmax = 0; for (int i = 0; i < 9; ++i) gmax = std::max(gmax, std::fabs(G[i]));
+      // finite-difference self block of J (perturb this cell's current state) against the analytic one
+      double F[9] = {0};
+      {
+        std::vector<Real> u0(3);
+        cudaMemcpy(u0.data(), r.u + 3 * tcell, sizeof(Real) * 3, cudaMemcpyDeviceToHost);
+        for (int v = 0; v < 3; ++v) {
+          const double hv = (v == 0 ? 1e-6 : 1e-7) * std::max(1.0, std::fabs((double)u0[v]));
+          for (int sg = -1; sg <= 1; sg += 2) {
+            Real up = (Real)(u0[v] + sg * hv);
+            cudaMemcpy(r.u + 3 * tcell + v, &up, sizeof(Real), cudaMemcpyHostToDevice);
+            assemble_blackoil(r, sys);
+            Real hb[3];
+            cudaMemcpy(hb, sys.b + 3 * tcell, sizeof(Real) * 3, cudaMemcpyDeviceToHost);
+            // sys.b holds -R (the Newton rhs), as in k_carry: dR = -(b - b0)
+            for (int q = 0; q < 3; ++q) F[q * 3 + v] += -sg * (double)hb[q] / (2 * hv);
+          }
+          cudaMemcpy(r.u + 3 * tcell + v, &u0[v], sizeof(Real), cudaMemcpyHostToDevice);
+        }
+        assemble_blackoil(r, sys);
+      }
+      std::printf("      J_fd [%.4e %.4e %.4e; %.4e %.4e %.4e; %.4e %.4e %.4e]\n", F[0],F[1],F[2],F[3],F[4],F[5],F[6],F[7],F[8]);
+      {
+        Real rb[3], po = 0, cv = 1;
+        cudaMemcpy(rb, d_b0 + 3 * tcell, sizeof(Real) * 3, cudaMemcpyDeviceToHost);
+        cudaMemcpy(&po, r.poro + tcell, sizeof(Real), cudaMemcpyDeviceToHost);
+        if (r.cellvol) cudaMemcpy(&cv, r.cellvol + tcell, sizeof(Real), cudaMemcpyDeviceToHost);
+        std::vector<Real> bb(n), pp(cells), vv(cells, 1);
+        cudaMemcpy(bb.data(), d_b0, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+        cudaMemcpy(pp.data(), r.poro, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+        if (r.cellvol) cudaMemcpy(vv.data(), r.cellvol, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+        int over = 0; double worst = 0; int wc = -1;
+        for (int c = 0; c < cells; ++c) for (int q = 0; q < 3; ++q) {
+          const double pv = (double)pp[c] * vv[c]; if (pv <= 0) continue;
+          const double x = std::fabs((double)bb[3 * c + q]) * a.dt / pv;
+          if (x > 1e-2) ++over; if (x > worst) { worst = x; wc = c; } }
+        std::printf("      replay R at cell: %.3e %.3e %.3e (|R|dt/PV max %.3e, PV %.4g); field: %d entries over 1e-2, worst %.3e at cell %d\n",
+                    (double)rb[0], (double)rb[1], (double)rb[2],
+                    std::max({std::fabs((double)rb[0]), std::fabs((double)rb[1]), std::fabs((double)rb[2])}) * a.dt / std::max((double)po * cv, 1e-30),
+                    (double)po * cv, over, worst, wc);
+      }
+      std::printf("  [adjoint] cell %d substep %d dt %.4g: u_old %.6g %.6g %.6g -> u %.6g %.6g %.6g; gas %g->%g; lam %.3e %.3e %.3e\n"
+                  "      J [%.4e %.4e %.4e; %.4e %.4e %.4e; %.4e %.4e %.4e]\n"
+                  "      C [%.4e %.4e %.4e; %.4e %.4e %.4e; %.4e %.4e %.4e]\n"
+                  "      J^-T C^T [%.4f %.4f %.4f; %.4f %.4f %.4f; %.4f %.4f %.4f] max %.4f\n",
+                  tcell, s, a.dt, a.uo[3*tcell], a.uo[3*tcell+1], a.uo[3*tcell+2], a.u[3*tcell], a.u[3*tcell+1], a.u[3*tcell+2],
+                  a.gpo.empty() ? -1.0 : (double)a.gpo[tcell], a.gp.empty() ? -1.0 : (double)a.gp[tcell],
+                  (double)lm[0], (double)lm[1], (double)lm[2],
+                  tJ[0],tJ[1],tJ[2],tJ[3],tJ[4],tJ[5],tJ[6],tJ[7],tJ[8], tC[0],tC[1],tC[2],tC[3],tC[4],tC[5],tC[6],tC[7],tC[8],
+                  G[0],G[1],G[2],G[3],G[4],G[5],G[6],G[7],G[8], gmax);
     }
     // NVRS_ADJ_CHECKCARRY=1: the block-diagonal carry against a directional derivative of R_n in
     // u^{n-1} along a random direction z (each column scaled as k_perturb_col's step):
@@ -1413,11 +1851,13 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
   }
 
   cudaFree(bk_a); cudaFree(bk_p); cudaFree(bk_d); cudaFree(bk_w); cudaFree(d_dmap); cudaFree(d_aP);
+  cudaFree(d_psc); cudaFree(d_wS); cudaFree(d_pW);
   cudaFree(d_pmap); cudaFree(d_wT); cudaFree(d_pmap3); cudaFree(d_prow);
   cudaFree(d_perm); cudaFree(d_pperm); cudaFree(d_aT); cudaFree(d_pT); cudaFree(d_dT);
   for (int k = 0; k < ncol; ++k) { cudaFree(d_cdir[k]); cudaFree(d_cpc[k]); cudaFree(d_cpj[k]); cudaFree(d_cpid[k]); }
   cudaFree(d_prod); cudaFree(d_Gpair); cudaFree(d_Gwi); cudaFree(d_Gpv); cudaFree(d_ub);
   cudaFree(bk_ws);
+  cudaFree(d_hu); cudaFree(d_hg);
   cudaFree(d_lam); cudaFree(d_b0); cudaFree(d_carry); cudaFree(d_uo0); cudaFree(d_h);
   cudaFree(d_rhs); cudaFree(d_part);
   for (int l = 0; l < nlayers; ++l) {
@@ -1583,6 +2023,7 @@ void Adjoint::tangent(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       k_tl_rhs<<<nb(n), kT>>>(sys.b, d_bm, d_bs, d_b0, eps_m, h, h > 0 ? 1 : 0, n);
       cudaMemset(d_x, 0, sizeof(Real) * sys.n_ext);
       solver.invalidate_amg();
+      solver.setup(sys);   // (2026-12-16) solve() does not set up; build for this J
       const SolveStats st = solver.solve(sys, d_x, true);
       ++nsolves;
       if (!st.converged) ++notconv;

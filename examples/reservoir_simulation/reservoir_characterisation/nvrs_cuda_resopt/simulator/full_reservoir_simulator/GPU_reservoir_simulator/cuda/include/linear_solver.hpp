@@ -398,6 +398,15 @@ class CprSolver {
   void set_tolerance(Real tol) { cfg_.tol = tol; }
   // Iteration budget (LINMAXIT); the adjoint's transposed solves need more.
   void set_max_iters(int m) { cfg_.max_iters = m; }
+  // Diagnostic (2026-12-16, adjoint): one CPR application z = M^{-1} r on this system and
+  // |A z - r| / |r|.  Sets the preconditioner up for sys first.  Writes |z| to *znorm.
+  Real precond_check(const DeviceLinearSystem& sys, const Real* r, Real* znorm = nullptr);
+  // Transposed CPR for adjoint solves with A = J^T (2026-12-16): with w the forward
+  // quasi-IMPES weights, applies the exact transpose of the forward preconditioner,
+  //   z = D^-T r;  z += W^T Ap^-T e0^T (r - J^T z),
+  // where sys.dinv holds the transposed blocks D^-T, sys.pval Ap^T and sys.pweight e0.
+  // nullptr (the default) restores the forward CPR.  Graphs and CPRW are bypassed while set.
+  void set_transpose_cpr(const PrecReal* w) { tcpr_w_ = w; }
   int max_iters() const { return cfg_.max_iters; }
 
  private:
@@ -535,6 +544,7 @@ class CprSolver {
   }
   void apply_well_schur(const DeviceLinearSystem& sys, const Real* x, Real* y);
   void apply_cpr(const DeviceLinearSystem& sys, const Real* r, Real* z, Real* tmpAz);
+  void apply_cpr_transposed(const DeviceLinearSystem& sys, const Real* r, Real* z, Real* tmpAz);
   // apply_cpr in two halves.  The head restricts the residual and runs the
   // stage-1 multigrid (a library call, with host synchronisation inside); the
   // tail is the CPRW correction, the prolongation and the second stage, all
@@ -570,6 +580,7 @@ class CprSolver {
   cudaStream_t gs_ = nullptr;
   void* cublas_ws_ = nullptr;         // fixed cuBLAS workspace for capture
   bool capturing_ = false;
+  const PrecReal* tcpr_w_ = nullptr;   // transposed CPR prolongation weights (adjoint)
   // NCCL for the Krylov tail on several ranks (nccl_comm.hpp): created once,
   // at the first solve, when CUDAGRAPH is on and NCCL is built in.  With it
   // the tail's halo exchanges and reductions are stream-ordered, so the tail

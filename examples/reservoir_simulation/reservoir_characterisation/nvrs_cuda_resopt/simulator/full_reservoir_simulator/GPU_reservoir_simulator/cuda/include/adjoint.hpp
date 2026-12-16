@@ -106,6 +106,8 @@ struct Adjoint {
   std::function<int(int sched, const std::string& well, double factor)> well_update;
   // Local completion cells of a well at a schedule record.
   std::function<std::vector<int>(int sched, const std::string& well)> well_cells;
+  // (2026-12-16) a well's BHP limit at a schedule record (injector: ceiling); 0 when none
+  std::function<double(int sched, const std::string& well)> well_bhp_limit;
 
   // groups: per-cell layer index (or -1); call once after the reservoir exists.
   void init(const Reservoir& r, const DeviceLinearSystem& sys,

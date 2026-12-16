@@ -1613,9 +1613,55 @@ void CprSolver::apply_cprw(const DeviceLinearSystem& sys,
 // ---------------------------------------------------------------------------
 // CPR preconditioner apply  z = M^{-1} r.
 // ---------------------------------------------------------------------------
+__global__ static void k_tcpr_resid(const Real* r, Real* t, int n) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n) t[i] = r[i] - t[i];
+}
+__global__ static void k_tcpr_prolong(const PrecReal* xp, const PrecReal* w, Real* z, int cells, int bs) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= cells) return;
+  for (int b = 0; b < bs; ++b) z[(long long)bs * c + b] += (Real)w[(long long)bs * c + b] * (Real)xp[c];
+}
+// The exact transpose of the forward two-stage CPR (see set_transpose_cpr).
+void CprSolver::apply_cpr_transposed(const DeviceLinearSystem& sys, const Real* r, Real* z,
+                                     Real* tmpAz) {
+  const int threads = 256, cb = (sys.cells + threads - 1) / threads, nbn = (sys.n + threads - 1) / threads;
+  NVRS_CHECK_CUDA(cudaMemsetAsync(z, 0, sizeof(Real) * sys.n_ext, st_));
+  NVRS_CHECK_CUDA(cudaMemsetAsync(tmpAz, 0, sizeof(Real) * sys.n_ext, st_));
+  k_stage2<<<cb, threads, 0, st_>>>(r, tmpAz, sys.dinv, z, sys.cells, sys.bs);   // z = D^-T r
+  // The forward stage 2's well correction, on the transposed well terms (sys.well_schur already holds
+  // V U^T) and D^-T: the adjoint rhs sits on the completion cells, where block Jacobi alone is weak.
+  if (sys.well_schur_modes > 0 && sys.well_schur && sys.well_schur_count > 0 &&
+      sys.well_schur_groups > 0 && !(std::getenv("NVRS_TCPR_NOWELL") && std::getenv("NVRS_TCPR_NOWELL")[0] == '1')) {
+    const int modes = sys.well_schur_modes;
+    const int nsmall = 12 * sys.well_schur_groups;
+    if (well_schur_alloc_ < nsmall) {
+      cudaFree(well_schur_dot_);
+      NVRS_CHECK_CUDA(cudaMalloc(&well_schur_dot_, sizeof(Real) * nsmall));
+      well_schur_alloc_ = nsmall;
+    }
+    const auto* we = static_cast<const WellSchurEntry*>(sys.well_schur);
+    k_well_prec_reduce<<<sys.well_schur_groups, 128, 0, st_>>>(we, sys.well_schur_count, r, tmpAz, sys.dinv,
+                                                              sys.bs, modes, well_schur_dot_);
+    allreduce_dev(well_schur_dot_, nsmall, redbuf_);
+    k_well_prec_solve<<<(sys.well_schur_groups + 127) / 128, 128, 0, st_>>>(well_schur_dot_, sys.well_schur_groups, modes);
+    k_well_prec_apply<<<(sys.well_schur_count + 127) / 128, 128, 0, st_>>>(we, sys.well_schur_count, sys.dinv, sys.bs,
+                                                                          modes, well_schur_dot_, z);
+    NVRS_CHECK_CUDA(cudaGetLastError());
+  }
+  op_apply(sys, z, tmpAz);                                                        // J^T z
+  k_tcpr_resid<<<nbn, threads, 0, st_>>>(r, tmpAz, sys.n);                        // r - J^T z
+  NVRS_CHECK_CUDA(cudaStreamSynchronize(st_));
+  PrecReal* xslot = apply_cpr_head(sys, tmpAz);                                    // Ap^-T e0^T (.)
+  NVRS_CHECK_CUDA(cudaDeviceSynchronize());
+  k_tcpr_prolong<<<cb, threads, 0, st_>>>(xslot, tcpr_w_, z, sys.cells, sys.bs);  // + W^T (.)
+  NVRS_CHECK_CUDA(cudaStreamSynchronize(st_));
+}
+
 void CprSolver::apply_cpr(const DeviceLinearSystem& sys, const Real* r, Real* z,
                           Real* tmpAz) {
   if (cfg_.use_mgr) { apply_mgr(sys, r, z); return; }
+  if (tcpr_w_) { apply_cpr_transposed(sys, r, z, tmpAz); return; }
   PrecReal* xslot = apply_cpr_head(sys, r);
   if (!capturing_) ev_stage2_.tic();
   apply_cpr_tail(sys, r, z, tmpAz, xslot);
@@ -1784,7 +1830,7 @@ void CprSolver::graphs_clear() {
 // MPI cannot be recorded); our own stage 2 either way.
 bool CprSolver::graphs_usable(const DeviceLinearSystem& sys) const {
   return cfg_.cuda_graph && !graphs_off_ && (grid_.nranks == 1 || nccl_) &&
-         !cfg_.use_mgr && cfg_.stage2 != 2 && sys.n > 0;
+         !cfg_.use_mgr && cfg_.stage2 != 2 && sys.n > 0 && !tcpr_w_;
 }
 
 // Size the small well buffers for every use in the tail before a capture, so
@@ -2411,6 +2457,120 @@ SolveStats CprSolver::bicgstab(const DeviceLinearSystem& sys, Real* x,
   st.iters = it;
   st.converged = st.final_residual <= cfg_.tol;
   return st;
+}
+
+__global__ static void k_pc_diff(const Real* a, const Real* b, double* out, int n) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  out[i] = (double)a[i] - (double)b[i];
+}
+Real CprSolver::precond_check(const DeviceLinearSystem& sys, const Real* r, Real* znorm) {
+  ensure_scratch(sys);
+  setup(sys);
+  const int n = sys.n, ne = sys.n_ext;
+  Real *z = nullptr, *y = nullptr, *t = nullptr;
+  double* d = nullptr;
+  NVRS_CHECK_CUDA(cudaMalloc(&z, sizeof(Real) * ne));
+  NVRS_CHECK_CUDA(cudaMalloc(&y, sizeof(Real) * ne));
+  NVRS_CHECK_CUDA(cudaMalloc(&t, sizeof(Real) * ne));
+  NVRS_CHECK_CUDA(cudaMalloc(&d, sizeof(double) * n));
+  NVRS_CHECK_CUDA(cudaMemset(z, 0, sizeof(Real) * ne));
+  NVRS_CHECK_CUDA(cudaMemset(t, 0, sizeof(Real) * ne));
+  // NVRS_PC_STAGE: 1 = stage 1 alone (P Ap^-1 R r), 2 = stage 2 alone (D^-1 r), else the full CPR
+  const char* pcs = std::getenv("NVRS_PC_STAGE");
+  const int stage = pcs ? std::atoi(pcs) : 0;
+  if (stage == 3) {  // (2026-12-16) one AMG V-cycle on the pressure system: |Ap x - rp| / |rp|
+    PrecReal* xs = apply_cpr_head(sys, r);
+    NVRS_CHECK_CUDA(cudaDeviceSynchronize());
+    const int cells = sys.cells; int pnnz = 0;
+    NVRS_CHECK_CUDA(cudaMemcpy(&pnnz, sys.prowptr + cells, sizeof(int), cudaMemcpyDeviceToHost));
+    std::vector<int> prp(cells + 1), pci(pnnz);
+    std::vector<PrecReal> pv(pnnz), pw((size_t)cells * sys.bs), hx(cells);
+    std::vector<Real> hr2(n);
+    NVRS_CHECK_CUDA(cudaMemcpy(prp.data(), sys.prowptr, sizeof(int) * (cells + 1), cudaMemcpyDeviceToHost));
+    NVRS_CHECK_CUDA(cudaMemcpy(pci.data(), sys.pcolind, sizeof(int) * pnnz, cudaMemcpyDeviceToHost));
+    NVRS_CHECK_CUDA(cudaMemcpy(pv.data(), sys.pval, sizeof(PrecReal) * pnnz, cudaMemcpyDeviceToHost));
+    NVRS_CHECK_CUDA(cudaMemcpy(pw.data(), sys.pweight, sizeof(PrecReal) * pw.size(), cudaMemcpyDeviceToHost));
+    NVRS_CHECK_CUDA(cudaMemcpy(hx.data(), xs, sizeof(PrecReal) * cells, cudaMemcpyDeviceToHost));
+    NVRS_CHECK_CUDA(cudaMemcpy(hr2.data(), r, sizeof(Real) * n, cudaMemcpyDeviceToHost));
+    double e = 0, bb = 0, xx = 0, asym = 0, anrm = 0, ddom = 0;
+    for (int c = 0; c < cells; ++c) {
+      double rp = 0, ax = 0, dg = 0, off = 0;
+      for (int a = 0; a < sys.bs; ++a) rp += (double)pw[(size_t)sys.bs * c + a] * (double)hr2[(size_t)sys.bs * c + a];
+      for (int k = prp[c]; k < prp[c + 1]; ++k) { ax += (double)pv[k] * (double)hx[pci[k]];
+        if (pci[k] == c) dg = pv[k]; else off += std::fabs((double)pv[k]); }
+      e += (ax - rp) * (ax - rp); bb += rp * rp; xx += (double)hx[c] * hx[c];
+      if (dg > 0 && off > dg) ++ddom;
+    }
+    (void)asym; (void)anrm;
+    std::printf("  [pc-amg] one V-cycle: |Ap x - rp|/|rp| %.3e, |rp| %.3e, |x| %.3e, rows with off-diagonal sum > diagonal %.0f of %d\n",
+                std::sqrt(e / std::max(bb, 1e-300)), std::sqrt(bb), std::sqrt(xx), ddom, cells);
+    k_scatter_p<<<(sys.cells + 255) / 256, 256, 0, st_>>>(xs, z, sys.cells, sys.bs);
+  } else if (stage == 1) {
+    PrecReal* xs = apply_cpr_head(sys, r);
+    k_scatter_p<<<(sys.cells + 255) / 256, 256, 0, st_>>>(xs, z, sys.cells, sys.bs);
+  } else if (stage == 2) {
+    k_stage2<<<(sys.cells + 255) / 256, 256, 0, st_>>>(r, t, sys.dinv, z, sys.cells, sys.bs);
+  } else {
+    apply_cpr(sys, r, z, t);
+  }
+  NVRS_CHECK_CUDA(cudaStreamSynchronize(st_));
+  op_apply_master(sys, z, y);
+  k_pc_diff<<<(n + 255) / 256, 256>>>(y, r, d, n);
+  NVRS_CHECK_CUDA(cudaDeviceSynchronize());
+  std::vector<double> hd(n);
+  std::vector<Real> hr(n), hz(n);
+  NVRS_CHECK_CUDA(cudaMemcpy(hd.data(), d, sizeof(double) * n, cudaMemcpyDeviceToHost));
+  NVRS_CHECK_CUDA(cudaMemcpy(hr.data(), r, sizeof(Real) * n, cudaMemcpyDeviceToHost));
+  NVRS_CHECK_CUDA(cudaMemcpy(hz.data(), z, sizeof(Real) * n, cudaMemcpyDeviceToHost));
+  double e = 0, b = 0, zz = 0;
+  for (int i = 0; i < n; ++i) { e += hd[i] * hd[i]; b += (double)hr[i] * hr[i]; zz += (double)hz[i] * hz[i]; }
+  // (2026-12-16) NVRS_PC_GMRES=k: k steps of plain right-preconditioned GMRES on the host (MGS, double),
+  // through the same apply_cpr and operator, printing the least-squares residual after each step.
+  if (const char* ge = std::getenv("NVRS_PC_GMRES")) {
+    const int K = std::max(1, std::atoi(ge));
+    std::vector<std::vector<double>> V(K + 1, std::vector<double>(n));
+    std::vector<std::vector<double>> H(K + 1, std::vector<double>(K, 0.0));
+    const double beta = std::sqrt(b);
+    for (int i = 0; i < n; ++i) V[0][i] = (double)hr[i] / beta;
+    std::vector<Real> hv(ne, 0), hw(n);
+    std::printf("  [pc-gmres] host GMRES with this preconditioner:");
+    for (int j = 0; j < K; ++j) {
+      for (int i = 0; i < n; ++i) hv[i] = (Real)V[j][i];
+      NVRS_CHECK_CUDA(cudaMemcpy(t, hv.data(), sizeof(Real) * n, cudaMemcpyHostToDevice));
+      NVRS_CHECK_CUDA(cudaMemset(z, 0, sizeof(Real) * ne));
+      Real* tt = nullptr; NVRS_CHECK_CUDA(cudaMalloc(&tt, sizeof(Real) * ne));
+      apply_cpr(sys, t, z, tt);
+      op_apply_master(sys, z, y);
+      NVRS_CHECK_CUDA(cudaDeviceSynchronize());
+      cudaFree(tt);
+      NVRS_CHECK_CUDA(cudaMemcpy(hw.data(), y, sizeof(Real) * n, cudaMemcpyDeviceToHost));
+      std::vector<double> w(hw.begin(), hw.end());
+      for (int k = 0; k <= j; ++k) {
+        double h = 0; for (int i = 0; i < n; ++i) h += w[i] * V[k][i];
+        H[k][j] = h; for (int i = 0; i < n; ++i) w[i] -= h * V[k][i];
+      }
+      double hn = 0; for (int i = 0; i < n; ++i) hn += w[i] * w[i]; hn = std::sqrt(hn);
+      H[j + 1][j] = hn;
+      for (int i = 0; i < n; ++i) V[j + 1][i] = hn > 0 ? w[i] / hn : 0;
+      // least squares min |beta e1 - H y| by Givens on a copy
+      std::vector<std::vector<double>> R(j + 2, std::vector<double>(j + 1));
+      for (int a = 0; a < j + 2; ++a) for (int c = 0; c < j + 1; ++c) R[a][c] = H[a][c];
+      std::vector<double> gg(j + 2, 0.0); gg[0] = 1.0;
+      for (int c = 0; c <= j; ++c) {
+        const double x0 = R[c][c], x1 = R[c + 1][c], rr = std::hypot(x0, x1);
+        const double cs = rr > 0 ? x0 / rr : 1, sn = rr > 0 ? x1 / rr : 0;
+        for (int c2 = c; c2 <= j; ++c2) { const double a0 = R[c][c2], a1 = R[c + 1][c2];
+          R[c][c2] = cs * a0 + sn * a1; R[c + 1][c2] = -sn * a0 + cs * a1; }
+        const double g0 = gg[c], g1 = gg[c + 1]; gg[c] = cs * g0 + sn * g1; gg[c + 1] = -sn * g0 + cs * g1;
+      }
+      std::printf(" %d:%.3e(h00 %.2e)", j + 1, std::fabs(gg[j + 1]), H[0][j]);
+    }
+    std::printf("\n");
+  }
+  cudaFree(z); cudaFree(y); cudaFree(t); cudaFree(d);
+  if (znorm) *znorm = (Real)std::sqrt(zz);
+  return (Real)std::sqrt(e / std::max(b, 1e-300));
 }
 
 SolveStats CprSolver::solve(const DeviceLinearSystem& sys, Real* x,

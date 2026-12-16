@@ -62,6 +62,12 @@ def main():
     ap.add_argument("--bin", default="/root/nvrs_adj/cuda/nvrs_cuda")
     ap.add_argument("--gpus", default="0,1")
     ap.add_argument("--extra-env", default="", help="extra KEY=VAL;KEY=VAL for every run")
+    # (2026-12-16) strict nonlinear convergence for every run (adjoint and finite differences).  The
+    # production deck accepts substeps with cells at CNV up to CNVRELAXED (10) when they hold under 3 %
+    # of the pore volume; the adjoint then linearises R = 0 at states that are not solutions, and the
+    # finite differences pick up Newton exit noise larger than the signal.  "" keeps the deck's own.
+    ap.add_argument("--extra-deck", default="",  # strict CNV 1e-4 chops step 1 to nothing (2026-12-16)
+                    help="deck lines KEY VAL;KEY VAL appended to every run")
     a = ap.parse_args()
     wells = [w for w in a.wells.split(",") if w]
     gpus = [int(g) for g in a.gpus.split(",")]
@@ -78,13 +84,15 @@ def main():
     top = R / "runs/norne_wf/adjoint_ctrl_check" / time.strftime("%Y%m%d_%H%M%S")
     top.mkdir(parents=True, exist_ok=True)
 
+    xdeck = "".join(l.strip() + "\n" for l in a.extra_deck.split(";") if l.strip())
+
     def make(name, extra_deck=""):
         run = top / name
         run.mkdir()
         fwd._link_dir(fwd.base.parent, run, skip=(fwd.base,))
         wrapped = fwd._field_deck(run, empty)
         txt = wrapped if wrapped is not None else fwd.deck_text(empty)
-        (run / "CASE.DATA").write_text(txt + "\nADJOINT 1\n" + extra_deck + "OUTDIR out\n")
+        (run / "CASE.DATA").write_text(txt + "\nADJOINT 1\n" + xdeck + extra_deck + "OUTDIR out\n")
         return run
 
     def go(run, gpu, env):
@@ -103,6 +111,7 @@ def main():
 
     LOG.write_text("", encoding="utf-8")  # a new check: the previous log is kept in its run folder
     say(LINE + f"\n  NVRS-CUDA well-control adjoint against finite differences   ({time.strftime('%c')})\n" + LINE)
+    say(f"  {'convergence':24s} {a.extra_deck or 'the deck as it is'}\n")
     say(f"  {'binary':24s} {a.bin}\n  {'horizon':24s} {a.t_end:.0f} days, history wells\n"
           f"  {'wells':24s} {', '.join(wells)}\n  {'delta':24s} {a.delta:g} (central, same substeps)\n" + LINE)
     say("  1. adjoint run: forward with the trajectory recorded, then the backward pass ...")
@@ -124,7 +133,8 @@ def main():
         dts = cand[0] if cand else dts
     dtl = f"DTSEQFILE {_wsl_path(dts)}\n"
 
-    jobs = [(w, sg) for w in wells for sg in (+1, -1)]
+    # the unperturbed run on the same substeps first: its distance from F0 is the noise floor
+    jobs = [("base", 0)] + [(w, sg) for w in wells for sg in (+1, -1)]
     res, lock = {}, threading.Lock()
     q = list(jobs)
 
@@ -134,6 +144,14 @@ def main():
                 if not q:
                     return
                 w, sg = q.pop(0)
+            if sg == 0:
+                run = make("fd_base", dtl)
+                F, t, o = go(run, gpu, {"NVRS_ADJ_NPV": npv, "NVRS_ADJ_OBJONLY": "1"})
+                with lock:
+                    res[("base", 0)] = (F, t, 0)
+                    say(f"     unperturbed on the same substeps: F = {F / 1e6:,.4f} M$ "
+                        f"(adjoint run {F0 / 1e6:,.4f}; difference {(F - F0) / 1e6:+.4f} M$) ({t:.0f} s)")
+                continue
             run = make(f"fd_{w}_{'p' if sg > 0 else 'm'}", dtl)
             F, t, o = go(run, gpu, {"NVRS_ADJ_NPV": npv, "NVRS_ADJ_OBJONLY": "1",
                                     "NVRS_CTRL_SCALE": f"{w},{1 + sg * a.delta:.12g}"})
