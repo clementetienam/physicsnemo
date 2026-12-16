@@ -249,9 +249,22 @@ class Case:
         return cells
 
     # -- observations
+    noise = "norne"  # (2026-12-16) aREKI's data rule; "flat": 25 % of the datum, floor 5 % of the largest
+
     def sigma(self):
         s = {}
         for q, a in self.d.items():
+            if self.noise == "norne":
+                # aREKI (Norne ensemble_generation / history_matching): data <= 1e-4 dropped (NaN here),
+                # each datum scaled by s = 10^-floor(log10 d) into [1, 10), variance 0.25 x the scaled
+                # datum; in raw units sd = sqrt(0.25 d s) / s
+                d = np.abs(np.asarray(a, float))
+                sd = np.full_like(d, np.nan)
+                k = d > 1e-4
+                sc = 10.0 ** (-np.floor(np.log10(d[k])))
+                sd[k] = np.sqrt(0.25 * d[k] * sc) / sc
+                s[q] = sd
+                continue
             floor = 0.05 * float(np.max(np.abs(a))) if np.any(a) else 1.0
             s[q] = 0.25 * np.maximum(np.abs(a), floor)
         return s
@@ -266,6 +279,8 @@ class Case:
         for q, a in self.d.items():
             for it, tt in enumerate(self.t):
                 for iw in range(len(self.producers)):
+                    if not np.isfinite(sg[q][it, iw]):
+                        continue  # dropped datum (aREKI: <= 1e-4)
                     L.append(f"O {tt:.10g} {iw} {kind[q]} {a[it, iw]:.10g} {sg[q][it, iw]:.10g}")
                     n += 1
         path.write_text("\n".join(L) + "\n", newline="\n")
@@ -372,6 +387,8 @@ def main():
     ap.add_argument("--relax", type=float, default=0.5, help="relaxation lambda of the dorn step")
     ap.add_argument("--sob-alpha", type=float, default=1.0, help="dv08: alpha of (alpha I - beta Laplacian)^-1")
     ap.add_argument("--sob-beta", type=float, default=0.08, help="dv08: beta of (alpha I - beta Laplacian)^-1")
+    ap.add_argument("--noise", choices=["norne", "flat"], default="norne",
+                    help="norne: aREKI's rule (drop <= 1e-4, power-of-ten scaling, var 0.25 x scaled datum); flat: 25 %% of the datum, floor 5 %% of the largest")
     ap.add_argument("--budget-min", type=float, default=30.0, help="wall-clock limit of the match, minutes")
     a = ap.parse_args()
     global LOG
@@ -385,11 +402,14 @@ def main():
     say(LINE + f"\n  Norne history matching with the NVRS-CUDA adjoint   ({time.strftime('%c')})\n" + LINE)
     t_start = time.time()
     case = Case(work, a.assim, a.gpu, a.conv)
+    case.noise = a.noise
     say(f"  {'forward':30s} NVRS-CUDA, GPU {a.gpu} (Ada), {BIN}")
     say(f"  {'parameters':30s} k/maxK and porosity in {case.na} active cells, {len(case.fnames)} fault multipliers (log)")
     say(f"  {'data':30s} WOPR, WWPR, WGPR of {len(case.producers)} producers, report steps 1-{a.assim} "
         f"(day {case.t[-1]:.0f}), true NVRS model")
-    say(f"  {'noise':30s} 25 % of the datum, floor 5 % of the quantity's largest value")
+    # say(f"  {'noise':30s} 25 % of the datum, floor 5 % of the quantity's largest value")
+    say(f"  {'noise':30s} " + ("aREKI's rule: data <= 1e-4 dropped, each datum scaled into [1, 10), variance 0.25 x the scaled datum"
+                               if a.noise == "norne" else "25 % of the datum, floor 5 % of the quantity's largest value"))
     say(f"  {'convergence':30s} " + (CONV[a.conv].strip().replace("\n", "; ") or "the deck's own (production settings)"))
     say(f"  {'time budget':30s} {a.budget_min:.0f} minutes for the match; the best model so far is kept when it runs out")
     say(f"  {'work folder':30s} {work.relative_to(R)}\n" + LINE)
@@ -531,14 +551,14 @@ def main():
 
     retry = [False]  # (2026-12-16) the row is the shorter retry step of the same iteration ("5/10 r")
 
-    def fg(z):
+    def fg(z, objonly=False):
         x = np.clip(x0 + sp * z, lo, hi)
         tag = f"E{len(hist):03d}"
         last = max([h.get("time", 0) for h in hist] or [0])
         if hist and time.time() - t_start + last > 60 * a.budget_min:
             raise Budget()
         try:
-            F, g, dt, out = evaluate(x, tag)
+            F, g, dt, out = evaluate(x, tag, objonly=objonly)
         except RuntimeError as e:
             # say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | run failed: {e}")
             say(f"  {it[0] + 1:>4d}/{a.iters:<2d}{' r' if retry[0] else '  '} | {tag} | run failed: {e}")
@@ -547,14 +567,16 @@ def main():
             return J, np.zeros_like(z)
         reg = 0.5 * float(z @ z) if a.method != "dv08" else 0.0  # dv08: J = 1/2 |R(K)|^2, eq. (21)
         J = F + reg
-        gz = g * sp + (z if a.method != "dv08" else 0.0)
-        hist.append({"tag": tag, "F": F, "reg": reg, "J": J, "gnorm": float(np.linalg.norm(gz)), "time": dt})
+        # (2026-12-16) objonly: a forward-only trial (no adjoint), no gradient
+        gz = None if g is None else g * sp + (z if a.method != "dv08" else 0.0)
+        gnorm = float(np.linalg.norm(gz)) if gz is not None else float("nan")
+        hist.append({"tag": tag, "F": F, "reg": reg, "J": J, "gnorm": gnorm, "time": dt})
         # say(f"  {tag}  data misfit {F:13.6g}   prior term {reg:11.5g}   J {J:13.6g}   |grad| {np.linalg.norm(gz):10.4g}   {dt:5.0f} s")
         J0 = hist[0].get("J", J)
         # say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | {F:12.5g} |
         say(f"  {it[0] + 1:>4d}/{a.iters:<2d}{' r' if retry[0] else '  '} | {tag} | {F:12.5g} | {reg:11.4g} | {J:12.5g} | {J / J0:7.3f} | "
-            f"{np.linalg.norm(gz):9.1f} | {dt:6.0f} s | {(time.time() - t_start) / 60:6.1f} m | {'*' if J < best['J'] else '':^4s} |")
-        if J < best["J"]:
+            f"{(f'{gnorm:9.1f}' if gz is not None else f'{chr(45):>9s}')} | {dt:6.0f} s | {(time.time() - t_start) / 60:6.1f} m | {'*' if (J < best['J'] and gz is not None) else '':^4s} |")
+        if J < best["J"] and gz is not None:
             best.update(J=J, F=F, x=x.copy(), tag=tag)
         for f in out.glob("state_*.bin"):
             f.unlink()  # keep the summaries, not the states
@@ -720,13 +742,17 @@ def main():
                 lam *= t
                 p = proj(zb + t * p) - zb
                 retry[0] = True
-                Jn, gn = fg(zb + p)
+                # Jn, gn = fg(zb + p)
+                # (2026-12-16) the retry is a forward-only run (~45 s, no adjoint): its cost decides;
+                # only a retry that lowers the cost gets its gradient run
+                Jn, _ = fg(zb + p, objonly=True)
                 retry[0] = False
-                d1 = float(gn @ p) / t if t > 0 else d1
                 if Jn >= Jb:
                     lam *= 0.5
                     iters_done = k + 2
                     continue
+                Jn, gn = fg(zb + p)
+                d1 = float(gn @ p) / t if t > 0 else d1
             if abs(d1) > C2 * abs(d0):                 # strong Wolfe curvature fails
                 lam *= 2.0 if d1 < 0 else 0.5
             zb, Jb, gb = zb + p, Jn, gn

@@ -955,6 +955,7 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       rc_q0.assign((size_t)n, 0.0);
       rc_qg.assign((size_t)n, 0.0);
       completion_rates(rc_q0, rc_cl);
+      if (obj_only) { r.assembly_pvt_ready = 0; return; }  // (2026-12-16) the objective needs q0 only
       cached_total_mobility(r, rc_cl, rc_lam0);
       for (int c : rc_cl) wfull[c].pwf += (Real)1;
       completion_rates(rc_qg, rc_cl);
@@ -972,7 +973,8 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       }
       r.assembly_pvt_ready = 0;
     };
-    if (!a.schur.empty() && !(std::getenv("NVRS_ADJ_EXACTG") && std::getenv("NVRS_ADJ_EXACTG")[0] == '0')) {
+    // if (!a.schur.empty() && !(std::getenv("NVRS_ADJ_EXACTG") && std::getenv("NVRS_ADJ_EXACTG")[0] == '0')) {
+    if (!obj_only && !a.schur.empty() && !(std::getenv("NVRS_ADJ_EXACTG") && std::getenv("NVRS_ADJ_EXACTG")[0] == '0')) {
       AdjRecord& am = const_cast<AdjRecord&>(a);
       std::unordered_map<int, std::vector<int>> gent;   // group -> entry indices (producer cells)
       for (size_t k = 0; k < am.schur.size(); ++k) {
@@ -1125,7 +1127,7 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
         rc_fill();
         const std::vector<double>& q0 = rc_q0;
         std::vector<double> dq((size_t)n * bs, 0.0);
-        for (int v = 0; v < bs; ++v)
+        for (int v = 0; v < bs && !obj_only; ++v)
           for (int c : cl)
             for (int k = 0; k < bs; ++k) {
               const size_t i = (size_t)bs * c + k;
@@ -1178,7 +1180,7 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
         // and g with the state (WELLSCHUR dg/du) and with the target.  dF/dg per well group from one
         // assembly with the observed wells' completions at pwf + 1 (rates are linear in pwf at a fixed
         // state); the target part goes through npv_dFdg to the RESV terms below.
-        if (!a.schur.empty() && !(std::getenv("NVRS_ADJ_NOGDU") && std::getenv("NVRS_ADJ_NOGDU")[0] == '1')) {
+        if (!obj_only && !a.schur.empty() && !(std::getenv("NVRS_ADJ_NOGDU") && std::getenv("NVRS_ADJ_NOGDU")[0] == '1')) {
           std::unordered_map<int, int> grp;
           for (const auto& e : a.schur) grp[e.cell] = e.group;
           // for (int c : cl) wfull[c].pwf += (Real)1; completion_rates(qv, cl); ... (2026-12-16) rc_qg
