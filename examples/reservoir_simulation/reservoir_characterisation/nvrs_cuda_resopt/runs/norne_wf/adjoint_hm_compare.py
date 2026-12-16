@@ -48,7 +48,7 @@ import adjoint_hm as H  # noqa: E402
 
 QS = ("WOPR", "WWPR", "WGPR")
 UNIT = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
-COL = {"prior mean": "#7f7f7f", "champion (aREKI)": "#2ca02c", "prior + adjoint": "#1f77b4", "champion + adjoint": "#ff7f0e",
+COL = {"prior mean": "#7f7f7f", "aREKI best": "#2ca02c", "prior + adjoint": "#1f77b4", "champion + adjoint": "#ff7f0e",
        "prior + PCA adjoint": "#9467bd", "champion + PCA adjoint": "#8c564b",
        "aREKI mean": "#bcbd22", "prior + DCT adjoint": "#17becf", "champion + DCT adjoint": "#e377c2", "aREKI mean + DCT adjoint": "#000000",
        "aREKI mean + PCA adjoint": "#7f3f00"}
@@ -85,7 +85,11 @@ def bars(ax, labels, vals, title, fmt):
     b = ax.bar(x, vals, color=[COL[m] for m in labels])
     for r_, v in zip(b, vals):
         ax.text(r_.get_x() + r_.get_width() / 2, r_.get_height(), fmt.format(v), ha="center", va="bottom", fontsize=8)
-    ax.set_xticks(x, [m.replace(" (", "\n(") for m in labels], fontsize=7)
+    # ax.set_xticks(x, [m.replace(" (", "\n(") for m in labels], fontsize=7)
+    # (2026-12-16, user: labels overlapped) one wrapped label per bar, turned 35 degrees
+    import textwrap
+    ax.set_xticks(x, ["\n".join(textwrap.wrap(m, 14)) for m in labels], fontsize=7, rotation=35, ha="right",
+                  rotation_mode="anchor")
     ax.set_title(title, fontsize=9)
 
 
@@ -157,8 +161,8 @@ def main():
     kc, pc, fcm, _ = hm_to_deck.load_model("BEST", None)  # 12-16: the best member (its NVRS run below); CHAMPION may be the mean
     kc, pc = (np.asarray(v, float).reshape(-1, order="F") for v in (kc, pc))
     kc = kc * case.maxK if kc.max() <= 1.0 + 1e-6 else kc
-    rock["champion (aREKI)"] = (kc[case.act], pc[case.act], np.ravel(fcm))
-    models["champion (aREKI)"] = R / "surrogate/RESULTS/HM_RESULTS/COMPETITION/NVRS/aREKI"
+    rock["aREKI best"] = (kc[case.act], pc[case.act], np.ravel(fcm))
+    models["aREKI best"] = R / "surrogate/RESULTS/HM_RESULTS/COMPETITION/NVRS/aREKI"
     # (2026-12-16) the aREKI mean as a baseline, its own NVRS-CUDA run
     km, pm, fm, _ = hm_to_deck.load_model("MEAN", None)
     km, pm = (np.asarray(v, float).reshape(-1, order="F") for v in (km, pm))
@@ -191,12 +195,13 @@ def main():
     labels = list(models)
     figs = []
     for win in ("assim", "forecast"):
-        fig, axs = plt.subplots(2, 4, figsize=(15, 6))
+        # fig, axs = plt.subplots(2, 4, figsize=(15, 6))
+        fig, axs = plt.subplots(2, 4, figsize=(16, 8.5), layout="constrained")
         for c, q in enumerate(QS + ("pooled",)):
             bars(axs[0, c], labels, [met[m][(q, win)][0] for m in labels], f"{q} R2 ({'history' if win == 'assim' else 'forecast'})", "{:.3f}")
             bars(axs[1, c], labels, [met[m][(q, win)][1] for m in labels],
                  f"{q} RMSE" + (f" ({UNIT[q]})" if q in UNIT else " (scaled)"), "{:.3g}")
-        fig.tight_layout()
+        # fig.tight_layout()  (constrained layout above)
         figs.append((win, png(fig)))
     wells = []
     for q in QS:

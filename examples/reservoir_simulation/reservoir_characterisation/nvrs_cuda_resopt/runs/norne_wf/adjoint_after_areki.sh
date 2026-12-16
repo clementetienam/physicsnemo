@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.." || exit 1
 export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
 until grep -q "aREKI rerun done" runs/norne_wf/hm_rerun_floor.log 2>/dev/null; do sleep 60; done
 for st in prior mean; do
-  .venv/Scripts/python.exe runs/norne_wf/adjoint_hm.py hm --start $st --param dct --method lbfgs --fix-dt --iters 10 --skip-check
+  .venv/Scripts/python.exe runs/norne_wf/adjoint_hm.py hm --start $st --param dct --kvar logk --method lbfgs --fix-dt --iters 10 --skip-check
   echo "dct from $st: exit $? $(date)"
 done
 .venv/Scripts/python.exe runs/norne_wf/adjoint_hm_compare.py
