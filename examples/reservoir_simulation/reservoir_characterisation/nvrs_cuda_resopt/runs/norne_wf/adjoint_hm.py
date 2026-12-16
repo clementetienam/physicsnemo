@@ -384,7 +384,14 @@ def main():
                     help="prior mean, the aREKI champion (best), or the aREKI mean")
     ap.add_argument("--conv", choices=["deck", "tight"], default="deck")
     # (2026-12-16) user: dv08 too slow, back to the residual-normalised step with Armijo / strong Wolfe
-    ap.add_argument("--method", choices=["dv08", "dorn", "lbfgs"], default="dorn",
+    # ap.add_argument("--method", choices=["dv08", "dorn", "lbfgs"], default="dorn",
+    # (2026-12-16, user) lm: Levenberg-Marquardt on a finite-difference Jacobian (Frechet derivative) of the
+    # weighted residuals in the reduced coordinates, no adjoint; the adjoint's permeability gradient failed
+    # its check (482 %)
+    ap.add_argument("--lm-h", type=float, default=0.5, help="lm: forward-difference step in prior standard deviations")
+    ap.add_argument("--lm-par", type=int, default=2, help="lm: NVRS-CUDA runs at once on the GPU")
+    ap.add_argument("--dct-box", default="", help="dct: keep the lowest-frequency box nz,ny,nx of each field (e.g. 2,6,3) instead of --dct-energy")
+    ap.add_argument("--method", choices=["dv08", "dorn", "lbfgs", "lm"], default="dorn",
                     help="dorn: propagation-backpropagation, residual-normalised step, 1 run an iteration")
     ap.add_argument("--relax", type=float, default=0.5, help="relaxation lambda of the dorn step")
     ap.add_argument("--sob-alpha", type=float, default=1.0, help="dv08: alpha of (alpha I - beta Laplacian)^-1")
@@ -413,7 +420,8 @@ def main():
                                                + ("" if a.param == "cells" else f"_{a.param}"))
     work.mkdir(parents=True, exist_ok=True)
     (work / "start.txt").write_text(a.start + "\n")
-    (work / "param.txt").write_text(a.param + "\n")
+    # (work / "param.txt").write_text(a.param + "\n")
+    (work / "param.txt").write_text(a.param + ("lm" if a.method == "lm" else "") + "\n")
     LOG.write_text("", encoding="utf-8")
     say(LINE + f"\n  Norne history matching with the NVRS-CUDA adjoint   ({time.strftime('%c')})\n" + LINE)
     t_start = time.time()
@@ -561,7 +569,8 @@ def main():
     # ---- gradient check: g . v against central differences of full runs on the same substeps
     if a.mode == "check" or not a.skip_check:
         say("  Gradient check: adjoint g.v against central differences, same substeps\n")
-        F0, g0, dt0, out0 = evaluate(xs, "check_base")
+        # F0, g0, dt0, out0 = evaluate(xs, "check_base")
+        F0, g0, dt0, out0 = evaluate(to_real(xs), "check_base")  # (2026-12-16) xs is in the optimiser's variable
         nf_ = int((fidx["i"] >= 0).sum())
         say(f"  base run: F = {F0:.6g}, {dt0:.0f} s; {nf_} connection pairs on fault faces")
         dts = out0 / "dt_sequence.txt"
@@ -571,9 +580,13 @@ def main():
             v = np.zeros_like(x0)
             v[sl] = sp[sl] * rng.standard_normal(sl.stop - sl.start)
             e = a.eps
-            Fp, _, _, _ = evaluate(np.clip(xs + e * v, lo, hi), f"check_{name}_p", objonly=True, dtseq=dts)
-            Fm, _, _, _ = evaluate(np.clip(xs - e * v, lo, hi), f"check_{name}_m", objonly=True, dtseq=dts)
-            fd, ad = (Fp - Fm) / (2 * e), float(g0 @ v)
+            # (2026-12-16) in the optimiser's variable: y = ln(k/maxK) with --kvar logk, dF/dy = k/maxK dF/d(k/maxK)
+            Fp, _, _, _ = evaluate(to_real(np.clip(xs + e * v, lo, hi)), f"check_{name}_p", objonly=True, dtseq=dts)
+            Fm, _, _, _ = evaluate(to_real(np.clip(xs - e * v, lo, hi)), f"check_{name}_m", objonly=True, dtseq=dts)
+            gy = np.array(g0, float, copy=True)
+            if LOGK:
+                gy[:na] *= np.exp(xs[:na])
+            fd, ad = (Fp - Fm) / (2 * e), float(gy @ v)
             rel = abs(ad - fd) / max(abs(fd), 1e-30)
             rows.append((name, ad, fd, rel))
             say(f"  {name:14s} adjoint {ad:13.6g}   central difference {fd:13.6g}   relative difference {rel:7.2%}")
@@ -610,6 +623,16 @@ def main():
         last = max([h.get("time", 0) for h in hist] or [0])
         if hist and time.time() - t_start + last > 60 * a.budget_min:
             raise Budget()
+        if a.fix_dt and DTS[0] is None:
+            # (2026-12-16) record the substeps with one forward run of the start, then evaluate the start
+            # itself on them: the adaptive run (397 substeps) and the imposed ones (398-399) differed by
+            # 2-5 % in misfit for the same rock, more than a short step gains
+            _, _, dt0_, out0_ = evaluate(to_real(x), "E000_dt", objonly=True)
+            if (out0_ / "dt_sequence.txt").exists():
+                DTS[0] = out0_ / "dt_sequence.txt"
+                say(f"  substeps recorded from a forward run of the start ({dt0_:.0f} s); every run below imposes them")
+            else:
+                say(f"  no dt_sequence.txt from the forward run of the start: the first full run records them")
         try:
             # F, g, dt, out = evaluate(x, tag, objonly=objonly)
             # F, g, dt, out = evaluate(x, tag, objonly=objonly, dtseq=DTS[0] if a.fix_dt else None)
@@ -702,11 +725,17 @@ def main():
             nk = int(np.searchsorted(cum, a.dct_energy) + 1)
             K = np.r_[0, order[:nk]]
             K = np.unique(K)
+            if a.dct_box:
+                # (2026-12-16) the lowest frequencies only: a box in (z, y, x) wavenumbers, the mean term included
+                bz, by, bx = (int(v) for v in a.dct_box.split(","))
+                K = np.arange(C0.size).reshape(shp)[:bz, :by, :bx].ravel()
             Cm = np.stack([dctn(grid(Xm[:, j], float(Xm[:, j].mean())), norm="ortho").ravel()[K] for j in range(Xm.shape[1])], 1)
             sK = np.maximum(Cm.std(1), 1e-6 * max(np.abs(C0[K]).max(), 1e-12))
             DC["blocks"].append({"o": o, "C0": C0, "K": K, "s": sK})
+            _share = float((C0[K][1:] ** 2).sum() / max(e.sum(), 1e-300))
             say(f"  {'DCT ' + (('ln(k/maxK)' if LOGK else 'k/maxK') if o == 0 else 'porosity'):30s} {K.size} of {C0.size} coefficients "
-                f"({100.0 * K.size / C0.size:.2f} %) hold {a.dct_energy:.0%} of the start field's anomaly energy (+ the mean)")
+                f"({100.0 * K.size / C0.size:.2f} %) hold {_share:.0%} of the start field's anomaly energy (+ the mean)"
+                + (f", the lowest-frequency box {a.dct_box} (z, y, x)" if a.dct_box else ""))
         nz_ = sum(b["K"].size for b in DC["blocks"])
         say(f"  {'parameters':30s} {nz_} DCT coefficients + {nf} fault multipliers = {nz_ + nf} numbers instead of {2 * na + nf}")
 
@@ -744,10 +773,16 @@ def main():
             f"  Armijo (c1 1e-4) and strong Wolfe (c2 0.9) on every step, the slope from the run's own adjoint gradient;\n"
             f"  Armijo fails: one cubic step; Wolfe fails: lambda x2 (too short) or x0.5 (overshoot). 1 run, 2 at most\n"
             f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
+    elif a.method == "lm":
+        say(f"  Levenberg-Marquardt on the weighted residuals r = (y - d) / sigma and the prior z: J = 1/2 |r|^2 + 1/2 |z|^2;\n"
+            f"  Jacobian dr/dz by forward differences (step {a.lm_h:g} prior standard deviations), one forward run per unknown,\n"
+            f"  {a.lm_par} at a time; step (Jr'Jr + I + mu diag) dz = -(Jr' r + z), three mu tried at once, Broyden updates between\n"
+            f"  full Jacobians; every run on the substeps of the start's forward run; {a.iters} iterations, {a.budget_min:.0f} minutes\n" + LINE)
     else:
         say(f"  L-BFGS (10 pairs) with an Armijo test; a failed step gets one cubic retry, forward only (no adjoint);\n"
             f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
-    say(COLS + "\n" + LINE)
+    if a.method != "lm":
+        say(COLS + "\n" + LINE)
 
     # def _next(_z):
     #     it[0] += 1
@@ -781,7 +816,104 @@ def main():
 
     iters_done = 0
     try:
-      if a.method == "dv08":
+      if a.method == "lm":
+        import concurrent.futures as cf
+        nzv = len(z_start)
+
+        def resid(out):
+            w = np.loadtxt(out / "adjoint_wellobs.txt", comments="#", ndmin=2)
+            w = w[np.lexsort((w[:, 2], w[:, 1], w[:, 0]))]
+            return (w[:, 3] - w[:, 4]) / w[:, 5]
+
+        def fwd(z, tag):
+            xr = to_x(z)
+            x = np.clip(xr, lo, hi)
+            F, _, dt, out = evaluate(to_real(x), tag, objonly=True, dtseq=DTS[0])
+            r = resid(out)
+            for f_ in out.glob("state_*.bin"):
+                f_.unlink()
+            return F, r, x, dt
+
+        def many(zs, tags):
+            with cf.ThreadPoolExecutor(max_workers=max(1, a.lm_par)) as ex:
+                return list(ex.map(lambda q: fwd(*q), zip(zs, tags)))
+
+        zc = z_start.copy()  # (2026-12-16) the prior term centred on the start, faults included
+
+        def keep(F, z, x, tag, dt, kind):
+            J_ = F + 0.5 * float((z - zc) @ (z - zc))
+            hist.append({"tag": tag, "F": F, "reg": 0.5 * float((z - zc) @ (z - zc)), "J": J_, "time": dt, "kind": kind})
+            if J_ < best["J"]:
+                best.update(J=J_, F=F, x=to_real(x), tag=tag)
+            return J_
+
+        # substeps from one forward run of the start, then the start on them
+        _, _, dt0_, out0_ = evaluate(to_real(np.clip(to_x(z_start), lo, hi)), "E000_dt", objonly=True)
+        DTS[0] = out0_ / "dt_sequence.txt" if (out0_ / "dt_sequence.txt").exists() else None
+        say(f"  substeps recorded from a forward run of the start ({dt0_:.0f} s): "
+            + ("every run below imposes them" if DTS[0] else "no dt_sequence.txt, runs are adaptive"))
+        z = proj(z_start.copy())
+        zc = z.copy()
+        F, r, x, dt = fwd(z, "E000")
+        J = keep(F, z, x, "E000", dt, "start")
+        J0 = J
+        say(f"  start: data misfit {F:.6g} (1/2|r|^2 {0.5 * float(r @ r):.6g}, {r.size} data), normalised 2F/N {2 * F / r.size:.3f}\n" + LINE)
+        say("  iteration | runs | data misfit | 2F/N  | prior term |    cost J | J / J0 |    mu    | elapsed | step")
+        say(LINE)
+        Jr, fresh, mu, nj = None, False, 1.0, 0
+        tj_last = [0.0]
+        for k in range(a.iters):
+            if Jr is None or not fresh and k > 0 and Jr is None:
+                pass
+            if Jr is None:
+                if nj and time.time() - t_start + tj_last[0] > 60 * a.budget_min:
+                    say("  no time left for another full Jacobian within the budget")
+                    raise Budget()
+                t_j = time.time()
+                zs = []
+                for i in range(nzv):
+                    zz = z.copy(); zz[i] += a.lm_h
+                    zs.append(zz)
+                res = many(zs, [f"J{nj}_{i:03d}" for i in range(nzv)])
+                Jr = np.stack([(q[1] - r) / a.lm_h for q in res], 1)
+                tj_last[0] = time.time() - t_j
+                fresh, nj = True, nj + 1
+                say(f"  Jacobian {nj}: {nzv} forward runs in {(time.time() - t_j) / 60:.1f} min, |dr/dz| columns "
+                    f"{np.linalg.norm(Jr, axis=0).min():.3g} to {np.linalg.norm(Jr, axis=0).max():.3g}")
+                if time.time() - t_start > 60 * a.budget_min:
+                    raise Budget()
+            H = Jr.T @ Jr + np.eye(nzv)
+            gz_ = Jr.T @ r + (z - zc)
+            mus = [mu / 4.0, mu, mu * 8.0]
+            steps = [proj(z - np.linalg.solve(H + m_ * np.diag(np.diag(H)), gz_)) - z for m_ in mus]
+            tags = [f"E{len(hist) + i:03d}" for i in range(len(mus))]
+            res = many([z + d_ for d_ in steps], tags)
+            Js = [keep(q[0], z + d_, q[2], t_, q[3], "trial") for q, d_, t_ in zip(res, steps, tags)]
+            ib = int(np.argmin(Js))
+            ok = Js[ib] < J
+            el = (time.time() - t_start) / 60
+            Fb = res[ib][0]
+            say(f"  {k + 1:>4d}/{a.iters:<4d} | {len(hist):4d} | {Fb:11.6g} | {2 * Fb / r.size:5.2f} | {0.5 * float((z + steps[ib] - zc) @ (z + steps[ib] - zc)):10.4g} | "
+                f"{Js[ib]:9.6g} | {Js[ib] / J0:6.3f} | {mus[ib]:8.3g} | {el:5.1f} m | {'accepted' if ok else 'rejected'} |{np.linalg.norm(steps[ib]):.3g}|")
+            if ok:
+                d_ = steps[ib]
+                r_new = res[ib][1]
+                Jr = Jr + np.outer(r_new - r - Jr @ d_, d_) / max(float(d_ @ d_), 1e-30)  # Broyden
+                fresh = False
+                dec = (J - Js[ib]) / J
+                z, r, J, mu = z + d_, r_new, Js[ib], max(mus[ib] / 2.0, 1e-4)
+                iters_done = k + 1
+                if dec < 1e-3:
+                    say("  relative decrease below 0.1 %: stopped")
+                    break
+            elif fresh:
+                mu = mus[-1] * 8.0
+            else:
+                Jr = None  # Broyden model failed: a full Jacobian at the current point
+            if time.time() - t_start > 60 * a.budget_min:
+                raise Budget()
+        msg = f"{iters_done} LM iterations accepted, {nj} full Jacobians"
+      elif a.method == "dv08":
         import torch
         dev = torch.device("cuda")
         # graph Laplacian of the active cells (i, j, k neighbours), on the GPU

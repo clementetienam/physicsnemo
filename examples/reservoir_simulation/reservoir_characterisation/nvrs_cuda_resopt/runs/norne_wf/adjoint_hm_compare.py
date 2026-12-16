@@ -51,7 +51,7 @@ UNIT = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
 COL = {"prior mean": "#7f7f7f", "aREKI best": "#2ca02c", "prior + adjoint": "#1f77b4", "champion + adjoint": "#ff7f0e",
        "prior + PCA adjoint": "#9467bd", "champion + PCA adjoint": "#8c564b",
        "aREKI mean": "#bcbd22", "prior + DCT adjoint": "#17becf", "champion + DCT adjoint": "#e377c2", "aREKI mean + DCT adjoint": "#000000",
-       "aREKI mean + PCA adjoint": "#7f3f00"}
+       "aREKI mean + PCA adjoint": "#7f3f00", "aREKI mean + DCT LM": "#d62728"}
 
 
 def summary(run_dir, names):
@@ -120,7 +120,8 @@ def main():
     RUNS = [("prior + adjoint", fp), ("champion + adjoint", fc),
             ("prior + PCA adjoint", newest("prior", "pca")), ("champion + PCA adjoint", newest("champion", "pca")),
             ("prior + DCT adjoint", newest("prior", "dct")), ("champion + DCT adjoint", newest("champion", "dct")),
-            ("aREKI mean + PCA adjoint", newest("mean", "pca")), ("aREKI mean + DCT adjoint", newest("mean", "dct"))]
+            ("aREKI mean + PCA adjoint", newest("mean", "pca")), ("aREKI mean + DCT adjoint", newest("mean", "dct")),
+            ("aREKI mean + DCT LM", newest("mean", "dctlm"))]  # (2026-12-16) Levenberg-Marquardt, finite-difference Jacobian
     have = [fd for _, fd in RUNS if fd is not None]
     if not have:
         print("no finished adjoint match yet")
