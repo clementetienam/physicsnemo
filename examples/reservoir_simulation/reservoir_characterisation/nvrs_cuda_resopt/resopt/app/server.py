@@ -661,7 +661,8 @@ _EXT = {"lines": [], "steps": [], "t": 0.0}
 # the out-of-time test first: its inference.py run (deck simulator_data_oot_gui) is not the Compare step
 _EXT_STEP = [("oot_extrapolate.py", "oot"), ("simulator_data_oot_gui", "oot"), ("extract_data.py", "label"), ("train.py", "train"), ("moe_ccr.py", "ccr"), ("NORNE_ALL_STEPS", "allsteps"),
              ("inference.py", "compare"), ("make_true_data.py", "truedata"), ("run_inverse.py", "hm"),
-             ("placement.ps1", "place")]  # placement.ps1 added 2026-12-15
+             ("placement.ps1", "place"),  # placement.ps1 added 2026-12-15
+             ("adjoint_check", "adjoint")]  # the well-control adjoint check, 2026-12-16
 
 
 def _ext_poll():
@@ -694,6 +695,18 @@ _EXT_MARK = {"train": ("== train:", "== train exit"),
              "truedata": ("== make_true_data.py start", "== make_true_data.py exit"),
              "hm": ("== run_inverse.py start", "== run_inverse.py exit"),
              "place": ("== placement start", "== placement exit")}
+
+
+@app.get("/api/norne/adjoint")
+def norne_adjoint(n: int = 200):
+    """The well-control adjoint check (runs/norne_wf/adjoint_controls_check.py): running or not, the
+    tail of its log and its newest report page (2026-12-16)."""
+    wf = paths.RUNS / "norne_wf"
+    f = wf / "adjoint_check.log"
+    lines = _undouble(f.read_text(encoding="utf-8", errors="replace").splitlines()[-int(n):]) if f.exists() else []
+    rep = sorted((wf / "adjoint_ctrl_check").glob("*/report.html"), key=lambda p: p.stat().st_mtime)
+    return {"running": "adjoint" in (_EXT.get("steps") or []), "lines": lines, "file": str(f),
+            "report": str(rep[-1]) if rep else None, "built": rep[-1].stat().st_mtime if rep else 0}
 
 
 @app.get("/api/norne/extlog/{step}")

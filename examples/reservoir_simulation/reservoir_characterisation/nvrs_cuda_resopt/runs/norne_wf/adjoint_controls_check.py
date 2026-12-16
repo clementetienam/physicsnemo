@@ -45,6 +45,13 @@ from resopt.optim.forward import NVRSForward, _wsl_path  # noqa: E402
 from resopt.optim.wells import Plan  # noqa: E402
 
 LINE = "-" * 78
+LOG = R / "runs/norne_wf/adjoint_check.log"  # the GUI's Control adjoint tab shows this file
+
+
+def say(msg=""):
+    print(msg, flush=True)
+    with open(LOG, "a", encoding="utf-8", newline="\n") as f:
+        f.write(str(msg) + "\n")
 
 
 def main():
@@ -94,9 +101,11 @@ def main():
             raise RuntimeError(f"run {run.name} failed (exit {r.returncode}); see {run / 'nvrs.log'}")
         return float(m[-1]), time.time() - t, r.stdout
 
-    print(LINE + f"\n  NVRS-CUDA well-control adjoint against finite differences   ({time.strftime('%c')})\n" + LINE)
-    print(f"  {'binary':24s} {a.bin}\n  {'horizon':24s} {a.t_end:.0f} days, history wells\n"
-          f"  {'wells':24s} {', '.join(wells)}\n  {'delta':24s} {a.delta:g} (central, same substeps)\n" + LINE, flush=True)
+    LOG.write_text("", encoding="utf-8")  # a new check: the previous log is kept in its run folder
+    say(LINE + f"\n  NVRS-CUDA well-control adjoint against finite differences   ({time.strftime('%c')})\n" + LINE)
+    say(f"  {'binary':24s} {a.bin}\n  {'horizon':24s} {a.t_end:.0f} days, history wells\n"
+          f"  {'wells':24s} {', '.join(wells)}\n  {'delta':24s} {a.delta:g} (central, same substeps)\n" + LINE)
+    say("  1. adjoint run: forward with the trajectory recorded, then the backward pass ...")
 
     base = make("adjoint")
     F0, t0, out = go(base, gpus[-1], {"NVRS_ADJ_NPV": npv, "NVRS_ADJ_CTRL": ",".join(wells)})
@@ -105,8 +114,10 @@ def main():
         mm = re.findall(rf"dF/dlog\(target\) {re.escape(w)} over the run: ([-+0-9.eE]+)", out)
         adj[w] = float(mm[-1]) if mm else float("nan")
     back = re.findall(r"\[adjoint\] (\d+) substeps, (\d+) transposed solves .*?; ([0-9.]+) s;", out)
-    print(f"  adjoint run: F = {F0:.9e}, {t0:.0f} s" + (f" (backward {back[-1][2]} s, {back[-1][0]} substeps)" if back else ""),
-          flush=True)
+    say(f"     NPV F = {F0 / 1e6:,.3f} M$, {t0:.0f} s" + (f" (backward pass {back[-1][2]} s over {back[-1][0]} substeps)" if back else ""))
+    for w in wells:
+        say(f"     dF/dlog(rate) {w:6s} {adj[w] / 1e6:14.4f} M$")
+    say(f"  2. finite differences: {2 * len(wells)} runs ({', '.join(wells)} x (1 +- {a.delta:g})) on GPUs {a.gpus} ...")
     dts = base / "out" / "dt_sequence.txt"
     if not dts.exists():
         cand = list((base / "out").rglob("dt_sequence.txt"))
@@ -129,12 +140,13 @@ def main():
             fb = re.findall(r"after (\d+) fallback", o)
             with lock:
                 res[(w, sg)] = (F, t, int(fb[-1]) if fb else 0)
+                say(f"     {w:6s} x {1 + sg * a.delta:.4f}: F = {F / 1e6:,.4f} M$ ({t:.0f} s)")
 
     th = [threading.Thread(target=worker, args=(g,)) for g in gpus]
     [x.start() for x in th]
     [x.join() for x in th]
 
-    print(LINE + f"\n  {'well':8s} {'adjoint':>14s} {'finite diff':>14s} {'rel. error':>11s} {'fallbacks':>10s}  pass\n" + LINE)
+    say(LINE + f"\n  {'well':8s} {'adjoint':>14s} {'finite diff':>14s} {'rel. error':>11s} {'fallbacks':>10s}  pass\n" + LINE)
     rows = []
     for w in wells:
         Fp, _, fbp = res[(w, 1)]
@@ -145,10 +157,79 @@ def main():
         ok = rel < 0.01
         rows.append({"well": w, "adjoint": g, "fd": fd, "rel_err": rel, "pass": ok, "F_plus": Fp, "F_minus": Fm,
                      "fallbacks": fbp + fbm})
-        print(f"  {w:8s} {g:14.6e} {fd:14.6e} {rel:11.3%} {fbp + fbm:10d}  {'yes' if ok else 'NO'}")
-    print(LINE)
+        say(f"  {w:8s} {g:14.6e} {fd:14.6e} {rel:11.3%} {fbp + fbm:10d}  {'yes' if ok else 'NO'}")
+    say(LINE)
     (top / "check.json").write_text(json.dumps({"F0": F0, "delta": a.delta, "t_end": a.t_end, "rows": rows}, indent=1))
-    print(f"  written: {top / 'check.json'}")
+    report(top, wells, rows, F0, a, base)
+    say(f"  written: {top / 'check.json'} and {top / 'report.html'}")
+    (top / "adjoint_check.log").write_text(LOG.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _png(fig):
+    import base64
+    import io
+    b = io.BytesIO()
+    fig.savefig(b, format="png", dpi=110, bbox_inches="tight")
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def report(top, wells, rows, F0, a, base):
+    """One page: the table, adjoint vs finite-difference bars (values at the tips) and each well's
+    dNPV/dlog(rate) per substep through time, from <adjoint run>/out/adjoint_controls.txt."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    x = np.arange(len(rows))
+    fig, ax = plt.subplots(figsize=(8, 3.6))
+    for k, (key, lab, col) in enumerate((("adjoint", "adjoint", "#1f4e9a"), ("fd", "finite difference", "#9a9a9a"))):
+        v = np.array([r[key] for r in rows]) / 1e6
+        b = ax.bar(x + (k - 0.5) * 0.38, v, 0.36, label=lab, color=col)
+        for bi, vi in zip(b, v):
+            ax.text(bi.get_x() + bi.get_width() / 2, vi, f"{vi:,.2f}", ha="center",
+                    va="bottom" if vi >= 0 else "top", fontsize=8)
+    ax.set_xticks(x, [r["well"] for r in rows])
+    ax.axhline(0, color="k", lw=0.6)
+    ax.set_ylabel("dNPV / dlog(rate)  [M$]")
+    ax.legend(frameon=False, fontsize=8)
+    ax.set_title("Adjoint against finite differences", fontsize=10)
+    bars = _png(fig)
+    plt.close(fig)
+    curves = ""
+    f = next((base / "out").rglob("adjoint_controls.txt"), None)
+    if f is not None:
+        t, wl, g = [], [], []
+        for ln in f.read_text().splitlines():
+            if ln.startswith("#") or not ln.strip():
+                continue
+            p = ln.split()
+            t.append(float(p[2]) + float(p[3])), wl.append(p[4]), g.append(float(p[6]) / max(float(p[3]), 1e-12))
+        t, wl, g = np.array(t), np.array(wl), np.array(g)
+        fig, ax = plt.subplots(figsize=(8, 3.6))
+        cm = plt.get_cmap("jet")
+        for k, w in enumerate(wells):
+            m = wl == w
+            if m.any():
+                ax.plot(t[m], g[m] / 1e6, ".-", ms=3, lw=1, color=cm(k / max(1, len(wells) - 1)), label=w)
+        ax.axhline(0, color="k", lw=0.6)
+        ax.set_xlabel("days")
+        ax.set_ylabel("dNPV / dlog(rate) per day  [M$/day]")
+        ax.set_title("Where in time each well's rate matters (per substep, divided by its length)", fontsize=10)
+        ax.legend(frameon=False, fontsize=8)
+        curves = f'<img src="{_png(fig)}" style="max-width:100%">'
+        plt.close(fig)
+    tr = "".join(f"<tr><td>{r['well']}</td><td>{r['adjoint'] / 1e6:,.4f}</td><td>{r['fd'] / 1e6:,.4f}</td>"
+                 f"<td><b>{r['rel_err']:.3%}</b></td><td>{r['fallbacks']}</td><td>{'yes' if r['pass'] else 'no'}</td></tr>"
+                 for r in rows)
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Well-control adjoint check</title>
+<style>body{{font-family:system-ui,sans-serif;margin:16px;color:#222}}table{{border-collapse:collapse;font-size:13px}}
+td,th{{border:1px solid #ccc;padding:4px 10px;text-align:right}}td:first-child,th:first-child{{text-align:left}}</style></head><body>
+<h2>Well-control adjoint against finite differences</h2>
+<p>NVRS-CUDA, Norne matched model, history wells, {a.t_end:.0f} days. F = field NPV over every substep:
+{F0 / 1e6:,.3f} M$. Finite differences: rate x (1 &plusmn; {a.delta:g}) on the adjoint run's own substeps. Pass: error below 1&nbsp;%.</p>
+<table><tr><th>well</th><th>adjoint, M$</th><th>finite difference, M$</th><th>relative error</th><th>fallback substeps</th><th>pass</th></tr>{tr}</table>
+<p><img src="{bars}" style="max-width:100%"></p><p>{curves}</p></body></html>"""
+    (top / "report.html").write_text(html, encoding="utf-8")
 
 
 if __name__ == "__main__":

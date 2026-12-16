@@ -141,6 +141,15 @@ __global__ void k_diag_inv(PrecReal* __restrict__ dout, const Real* __restrict__
   for (int i = 0; i < bs; ++i)
     for (int j = 0; j < bs; ++j) o[i * bs + j] = ok ? (PrecReal)m[i][bs + j] : (PrecReal)(i == j);
 }
+// y = A x for the scalar CSR of the system (rowptr/colind), A's values given (2026-12-16 check)
+__global__ void k_spmv_chk(double* __restrict__ y, const Real* __restrict__ a, const int* __restrict__ rp,
+                           const int* __restrict__ ci, const Real* __restrict__ x, int n) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  double s = 0;
+  for (int k = rp[i]; k < rp[i + 1]; ++k) s += (double)a[k] * (double)x[ci[k]];
+  y[i] = s;
+}
 __global__ void k_back_T(Real* __restrict__ lam, const PrecReal* __restrict__ w, int cells,
                          int bs) {
   const int c = blockIdx.x * blockDim.x + threadIdx.x;
@@ -1067,6 +1076,26 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
     if (!st.converged) ++notconv;
     if (!no_transpose) k_back_T<<<nb(cells), kT>>>(d_lam, bk_w, cells, bs);
     k_scale_all<<<nb(n), kT>>>(d_lam, n, (Real)rhs_scale);
+    // NVRS_ADJ_CHECKSOLVE=1: ||J^T lam - rhs|| and ||J lam - rhs|| (relative), from the plain
+    // transposed values d_aP and the restored J, independent of the solver (2026-12-16)
+    if (std::getenv("NVRS_ADJ_CHECKSOLVE") && std::getenv("NVRS_ADJ_CHECKSOLVE")[0] == '1') {
+      double* d_y = nullptr;
+      cudaMalloc(&d_y, sizeof(double) * n);
+      std::vector<double> yT(n), yJ(n);
+      k_spmv_chk<<<nb(n), kT>>>(d_y, d_aP, sys.rowptr, sys.colind, d_lam, n);
+      cudaMemcpy(yT.data(), d_y, sizeof(double) * n, cudaMemcpyDeviceToHost);
+      k_spmv_chk<<<nb(n), kT>>>(d_y, bk_a, sys.rowptr, sys.colind, d_lam, n);
+      cudaMemcpy(yJ.data(), d_y, sizeof(double) * n, cudaMemcpyDeviceToHost);
+      cudaFree(d_y);
+      double rT = 0, rJ = 0, rr = 0;
+      for (int i = 0; i < n; ++i) {
+        const double g = (double)rhs[i] * rhs_scale;
+        rT += (yT[i] - g) * (yT[i] - g); rJ += (yJ[i] - g) * (yJ[i] - g); rr += g * g;
+      }
+      std::printf("  [adjoint] substep %d check: |J^T lam - g|/|g| %.3e   |J lam - g|/|g| %.3e%s\n", s,
+                  std::sqrt(rT / std::max(rr, 1e-300)), std::sqrt(rJ / std::max(rr, 1e-300)),
+                  schur_T ? " (well coupling not in this check)" : "");
+    }
     if ((s == (int)rec.size() - 1 || (std::getenv("NVRS_ADJ_VERBOSE") && std::getenv("NVRS_ADJ_VERBOSE")[0] == '2')) && std::getenv("NVRS_ADJ_VERBOSE"))
       std::printf("  [adjoint] substep %d: rhs scale %.3e, %d iterations, relative "
                   "residual %.3e, converged %d\n", s, rhs_scale, st.iters,
@@ -1226,6 +1255,84 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
                     v, pct(0.5), pct(0.99), ratio.empty() ? 0.0 : ratio.back(), cmax);
       }
       cudaMemcpy(r.u_old, d_uo0, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+    }
+    // NVRS_ADJ_CHECKCARRY=1: the block-diagonal carry against a directional derivative of R_n in
+    // u^{n-1} along a random direction z (each column scaled as k_perturb_col's step):
+    //     carry . z   vs   lam^T (R(u_old + e z) - R(u_old)) / e   (2026-12-16)
+    if (std::getenv("NVRS_ADJ_CHECKCARRY") && std::getenv("NVRS_ADJ_CHECKCARRY")[0] == '1') {
+      std::vector<Real> uo(n), z(n), cr(n), up(n);
+      cudaMemcpy(uo.data(), d_uo0, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+      cudaMemcpy(cr.data(), d_carry, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+      for (int col = -1; col < bs; ++col) {
+      unsigned long long st = 88172645463325252ull + (unsigned long long)s;
+      double cz = 0;
+      for (int i = 0; i < n; ++i) {
+        st ^= st << 13; st ^= st >> 7; st ^= st << 17;
+        const double rnd = ((double)(st % 2000001) / 1000000.0) - 1.0;
+        const int v = i % bs;
+        const double sc = v == 0 ? 1e-6 * std::max(1.0, std::fabs((double)uo[i]))
+                                 : 1e-7 * std::max(1.0, std::fabs((double)uo[i]));
+        z[i] = (col < 0 || v == col) ? (Real)(rnd * sc) : (Real)0;
+        up[i] = uo[i] + z[i];
+        cz += (double)cr[i] * (double)z[i];
+      }
+      cudaMemcpy(r.u_old, up.data(), sizeof(Real) * n, cudaMemcpyHostToDevice);
+      assemble_blackoil(r, sys);
+      const double dd = -dot_diff(sys.b);  // lam^T (R+ - R0), b = -R
+      cudaMemcpy(r.u_old, d_uo0, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+      long long nexp = -1, nsw = 0;
+      if (r.aimflag) {
+        std::vector<Real> af(cells);
+        cudaMemcpy(af.data(), r.aimflag, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+        nexp = 0;
+        for (int c = 0; c < cells; ++c) nexp += af[c] < (Real)0.5;
+      }
+      for (size_t c = 0; c < a.gp.size() && c < a.gpo.size(); ++c) nsw += std::fabs(a.gp[c] - a.gpo[c]) > 0.5;
+      std::printf("  [adjoint] substep %d carry check col %d: carry.z %.6e   directional %.6e   ratio %.4f   "
+                  "explicit cells %lld, meaning switches %lld\n",
+                  s, col, cz, dd, dd != 0 ? cz / dd : 0.0, nexp, nsw);
+      }
+      {  // the largest gas-variable carry entry: perturb that cell alone and list who moves
+        int cm = -1; double vm = 0;
+        for (int c = 0; c < cells; ++c) {
+          const double v = std::fabs((double)cr[(size_t)bs * c + 2] * 1e-7 * std::max(1.0, std::fabs((double)uo[(size_t)bs * c + 2])));
+          if (v > vm) { vm = v; cm = c; }
+        }
+        if (cm >= 0) {
+          const double x = uo[(size_t)bs * cm + 2], h = 1e-7 * std::max(1.0, std::fabs(x));
+          up = uo; up[(size_t)bs * cm + 2] = (Real)(x + h);
+          cudaMemcpy(r.u_old, up.data(), sizeof(Real) * n, cudaMemcpyHostToDevice);
+          assemble_blackoil(r, sys);
+          std::vector<Real> bb(n), b0h(n), lh(n);
+          cudaMemcpy(bb.data(), sys.b, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+          cudaMemcpy(b0h.data(), d_b0, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+          cudaMemcpy(lh.data(), d_lam, sizeof(Real) * n, cudaMemcpyDeviceToHost);
+          cudaMemcpy(r.u_old, d_uo0, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+          double own = 0, oth = 0; int nch = 0;
+          for (int c = 0; c < cells; ++c) {
+            double sc = 0; bool ch = false;
+            for (int q = 0; q < bs; ++q) {
+              const size_t i = (size_t)bs * c + q;
+              const double d = -((double)bb[i] - (double)b0h[i]);
+              if (d != 0) ch = true;
+              sc += (double)lh[i] * d;
+            }
+            if (!ch) continue;
+            ++nch;
+            if (c == cm) own += sc; else oth += sc;
+            if (nch <= 6)
+              std::printf("  [adjoint]    cell %d%s dR = %.3e %.3e %.3e\n", c, c == cm ? " (own)" : "",
+                          -((double)bb[(size_t)bs*c]-(double)b0h[(size_t)bs*c]),
+                          -((double)bb[(size_t)bs*c+1]-(double)b0h[(size_t)bs*c+1]),
+                          -((double)bb[(size_t)bs*c+2]-(double)b0h[(size_t)bs*c+2]));
+          }
+          std::vector<Real> gpo_h(a.gpo.begin(), a.gpo.end());
+          std::printf("  [adjoint] substep %d single cell %d (x_old %.6g, meaning old %.0f new %.0f): %d cells change; "
+                      "lam.dR own %.3e others %.3e; carry*h %.3e\n", s, cm, x,
+                      cm < (int)a.gpo.size() ? a.gpo[cm] : -1.0, cm < (int)a.gp.size() ? a.gp[cm] : -1.0,
+                      nch, own / h, oth / h, (double)cr[(size_t)bs * cm + 2]);
+        }
+      }
     }
     NVRS_CHECK_CUDA(cudaGetLastError());
   }
