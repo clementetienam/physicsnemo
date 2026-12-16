@@ -379,7 +379,9 @@ def main():
     ap.add_argument("--skip-check", action="store_true")
     # (2026-12-16) start: the prior mean, or the HM competition's champion (aREKI best); the prior
     # term stays centred on the prior mean either way (the same MAP problem from two starts)
-    ap.add_argument("--start", choices=["prior", "champion"], default="prior")
+    # ap.add_argument("--start", choices=["prior", "champion"], default="prior")
+    ap.add_argument("--start", choices=["prior", "champion", "mean"], default="prior",
+                    help="prior mean, the aREKI champion (best), or the aREKI mean")
     ap.add_argument("--conv", choices=["deck", "tight"], default="deck")
     # (2026-12-16) user: dv08 too slow, back to the residual-normalised step with Armijo / strong Wolfe
     ap.add_argument("--method", choices=["dv08", "dorn", "lbfgs"], default="dorn",
@@ -389,7 +391,11 @@ def main():
     ap.add_argument("--sob-beta", type=float, default=0.08, help="dv08: beta of (alpha I - beta Laplacian)^-1")
     ap.add_argument("--noise", choices=["norne", "flat"], default="norne",
                     help="norne: aREKI's rule (drop <= 1e-4, power-of-ten scaling, var 0.25 x scaled datum); flat: 25 %% of the datum, floor 5 %% of the largest")
-    ap.add_argument("--param", choices=["cells", "pca"], default="cells",
+    ap.add_argument("--dct-energy", type=float, default=0.99,
+                    help="dct: share of the start field's anomaly energy (DCT coefficients past the mean) to keep and update")
+    ap.add_argument("--fix-dt", action="store_true",
+                    help="every run of the match on the first run's accepted substeps (DTSEQFILE): a smooth cost for the line search")
+    ap.add_argument("--param", choices=["cells", "pca", "dct"], default="cells",
                     help="cells: every cell's k/maxK and porosity; pca: coefficients of the prior ensemble's principal components")
     ap.add_argument("--pca-energy", type=float, default=0.99, help="pca: share of the prior variance the kept components hold")
     ap.add_argument("--budget-min", type=float, default=30.0, help="wall-clock limit of the match, minutes")
@@ -401,7 +407,7 @@ def main():
         LOG = Path(os.environ["ADJ_HM_TEST"]) / "adjoint_hm_test.log"
     a.iters = min(a.iters, 10)  # the user's cap
     work = (Path(os.environ["ADJ_HM_TEST"]) if os.environ.get("ADJ_HM_TEST") else R / "runs/norne_wf/adjoint_hm") / (time.strftime("%Y%m%d_%H%M%S") + ("" if a.start == "prior" else f"_{a.start}")
-                                               + ("_pca" if a.param == "pca" else ""))
+                                               + ("" if a.param == "cells" else f"_{a.param}"))
     work.mkdir(parents=True, exist_ok=True)
     (work / "start.txt").write_text(a.start + "\n")
     (work / "param.txt").write_text(a.param + "\n")
@@ -461,17 +467,17 @@ def main():
     say(f"  prior: {Km.shape[1]} labelled members, mean and spread per cell "
         f"(k {np.median(x0[:na]) * case.maxK:.0f} mD median, phi {np.median(x0[na:2 * na]):.3f} median)")
     xs = x0.copy()
-    if a.start == "champion":
+    if a.start in ("champion", "mean"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import hm_to_deck
-        kc, pc, fc, src = hm_to_deck.load_model("CHAMPION", None)
+        kc, pc, fc, src = hm_to_deck.load_model("CHAMPION" if a.start == "champion" else "MEAN", None)
         kc, pc, fc = (np.asarray(v, float).reshape(-1, order="F") for v in (kc, pc, fc))
         mc = kc[case.act] if kc.max() <= 1.0 + 1e-6 else kc[case.act] / case.maxK
         n_low = int((mc < lo[:na]).sum())
         xs = np.clip(np.concatenate([mc, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
-        say(f"  start = champion of the HM competition (aREKI best): {Path(src).name}")
+        say(f"  start = {'champion of the HM competition (aREKI best)' if a.start == 'champion' else 'aREKI mean'}: {Path(src).name}")
         if n_low:
-            say(f"  {n_low} active cells of the champion are at 0 mD (aREKI's minK); they start at 1e-3 mD")
+            say(f"  {n_low} active cells of the start model are at 0 mD (aREKI's minK); they start at 1e-3 mD")
     else:
         say("  start = prior mean")
     np.savez_compressed(work / "start_model.npz", x=xs)
@@ -561,6 +567,7 @@ def main():
     class Budget(Exception):
         pass
 
+    DTS = [None]
     retry = [False]  # (2026-12-16) the row is the shorter retry step of the same iteration ("5/10 r")
 
     def fg(z, objonly=False):
@@ -573,7 +580,10 @@ def main():
         if hist and time.time() - t_start + last > 60 * a.budget_min:
             raise Budget()
         try:
-            F, g, dt, out = evaluate(x, tag, objonly=objonly)
+            # F, g, dt, out = evaluate(x, tag, objonly=objonly)
+            F, g, dt, out = evaluate(x, tag, objonly=objonly, dtseq=DTS[0] if a.fix_dt else None)
+            if a.fix_dt and DTS[0] is None and (out / "dt_sequence.txt").exists():
+                DTS[0] = out / "dt_sequence.txt"  # (2026-12-16) the first run's substeps for every later run
         except RuntimeError as e:
             # say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | run failed: {e}")
             say(f"  {it[0] + 1:>4d}/{a.iters:<2d}{' r' if retry[0] else '  '} | {tag} | run failed: {e}")
@@ -629,6 +639,62 @@ def main():
         zlo = np.concatenate([np.full(r_, -np.inf), zlo[2 * na:]])
         zhi = np.concatenate([np.full(r_, np.inf), zhi[2 * na:]])
         z_start = np.concatenate([np.zeros(r_), z_start[2 * na:]])
+    DC = None
+    if a.param == "dct":
+        # (2026-12-16) user: DCT of the start model's k/maxK and porosity (3-D, orthonormal, on the full
+        # 46 x 112 x 22 grid, inactive cells at the active mean); the coefficients holding --dct-energy of the
+        # field's anomaly energy (the mean term always kept) are the unknowns, the rest stay at the start
+        # values; x = IDCT(c) on the active cells.  Coefficients whitened by their spread over the prior
+        # members' DCTs: c = c0 + s z, prior term 1/2 |z|^2.  The orthonormal IDCT's adjoint is the DCT, so
+        # dJ/dz = s * DCT(dF/dx on the grid)[kept] + z.  No matrices: one FFT each way.
+        from scipy.fft import dctn, idctn
+        shp = (NZ, NY, NX)
+
+        def grid(v, fill):
+            gfull = np.full(NX * NY * NZ, fill)
+            gfull[case.act] = v
+            return gfull.reshape(shp)
+
+        DC = {"blocks": []}
+        for o, Xm in ((0, Km), (na, Pm)):
+            v0 = xs[o:o + na]
+            C0 = dctn(grid(v0, float(v0.mean())), norm="ortho").ravel()
+            e = C0 ** 2
+            e[0] = 0.0
+            order = np.argsort(e)[::-1]
+            cum = np.cumsum(e[order]) / max(e.sum(), 1e-300)
+            nk = int(np.searchsorted(cum, a.dct_energy) + 1)
+            K = np.r_[0, order[:nk]]
+            K = np.unique(K)
+            Cm = np.stack([dctn(grid(Xm[:, j], float(Xm[:, j].mean())), norm="ortho").ravel()[K] for j in range(Xm.shape[1])], 1)
+            sK = np.maximum(Cm.std(1), 1e-6 * max(np.abs(C0[K]).max(), 1e-12))
+            DC["blocks"].append({"o": o, "C0": C0, "K": K, "s": sK})
+            say(f"  {'DCT ' + ('k/maxK' if o == 0 else 'porosity'):30s} {K.size} of {C0.size} coefficients "
+                f"({100.0 * K.size / C0.size:.2f} %) hold {a.dct_energy:.0%} of the start field's anomaly energy (+ the mean)")
+        nz_ = sum(b["K"].size for b in DC["blocks"])
+        say(f"  {'parameters':30s} {nz_} DCT coefficients + {nf} fault multipliers = {nz_ + nf} numbers instead of {2 * na + nf}")
+
+        def to_x(z):
+            out, q = [], 0
+            for b in DC["blocks"]:
+                C = b["C0"].copy()
+                C[b["K"]] += b["s"] * z[q:q + b["K"].size]
+                q += b["K"].size
+                out.append(idctn(C.reshape(shp), norm="ortho").ravel()[case.act])
+            return np.concatenate(out + [x0[2 * na:] + sp[2 * na:] * z[q:]])
+
+        def to_gz(g, z):
+            out, q = [], 0
+            for b in DC["blocks"]:
+                G = dctn(grid(g[b["o"]:b["o"] + na], 0.0), norm="ortho").ravel()
+                out.append(b["s"] * G[b["K"]] + z[q:q + b["K"].size])
+                q += b["K"].size
+            return np.concatenate(out + [g[2 * na:] * sp[2 * na:] + z[q:]])
+
+        zlo = np.concatenate([np.full(nz_, -np.inf), zlo[2 * na:]])
+        zhi = np.concatenate([np.full(nz_, np.inf), zhi[2 * na:]])
+        z_start = np.concatenate([np.zeros(nz_), z_start[2 * na:]])
+        PC = DC  # the same map hooks in fg
     # say(f"  L-BFGS-B, at most {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     if a.method == "dv08":
         say(f"  Dorn & Villegas (Inverse Problems 24, 2008), pixel-by-pixel case (one region, no level set):\n"

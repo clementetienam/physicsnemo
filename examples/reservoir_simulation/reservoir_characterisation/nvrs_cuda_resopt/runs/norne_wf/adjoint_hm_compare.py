@@ -49,7 +49,8 @@ import adjoint_hm as H  # noqa: E402
 QS = ("WOPR", "WWPR", "WGPR")
 UNIT = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
 COL = {"prior mean": "#7f7f7f", "champion (aREKI)": "#2ca02c", "prior + adjoint": "#1f77b4", "champion + adjoint": "#ff7f0e",
-       "prior + PCA adjoint": "#9467bd", "champion + PCA adjoint": "#8c564b"}
+       "prior + PCA adjoint": "#9467bd", "champion + PCA adjoint": "#8c564b",
+       "aREKI mean": "#bcbd22", "prior + DCT adjoint": "#17becf", "champion + DCT adjoint": "#e377c2", "aREKI mean + DCT adjoint": "#000000"}
 
 
 def summary(run_dir, names):
@@ -112,7 +113,9 @@ def main():
     fp, fc = newest("prior"), newest("champion")
     # (2026-12-16) the PCA (reduced-space) matches beside the per-cell ones
     RUNS = [("prior + adjoint", fp), ("champion + adjoint", fc),
-            ("prior + PCA adjoint", newest("prior", "pca")), ("champion + PCA adjoint", newest("champion", "pca"))]
+            ("prior + PCA adjoint", newest("prior", "pca")), ("champion + PCA adjoint", newest("champion", "pca")),
+            ("prior + DCT adjoint", newest("prior", "dct")), ("champion + DCT adjoint", newest("champion", "dct")),
+            ("aREKI mean + DCT adjoint", newest("mean", "dct"))]
     have = [fd for _, fd in RUNS if fd is not None]
     if not have:
         print("no finished adjoint match yet")
@@ -155,6 +158,12 @@ def main():
     kc = kc * case.maxK if kc.max() <= 1.0 + 1e-6 else kc
     rock["champion (aREKI)"] = (kc[case.act], pc[case.act], np.ravel(fcm))
     models["champion (aREKI)"] = R / "surrogate/RESULTS/HM_RESULTS/COMPETITION/NVRS/aREKI"
+    # (2026-12-16) the aREKI mean as a baseline, its own NVRS-CUDA run
+    km, pm, fm, _ = hm_to_deck.load_model("MEAN", None)
+    km, pm = (np.asarray(v, float).reshape(-1, order="F") for v in (km, pm))
+    km = km * case.maxK if km.max() <= 1.0 + 1e-6 else km
+    rock["aREKI mean"] = (km[case.act], pm[case.act], np.ravel(fm))
+    models["aREKI mean"] = run_full(fp, "areki_mean_full", *rock["aREKI mean"])
     for lab, fd in RUNS:
         if fd is None:
             continue

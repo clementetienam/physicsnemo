@@ -696,11 +696,17 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         pred_type = 1
     degg = 3
     rho = 1.05
-    aay1 = minK
+    # aay1 = minK
+    # (2026-12-16) user: no zero-permeability cells.  minK = 0 (conversions.mat) let aREKI clip 8,719 cells,
+    # 128 of 503 completions, to 0 mD, which shuts them in NVRS-CUDA.  Floor 1 mD (user;
+    # the prior's smallest active value is 0.2231 mD); NORNE_HM_KMIN overrides.
+    _kmin_floor = float(os.environ.get("NORNE_HM_KMIN", "1.0"))
+    aay1 = np.maximum(minK, _kmin_floor)
     bby1 = maxK
     Low_K1, High_K1 = aay1, bby1
     perm_high = maxK
-    perm_low = minK
+    # perm_low = minK
+    perm_low = aay1
     High_P, Low_P = 0.5, 0.05
     poro_high = High_P
     poro_low = Low_P

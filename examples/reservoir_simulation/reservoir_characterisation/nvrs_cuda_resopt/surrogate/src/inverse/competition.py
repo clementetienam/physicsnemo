@@ -688,6 +688,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             log(f"  | {lab:<16} | {m + (' *' if m == win else ''):<18} | {_f(cd[m][1]):>14} | {_f(cd[m][0]):>14} |")
     log("  " + "-" * 66)
     log(f"  two champions: BEST = {champ}, MEAN = {champ_m} (* the winner of each pair, by NVRS-CUDA data RMSE)")
+    # (2026-12-16) the two champions against each other on NVRS-CUDA: the 12-16 run kept the surrogate's best
+    # member as BEST (NVRS-CUDA RMSE 0.187, 128 completions at 0 mD) while the MEAN was 3 times better (0.058)
+    _ov = {"BEST": nv_ch, "MEAN": nv_m}
+    _ov = {k: v for k, v in _ov.items() if v is not None}
+    overall = min(_ov, key=_ov.get) if _ov else "BEST"
+    log(f"  overall champion by NVRS-CUDA data RMSE: {overall} "
+        + ", ".join(f"{k} {v:.4f}" for k, v in _ov.items()))
 
     # each method's mean model (and the prior's), one batched surrogate forward on every rank
     _mn = ["prior"] + list(ent)
@@ -701,6 +708,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
                    refiners={k: dict(misfit=v["phi"], nvrs=v["nvrs"], s=v["s"], n_forward=v["n_forward"])
                              for k, v in ref.items()},
                    champion=dict(method=champ, misfit=float(ph_ch), nvrs=nv_ch),
+                   overall_champion=dict(pick=overall, nvrs={k: float(v) for k, v in _ov.items()}),
                    champion_mean=dict(method=champ_m, nvrs=nv_m, surrogate=float(rm_m),
                                       candidates={m: dict(nvrs=v[0], surrogate=v[1]) for m, v in candm.items()}),
                    # data RMSE ||g - d|| / n everywhere (NVRS-CUDA values above are RMSE already)
