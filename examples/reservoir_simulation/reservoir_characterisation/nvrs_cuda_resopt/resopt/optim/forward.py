@@ -33,6 +33,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -299,6 +300,9 @@ class NVRSForward:
         return read_rsm_profile(rsm, plan)
 
 
+_CWD_LOCK = threading.Lock()  # os.chdir is process-wide: one summary read at a time
+
+
 def read_plan_wells(out: Path, plan: Plan) -> Profile:
     """The plan's own wells from the run's UNSMRY (METRIC, sm3/day, the per-well forward's units): oil,
     gas and water summed over its producers, water injection over its injectors, at every report day."""
@@ -309,12 +313,22 @@ def read_plan_wells(out: Path, plan: Plan) -> Profile:
     from utils.ecl_binary import EclBinaryParser
     from utils.array_utils import find_first_numeric_row
     smry = next(Path(out).glob("*.UNSMRY"))
-    here = os.getcwd()
-    os.chdir(smry.parent)
-    try:
-        vec = EclBinaryParser(smry.stem).read_vectors()
-    finally:
-        os.chdir(here)
+    # here = os.getcwd()
+    # os.chdir(smry.parent)
+    # try:
+    #     vec = EclBinaryParser(smry.stem).read_vectors()
+    # finally:
+    #     os.chdir(here)
+    # (2026-12-16) The working directory is per process: with several runs read at once from threads
+    # (placement's pool), one thread's chdir sent another to a different run's FULLNORNE.UNSMRY, so a plan
+    # could be scored with another plan's rates. The chdir and the read are now one critical section.
+    with _CWD_LOCK:
+        here = os.getcwd()
+        os.chdir(smry.parent)
+        try:
+            vec = EclBinaryParser(smry.stem).read_vectors()
+        finally:
+            os.chdir(here)
 
     def col(key, names):
         v = vec.get(key)
