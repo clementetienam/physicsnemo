@@ -48,7 +48,8 @@ import adjoint_hm as H  # noqa: E402
 
 QS = ("WOPR", "WWPR", "WGPR")
 UNIT = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
-COL = {"prior mean": "#7f7f7f", "champion (aREKI)": "#2ca02c", "prior + adjoint": "#1f77b4", "champion + adjoint": "#ff7f0e"}
+COL = {"prior mean": "#7f7f7f", "champion (aREKI)": "#2ca02c", "prior + adjoint": "#1f77b4", "champion + adjoint": "#ff7f0e",
+       "prior + PCA adjoint": "#9467bd", "champion + PCA adjoint": "#8c564b"}
 
 
 def summary(run_dir, names):
@@ -86,10 +87,13 @@ def bars(ax, labels, vals, title, fmt):
     ax.set_title(title, fontsize=9)
 
 
-def newest(start):
-    """the newest finished adjoint match from this start (start.txt), or None"""
+def newest(start, param="cells"):
+    """the newest finished adjoint match from this start (start.txt) and parameterisation (param.txt, cells if absent)"""
+    def par(d):
+        return (d / "param.txt").read_text().strip() if (d / "param.txt").exists() else "cells"
     c = [p.parent for p in (R / "runs/norne_wf/adjoint_hm").glob("2*/adjoint_hm_best.npz")
-         if (p.parent / "start.txt").exists() and (p.parent / "start.txt").read_text().strip() == start]
+         if (p.parent / "start.txt").exists() and (p.parent / "start.txt").read_text().strip() == start
+         and par(p.parent) == param]
     return sorted(c)[-1] if c else None
 
 
@@ -106,7 +110,15 @@ def main():
     ap.add_argument("--gpu", default="1")
     a = ap.parse_args()
     fp, fc = newest("prior"), newest("champion")
-    folder = Path(a.out) if a.out else (fc or fp)
+    # (2026-12-16) the PCA (reduced-space) matches beside the per-cell ones
+    RUNS = [("prior + adjoint", fp), ("champion + adjoint", fc),
+            ("prior + PCA adjoint", newest("prior", "pca")), ("champion + PCA adjoint", newest("champion", "pca"))]
+    have = [fd for _, fd in RUNS if fd is not None]
+    if not have:
+        print("no finished adjoint match yet")
+        return 0
+    fp = fp or have[0]
+    folder = Path(a.out) if a.out else have[-1]
     case = H.Case(folder, 247, a.gpu, "deck")
     names = case.producers
     tend = float(case.t[-1])
@@ -132,10 +144,10 @@ def main():
 
     # rock of every model: (k mD, phi, fault multipliers) on the active cells
     rock, models = {}, {}
-    any_best = np.load((fp or fc) / "adjoint_hm_best.npz")
+    any_best = np.load(fp / "adjoint_hm_best.npz")
     x0 = any_best["x0"]
     rock["prior mean"] = (x0[:na] * case.maxK, x0[na:2 * na], np.exp(x0[2 * na:]))
-    models["prior mean"] = run_full(fp or fc, "prior_full", *rock["prior mean"])
+    models["prior mean"] = run_full(fp, "prior_full", *rock["prior mean"])
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import hm_to_deck
     kc, pc, fcm, _ = hm_to_deck.load_model("CHAMPION", None)
@@ -143,7 +155,7 @@ def main():
     kc = kc * case.maxK if kc.max() <= 1.0 + 1e-6 else kc
     rock["champion (aREKI)"] = (kc[case.act], pc[case.act], np.ravel(fcm))
     models["champion (aREKI)"] = R / "surrogate/RESULTS/HM_RESULTS/COMPETITION/NVRS/aREKI"
-    for lab, fd in (("prior + adjoint", fp), ("champion + adjoint", fc)):
+    for lab, fd in RUNS:
         if fd is None:
             continue
         b = np.load(fd / "adjoint_hm_best.npz")
@@ -195,7 +207,7 @@ def main():
         fig.tight_layout()
         wells.append((q, png(fig)))
     hrows = ""
-    for lab, fd in (("prior + adjoint", fp), ("champion + adjoint", fc)):
+    for lab, fd in RUNS:
         if fd is None or not (fd / "history.json").exists():
             continue
         for h in json.load(open(fd / "history.json")):
@@ -229,7 +241,7 @@ def main():
 <style>body{{font-family:Segoe UI,Arial,sans-serif;margin:16px;color:#222}}table{{border-collapse:collapse;font-size:12px}}
 td,th{{border:1px solid #ccc;padding:3px 7px;text-align:right}}td:first-child,th:first-child{{text-align:left}}img{{max-width:100%}}h2{{font-size:16px;margin-top:22px}}</style></head><body>
 <h1 style="font-size:19px">Norne history matching: prior, champion, and the NVRS-CUDA adjoint matches from each</h1>
-<p>Every curve is an NVRS-CUDA run over all {n} report steps. The adjoint matches estimate permeability (k/maxK) and porosity in {na} cells and {len(case.fnames)} fault multipliers by gradient descent on NVRS-CUDA adjoint gradients (residual-normalised step, Armijo and strong Wolfe tests, forward-only retries), at most 10 iterations and 30 minutes each, on the data aREKI uses (values at or below 1e-4 dropped, variance 0.25 x the datum scaled into [1, 10)): one from the prior mean, one from the champion of the HM competition (aREKI best, matched with the surrogate inside its loop). Both keep the same prior term, centred on the prior mean. The champion's saved model has 8,719 active cells at 0 mD, spread over every layer (its own NVRS-CUDA run uses them so); the adjoint matches use aREKI's bounds (k from minK to maxK, 1e-3 mD standing for 0; porosity 0.05 to 0.5), so those cells start at 1e-3 mD. Permeability is drawn in mD on a linear scale, as on the History matching tab. The prior is the 109 labelled members other than member 0, which is the true model. Truth: the NVRS-CUDA run of the true model (red). History: steps 1 to {ia.stop}; forecast: steps {ia.stop + 1} to {n}.</p>
+<p>Every curve is an NVRS-CUDA run over all {n} report steps. The adjoint matches estimate permeability (k/maxK) and porosity in {na} cells and {len(case.fnames)} fault multipliers by gradient descent on NVRS-CUDA adjoint gradients (residual-normalised step, Armijo and strong Wolfe tests, forward-only retries), at most 10 iterations and 30 minutes each, on the data aREKI uses (values at or below 1e-4 dropped, variance 0.25 x the datum scaled into [1, 10)): one from the prior mean, one from the champion of the HM competition (aREKI best, matched with the surrogate inside its loop). Both keep the same prior term, centred on the prior mean. The champion's saved model has 8,719 active cells at 0 mD, spread over every layer (its own NVRS-CUDA run uses them so); the adjoint matches use aREKI's bounds (k from minK to maxK, 1e-3 mD standing for 0; porosity 0.05 to 0.5), so those cells start at 1e-3 mD. Permeability is drawn in mD on a linear scale, as on the History matching tab. The prior is the 109 labelled members other than member 0, which is the true model. The PCA adjoint matches use the same runs and gradients, but update only the coefficients of the prior ensemble's principal components (k/maxK and porosity jointly, 99 % of the prior variance, about 104 numbers) and the 53 fault multipliers, by L-BFGS with a trust radius in prior standard deviations, so every step changes the whole field the way the prior members vary. Truth: the NVRS-CUDA run of the true model (red). History: steps 1 to {ia.stop}; forecast: steps {ia.stop + 1} to {n}.</p>
 <h2>R2 (bold) and RMSE</h2><table><tr><th>model</th>{head}</tr>{trows}</table>
 <h2>History (assimilated steps)</h2><img src="data:image/png;base64,{figs[0][1]}">
 <h2>Forecast</h2><img src="data:image/png;base64,{figs[1][1]}">

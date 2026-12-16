@@ -389,15 +389,22 @@ def main():
     ap.add_argument("--sob-beta", type=float, default=0.08, help="dv08: beta of (alpha I - beta Laplacian)^-1")
     ap.add_argument("--noise", choices=["norne", "flat"], default="norne",
                     help="norne: aREKI's rule (drop <= 1e-4, power-of-ten scaling, var 0.25 x scaled datum); flat: 25 %% of the datum, floor 5 %% of the largest")
+    ap.add_argument("--param", choices=["cells", "pca"], default="cells",
+                    help="cells: every cell's k/maxK and porosity; pca: coefficients of the prior ensemble's principal components")
+    ap.add_argument("--pca-energy", type=float, default=0.99, help="pca: share of the prior variance the kept components hold")
     ap.add_argument("--budget-min", type=float, default=30.0, help="wall-clock limit of the match, minutes")
     a = ap.parse_args()
     global LOG
     if a.start != "prior":
         LOG = LOG.with_name(f"adjoint_hm_{a.start}.log")
+    if os.environ.get("ADJ_HM_TEST"):  # (2026-12-16) test runs: own log and folder, off the GUI
+        LOG = Path(os.environ["ADJ_HM_TEST"]) / "adjoint_hm_test.log"
     a.iters = min(a.iters, 10)  # the user's cap
-    work = R / "runs/norne_wf/adjoint_hm" / (time.strftime("%Y%m%d_%H%M%S") + ("" if a.start == "prior" else f"_{a.start}"))
+    work = (Path(os.environ["ADJ_HM_TEST"]) if os.environ.get("ADJ_HM_TEST") else R / "runs/norne_wf/adjoint_hm") / (time.strftime("%Y%m%d_%H%M%S") + ("" if a.start == "prior" else f"_{a.start}")
+                                               + ("_pca" if a.param == "pca" else ""))
     work.mkdir(parents=True, exist_ok=True)
     (work / "start.txt").write_text(a.start + "\n")
+    (work / "param.txt").write_text(a.param + "\n")
     LOG.write_text("", encoding="utf-8")
     say(LINE + f"\n  Norne history matching with the NVRS-CUDA adjoint   ({time.strftime('%c')})\n" + LINE)
     t_start = time.time()
@@ -557,7 +564,10 @@ def main():
     retry = [False]  # (2026-12-16) the row is the shorter retry step of the same iteration ("5/10 r")
 
     def fg(z, objonly=False):
-        x = np.clip(x0 + sp * z, lo, hi)
+        # x = np.clip(x0 + sp * z, lo, hi)
+        xr = to_x(z) if PC is not None else x0 + sp * z
+        x = np.clip(xr, lo, hi)
+        clipped = xr != x  # (2026-12-16) d clip / dx = 0 there: those cells pass no gradient
         tag = f"E{len(hist):03d}"
         last = max([h.get("time", 0) for h in hist] or [0])
         if hist and time.time() - t_start + last > 60 * a.budget_min:
@@ -573,7 +583,9 @@ def main():
         reg = 0.5 * float(z @ z) if a.method != "dv08" else 0.0  # dv08: J = 1/2 |R(K)|^2, eq. (21)
         J = F + reg
         # (2026-12-16) objonly: a forward-only trial (no adjoint), no gradient
-        gz = None if g is None else g * sp + (z if a.method != "dv08" else 0.0)
+        if g is not None:
+            g = np.where(clipped, 0.0, g)
+        gz = None if g is None else (to_gz(g, z) if PC is not None else g * sp + (z if a.method != "dv08" else 0.0))
         gnorm = float(np.linalg.norm(gz)) if gz is not None else float("nan")
         hist.append({"tag": tag, "F": F, "reg": reg, "J": J, "gnorm": gnorm, "time": dt})
         # say(f"  {tag}  data misfit {F:13.6g}   prior term {reg:11.5g}   J {J:13.6g}   |grad| {np.linalg.norm(gz):10.4g}   {dt:5.0f} s")
@@ -588,6 +600,35 @@ def main():
         return J, gz
 
     zlo, zhi = (lo - x0) / sp, (hi - x0) / sp
+    z_start = (xs - x0) / sp
+    PC = None
+    if a.param == "pca":
+        # (2026-12-16) reduced space: k/maxK and porosity of every cell from the principal components of the
+        # prior ensemble, whitened per cell by sp: x_kp = xb + sp * (M xi), M = U_r S_r of the scaled anomalies
+        # A = (X - mean) / sp / sqrt(N - 1); faults stay one coefficient each.  The adjoint gradient over the
+        # cells maps to xi by one product: dJ/dxi = M^T (sp * dF/dx) + xi.  The base xb is the start model
+        # (prior mean, or the champion), so xi = 0 at the start and the prior term 1/2 |xi|^2 is centred there.
+        import torch
+        Xkp = np.vstack([Km, Pm])
+        A = (Xkp - Xkp.mean(1, keepdims=True)) / sp[:2 * na, None] / np.sqrt(Xkp.shape[1] - 1)
+        U, S, _ = torch.linalg.svd(torch.tensor(A, device="cuda"), full_matrices=False)
+        U, S = U.cpu().numpy(), S.cpu().numpy()
+        en = np.cumsum(S ** 2) / np.sum(S ** 2)
+        r_ = int(min(np.searchsorted(en, a.pca_energy) + 1, len(S) - 1))
+        PC = {"M": U[:, :r_] * S[:r_], "xb": xs[:2 * na].copy(), "r": r_}
+        say(f"  {'parameters':30s} {r_} principal components of the {Xkp.shape[1]}-member prior (k/maxK and porosity jointly, "
+            f"{en[r_ - 1]:.1%} of its variance) + {nf} fault multipliers = {r_ + nf} numbers instead of {2 * na + nf}")
+
+        def to_x(z):
+            xi = z[:r_]
+            return np.concatenate([PC["xb"] + sp[:2 * na] * (PC["M"] @ xi), x0[2 * na:] + sp[2 * na:] * z[r_:]])
+
+        def to_gz(g, z):
+            return np.concatenate([PC["M"].T @ (g[:2 * na] * sp[:2 * na]) + z[:r_], g[2 * na:] * sp[2 * na:] + z[r_:]])
+
+        zlo = np.concatenate([np.full(r_, -np.inf), zlo[2 * na:]])
+        zhi = np.concatenate([np.full(r_, np.inf), zhi[2 * na:]])
+        z_start = np.concatenate([np.zeros(r_), z_start[2 * na:]])
     # say(f"  L-BFGS-B, at most {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     if a.method == "dv08":
         say(f"  Dorn & Villegas (Inverse Problems 24, 2008), pixel-by-pixel case (one region, no level set):\n"
@@ -602,8 +643,8 @@ def main():
             f"  Armijo fails: one cubic step; Wolfe fails: lambda x2 (too short) or x0.5 (overshoot). 1 run, 2 at most\n"
             f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     else:
-        say(f"  L-BFGS with an Armijo test and one cubic step, at most 2 NVRS-CUDA runs an iteration, {a.iters} iterations, "
-            f"{a.budget_min:.0f} minutes\n  * in the best column marks a new lowest cost\n" + LINE)
+        say(f"  L-BFGS (10 pairs) with an Armijo test; a failed step gets one cubic retry, forward only (no adjoint);\n"
+            f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     say(COLS + "\n" + LINE)
 
     # def _next(_z):
@@ -692,7 +733,7 @@ def main():
             return d / sp  # in z
 
         C1, C2 = 1e-4, 0.9
-        zb = proj((xs - x0) / sp)
+        zb = proj(z_start)
         Jb, gb = fg(zb)
         tau = 1.0
         for k in range(a.iters - 1):
@@ -720,7 +761,7 @@ def main():
       elif a.method == "dorn":
         Jstar, lam = 0.5 * n_obs, a.relax
         C1, C2 = 1e-4, 0.9  # Armijo and strong-Wolfe constants (Nocedal & Wright)
-        zb = proj((xs - x0) / sp)
+        zb = proj(z_start)
         Jb, gb = fg(zb)
         for k in range(a.iters - 1):
             if hist[-1].get("F", np.inf) <= Jstar:
@@ -764,31 +805,47 @@ def main():
             iters_done = k + 2
         msg = f"{iters_done} of {a.iters} iterations done"
       else:
-        z = proj((xs - x0) / sp)
+        z = proj(z_start)
         J, g = fg(z)
         S, Y = [], []
+        shrink = 1.0
+        # (2026-12-16) trust radius on the step, in prior standard deviations (|p| in whitened z): the
+        # 20-step test overshot by 50 % with 3-sigma first steps; doubled after a kept step, cut after a miss
+        delta = 0.5
         for k in range(a.iters - 1):  # row 1/10 is the start model, rows 2..10 the updates
             d = -two_loop(g, S, Y)
             if g @ d >= 0:
                 d, S, Y = -g, [], []
-            t0 = 1.0 if S else min(1.0, 0.2 * J / max(-(g @ d), 1e-30))
+            t0 = shrink * (1.0 if S else min(1.0, 0.2 * J / max(-(g @ d), 1e-30)))
             p = proj(z + t0 * d) - z
+            pn = float(np.linalg.norm(p))
+            if pn > delta:
+                p = proj(z + (delta / pn) * t0 * d) - z
             it[0] = k + 1
             J1, g1 = fg(z + p)
             if J1 > J + 1e-4 * (g @ p):
                 t = cubic(J, g @ p, J1, g1 @ p)
                 p = proj(z + t * p) - z
                 retry[0] = True
-                J1, g1 = fg(z + p)
+                # J1, g1 = fg(z + p)
+                # (2026-12-16) forward-only retry; its gradient run only when it lowers the cost
+                J1, _ = fg(z + p, objonly=True)
                 retry[0] = False
                 if J1 >= J:
-                    say(f"  {k + 2:>4d}/{a.iters:<4d} | no lower cost along the direction: stopped")
-                    break
+                    # say(f"  {k + 2:>4d}/{a.iters:<4d} | no lower cost along the direction: stopped")
+                    # break
+                    S, Y, shrink = [], [], shrink * 0.25  # steepest descent, a quarter of the step
+                    delta = 0.25 * float(np.linalg.norm(p)) / max(t, 1e-3)
+                    iters_done = k + 2
+                    continue
+                J1, g1 = fg(z + p)
             sy = p @ (g1 - g)
             if sy > 1e-12:
                 S.append(p.copy()); Y.append(g1 - g)
                 S, Y = S[-10:], Y[-10:]
             z, J, g = z + p, J1, g1
+            shrink = min(1.0, shrink * 2.0)
+            delta = min(2.0 * delta, 4.0) if float(np.linalg.norm(p)) >= 0.9 * delta else delta
             iters_done = k + 2
         msg = f"{iters_done} of {a.iters} iterations done"
     except Budget:
