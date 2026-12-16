@@ -10,18 +10,32 @@ t0 = float(sys.argv[1]) if len(sys.argv) > 1 else 0.0  # epoch of the aREKI reru
 cj = sorted((H / "adjoint_hm").glob("2*/compare.json"), key=lambda p: p.stat().st_mtime)[-1]
 met = json.load(open(cj))
 fold = {lab: fd for lab, fd in C.RUNS if fd is not None}
-cand = {}
-for m, d in met.items():
-    r2 = d.get("pooled_assim", [None])[0]
-    if r2 is None or m == "prior mean":
+# cand = {}
+# for m, d in met.items():
+#     r2 = d.get("pooled_assim", [None])[0]
+#     ...
+# w = max(cand, key=cand.get)
+# (12-16, user) the candidates are the prior-DCT adjoint, the aREKI-mean-DCT adjoint and the aREKI mean of the
+# inside HM; each one's WOPR, WWPR and WGPR in NVRS-CUDA over the history steps against the true data; the
+# lowest error, mean of 1 - R2 over the three rates (normalised MSE), goes to placement
+CAND = ("prior + DCT adjoint", "aREKI mean + DCT adjoint", "aREKI mean")
+cand, parts = {}, {}
+for m in CAND:
+    d = met.get(m)
+    if d is None:
         continue
     if m in fold and (fold[m] / "adjoint_hm_best.npz").stat().st_mtime < t0:
         continue  # an adjoint match from the old aREKI models
-    cand[m] = r2
-w = max(cand, key=cand.get)
-print("  placement model candidates (pooled R2, history, NVRS-CUDA):", file=sys.stderr)
-for m in sorted(cand, key=cand.get, reverse=True):
-    print(f"    {m:28s} {cand[m]:.4f}{'   <-- placement' if m == w else ''}", file=sys.stderr)
+    parts[m] = [1.0 - d[f"{q}_assim"][0] for q in ("WOPR", "WWPR", "WGPR")]
+    cand[m] = sum(parts[m]) / 3.0
+w = min(cand, key=cand.get)
+print("  " + "-" * 86, file=sys.stderr)
+print(f"  | {'placement candidate':28s} | {'WOPR 1-R2':>10s} | {'WWPR 1-R2':>10s} | {'WGPR 1-R2':>10s} | {'mean':>8s} | {'':6s} |", file=sys.stderr)
+print("  " + "-" * 86, file=sys.stderr)
+for m in sorted(cand, key=cand.get):
+    a, b, c = parts[m]
+    print(f"  | {m:28s} | {a:10.4f} | {b:10.4f} | {c:10.4f} | {cand[m]:8.4f} | {'<--' if m == w else '':6s} |", file=sys.stderr)
+print("  " + "-" * 86 + "  (NVRS-CUDA, history steps 1-200)", file=sys.stderr)
 # an adjoint model wins: placement/adjoint_model.txt names it (hm_to_deck.py reads it); otherwise the file is
 # removed and placement keeps its own rule (AUTO: the matched model with the best R2 in HM_MODELS.joblib)
 cf = H / "placement" / "adjoint_model.txt"
