@@ -1167,6 +1167,11 @@ def run_history_matching_loop(
             import gzip
             import pickle
             _zc = np.asarray(_comp_out[0], np.float64).ravel()
+            # (2026-12-16) the overall champion: the mean when it beat the best member in NVRS-CUDA
+            if isinstance(_comp_out[2], dict) and _comp_out[2].get("_overall") == "MEAN" \
+                    and _comp_out[2].get("_z_mean_champion") is not None:
+                _zc = np.asarray(_comp_out[2]["_z_mean_champion"], np.float64).ravel()
+                logger.info("  the overall champion is the ensemble mean (lower NVRS-CUDA data RMSE than the best member)")
             _dc, _o = {}, 0
             for _k, _n in _comp_layout:
                 _dc[_k] = _zc[_o:_o + _n].reshape(-1, 1).astype(np.float32)

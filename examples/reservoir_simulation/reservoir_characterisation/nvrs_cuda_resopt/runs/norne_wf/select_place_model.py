@@ -26,8 +26,22 @@ for m in sorted(cand, key=cand.get, reverse=True):
 # removed and placement keeps its own rule (AUTO: the matched model with the best R2 in HM_MODELS.joblib)
 cf = H / "placement" / "adjoint_model.txt"
 cf.parent.mkdir(exist_ok=True)
+# if w in fold:
+#     cf.write_text(str(fold[w] / "adjoint_hm_best.npz").replace("\\", "/"), newline="\n")
+# elif cf.exists():
+#     cf.unlink()
+# (12-16) always the winner itself, the aREKI ones too (AUTO would take the HM's own best-R2 model on the surrogate)
 if w in fold:
-    cf.write_text(str(fold[w] / "adjoint_hm_best.npz").replace("\\", "/"), newline="\n")
-elif cf.exists():
-    cf.unlink()
+    npz = fold[w] / "adjoint_hm_best.npz"
+else:
+    import numpy as np
+    import hm_to_deck
+    k, p, f, _ = hm_to_deck.load_model("MEAN" if w == "aREKI mean" else "BEST", None)
+    k, p, f = (np.asarray(v, float).reshape(-1, order="F") for v in (k, p, f))
+    if k.max() <= 1.0 + 1e-6:
+        import scipy.io as sio
+        k = k * float(np.ravel(sio.loadmat(hm_to_deck.SUR / "data" / "conversions.mat")["maxK"])[0])
+    npz = H / "placement" / "areki_model.npz"
+    np.savez_compressed(npz, PERM=k, PORO=p, FAULT=f)
+cf.write_text(str(npz).replace("\\", "/"), newline="\n")
 print(w)

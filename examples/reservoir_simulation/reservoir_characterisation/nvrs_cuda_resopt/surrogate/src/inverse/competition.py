@@ -725,8 +725,12 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         except Exception as _ex:  # a figure never stops the history match
             log(f"  competition figures skipped: {type(_ex).__name__}: {_ex}")
         model, o = {}, 0
+        # (2026-12-16, user: "the worse champion is being picked") CHAMPION_RESERVOIR_MODEL is the overall
+        # winner by NVRS-CUDA data RMSE, the mean when it beats the best member; BEST stays the best member
+        z_save = z_m if overall == "MEAN" else z_ch
         for key, n in layout:
-            model[key] = z_ch[o:o + n].reshape(-1, 1)
+            # model[key] = z_ch[o:o + n].reshape(-1, 1)
+            model[key] = z_save[o:o + n].reshape(-1, 1)
             o += n
         cdir = Path(hm_dir) / "CHAMPION_RESERVOIR_MODEL"
         cdir.mkdir(parents=True, exist_ok=True)
@@ -748,4 +752,5 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         with gzip.open(mdir / "MEAN_CHAMPION_RESERVOIR_MODEL.pkl.gz", "wb") as f:
             pickle.dump(model_m, f)
     summary["_z_mean_champion"] = z_m   # not in competition.json (written above); the HM's MEAN
+    summary["_overall"] = overall        # BEST or MEAN: which one CHAMPION_RESERVOIR_MODEL holds
     return z_ch, ent[bob]["Z"], summary

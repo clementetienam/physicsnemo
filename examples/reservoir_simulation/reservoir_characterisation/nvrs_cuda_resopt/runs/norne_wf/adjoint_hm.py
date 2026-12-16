@@ -470,7 +470,7 @@ def main():
     if a.start in ("champion", "mean"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import hm_to_deck
-        kc, pc, fc, src = hm_to_deck.load_model("CHAMPION" if a.start == "champion" else "MEAN", None)
+        kc, pc, fc, src = hm_to_deck.load_model("BEST" if a.start == "champion" else "MEAN", None)  # 12-16: BEST, CHAMPION may now be the mean
         kc, pc, fc = (np.asarray(v, float).reshape(-1, order="F") for v in (kc, pc, fc))
         mc = kc[case.act] if kc.max() <= 1.0 + 1e-6 else kc[case.act] / case.maxK
         n_low = int((mc < lo[:na]).sum())

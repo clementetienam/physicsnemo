@@ -154,7 +154,7 @@ def main():
     models["prior mean"] = run_full(fp, "prior_full", *rock["prior mean"])
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import hm_to_deck
-    kc, pc, fcm, _ = hm_to_deck.load_model("CHAMPION", None)
+    kc, pc, fcm, _ = hm_to_deck.load_model("BEST", None)  # 12-16: the best member (its NVRS run below); CHAMPION may be the mean
     kc, pc = (np.asarray(v, float).reshape(-1, order="F") for v in (kc, pc))
     kc = kc * case.maxK if kc.max() <= 1.0 + 1e-6 else kc
     rock["champion (aREKI)"] = (kc[case.act], pc[case.act], np.ravel(fcm))
