@@ -709,6 +709,41 @@ def norne_adjoint(n: int = 200):
             "report": str(rep[-1]) if rep else None, "built": rep[-1].stat().st_mtime if rep else 0}
 
 
+@app.get("/api/norne/adjoint_hm")
+def norne_adjoint_hm(n: int = 200):
+    """Single-model history matching with the NVRS-CUDA adjoint (runs/norne_wf/adjoint_hm.py): log tail
+    and the newest comparison page against aREKI (adjoint_hm_compare.py) (2026-12-16)."""
+    wf = paths.RUNS / "norne_wf"
+    # both matches (adjoint_hm_chain.py): from the prior mean, then from the champion
+    f = wf / "adjoint_hm.log"
+    lines = []
+    for g in (f, wf / "adjoint_hm_champion.log"):
+        if g.exists():
+            lines += _undouble(g.read_text(encoding="utf-8", errors="replace").splitlines())
+    lines = lines[-int(n):]
+    rep = sorted((wf / "adjoint_hm").glob("2*/report.html"), key=lambda p: p.stat().st_mtime)
+    newest = max((g.stat().st_mtime for g in (f, wf / "adjoint_hm_champion.log") if g.exists()), default=0)
+    running = bool(lines) and time.time() - newest < 1800
+    done = bool(lines) and "champion match" not in " ".join(lines) and any("pooled R2" in x for x in lines[-6:]) \
+        and (wf / "adjoint_hm_champion.log").exists()
+    # the NVRS-CUDA run in progress: newest run folder of the newest match, report step reached
+    # (state_NNNN.bin) or the backward pass once the forward is done (2026-12-16)
+    now = ""
+    try:
+        runs_ = sorted((wf / "adjoint_hm").glob("2*/*/out"), key=lambda p: p.stat().st_mtime)
+        if runs_ and running:
+            o_ = runs_[-1]
+            st_ = sorted(o_.glob("state_*.bin"))
+            k_ = int(st_[-1].stem.split("_")[1]) if st_ else 0
+            back = (o_.parent / "nvrs.log").exists() is False and "dt_sequence.txt" in {q.name for q in o_.iterdir()}
+            now = f"{o_.parent.parent.name} / {o_.parent.name}: " + \
+                ("forward done, backward (adjoint) pass" if back else f"forward, report step {k_}")
+    except OSError:
+        pass
+    return {"running": running and not done, "lines": lines, "file": str(f), "now": now,
+            "report": str(rep[-1]) if rep else None, "built": rep[-1].stat().st_mtime if rep else 0}
+
+
 @app.get("/api/norne/extlog/{step}")
 def norne_extlog(step: str, n: int = 150, section: int = 0):
     """The last n lines of the log of a Norne step started outside the GUI (norne110.sh, post_train.sh):

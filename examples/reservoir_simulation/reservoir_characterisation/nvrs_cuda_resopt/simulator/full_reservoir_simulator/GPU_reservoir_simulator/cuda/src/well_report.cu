@@ -686,6 +686,22 @@ std::map<std::string, std::pair<int, double>>& applied_rate() {
 }
 }  // namespace
 
+// (2026-12-16) the target the last control update gave a well, for the adjoint: (kind, value);
+// kind -1 when none was recorded
+double* region_average_override() {
+  static double v[4] = {0, 0, 0, 0};   // on, p, rs, rv
+  return v;
+}
+// the region averages the last producer update used: p, rs, rv
+double* region_average_last() {
+  static double v[3] = {0, 0, 0};
+  return v;
+}
+std::pair<int, double> imposed_target(const std::string& well) {
+  auto it = last_target().find(well);
+  return it == last_target().end() ? std::make_pair(-1, 0.0) : it->second;
+}
+
 
 std::vector<WellRateRow> field_well_rates(const Deck& d, const FieldModel& fm,
                                           const Reservoir& r, int step,
@@ -1796,9 +1812,14 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
     region_average.rs = rweight > 0 ? ravg[roff + 2] / rweight : 0.0;
     region_average.rv = rweight > 0 ? ravg[roff + 3] / rweight : 0.0;
   }
-  const double region_p = region_average.p;
-  const double region_rs = region_average.rs;
-  const double region_rv = region_average.rv;
+  // (2026-12-16) region_average_override()[0] != 0 replaces the averages (adjoint partials only)
+  const double* rov = region_average_override();
+  const double region_p = rov[0] != 0 ? rov[1] : region_average.p;
+  const double region_rs = rov[0] != 0 ? rov[2] : region_average.rs;
+  const double region_rv = rov[0] != 0 ? rov[3] : region_average.rv;
+  region_average_last()[0] = region_p;
+  region_average_last()[1] = region_rs;
+  region_average_last()[2] = region_rv;
 
   // Two sums per well: SUM A_k and SUM A_k (p_k - dp_k), with A_k the phase
   // mobility the target is written in and dp_k the hydrostatic pressure from
@@ -3241,6 +3262,7 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
         WellSchurEntry e;
         e.cell = loc;
         e.group = (int)iw;
+        e.kind = (int)wants[iw];
         if (r.well_schur_enabled == 1) {
           e.dg_du[0] = (!constrained || forward)
                            ? (Real)(a / schur_sumA) : (Real)0;

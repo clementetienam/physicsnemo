@@ -108,6 +108,11 @@ struct Adjoint {
   std::function<std::vector<int>(int sched, const std::string& well)> well_cells;
   // (2026-12-16) a well's BHP limit at a schedule record (injector: ceiling); 0 when none
   std::function<double(int sched, const std::string& well)> well_bhp_limit;
+  // (2026-12-16) history-RESV target of well #iw at record `sched`, recomputed at the current device
+  // state and pore volumes (the region average it uses is weighted by cellvol); -1 when not RESV
+  std::function<double(int sched, int iw)> resv_target;
+  // (2026-12-16) the same for every well of the record at once (one target evaluation): T per well index
+  std::function<std::vector<double>(int sched)> resv_targets;
 
   // groups: per-cell layer index (or -1); call once after the reservoir exists.
   void init(const Reservoir& r, const DeviceLinearSystem& sys,

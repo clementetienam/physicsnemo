@@ -3160,4 +3160,104 @@ void hyst_update(Reservoir& r) {
   halo_exchange(r.sw_ow_hy, 1, r.grid);
 }
 
+// (2026-12-16) For the adjoint: g += cp dpbar/du + crs drsbar/du + crv drvbar/du, the gradients of the
+// HCPV-weighted averages k_region_average forms (weights pv*(1 - sw)), at the current state.
+__global__ static void k_region_average_grad(const Real* u, const Real* poro, const Real* cellvol,
+                                             Real uniform_volume, const AssemblyCellProps* props, int cells,
+                                             double W, double pbar, double rsbar, double rvbar,
+                                             double cp, double crs, double crv, Real* g) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= cells) return;
+  const double pv = (double)(cellvol ? cellvol[c] : uniform_volume) * (double)poro[c];
+  if (!(pv > 0.0)) return;
+  const double p = (double)u[3 * c];
+  const double sw = (double)u[3 * c + 1];
+  const double hpv = pv * fmax(0.0, 1.0 - sw);
+  const double dh = sw < 1.0 ? -pv : 0.0;   // d hpv / d sw
+  const PvtCell& f = props[c].pvt;
+  const double dW[3] = {0.0, dh, 0.0};
+  const double dY1[3] = {hpv, dh * p, 0.0};
+  const double dY2[3] = {hpv * (double)f.drs, dh * (double)f.rs + hpv * (double)f.drs_dsw, hpv * (double)f.drs_dx};
+  const double dY3[3] = {hpv * (double)f.drv, dh * (double)f.rv + hpv * (double)f.drv_dsw, hpv * (double)f.drv_dx};
+  for (int v = 0; v < 3; ++v)
+    g[(size_t)3 * c + v] += (Real)((cp * (dY1[v] - pbar * dW[v]) + crs * (dY2[v] - rsbar * dW[v]) +
+                                    crv * (dY3[v] - rvbar * dW[v])) / W);
+}
+
+bool region_average_gradient(Reservoir& r, double cp, double crs, double crv, Real* g) {
+  double ravg[8];
+  if (r.bs != 3 || !blackoil_region_average(r, ravg) || !(ravg[0] > 0)) return false;
+  const double W = ravg[0];
+  const Real V = (double)r.grid.dx * r.grid.dy * r.grid.dz / units::kFt3PerBbl;
+  const int cells = r.grid.n_local();
+  k_region_average_grad<<<(cells + 255) / 256, 256>>>(
+      r.u, r.poro, r.cellvol, V, static_cast<const AssemblyCellProps*>(r.assembly_pvt_cache), cells, W,
+      ravg[1] / W, ravg[2] / W, ravg[3] / W, cp, crs, crv, g);
+  NVRS_CHECK_CUDA(cudaGetLastError());
+  return true;
+}
+
+// (2026-12-16) For the adjoint: g_c += (cp (p_c - pbar) + crs (rs_c - rsbar) + crv (rv_c - rvbar)) h_c / W,
+// the derivatives of the HCPV-weighted averages in log PV_c.
+__global__ static void k_region_average_pv_grad(const Real* u, const Real* poro, const Real* cellvol,
+                                                Real uniform_volume, const AssemblyCellProps* props, int cells,
+                                                double W, double pbar, double rsbar, double rvbar,
+                                                double cp, double crs, double crv, double* g) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= cells) return;
+  const double pv = (double)(cellvol ? cellvol[c] : uniform_volume) * (double)poro[c];
+  if (!(pv > 0.0)) return;
+  const double hpv = pv * fmax(0.0, 1.0 - (double)u[3 * c + 1]);
+  const PvtCell& f = props[c].pvt;
+  g[c] += (cp * ((double)u[3 * c] - pbar) + crs * ((double)f.rs - rsbar) + crv * ((double)f.rv - rvbar)) * hpv / W;
+}
+
+bool region_average_pv_gradient(Reservoir& r, double cp, double crs, double crv, double* g) {
+  double ravg[8];
+  if (r.bs != 3 || !blackoil_region_average(r, ravg) || !(ravg[0] > 0)) return false;
+  const double W = ravg[0];
+  const Real V = (double)r.grid.dx * r.grid.dy * r.grid.dz / units::kFt3PerBbl;
+  const int cells = r.grid.n_local();
+  k_region_average_pv_grad<<<(cells + 255) / 256, 256>>>(
+      r.u, r.poro, r.cellvol, V, static_cast<const AssemblyCellProps*>(r.assembly_pvt_cache), cells, W,
+      ravg[1] / W, ravg[2] / W, ravg[3] / W, cp, crs, crv, g);
+  NVRS_CHECK_CUDA(cudaGetLastError());
+  return true;
+}
+
+// (2026-12-16) For the adjoint: total mobility Mo+Mw+Mg at the given cells from the last
+// assembly's cell properties -- the same relperm3 call the producer well term makes.
+__global__ static void k_gather_total_mob(const AssemblyCellProps* props, const int* cl, int n, double* out) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  const Mob3& m = props[cl[i]].mob;
+  out[i] = (double)m.Mo + (double)m.Mw + (double)m.Mg;
+}
+
+void cached_total_mobility(const Reservoir& r, const std::vector<int>& cl, std::vector<double>& lam) {
+  lam.assign(cl.size(), 0.0);
+  if (!r.assembly_pvt_cache || cl.empty()) return;
+  const auto* props = static_cast<const AssemblyCellProps*>(r.assembly_pvt_cache);
+  // for (size_t i = 0; i < cl.size(); ++i) {
+  //   Mob3 m;
+  //   cudaMemcpy(&m, &props[cl[i]].mob, sizeof(Mob3), cudaMemcpyDeviceToHost);
+  //   lam[i] = (double)m.Mo + (double)m.Mw + (double)m.Mg;
+  // }
+  // (2026-12-16) one gather and one copy instead of a copy per cell
+  static thread_local int* d_cl = nullptr;
+  static thread_local double* d_out = nullptr;
+  static thread_local size_t cap = 0;
+  if (cl.size() > cap) {
+    if (d_cl) cudaFree(d_cl);
+    if (d_out) cudaFree(d_out);
+    cap = cl.size() * 2;
+    cudaMalloc(&d_cl, sizeof(int) * cap);
+    cudaMalloc(&d_out, sizeof(double) * cap);
+  }
+  const int n = (int)cl.size();
+  cudaMemcpy(d_cl, cl.data(), sizeof(int) * n, cudaMemcpyHostToDevice);
+  k_gather_total_mob<<<(n + 255) / 256, 256>>>(props, d_cl, n, d_out);
+  cudaMemcpy(lam.data(), d_out, sizeof(double) * n, cudaMemcpyDeviceToHost);
+}
+
 }  // namespace nvrs

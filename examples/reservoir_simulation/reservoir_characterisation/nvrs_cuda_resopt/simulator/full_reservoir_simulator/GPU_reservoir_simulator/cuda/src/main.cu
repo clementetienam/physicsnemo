@@ -3588,6 +3588,28 @@ int main(int argc, char** argv) {
               if (cp.cell >= 0) out.push_back(cp.cell);
         return out;
       };
+      adj.resv_target = [&](int sched, int iw) -> double {
+        if (sched < 0 || sched >= field->schedule.n_steps()) return -1;
+        const auto& ws = field->schedule.step(sched).wells;
+        if (iw < 0 || iw >= (int)ws.size()) return -1;
+        ++res.accepted_state_id;   // the region average is cached per accepted state: recompute it
+        apply_producer_rate_targets(res, *field, sched, deck, &pvt_host);
+        const auto t = imposed_target(ws[iw].name);
+        return t.first == 5 ? t.second : -1;
+      };
+      adj.resv_targets = [&](int sched) -> std::vector<double> {
+        std::vector<double> out;
+        if (sched < 0 || sched >= field->schedule.n_steps()) return out;
+        const auto& ws = field->schedule.step(sched).wells;
+        ++res.accepted_state_id;
+        apply_producer_rate_targets(res, *field, sched, deck, &pvt_host);
+        out.assign(ws.size(), -1.0);
+        for (size_t iw = 0; iw < ws.size(); ++iw) {
+          const auto t = imposed_target(ws[iw].name);
+          if (t.first == 5) out[iw] = t.second;
+        }
+        return out;
+      };
       adj.well_bhp_limit = [&](int sched, const std::string& wn) -> double {
         if (sched < 0 || sched >= field->schedule.n_steps()) return 0;
         for (const auto& x : field->schedule.step(sched).wells)

@@ -87,5 +87,8 @@ struct WellSchurEntry {
   Real dg_du[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
   // d(cell component residuals)/d(eliminated modes), row-major [eq][mode].
   Real dr_dg[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+  // (2026-12-16) the well's rate control for producers: 1 oil, 2 liquid, 3 gas, 4 water, other
+  // values none or not a surface-phase rate.  The adjoint rebuilds the exact BHP row from it.
+  int kind = 0;
 };
 }  // namespace nvrs

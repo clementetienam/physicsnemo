@@ -140,6 +140,12 @@ void reduce_well_rates(std::vector<WellRateRow>& rows, int nranks);
 // the well is BHP-constrained and the limit is what it gets -- which is the
 // same switch OPM makes, evaluated once per report step rather than inside the
 // Newton loop.  Collective: all ranks.
+// (2026-12-16) the last control target given to a well: (kind, value), kind -1 when none
+std::pair<int, double> imposed_target(const std::string& well);
+// (2026-12-16) adjoint partials of history-RESV targets: {on, p, rs, rv} replaces the FIP-region
+// averages while on; region_average_last() holds the averages the last producer update used
+double* region_average_override();
+double* region_average_last();
 void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
                                  const Deck& d, const PvtTables* pvt,
                                  bool freeze_pressure_drop = false);
