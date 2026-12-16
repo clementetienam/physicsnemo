@@ -393,6 +393,9 @@ def main():
                     help="norne: aREKI's rule (drop <= 1e-4, power-of-ten scaling, var 0.25 x scaled datum); flat: 25 %% of the datum, floor 5 %% of the largest")
     ap.add_argument("--dct-energy", type=float, default=0.99,
                     help="dct: share of the start field's anomaly energy (DCT coefficients past the mean) to keep and update")
+    ap.add_argument("--kvar", choices=["kmax", "logk"], default="logk",
+                    help="the optimiser's permeability variable: k/maxK, or ln(k/maxK) (sensitivity even across cells); "
+                         "the simulator, the saved model and every other tool still see k/maxK and mD")
     ap.add_argument("--fix-dt", action="store_true",
                     help="every run of the match on the first run's accepted substeps (DTSEQFILE): a smooth cost for the line search")
     ap.add_argument("--param", choices=["cells", "pca", "dct"], default="cells",
@@ -417,7 +420,7 @@ def main():
     case = Case(work, a.assim, a.gpu, a.conv)
     case.noise = a.noise
     say(f"  {'forward':30s} NVRS-CUDA, GPU {a.gpu} (Ada), {BIN}")
-    say(f"  {'parameters':30s} k/maxK and porosity in {case.na} active cells, {len(case.fnames)} fault multipliers (log)")
+    say(f"  {'parameters':30s} {'ln(k/maxK)' if a.kvar == 'logk' else 'k/maxK'} and porosity in {case.na} active cells, {len(case.fnames)} fault multipliers (log)")
     say(f"  {'data':30s} WOPR, WWPR, WGPR of {len(case.producers)} producers, report steps 1-{a.assim} "
         f"(day {case.t[-1]:.0f}), true NVRS model")
     # say(f"  {'noise':30s} 25 % of the datum, floor 5 % of the quantity's largest value")
@@ -449,8 +452,15 @@ def main():
     Km = Kall[case.act] / case.maxK if Kall.max() > 1.5 else Kall[case.act]
     Pm = Pall[case.act]
     Fl = np.log(np.clip(Fall, 1e-4, 1.0))
+    # (2026-12-16, user) --kvar logk: the optimiser works in y = ln(k/maxK); in k/maxK the gradient goes as
+    # 1/k, so a few low-k cells dominated it (norms of 1e8 to 1e9) and every step was tiny.  The prior mean,
+    # spread, bounds, PCA and DCT bases below are all in y; evaluate() gets k/maxK = exp(y).
+    LOGK = a.kvar == "logk"
+    if LOGK:
+        Km = np.log(np.clip(Km, 1e-3 / case.maxK, 1.0))
     x0 = np.concatenate([Km.mean(1), Pm.mean(1), Fl.mean(1)])
-    sp = np.concatenate([np.maximum(Km.std(1), 1e-3), np.maximum(Pm.std(1), 5e-3), np.maximum(Fl.std(1), 0.1)])
+    # sp = np.concatenate([np.maximum(Km.std(1), 1e-3), np.maximum(Pm.std(1), 5e-3), np.maximum(Fl.std(1), 0.1)])
+    sp = np.concatenate([np.maximum(Km.std(1), 0.05 if LOGK else 1e-3), np.maximum(Pm.std(1), 5e-3), np.maximum(Fl.std(1), 0.1)])
     # lo = np.concatenate([np.full(case.na, 50.0 / case.maxK), np.full(case.na, 0.01), np.full(len(case.fnames), np.log(1e-4))])
     # (2026-12-16) user: aREKI's bounds.  k in [minK, maxK] (conversions.mat, 0 and 4914.8 mD), with
     # 1e-3 mD for minK = 0 (the transmissibility gradient is undefined at k = 0); porosity in aREKI's
@@ -462,10 +472,20 @@ def main():
     # its lower k bound is minK = 0, here minn = 50 mD (a zero k has no log-gradient)
     # hi = np.concatenate([np.ones(case.na), np.full(case.na, 0.6), np.zeros(len(case.fnames))])
     hi = np.concatenate([np.ones(case.na), np.full(case.na, 0.5), np.zeros(len(case.fnames))])
+    if LOGK:
+        lo[:case.na], hi[:case.na] = np.log(lo[:case.na]), np.log(hi[:case.na])
     x0 = np.clip(x0, lo, hi)
     na, nf = case.na, len(case.fnames)
+
+    def to_real(y):
+        """the optimiser's variable -> (k/maxK, phi, log fault multiplier), what evaluate() and split() take"""
+        if not LOGK:
+            return y
+        r = np.array(y, float, copy=True)
+        r[:na] = np.exp(r[:na])
+        return r
     say(f"  prior: {Km.shape[1]} labelled members, mean and spread per cell "
-        f"(k {np.median(x0[:na]) * case.maxK:.0f} mD median, phi {np.median(x0[na:2 * na]):.3f} median)")
+        f"(k {np.median(to_real(x0)[:na]) * case.maxK:.0f} mD median, phi {np.median(x0[na:2 * na]):.3f} median)")
     xs = x0.copy()
     if a.start in ("champion", "mean"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -473,14 +493,16 @@ def main():
         kc, pc, fc, src = hm_to_deck.load_model("BEST" if a.start == "champion" else "MEAN", None)  # 12-16: BEST, CHAMPION may now be the mean
         kc, pc, fc = (np.asarray(v, float).reshape(-1, order="F") for v in (kc, pc, fc))
         mc = kc[case.act] if kc.max() <= 1.0 + 1e-6 else kc[case.act] / case.maxK
-        n_low = int((mc < lo[:na]).sum())
-        xs = np.clip(np.concatenate([mc, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
+        n_low = int((mc <= 0).sum())
+        # xs = np.clip(np.concatenate([mc, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
+        mcy = np.log(np.clip(mc, 1e-3 / case.maxK, 1.0)) if LOGK else mc
+        xs = np.clip(np.concatenate([mcy, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
         say(f"  start = {'champion of the HM competition (aREKI best)' if a.start == 'champion' else 'aREKI mean'}: {Path(src).name}")
         if n_low:
             say(f"  {n_low} active cells of the start model are at 0 mD (aREKI's minK); they start at 1e-3 mD")
     else:
         say("  start = prior mean")
-    np.savez_compressed(work / "start_model.npz", x=xs)
+    np.savez_compressed(work / "start_model.npz", x=to_real(xs))
 
     def split(x):
         return x[:na] * case.maxK, x[na:2 * na], np.exp(x[2 * na:])
@@ -581,7 +603,11 @@ def main():
             raise Budget()
         try:
             # F, g, dt, out = evaluate(x, tag, objonly=objonly)
-            F, g, dt, out = evaluate(x, tag, objonly=objonly, dtseq=DTS[0] if a.fix_dt else None)
+            # F, g, dt, out = evaluate(x, tag, objonly=objonly, dtseq=DTS[0] if a.fix_dt else None)
+            F, g, dt, out = evaluate(to_real(x), tag, objonly=objonly, dtseq=DTS[0] if a.fix_dt else None)
+            if g is not None and LOGK:
+                g = np.array(g, float, copy=True)
+                g[:na] *= np.exp(x[:na])  # dF/dy = dF/d(k/maxK) * k/maxK
             if a.fix_dt and DTS[0] is None and (out / "dt_sequence.txt").exists():
                 DTS[0] = out / "dt_sequence.txt"  # (2026-12-16) the first run's substeps for every later run
         except RuntimeError as e:
@@ -604,7 +630,8 @@ def main():
         say(f"  {it[0] + 1:>4d}/{a.iters:<2d}{' r' if retry[0] else '  '} | {tag} | {F:12.5g} | {reg:11.4g} | {J:12.5g} | {J / J0:7.3f} | "
             f"{(f'{gnorm:9.1f}' if gz is not None else f'{chr(45):>9s}')} | {dt:6.0f} s | {(time.time() - t_start) / 60:6.1f} m | {'*' if (J < best['J'] and gz is not None) else '':^4s} |")
         if J < best["J"] and gz is not None:
-            best.update(J=J, F=F, x=x.copy(), tag=tag)
+            # best.update(J=J, F=F, x=x.copy(), tag=tag)
+            best.update(J=J, F=F, x=to_real(x), tag=tag)  # saved and split in k/maxK
         for f in out.glob("state_*.bin"):
             f.unlink()  # keep the summaries, not the states
         return J, gz
@@ -923,7 +950,8 @@ def main():
     k, p, f = split(best["x"])
     full_k, full_p = np.zeros(NX * NY * NZ), np.zeros(NX * NY * NZ)
     full_k[case.act], full_p[case.act] = k, p
-    np.savez_compressed(work / "adjoint_hm_best.npz", PERM=full_k, PORO=full_p, FAULT=f, x=best["x"], x0=x0, xs=xs)
+    # np.savez_compressed(work / "adjoint_hm_best.npz", PERM=full_k, PORO=full_p, FAULT=f, x=best["x"], x0=x0, xs=xs)
+    np.savez_compressed(work / "adjoint_hm_best.npz", PERM=full_k, PORO=full_p, FAULT=f, x=best["x"], x0=to_real(x0), xs=to_real(xs))
     json.dump(hist, open(work / "history.json", "w"), indent=1)
     say(f"  matched model: {(work / 'adjoint_hm_best.npz').relative_to(R)}\n" + LINE)
     # the comparison page: adjoint vs aREKI best (champion) and mean, all NVRS-CUDA over 247 steps
