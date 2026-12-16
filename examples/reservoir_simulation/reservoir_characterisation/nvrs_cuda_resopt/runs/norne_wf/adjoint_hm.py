@@ -518,7 +518,8 @@ def main():
     # unit factors simulator -> summary (METRIC sm3/day), from a short calibration run
     wobs = work / "obs.wobs"
     case.write_wellobs(wobs, (1, 1, 1, 1, 1))
-    k0, p0, f0 = split(xs)
+    # k0, p0, f0 = split(xs)
+    k0, p0, f0 = split(to_real(xs))  # (2026-12-16) xs is ln(k/maxK) with --kvar logk
     out, _, tc = case.run("calib", k0, p0, f0, wobs, tend=case.t[min(19, len(case.t) - 1)])
     w = np.loadtxt(out / "adjoint_wellobs.txt", comments="#", ndmin=2)
     os.chdir(out)
