@@ -653,7 +653,7 @@ def main():
         en = np.cumsum(S ** 2) / np.sum(S ** 2)
         r_ = int(min(np.searchsorted(en, a.pca_energy) + 1, len(S) - 1))
         PC = {"M": U[:, :r_] * S[:r_], "xb": xs[:2 * na].copy(), "r": r_}
-        say(f"  {'parameters':30s} {r_} principal components of the {Xkp.shape[1]}-member prior (k/maxK and porosity jointly, "
+        say(f"  {'parameters':30s} {r_} principal components of the {Xkp.shape[1]}-member prior ({'ln(k/maxK)' if LOGK else 'k/maxK'} and porosity jointly, "
             f"{en[r_ - 1]:.1%} of its variance) + {nf} fault multipliers = {r_ + nf} numbers instead of {2 * na + nf}")
 
         def to_x(z):
@@ -696,7 +696,7 @@ def main():
             Cm = np.stack([dctn(grid(Xm[:, j], float(Xm[:, j].mean())), norm="ortho").ravel()[K] for j in range(Xm.shape[1])], 1)
             sK = np.maximum(Cm.std(1), 1e-6 * max(np.abs(C0[K]).max(), 1e-12))
             DC["blocks"].append({"o": o, "C0": C0, "K": K, "s": sK})
-            say(f"  {'DCT ' + ('k/maxK' if o == 0 else 'porosity'):30s} {K.size} of {C0.size} coefficients "
+            say(f"  {'DCT ' + (('ln(k/maxK)' if LOGK else 'k/maxK') if o == 0 else 'porosity'):30s} {K.size} of {C0.size} coefficients "
                 f"({100.0 * K.size / C0.size:.2f} %) hold {a.dct_energy:.0%} of the start field's anomaly energy (+ the mean)")
         nz_ = sum(b["K"].size for b in DC["blocks"])
         say(f"  {'parameters':30s} {nz_} DCT coefficients + {nf} fault multipliers = {nz_ + nf} numbers instead of {2 * na + nf}")
