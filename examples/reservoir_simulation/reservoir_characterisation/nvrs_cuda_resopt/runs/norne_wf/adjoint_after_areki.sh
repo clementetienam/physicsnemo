@@ -13,7 +13,8 @@ until grep -q "aREKI rerun done" runs/norne_wf/hm_rerun_floor.log 2>/dev/null; d
 #   echo "dct from $st: exit $? $(date)"
 # done
 # (2026-12-16 23:10, user: "add pca to that mix") DCT then PCA, each from the prior mean and the aREKI mean, all in ln(k/maxK)
-for par in dct pca; do
+# for par in dct pca; do
+for par in pca dct; do  # (user 23:12: "start with pca")
   for st in prior mean; do
     .venv/Scripts/python.exe runs/norne_wf/adjoint_hm.py hm --start $st --param $par --kvar logk --method lbfgs --fix-dt --iters 10 --skip-check
     echo "$par from $st: exit $? $(date)"
