@@ -59,7 +59,21 @@ NX, NY, NZ = 46, 112, 22
 N = NX * NY * NZ
 
 
+_FOR_PLACEMENT = [False]
+
+
 def load_model(which, member):
+    # (2026-12-16, user) placement on the best of the aREKI and adjoint models: NORNE_PLACE_NPZ names an
+    # adjoint_hm_best.npz (full-grid PERM in mD, PORO, FAULT), chosen by select_place_model.py
+    # (env does not cross the WSL / PowerShell hops of placement.ps1, so the choice is a file)
+    _cf = Path(__file__).resolve().parent / "placement" / "adjoint_model.txt"
+    npz = os.environ.get("NORNE_PLACE_NPZ", "") or (_cf.read_text().strip() if _cf.exists() else "")
+    if npz.startswith("G:"):
+        npz = "/mnt/g" + npz[2:].replace("\\", "/") if os.name != "nt" else npz
+    if npz and member is None and _FOR_PLACEMENT[0]:  # only the deck writer below, never other callers
+        b = np.load(npz)
+        INFO.append(("matched model", f"adjoint ({npz})"))
+        return b["PERM"], b["PORO"], b["FAULT"], npz
     if member is not None:  # a labelled member, in the units labelling wrote (mD)
         d = pickle.load(gzip.open(SUR / "data" / "static.pkl.gz"))
         return d["ensemble"][:, member], d["ensemblep"][:, member], d["ensemblefault"][:, member], f"member {member}"
@@ -86,6 +100,7 @@ def main():
     ap.add_argument("--member", type=int, default=None)
     ap.add_argument("--out", default=str(R / "runs" / "norne_wf" / "placement" / "matched"))
     a = ap.parse_args()
+    _FOR_PLACEMENT[0] = True
     k, p, f, src = load_model(a.which, a.member)
     member = a.member
     k, p, f = (np.asarray(x, float).reshape(-1, order="F") for x in (k, p, f))
