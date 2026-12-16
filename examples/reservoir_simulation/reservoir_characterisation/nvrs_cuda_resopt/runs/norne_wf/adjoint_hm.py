@@ -456,9 +456,16 @@ def main():
     # 1/k, so a few low-k cells dominated it (norms of 1e8 to 1e9) and every step was tiny.  The prior mean,
     # spread, bounds, PCA and DCT bases below are all in y; evaluate() gets k/maxK = exp(y).
     LOGK = a.kvar == "logk"
+    Km_lin = Km
+    # (2026-12-16, user) the same 1 mD floor as aREKI (NORNE_HM_KMIN), not 1e-3 mD
+    KMIN = float(os.environ.get("NORNE_HM_KMIN", "1.0"))
     if LOGK:
-        Km = np.log(np.clip(Km, 1e-3 / case.maxK, 1.0))
+        Km = np.log(np.clip(Km, KMIN / case.maxK, 1.0))
     x0 = np.concatenate([Km.mean(1), Pm.mean(1), Fl.mean(1)])
+    if LOGK:
+        # (2026-12-16) start from the same arithmetic-mean field as before, ln(mean k), not the geometric mean
+        # mean(ln k): members floored at 1e-3 mD pulled cells down and choked wells (misfit 2.1e7 vs 5.6e4)
+        x0[:case.na] = np.log(np.clip(Km_lin.mean(1), KMIN / case.maxK, 1.0))
     # sp = np.concatenate([np.maximum(Km.std(1), 1e-3), np.maximum(Pm.std(1), 5e-3), np.maximum(Fl.std(1), 0.1)])
     sp = np.concatenate([np.maximum(Km.std(1), 0.05 if LOGK else 1e-3), np.maximum(Pm.std(1), 5e-3), np.maximum(Fl.std(1), 0.1)])
     # lo = np.concatenate([np.full(case.na, 50.0 / case.maxK), np.full(case.na, 0.01), np.full(len(case.fnames), np.log(1e-4))])
@@ -466,7 +473,8 @@ def main():
     # 1e-3 mD for minK = 0 (the transmissibility gradient is undefined at k = 0); porosity in aREKI's
     # [Low_P, High_P] = [0.05, 0.5] (ensemble_generation.py); faults in [1e-4, 1]
     minK = float(np.ravel(sio.loadmat(SUR / "data" / "conversions.mat")["minK"])[0])
-    lo = np.concatenate([np.full(case.na, max(minK, 1e-3) / case.maxK), np.full(case.na, 0.05), np.full(len(case.fnames), np.log(1e-4))])
+    # lo = np.concatenate([np.full(case.na, max(minK, 1e-3) / case.maxK), ...
+    lo = np.concatenate([np.full(case.na, max(minK, KMIN) / case.maxK), np.full(case.na, 0.05), np.full(len(case.fnames), np.log(1e-4))])
     # hi = np.concatenate([np.full(case.na, 20000.0 / case.maxK), np.full(case.na, 0.6), np.zeros(len(case.fnames))])
     # (2026-12-16) aREKI's bounds: k/maxK <= 1 (maxK = 4914.8 mD, conversions.mat), porosity <= 0.6, faults <= 1;
     # its lower k bound is minK = 0, here minn = 50 mD (a zero k has no log-gradient)
@@ -495,11 +503,11 @@ def main():
         mc = kc[case.act] if kc.max() <= 1.0 + 1e-6 else kc[case.act] / case.maxK
         n_low = int((mc <= 0).sum())
         # xs = np.clip(np.concatenate([mc, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
-        mcy = np.log(np.clip(mc, 1e-3 / case.maxK, 1.0)) if LOGK else mc
+        mcy = np.log(np.clip(mc, KMIN / case.maxK, 1.0)) if LOGK else mc
         xs = np.clip(np.concatenate([mcy, pc[case.act], np.log(np.clip(fc, 1e-4, 1.0))]), lo, hi)
         say(f"  start = {'champion of the HM competition (aREKI best)' if a.start == 'champion' else 'aREKI mean'}: {Path(src).name}")
         if n_low:
-            say(f"  {n_low} active cells of the start model are at 0 mD (aREKI's minK); they start at 1e-3 mD")
+            say(f"  {n_low} active cells of the start model are at 0 mD (aREKI's minK); they start at the floor")
     else:
         say("  start = prior mean")
     np.savez_compressed(work / "start_model.npz", x=to_real(xs))
