@@ -346,10 +346,23 @@ def read_plan_wells(out: Path, plan: Plan) -> Profile:
     z = np.zeros(len(t))
     qo, qg, qw = (col(k, pr) for k in ("WOPR", "WGPR", "WWPR"))
     qi = col("WWIR", ij)
-    if qo is None:
+    # if qo is None:
+    #     raise RuntimeError(f"the plan's producers {pr} are not in {smry} (summary section)")
+    # return Profile(t, qo, z if qg is None else qg, z if qw is None else qw, z if qi is None else qi,
+    #                plan.n_prod, plan.n_inj)
+    if qo is None and pr:
         raise RuntimeError(f"the plan's producers {pr} are not in {smry} (summary section)")
-    return Profile(t, qo, z if qg is None else qg, z if qw is None else qw, z if qi is None else qi,
-                   plan.n_prod, plan.n_inj)
+    # (2026-12-16) the field's rates from the same file, for a field-level objective (the new wells take oil from
+    # the history producers, so their own NPV is not the field's gain); a plan with no wells gives the field alone
+
+    def fcol(key):
+        v = vec.get(key)
+        if v is None:
+            return z
+        return v.iloc[find_first_numeric_row(v):].to_numpy(float)[:, 0]
+    fld = {"t": t, **{k: fcol(k) for k in ("FOPR", "FGPR", "FWPR", "FWIR")}}
+    return Profile(t, z if qo is None else qo, z if qg is None else qg, z if qw is None else qw,
+                   z if qi is None else qi, plan.n_prod, plan.n_inj, extra={"field": fld})
 
 
 def read_rsm_profile(rsm: Path, plan: Plan) -> Profile:

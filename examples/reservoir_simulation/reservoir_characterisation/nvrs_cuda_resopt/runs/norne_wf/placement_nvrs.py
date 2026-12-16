@@ -39,6 +39,10 @@ YAML = H / "placement.yaml"
 T0 = time.time()
 MAX_S = 60.0 * float(os.environ.get("NORNE_PLACE_MAX_MIN", "55"))
 GA_S = 60.0 * float(os.environ.get("NORNE_PLACE_GA_MIN", "22"))
+# (2026-12-16) objective: "field" = NPV of the whole field with the plan minus that of the history wells alone (one
+# extra run at the start); "wells" = the new wells' own NPV, as before. The new wells took more oil from the history
+# producers than they added (the 15 Dec plan: wells +935.9 M$, field -993.5 M$), so the field's gain is the default.
+OBJ = os.environ.get("NORNE_PLACE_OBJECTIVE", "field").strip().lower()
 LINE = "-" * 78
 
 
@@ -62,6 +66,7 @@ class Pool:
                 self.q.put(make_forward(g, s))
         self.n_par = len(gpus) * slots
         self.cache, self.lock, self.n_runs, self.run_s = {}, threading.Lock(), 0, []
+        self.score = None  # profile -> (J, info); None: the new wells' own NPV
 
     @staticmethod
     def key(plan):
@@ -75,7 +80,9 @@ class Pool:
         fwd = self.q.get()
         t = time.time()
         try:
-            J, info = self._npv(fwd(plan), self.econ)
+            # J, info = self._npv(fwd(plan), self.econ)
+            prof = fwd(plan)
+            J, info = self.score(prof) if self.score else self._npv(prof, self.econ)
         except Exception as ex:  # a failed run is a bad plan, not the end of the search
             J, info = -1e30, {"error": str(ex)[:300], "feasible": False, "penalty": 0.0}
         finally:
@@ -127,6 +134,33 @@ def main():
                                   keep_history=True, prod_orat=orat0, workdir=wroot / f"gpu{g}_slot{s}")
     pool = Pool(mk, econ, gpus, slots)
 
+    # field-level objective: the history wells alone, once, then each plan scored by what it adds to the field
+    import dataclasses
+    from resopt.optim.npv import Profile, npv as _npv
+    econ_f = dataclasses.replace(econ, water_treatment_capacity=1e30, injection_capacity=1e30,
+                                 penalty_water=0.0, penalty_inj=0.0)  # the history alone exceeds the field limits
+    base_npv, base_msg = None, ""
+    if OBJ == "field":
+        empty = Plan([])
+        empty.schedule = lambda *a, **k: ""  # the history schedule, nothing added
+        f0 = pool.q.get()
+        try:
+            fb = f0(empty).extra["field"]
+        finally:
+            pool.q.put(f0)
+        base_npv = _npv(Profile(fb["t"], fb["FOPR"], fb["FGPR"], fb["FWPR"], fb["FWIR"], 0, 0), econ_f)[0]
+        base_msg = f"  {'field NPV, history wells alone':34s} {base_npv / 1e6:,.1f} M$ (one NVRS-CUDA run, {elapsed() / 60:.1f} min)"
+
+        def score(prof):
+            J, info = _npv(prof, econ)  # the new wells: water limits, penalty, feasibility as before
+            f = prof.extra["field"]
+            fp = Profile(f["t"], f["FOPR"], f["FGPR"], f["FWPR"], f["FWIR"], prof.n_prod, prof.n_inj)
+            gain = _npv(fp, econ_f)[0] - base_npv
+            info.update(wells_npv=J + info["penalty"], field_gain=gain, field_npv=gain + base_npv,
+                        field_oil=float(np.sum(fp.qo * np.diff(np.concatenate([[0.0], fp.t])))))
+            return gain - info["penalty"], info
+        pool.score = score
+
     (nx, ny, nz), act, _, perm, _ = pipeline.case_grid()
     act = act.reshape(nz, ny, nx).transpose(2, 1, 0)
     perm = perm.reshape(nz, ny, nx).transpose(2, 1, 0)
@@ -150,8 +184,14 @@ def main():
     say(f"  {'wells':34s} {c['n_producers']} producers, {c['n_injectors']} injectors")
     say(f"  {'producer oil target / BHP floor':34s} {orat0:.0f} sm3/day / 150 bar")
     say(f"  {'horizon':34s} {t_end:.0f} days, history wells kept")
-    say(f"  {'water limits (prod / inj)':34s} {econ.water_treatment_capacity:.0f} / {econ.injection_capacity:.0f} sm3/day")
-    say(f"  {'time cap (GA / total)':34s} {GA_S / 60:.0f} / {MAX_S / 60:.0f} min\n" + LINE)
+    # say(f"  {'water limits (prod / inj)':34s} {econ.water_treatment_capacity:.0f} / {econ.injection_capacity:.0f} sm3/day")
+    say(f"  {'water limits, new wells (prod / inj)':34s} {econ.water_treatment_capacity:.0f} / {econ.injection_capacity:.0f} sm3/day")
+    say(f"  {'objective':34s} " + ("field NPV gain over the history wells alone" if OBJ == "field" else "the new wells' own NPV"))
+    # say(f"  {'time cap (GA / total)':34s} {GA_S / 60:.0f} / {MAX_S / 60:.0f} min\n" + LINE)
+    say(f"  {'time cap (GA / total)':34s} {GA_S / 60:.0f} / {MAX_S / 60:.0f} min")
+    if base_msg:
+        say(base_msg)
+    say(LINE)
 
     best = {"J": -1e30, "plan": None, "info": None, "feasible": False, "stage": ""}
 
@@ -296,8 +336,15 @@ def main():
     (opt / "placement_nvrs.json").write_text(json.dumps(
         {"minutes": round(elapsed() / 60, 1), "nvrs_runs": pool.n_runs, "run_seconds_mean": float(rs.mean()) if len(rs) else None,
          "gpus": gpus, "slots_per_gpu": slots, "stop": stop, "best_stage": best["stage"], "feasible": best["feasible"],
-         "npv": J, "npv_without_penalty": unpenalised(J, info), "wells": wells, "ga_history": hist}, indent=1, default=float))
+         "npv": J, "npv_without_penalty": unpenalised(J, info), "wells": wells, "ga_history": hist,
+         "objective": OBJ, "field_npv_history_alone": base_npv}, indent=1, default=float))
     say(LINE + "\n  Placement answer (an NVRS-CUDA result)\n" + LINE)
+    if OBJ == "field":
+        for k, v in (("objective", "field NPV gain over the history wells alone"),
+                     ("field gain", f"{info.get('field_gain', 0) / 1e6:,.1f} M$"),
+                     ("field NPV with / without plan", f"{info.get('field_npv', 0) / 1e6:,.1f} / {(base_npv or 0) / 1e6:,.1f} M$"),
+                     ("new wells' own NPV", f"{info.get('wells_npv', 0) / 1e6:,.1f} M$")):
+            say(f"  {k:30s} {v}")
     for k, v in (("NPV", f"{J / 1e6:,.1f} M$"), ("within the water limits", "yes" if best["feasible"] else "no"),
                  ("found by", best["stage"]), ("revenue", f"{info.get('revenue', 0) / 1e6:,.1f} M$"),
                  ("water cost", f"{info.get('water_cost', 0) / 1e6:,.1f} M$"),

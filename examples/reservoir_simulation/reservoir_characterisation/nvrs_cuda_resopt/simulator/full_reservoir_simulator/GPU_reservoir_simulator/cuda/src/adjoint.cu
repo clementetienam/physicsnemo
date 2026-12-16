@@ -325,6 +325,7 @@ void Adjoint::record(const Reservoir& r, double t0, double dt) {
   AdjRecord a;
   a.t0 = t0;
   a.dt = dt;
+  a.sched = cur_sched;
   a.u.resize(n);
   a.uo.resize(n);
   cudaMemcpy(a.u.data(), r.u, sizeof(Real) * n, cudaMemcpyDeviceToHost);
@@ -357,6 +358,11 @@ void Adjoint::prepare_objective() {
   objective = 0;
   for (const AdjRecord& a : rec) t_total += a.dt;
   dF.assign(rec.size(), {});
+  if (const char* nv = std::getenv("NVRS_ADJ_NPV"); nv && *nv) {
+    // Field cash flow: evaluated, with its dF/du, inside the backward pass (2026-12-16).
+    objective_name = "field NPV sum dt (1+r)^(-t/365) (po Qo + pg Qg - cwp Qw - cwi Qinj)";
+    return;
+  }
   if (const char* wo = std::getenv("NVRS_ADJ_WELLOBS"); wo && *wo) {
     // Well-data misfit: evaluated, with its dF/du, inside the backward pass at each
     // observed substep (it needs the completion rates, which need assemblies).
@@ -711,6 +717,54 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
         q[i] = -((double)hb_b[i] - (double)hb_a[i]) / (double)eps_w;  // b = -R
       }
   };
+  // --- field NPV objective and well-control gradients (2026-12-16) ----------------------
+  const char* npv_env = std::getenv("NVRS_ADJ_NPV");
+  const bool npv_mode = npv_env && *npv_env;
+  double npv_v[8] = {0, 0, 0, 0, 0, 0.158987294928, 0.0283168466, 0.158987294928};
+  if (npv_mode) {
+    std::string t(npv_env);
+    std::replace(t.begin(), t.end(), ',', ' ');
+    std::istringstream is(t);
+    for (int k = 0; k < 8 && (is >> npv_v[k]); ++k) {}
+  }
+  // per surface unit of the simulator: oil, water, gas (the completion-rate order), injection
+  const double coef[3] = {npv_v[0] * npv_v[5], -npv_v[2] * npv_v[7], npv_v[1] * npv_v[6]};
+  const double cinj = npv_v[3] * npv_v[7];
+  auto cash_of = [&](const std::vector<double>& q, const std::vector<int>& cl) {
+    double v = 0;
+    for (int c : cl)
+      for (int k = 0; k < bs && k < 3; ++k) v += coef[k] * q[(size_t)bs * c + k];
+    return v;
+  };
+  std::vector<std::string> ctrl_wells;
+  if (const char* ce = std::getenv("NVRS_ADJ_CTRL"); ce && *ce) {
+    std::string t(ce);
+    std::replace(t.begin(), t.end(), ',', ' ');
+    std::istringstream is(t);
+    for (std::string w; is >> w;) ctrl_wells.push_back(w);
+  }
+  // NVRS_ADJ_OBJONLY=1: the objective alone, no transposed solves (finite-difference runs)
+  const bool obj_only = std::getenv("NVRS_ADJ_OBJONLY") && std::getenv("NVRS_ADJ_OBJONLY")[0] == '1';
+  const double eps_c = std::getenv("NVRS_ADJ_CTRL_EPS") ? std::atof(std::getenv("NVRS_ADJ_CTRL_EPS")) : 1e-3;
+  struct CtrlOut { int s, sched; double t0, dt; int well; double direct, total; };
+  std::vector<CtrlOut> ctrl_out;
+  long long ctrl_skipped = 0;
+  auto restore_schur = [&](const AdjRecord& a) {
+    if (r.well_schur && r.well_schur_enabled) {
+      const int ns = std::min((int)a.schur.size(), r.well_schur_capacity);
+      if (ns > 0)
+        cudaMemcpy(r.well_schur, a.schur.data(), sizeof(WellSchurEntry) * ns, cudaMemcpyHostToDevice);
+      r.well_schur_count = ns;
+      r.well_schur_groups = ns > 0 ? a.schur_groups : 0;
+    }
+  };
+  if (rank == 0 && npv_mode)
+    std::printf("  [adjoint] NPV objective: po %.6g pg %.6g cwp %.6g cwi %.6g r %.4g; units %.6g %.6g %.6g\n",
+                npv_v[0], npv_v[1], npv_v[2], npv_v[3], npv_v[4], npv_v[5], npv_v[6], npv_v[7]);
+  if (rank == 0 && !ctrl_wells.empty())
+    std::printf("  [adjoint] control gradients for %zu well(s), eps %.1e%s\n", ctrl_wells.size(), eps_c,
+                well_update ? "" : " -- no well-update hook, skipped");
+
   long long n_obs_used = 0;
   const Real tol_save = (Real)1e-4;
   solver.set_tolerance((Real)1e-7);
@@ -828,6 +882,72 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       }
     }
 
+    // Field NPV at this substep and its dF/du (before the base assembly, as above).
+    // Producer completion rates at fixed wells give the frozen-well part; wells on a rate
+    // target also move their eliminated BHP g with the state (WELLSCHUR entries carry
+    // dg/du), so dF/du += (dF/dg) dg/du with dF/dg from one assembly with every producer
+    // completion's pwf shifted.
+    const double wdt = a.dt * std::pow(1.0 + npv_v[4], -(a.t0 + a.dt) / 365.0);
+    std::vector<std::pair<int, double>> dFn;
+    if (npv_mode) {
+      std::vector<int> cl;
+      double qinj = 0;
+      for (int c = 0; c < cells; ++c) {
+        if (wfull[c].is_prod) cl.push_back(c);
+        if (wfull[c].is_inj) qinj += (double)wfull[c].qw_inj;
+      }
+      std::vector<double> q0((size_t)n, 0.0), qv((size_t)n, 0.0);
+      std::vector<Real> hh(cells);
+      completion_rates(q0, cl);
+      objective += wdt * (cash_of(q0, cl) - cinj * qinj);
+      if (obj_only) continue;
+      std::unordered_map<int, double> acc;
+      cudaMemcpy(d_ub, a.u.data(), sizeof(Real) * n, cudaMemcpyHostToDevice);
+      for (int v = 0; v < bs; ++v) {
+        k_perturb_col<<<nb(cells), kT>>>(r.u, d_ub, d_h, cells, bs, v);
+        completion_rates(qv, cl);
+        cudaMemcpy(hh.data(), d_h, sizeof(Real) * cells, cudaMemcpyDeviceToHost);
+        for (int c : cl) {
+          double sv = 0;
+          for (int k = 0; k < bs && k < 3; ++k) {
+            const size_t i = (size_t)bs * c + k;
+            sv += coef[k] * (qv[i] - q0[i]);
+          }
+          if (sv != 0) acc[bs * c + v] += wdt * sv / (double)hh[c];
+        }
+        cudaMemcpy(r.u, d_ub, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
+      }
+      if (!a.schur.empty() && !(std::getenv("NVRS_ADJ_NOGDU") && std::getenv("NVRS_ADJ_NOGDU")[0] == '1')) {
+        std::unordered_map<int, int> grp;
+        for (const auto& e : a.schur) grp[e.cell] = e.group;
+        const double dpw = 1.0;  // psi; the rates are linear in pwf at a fixed state
+        for (int c : cl) wfull[c].pwf += (Real)dpw;
+        completion_rates(qv, cl);
+        for (int c : cl) wfull[c].pwf -= (Real)dpw;
+        upload_wells(1);
+        std::unordered_map<int, double> dFdg;
+        for (int c : cl) {
+          auto it = grp.find(c);
+          if (it == grp.end()) continue;
+          double sv = 0;
+          for (int k = 0; k < bs && k < 3; ++k) {
+            const size_t i = (size_t)bs * c + k;
+            sv += coef[k] * (qv[i] - q0[i]);
+          }
+          dFdg[it->second] += wdt * sv / dpw;
+        }
+        for (const auto& e : a.schur) {
+          auto it = dFdg.find(e.group);
+          if (it == dFdg.end()) continue;
+          for (int v = 0; v < bs && v < 3; ++v)
+            if (e.dg_du[v] != 0) acc[bs * e.cell + v] += it->second * (double)e.dg_du[v];  // mode 0: g = BHP
+        }
+      }
+      dFn.assign(acc.begin(), acc.end());
+      r.assembly_pvt_ready = 0;
+    }
+
+    if (obj_only) continue;
     // base assembly: J_n and -R_n
     assemble_blackoil(r, sys);
     cudaMemcpy(d_b0, sys.b, sizeof(Real) * n, cudaMemcpyDeviceToDevice);
@@ -854,6 +974,7 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
     cudaMemcpy(carry.data(), d_carry, sizeof(Real) * n, cudaMemcpyDeviceToHost);
     for (const auto& e : dF[s]) rhs[e.first] -= (Real)e.second;
     for (const auto& e : dFw) rhs[e.first] -= (Real)e.second;
+    for (const auto& e : dFn) rhs[e.first] -= (Real)e.second;
     for (int i = 0; i < n; ++i) rhs[i] -= carry[i];
     // Unit max-norm right-hand side; lambda is rescaled after the solve.  The
     // raw rhs is O(dt/T/n_completions) ~ 1e-5 against Jacobian entries ~ 1e5.
@@ -960,6 +1081,46 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
     sys.well_schur = ws;
     sys.well_schur_count = wsc;
     solver.invalidate_amg();
+
+    // well controls: dF/dlog(target) = direct (cash flow at fixed u) - lambda^T (b+ - b-)/(2 eps),
+    // b+- after the simulator's own well update at this substep's state with the target
+    // scaled by 1 +- eps (2026-12-16)
+    if (!ctrl_wells.empty() && well_update && a.sched >= 0) {
+      std::vector<WellCell> wnow(cells);
+      for (size_t iw = 0; iw < ctrl_wells.size(); ++iw) {
+        double val[2] = {0, 0}, dir[2] = {0, 0};
+        bool ok = true;
+        for (int sg = 0; sg < 2 && ok; ++sg) {
+          upload_wells(1);
+          restore_schur(a);
+          if (!well_update(a.sched, ctrl_wells[iw], sg ? 1 - eps_c : 1 + eps_c)) { ok = false; break; }
+          r.assembly_pvt_ready = 0;
+          assemble_blackoil(r, sys);
+          val[sg] = dot_diff(sys.b);
+          if (npv_mode) {
+            cudaMemcpy(wnow.data(), r.wellcells, sizeof(WellCell) * cells, cudaMemcpyDeviceToHost);
+            std::swap(wfull, wnow);
+            std::vector<int> clp;
+            double qi = 0;
+            for (int c = 0; c < cells; ++c) {
+              if (wfull[c].is_prod) clp.push_back(c);
+              if (wfull[c].is_inj) qi += (double)wfull[c].qw_inj;
+            }
+            std::vector<double> qq((size_t)n, 0.0);
+            completion_rates(qq, clp);
+            dir[sg] = wdt * (cash_of(qq, clp) - cinj * qi);
+            std::swap(wfull, wnow);
+          }
+        }
+        if (!ok) { ++ctrl_skipped; continue; }
+        const double g_dir = (dir[0] - dir[1]) / (2 * eps_c);
+        const double g_adj = -(val[0] - val[1]) / (2 * eps_c);
+        ctrl_out.push_back({s, a.sched, a.t0, a.dt, (int)iw, g_dir, g_dir + g_adj});
+      }
+      upload_wells(1);
+      restore_schur(a);
+      r.assembly_pvt_ready = 0;
+    }
 
     // per-cell parameters: every connection pair (one assembly per colour), every
     // completion's WI and every cell's pore volume (one assembly each)
@@ -1091,6 +1252,21 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
       std::printf("  [adjoint] well-data objective: %lld of %zu observations matched to substeps\n",
                   n_obs_used, wobs.size());
     }
+    if (!ctrl_wells.empty()) {
+      std::ofstream g(out_dir + "/adjoint_controls.txt");
+      g.precision(12);
+      g << "# dF/dlog(target) per substep: substep sched t0_days dt_days well direct total\n";
+      std::vector<double> tot(ctrl_wells.size(), 0.0);
+      for (const auto& o : ctrl_out) {
+        g << o.s << " " << o.sched << " " << o.t0 << " " << o.dt << " " << ctrl_wells[o.well] << " "
+          << o.direct << " " << o.total << "\n";
+        tot[o.well] += o.total;
+      }
+      for (size_t iw = 0; iw < ctrl_wells.size(); ++iw)
+        std::printf("  [adjoint] dF/dlog(target) %s over the run: %.6e\n", ctrl_wells[iw].c_str(), tot[iw]);
+      std::printf("  [adjoint] control gradients: %zu (substep, well) pairs, %lld not open\n",
+                  ctrl_out.size(), ctrl_skipped);
+    }
     if (cells_mode) {
       std::vector<double> Gp(pair_c.size()), Gw(cells), Gv(cells);
       if (!pair_c.empty()) cudaMemcpy(Gp.data(), d_Gpair, sizeof(double) * pair_c.size(), cudaMemcpyDeviceToHost);
@@ -1112,6 +1288,7 @@ void Adjoint::backward(Reservoir& r, DeviceLinearSystem& sys, CprSolver& solver,
                 "entries without a mirror; %.1f s; objective %.6f psi; gradient written to %s\n",
                 rec.size(), nsolves, lin_iters, notconv, nsolves ? res_sum / nsolves : 0.0,
                 res_max, missing, secs, objective, path.c_str());
+    std::printf("  [adjoint] objective %.12e\n", objective);
   }
 
   cudaFree(bk_a); cudaFree(bk_p); cudaFree(bk_d); cudaFree(bk_w); cudaFree(d_dmap); cudaFree(d_aP);

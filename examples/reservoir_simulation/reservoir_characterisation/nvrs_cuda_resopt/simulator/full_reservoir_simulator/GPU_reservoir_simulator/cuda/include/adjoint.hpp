@@ -47,6 +47,7 @@
 // multiplier at start-up, for checking the gradient by finite differences.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,7 @@ struct AdjRecord {
   // maxima).  Substep n was assembled with substep n-1's, so the backward pass
   // restores the previous record's (or the initial snapshot for the first).
   std::vector<double> hist;
+  int sched = -1;                // schedule record in force (well controls), -1 unknown
 };
 
 struct Adjoint {
@@ -89,6 +91,21 @@ struct Adjoint {
   // ((p - value)/sigma)^2 at the substep ending at t.  Otherwise the
   // time-averaged well-block pressure.
   void prepare_objective();
+
+  // Well controls (2026-12-16).  NVRS_ADJ_NPV="po,pg,cwp,cwi,r[,fo,fg,fw]" makes F the
+  // discounted cash flow of the field, sum_n dt_n (1+r)^(-t_n/365) (po fo Qo + pg fg Qg
+  // - cwp fw Qw - cwi fw Qinj), Q the field's surface rates at substep n (f: simulator
+  // unit -> priced unit).  NVRS_ADJ_CTRL="W1,W2,..." writes dF/dlog(target) of those wells
+  // per substep (<out_dir>/adjoint_controls.txt): the simulator's own well update is re-run
+  // at the recorded state with the target scaled by 1 +- eps, so the rate split over the
+  // completions and a switch to the pressure limit are the forward's.
+  int cur_sched = -1;            // set by main before record()
+  // Scale one well's targets at schedule record `sched` by `factor`, re-run the well
+  // update at the current state, restore the targets.  Returns 1 injector, 2 producer,
+  // 0 when the well is not open there.
+  std::function<int(int sched, const std::string& well, double factor)> well_update;
+  // Local completion cells of a well at a schedule record.
+  std::function<std::vector<int>(int sched, const std::string& well)> well_cells;
 
   // groups: per-cell layer index (or -1); call once after the reservoir exists.
   void init(const Reservoir& r, const DeviceLinearSystem& sys,
