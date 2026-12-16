@@ -529,6 +529,8 @@ def main():
     class Budget(Exception):
         pass
 
+    retry = [False]  # (2026-12-16) the row is the shorter retry step of the same iteration ("5/10 r")
+
     def fg(z):
         x = np.clip(x0 + sp * z, lo, hi)
         tag = f"E{len(hist):03d}"
@@ -538,7 +540,8 @@ def main():
         try:
             F, g, dt, out = evaluate(x, tag)
         except RuntimeError as e:
-            say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | run failed: {e}")
+            # say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | run failed: {e}")
+            say(f"  {it[0] + 1:>4d}/{a.iters:<2d}{' r' if retry[0] else '  '} | {tag} | run failed: {e}")
             J = 1e3 * max(best["J"] if np.isfinite(best["J"]) else 1e6, 1.0)
             hist.append({"tag": tag, "J": J, "failed": True})
             return J, np.zeros_like(z)
@@ -548,7 +551,8 @@ def main():
         hist.append({"tag": tag, "F": F, "reg": reg, "J": J, "gnorm": float(np.linalg.norm(gz)), "time": dt})
         # say(f"  {tag}  data misfit {F:13.6g}   prior term {reg:11.5g}   J {J:13.6g}   |grad| {np.linalg.norm(gz):10.4g}   {dt:5.0f} s")
         J0 = hist[0].get("J", J)
-        say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | {F:12.5g} | {reg:11.4g} | {J:12.5g} | {J / J0:7.3f} | "
+        # say(f"  {it[0] + 1:>4d}/{a.iters:<4d} | {tag} | {F:12.5g} |
+        say(f"  {it[0] + 1:>4d}/{a.iters:<2d}{' r' if retry[0] else '  '} | {tag} | {F:12.5g} | {reg:11.4g} | {J:12.5g} | {J / J0:7.3f} | "
             f"{np.linalg.norm(gz):9.1f} | {dt:6.0f} s | {(time.time() - t_start) / 60:6.1f} m | {'*' if J < best['J'] else '':^4s} |")
         if J < best["J"]:
             best.update(J=J, F=F, x=x.copy(), tag=tag)
@@ -557,19 +561,19 @@ def main():
         return J, gz
 
     zlo, zhi = (lo - x0) / sp, (hi - x0) / sp
-    # say(f"  L-BFGS-B, at most {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost\n" + LINE)
+    # say(f"  L-BFGS-B, at most {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     if a.method == "dv08":
         say(f"  Dorn & Villegas (Inverse Problems 24, 2008), pixel-by-pixel case (one region, no level set):\n"
             f"  J = 1/2 |R(K)|^2 (21); gradient R'(K)*R(K) from the NVRS-CUDA adjoint (18); well cells held (known from logs);\n"
             f"  gradient projected to W1 by (alpha I - beta Laplacian)^-1, alpha {a.sob_alpha:g}, beta {a.sob_beta:g} (35);\n"
             f"  K(t + tau) = K(t) - tau C grad (31), C per group (perm, porosity, faults); tau by Armijo and strong Wolfe\n"
-            f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost\n" + LINE)
+            f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     elif a.method == "dorn":
         say(f"  propagation-backpropagation (Dorn; Villegas et al.): forward run, adjoint back-propagation of the residual,\n"
             f"  step tau = lambda (J - J*) / |g|^2 with J* = N_obs / 2 = {0.5 * n_obs:.0f} (noise level), lambda = {a.relax:g};\n"
             f"  Armijo (c1 1e-4) and strong Wolfe (c2 0.9) on every step, the slope from the run's own adjoint gradient;\n"
             f"  Armijo fails: one cubic step; Wolfe fails: lambda x2 (too short) or x0.5 (overshoot). 1 run, 2 at most\n"
-            f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost\n" + LINE)
+            f"  {a.iters} iterations, {a.budget_min:.0f} minutes; * in the best column marks a new lowest cost; r marks a shorter retry step of the same iteration\n" + LINE)
     else:
         say(f"  L-BFGS with an Armijo test and one cubic step, at most 2 NVRS-CUDA runs an iteration, {a.iters} iterations, "
             f"{a.budget_min:.0f} minutes\n  * in the best column marks a new lowest cost\n" + LINE)
@@ -715,7 +719,9 @@ def main():
                 t = cubic(Jb, d0, Jn, d1)
                 lam *= t
                 p = proj(zb + t * p) - zb
+                retry[0] = True
                 Jn, gn = fg(zb + p)
+                retry[0] = False
                 d1 = float(gn @ p) / t if t > 0 else d1
                 if Jn >= Jb:
                     lam *= 0.5
@@ -741,7 +747,9 @@ def main():
             if J1 > J + 1e-4 * (g @ p):
                 t = cubic(J, g @ p, J1, g1 @ p)
                 p = proj(z + t * p) - z
+                retry[0] = True
                 J1, g1 = fg(z + p)
+                retry[0] = False
                 if J1 >= J:
                     say(f"  {k + 2:>4d}/{a.iters:<4d} | no lower cost along the direction: stopped")
                     break
