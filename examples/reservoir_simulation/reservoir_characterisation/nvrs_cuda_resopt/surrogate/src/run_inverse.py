@@ -684,6 +684,15 @@ def main(cfg: DictConfig) -> None:
         _tdist.barrier()
         _rk = _tdist.get_rank()
         _tdist.destroy_process_group()
+        # (2026-12-16) PhysicsNeMo's atexit DistributedManager.cleanup would destroy the group a second time
+        # and print "AssertionError: Process group cannot be None" (harmless); drop that hook
+        try:
+            import atexit
+            from physicsnemo.distributed import DistributedManager as _DM
+            atexit.unregister(_DM.cleanup)
+            atexit.unregister(_DM.__dict__.get("cleanup"))  # registered as the staticmethod object itself
+        except Exception:
+            pass
         if _rk != 0:
             logger.info(f"  rank {_rk}: HM done, the analysis continues on rank 0 alone; leaving")
             del ensemble, ensemblep, ensemblef, ensemble_dict
