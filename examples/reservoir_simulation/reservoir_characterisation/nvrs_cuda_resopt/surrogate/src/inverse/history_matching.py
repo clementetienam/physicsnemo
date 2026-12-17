@@ -485,7 +485,7 @@ def run_history_matching_loop(
             return _ME.get("v")
         _ME["done"] = True
         _cs = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
-        if str(_cs.get("model_error", "No")).lower() not in ("yes", "true", "1"):
+        if str(_cs.get("model_error", "Yes")).lower() not in ("yes", "true", "1"):  # (user 2026-12-17: always C_m) was "No"
             return None
         f_ = to_absolute_path("../RESULTS/MODEL_ERROR/model_error.npz")
         n_d = int(np.asarray(True_data).size)
@@ -503,7 +503,7 @@ def run_history_matching_loop(
         b = R.mean(0)
         Rc = R - b
         # (user 2026-12-17) model_error_bias "No": C_m only, d not shifted by the mean residual
-        _use_b = str(_cs.get("model_error_bias", "Yes")).lower() in ("yes", "true", "1")
+        _use_b = str(_cs.get("model_error_bias", "No")).lower() in ("yes", "true", "1")  # (user 2026-12-17: always C_m) was "Yes"
         if not _use_b:
             b = np.zeros_like(b)
             if dist.rank == 0:

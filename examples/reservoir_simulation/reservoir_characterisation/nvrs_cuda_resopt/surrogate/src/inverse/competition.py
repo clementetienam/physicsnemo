@@ -286,7 +286,8 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
     one NVRS-CUDA run each, cached in RESULTS/MODEL_ERROR/model_error.npz (reused while the prior and the
     data are the same).  With several ranks, rank 0 (the one with NVRS-CUDA) runs them, the others wait for the file."""
     import shutil
-    n = int(cfg.get("model_error_runs", 10))   # prior members run in NVRS-CUDA, on top of the held-out members
+    # n = int(cfg.get("model_error_runs", 10))   # prior members run in NVRS-CUDA, on top of the held-out members
+    n = int(cfg.get("model_error_runs", 0))   # (user 2026-12-17) default 0: the held-out members alone, no extra NVRS-CUDA runs
     lam = float(cfg.get("model_error_shrink", 0.5))
     seed = int(cfg.get("model_error_seed", 0))
     P = np.atleast_2d(prior)
@@ -381,7 +382,7 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
     _sv = np.linalg.svd(R - b, compute_uv=False) if R.shape[0] > 1 else np.zeros(1)
     # (user 2026-12-17) model_error_bias "No": C_m only, the mean residual b is not taken off the data
     # (b from 10 held-out members pulled the posterior away from the truth); C_m stays the centred spread
-    _use_b = str(cfg.get("model_error_bias", "Yes")).lower() in ("yes", "true", "1")
+    _use_b = str(cfg.get("model_error_bias", "No")).lower() in ("yes", "true", "1")  # (user 2026-12-17: always C_m) was "Yes"
     b_meas = b
     if not _use_b:
         b = np.zeros_like(b)
@@ -697,7 +698,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # inverted by Woodbury.  Off unless competition_settings.model_error is "Yes".  The samplers use it; the
     # tables, champion picks and NVRS-CUDA checks keep the plain data RMSE.
     phi_s = phi
-    _me_on = str(cfg.get("model_error", "No")).lower() in ("yes", "true", "1")
+    _me_on = str(cfg.get("model_error", "Yes")).lower() in ("yes", "true", "1")  # (user 2026-12-17: always C_m) was "No"
     if _me_on and any((only == m_) or (only is None and _ents is not None and m_ in _ents) for m_ in SAMPLERS):
         try:
             phi_s = _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, log, write, me_pairs)

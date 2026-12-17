@@ -283,7 +283,10 @@ custom:
     # lbfgs_iters 25 (user 2026-12-12): each evaluation is one unpadded batch of 2k+1 = 61 members
     # competition_settings: {max_iter: 6, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}
 #   competition_settings: {max_iter: 20, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}  # aREKI up to 20 iterations (user 2026-12-13); champion_rule "rmse" for a field case (no true rock)
-    competition_settings: {max_iter: 10, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}  # aREKI at most 10 iterations (user 2026-12-15)
+#   competition_settings: {max_iter: 10, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim"}  # aREKI at most 10 iterations (user 2026-12-15)
+    # model error always on (user 2026-12-17): C = C_d + C_m, C_m from the surrogate's residuals on the held-out members
+    # (RESULTS/MODEL_ERROR), no bias (the bias pulled the posterior off), full scale, no extra NVRS-CUDA runs
+    competition_settings: {max_iter: 10, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim", model_error: "Yes", model_error_bias: "No", model_error_scale: 1.0, model_error_runs: 0}
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model
