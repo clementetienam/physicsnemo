@@ -69,9 +69,9 @@ nvrs_cuda_resopt/
 
 ## The browser app in one minute
 
-![The resopt GUI, tab by tab](docs/gui_tour.gif)
+![The resopt GUI: the front panel, the run viewer on Simulate, then the other steps](docs/gui_tour.gif)
 
-*The app opens on a front panel of modules; each opens as its own page (a **Click to open** button on every module), and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
+*The app opens on a front panel of modules. The tour then opens **Simulate**, whose run viewer browses to a folder and opens its run by itself, plays pressure and then water saturation over all 248 report steps in 3-D (WebGL, up to 60 steps a second), rotates the model and places a new well by clicking a cell, beside the well curves from the summary files. Each module opens as its own page; each opens as its own page (a **Click to open** button on every module), and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
 out-of-time test, history matching (aREKI, with the forward, the samplers and the adjoint as options), Bayesian
 HM, adjoint HM, well placement and the control adjoint. Start it with `bash startup.sh` and open
 `http://localhost:8770`; `#hm`, `#bayes` and the other step names in the address open that page directly.*
