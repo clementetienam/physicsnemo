@@ -107,6 +107,14 @@ network or from the closure $`S_o = 1 - S_w - S_g`$, which is what NVRS-CUDA its
 |---|---:|---:|---:|---:|
 | mean $`R^2`$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
 
+| Pressure and saturations: NVRS-CUDA, surrogate, difference (member 46) | $`R^2`$ and relative $`L^2`$ error over time |
+|:--:|:--:|
+| ![fields](surrogate/docs_figs/dec2026/forward_fields.gif) | ![R2 L2](surrogate/docs_figs/dec2026/forward_r2l2.png) |
+
+| Oil rate of every producer, NVRS-CUDA against the surrogate with the hybrid well model (member 46) |
+|:--:|
+| ![WOPR](surrogate/docs_figs/dec2026/forward_wopr.png) |
+
 **Well models and the out-of-time test.** Rates come from a learned well head $`g_\psi(u, m, q)`$; thirteen
 candidates (1-D FNO, LSTM, CCR mixtures of XGBoost and sparse GPs, an analytical Peaceman port and its
 learned correction) are scored per rate, and the per-rate winner forms the hybrid. Inside the history most
@@ -117,6 +125,10 @@ candidates tie; past day 3,312 they separate, and the closure decides more than 
 | inside the history, oil head | 0.97 | 0.78 | 0.96 |
 | past day 3,312, oil head | 0.48 | 0.91 | 0.86 |
 | past day 3,312, $`S_o = 1-S_w-S_g`$ | 0.71 | 0.89 | 0.84 |
+
+| Candidates ranked by $`R^2`$ past day 3,312 (member 100) | Oil rate past the history (dashed line: day 3,312) |
+|:--:|:--:|
+| ![ranking](surrogate/docs_figs/dec2026/oot_ranking.png) | ![OOT WOPR](surrogate/docs_figs/dec2026/oot_wopr.png) |
 
 **History matching.** With $`G`$ the surrogate and well head, $`C_d`$ the data noise and $`\Phi(m)=\tfrac12\|C_d^{-1/2}(G(m)-d)\|^2`$,
 aREKI (adaptive regularised ensemble Kalman inversion, Iglesias and Yang) updates 200 members,
@@ -137,6 +149,14 @@ $`\|G(m)-d\|/n_d`$:
 
 The Inside ensemble mean is the model that goes on. The AI best member fits the surrogate well but not the
 simulator, the usual sign of a surrogate being exploited.
+
+| Oil rate, prior ensemble (true data in red) | Oil rate, aREKI posterior ensemble |
+|:--:|:--:|
+| ![prior](surrogate/docs_figs/dec2026/hm_wopr_prior.png) | ![posterior](surrogate/docs_figs/dec2026/hm_wopr_posterior.png) |
+
+| Data RMSE per member and over the iterations (surrogate) | Permeability (mD): true, champion, posterior mean, prior mean |
+|:--:|:--:|
+| ![cost](surrogate/docs_figs/dec2026/hm_cost.png) | ![perm](surrogate/docs_figs/dec2026/hm_perm.png) |
 
 **Refinement in the simulator (optional).** Levenberg-Marquardt in NVRS-CUDA on a 125-run finite-difference
 Jacobian of low-frequency 3-D DCT and fault coefficients, from the aREKI mean,
