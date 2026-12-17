@@ -71,7 +71,7 @@ nvrs_cuda_resopt/
 
 ![The resopt GUI, tab by tab](docs/gui_tour.gif)
 
-*The app opens on a vertical list of the steps; each opens as its own page, and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
+*The app opens on a front panel of modules; each opens as its own page (a **Click to open** button on every module), and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
 out-of-time test, history matching (aREKI, with the forward, the samplers and the adjoint as options), Bayesian
 HM, adjoint HM, well placement and the control adjoint. Start it with `bash startup.sh` and open
 `http://localhost:8770`; `#hm`, `#bayes` and the other step names in the address open that page directly.*
@@ -94,11 +94,11 @@ $u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t
 encodings $\gamma$ of the step length and the time. Training (110 members, 10 held out; 300 epochs) always carries the
 black-oil residual,
 
-$$
+```math
 \mathcal{L}(\theta) = \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|^2
 + \lambda \sum_n \bigl\| R\bigl(\hat u_{n+1};\hat u_n\bigr)\bigr\|^2 ,
 \qquad R = \frac{\partial (\phi\, b_\alpha S_\alpha)}{\partial t} - \nabla\cdot\bigl(b_\alpha\lambda_\alpha \mathbf{K}\nabla\Phi_\alpha\bigr) - q_\alpha ,
-$$
+```
 
 and the model kept is the one with the lowest validation loss (2.76, epoch 252). Oil can come from its own
 network or from the closure $S_o = 1 - S_w - S_g$, which is what NVRS-CUDA itself uses.
@@ -121,10 +121,10 @@ candidates tie; past day 3,312 they separate, and the closure decides more than 
 **History matching.** With $G$ the surrogate and well head, $C_d$ the data noise and $\Phi(m)=\tfrac12\|C_d^{-1/2}(G(m)-d)\|^2$,
 aREKI (adaptive regularised ensemble Kalman inversion, Iglesias and Yang) updates 200 members,
 
-$$
+```math
 m_j^{(i+1)} = m_j^{(i)} + C_{mG}\bigl(C_{GG} + \alpha_i C_d\bigr)^{-1}\bigl(d + \sqrt{\alpha_i}\,\varepsilon_j - G(m_j^{(i)})\bigr) \circ \rho,
 \qquad \textstyle\sum_i \alpha_i^{-1} = 1,
-$$
+```
 
 with Gaspari-Cohn localisation $\rho$ around the wells and $k \ge 1$ mD so no completion closes. The forward
 runs only on the surrogate; NVRS-CUDA checks the best member and the ensemble mean once each. Data RMSE
@@ -157,9 +157,9 @@ History matching tab.
 GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
 gain over the history wells alone,
 
-$$
+```math
 \Delta\text{NPV} = \sum_n \frac{\Delta t_n}{(1+r)^{t_n/365}}\Bigl(p_o \Delta Q_o - c_w \Delta Q_w - c_{wi} \Delta Q_{wi}\Bigr) - C_{\text{capex}} .
-$$
+```
 
 89 runs (45 min, 82 s each) found no plan that pays: the best loses 295 M\$, because the new wells' oil
 (their own NPV 454 M\$ before 170 M\$ of capex) is mostly oil the field would have produced anyway.
