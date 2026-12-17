@@ -26,7 +26,12 @@ OUT = RES / "HM_BAYES"; OUT.mkdir(parents=True, exist_ok=True)
 REP = H / "reports"; REP.mkdir(parents=True, exist_ok=True)
 RUNS = [("aREKI", "INSIDE", "#2ca02c"), ("SMC", "SMC", "#1f5fbf"), ("SMC + model error", "SMC_ME", "#ff7f0e"),
         ("pCN", "PCN", "#9467bd"), ("MCMC", "MCMC", "#8c564b")]
-RUNS = [r for r in RUNS if (RES / f"HM_RESULTS_{r[1]}" / "HM_MODELS.joblib").exists()]
+def HD(tag):
+    """(user 2026-12-17) a sampler's results in HM_RESULTS/<method>; aREKI in HM_RESULTS_INSIDE; older runs HM_RESULTS_<method>."""
+    return RES / "HM_RESULTS" / tag if (RES / "HM_RESULTS" / tag / "HM_MODELS.joblib").exists() else RES / f"HM_RESULTS_{tag}"
+
+
+RUNS = [r for r in RUNS if (HD(r[1]) / "HM_MODELS.joblib").exists()]
 WELLS = ["B-1BH", "B-1H", "B-2H", "B-3H", "B-4BH", "B-4DH", "B-4H", "D-1CH", "D-1H", "D-2H", "D-3AH", "D-3BH",
          "D-4AH", "D-4H", "E-1H", "E-2AH", "E-2H", "E-3AH", "E-3CH", "E-3H", "E-4AH", "K-3H"]
 Q = {"WOPR": ("BBL/DAY", 1 / 6.289811), "WWPR": ("BBL/DAY", 1 / 6.289811), "WGPR": ("MSCF/DAY", 1000 / 35.314667)}
@@ -53,8 +58,8 @@ def png(fig):
 
 S = {}
 for name, tag, col in RUNS:
-    M = joblib.load(RES / f"HM_RESULTS_{tag}" / "HM_MODELS.joblib")
-    c = json.load(open(RES / f"HM_RESULTS_{tag}" / "COMPETITION" / "competition.json"))
+    M = joblib.load(HD(tag) / "HM_MODELS.joblib")
+    c = json.load(open(HD(tag) / "COMPETITION" / "competition.json"))
     rm = (c.get("rmse", {}).get("methods", {}) or {})
     rm = rm.get(name) or rm.get(name.split(" ")[0]) or (next(iter(rm.values())) if rm else {})
     nv = (c.get("overall_champion", {}) or {}).get("nvrs", {}) or {}
@@ -68,7 +73,7 @@ for name, tag, col in RUNS:
             m = y[sl] > 0
             s[f"cov_{q}_{lab}"] = float(np.mean((y[sl][m] >= lo[sl][m]) & (y[sl][m] <= hi[sl][m]))) if m.any() else None
         s[f"width_{q}"] = float(np.mean(hi[:NA] - lo[:NA]))
-    tr = RES / f"HM_RESULTS_{tag}" / "COMPETITION" / f"{name.split(' ')[0]}_trace.json"
+    tr = HD(tag) / "COMPETITION" / f"{name.split(' ')[0]}_trace.json"
     s["trace"] = json.load(open(tr)) if tr.exists() else None
     # (user 2026-12-17) the cost: misfit Phi = 1/2 ||Cd^-1/2 (G - d)||^2 and the data RMSE, prior and posterior
     mm = ((c.get("methods", {}) or {}).get(name) or (c.get("methods", {}) or {}).get(name.split(" ")[0]) or next(iter((c.get("methods", {}) or {}).values()), {})) or {}
@@ -146,7 +151,7 @@ TAGS = dict((r[0], r[1]) for r in RUNS)
 
 def mean_rock(n):
     for sub in ("MEAN_RESERVOIR_MODEL", "MEAN_CHAMPION_RESERVOIR_MODEL"):
-        f = RES / f"HM_RESULTS_{TAGS[n]}" / sub / f"{sub}.pkl.gz"
+        f = HD(TAGS[n]) / sub / f"{sub}.pkl.gz"
         if f.exists():
             with gzip.open(f, "rb") as h:
                 return np.asarray(pickle.load(h)["PERM"], float).ravel()
