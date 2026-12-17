@@ -733,8 +733,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         try:
             G0 = np.asarray(prior_G, float) if prior_G is not None else None
             if m == "SMC":
+                # r_ = smc_pcn_from_prior(_g, phi_s, _X0, max_temps=int(cfg.get("smc_temps", 12)),
+                #                         n_mutate=int(cfg.get("smc_moves", 2)), callback=_cb, G0=G0)
+                # (user 2026-12-17) smc_target (pCN acceptance the step adapts to) and smc_beta_min (step floor)
                 r_ = smc_pcn_from_prior(_g, phi_s, _X0, max_temps=int(cfg.get("smc_temps", 12)),
-                                        n_mutate=int(cfg.get("smc_moves", 2)), callback=_cb, G0=G0)
+                                        n_mutate=int(cfg.get("smc_moves", 2)), callback=_cb, G0=G0,
+                                        target=float(cfg.get("smc_target", 0.25)),
+                                        beta_min=float(cfg.get("smc_beta_min", 0.002)))
                 _txt = (f"reached t = 1 (the posterior) after {len(r_.temps) - 1} temperatures" if r_.t_final >= 1
                         else f"stopped at t = {r_.t_final:.3e} after {len(r_.temps) - 1} temperatures: the tempered "
                              f"posterior N(0, I) exp(-t Phi), not yet the full posterior")

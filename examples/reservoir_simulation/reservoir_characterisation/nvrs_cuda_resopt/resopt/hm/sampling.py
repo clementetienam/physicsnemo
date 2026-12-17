@@ -303,7 +303,9 @@ def _ess(lw):
 
 
 def smc_pcn_from_prior(g_fn, phi_of, Xi0, max_temps=25, n_mutate=3, ess_frac=0.5, beta=0.2, target=0.25,
-                       seed=0, callback=None, G0=None):
+                       seed=0, callback=None, G0=None, beta_min=0.002):
+    # (user 2026-12-17) beta_min: floor of the adapted pCN step (was fixed at 0.002); with a lower target
+    # acceptance and more moves the later temperatures keep exploring instead of only resampling
     rng = np.random.default_rng(seed)
     X = np.array(Xi0, float)
     P = len(X)
@@ -336,7 +338,8 @@ def smc_pcn_from_prior(g_fn, phi_of, Xi0, max_temps=25, n_mutate=3, ess_frac=0.5
             X[acc], G[acc], F[acc] = Xn[acc], Gn[acc], Fn[acc]
             a = float(acc.mean())
             accs.append(a)
-            beta = float(np.clip(beta * np.exp(a - target), 0.002, 1.0))
+            # beta = float(np.clip(beta * np.exp(a - target), 0.002, 1.0))
+            beta = float(np.clip(beta * np.exp(a - target), beta_min, 1.0))
         res.temps.append(t); res.accept.append(float(np.mean(accs))); res.ess.append(float(e))
         res.history.append(float(F.mean()))
         msg = (f"SMC temperature {k + 1}: t {t:.3e}, ESS {e:.0f}/{P}, {nd} distinct after resampling, pCN "
