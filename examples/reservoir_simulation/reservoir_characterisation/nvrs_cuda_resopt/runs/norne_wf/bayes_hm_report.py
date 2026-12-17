@@ -267,6 +267,51 @@ for n in names:
     st = S[n]["stats"]
     print(f"  {n:8s} {g(st.get('phi_best')):>12s} {g(st.get('phi_mean')):>12s} {g(st.get('sur_best')):>10s} {g(st.get('sur_mean')):>10s} {g(st.get('nvrs_best')):>10s} {g(st.get('nvrs_mean')):>10s}")
 
+# (user 2026-12-17) the model error itself: what SMC + model error assumes about the surrogate
+me_html = ""
+_mef = RES / "MODEL_ERROR" / "model_error.json"
+if _mef.exists():
+    MJ = json.load(open(_mef))
+    rws = MJ.get("rows", [])
+    trs = "".join(f"<tr><td>{r_['source']}</td><td>{r_['member']}</td><td>{r_['nvrs']:.4f}</td><td>{r_['surrogate']:.4f}</td>"
+                  f"<td><b>{r_['gap']:.4f}</b></td></tr>" for r_ in rws)
+    sv = np.asarray(MJ.get("sv", []), float)
+    share = (sv ** 2 / max(np.sum(sv ** 2), 1e-300)) if sv.size else sv
+    summ = [("residuals used (NVRS-CUDA vs surrogate)", f"{MJ.get('n_residuals')} ({sum(r_['source'] == 'held-out' for r_ in rws)} held-out members, "
+             f"{sum(r_['source'] == 'prior' for r_ in rws)} prior members)"),
+            ("data points n<sub>d</sub>", f"{MJ.get('n_d')}"),
+            ("bias b, size (data RMSE units)", f"{MJ.get('bias_rmse', 0):.4f}"),
+            ("model-error spread, RMS per datum", f"{MJ.get('resid_rms', 0):.4g}"),
+            ("data-noise spread, RMS per datum", f"{MJ.get('noise_rms', 0):.4g}"),
+            ("model-error variance / noise variance", f"{MJ.get('var_ratio', 0):.3g} x"),
+            ("C<sub>m</sub>", f"{MJ.get('shrink', 0.5):.2f} diagonal + {1 - MJ.get('shrink', 0.5):.2f} rank-{max(len(sv), 1)} (Woodbury)"),
+            ("prior misfit &Phi;, median, C<sub>d</sub> alone", f"{MJ.get('phi_prior_cd') or 0:,.0f}"),
+            ("prior misfit &Phi;, median, C<sub>d</sub> + C<sub>m</sub>", f"{MJ.get('phi_prior_me') or 0:,.0f}")]
+    stab = "".join(f"<tr><td>{a_}</td><td>{b_}</td></tr>" for a_, b_ in summ)
+    fig, ax = plt.subplots(1, 2, figsize=(13, 3.4))
+    if rws:
+        lab_ = [f"{'H' if r_['source'] == 'held-out' else 'P'}{r_['member']}" for r_ in rws]
+        x_ = np.arange(len(rws)); w_ = 0.27
+        for k_, (key_, col_, ll_) in enumerate((("nvrs", "#d62728", "NVRS-CUDA vs data"), ("surrogate", "#1f5fbf", "surrogate vs data"),
+                                                 ("gap", "#ff7f0e", "NVRS-CUDA vs surrogate"))):
+            v_ = [r_[key_] for r_ in rws]
+            b_ = ax[0].bar(x_ + (k_ - 1) * w_, v_, w_, color=col_, label=ll_)
+            ax[0].bar_label(b_, fmt="%.2f", fontsize=5, padding=1)
+        ax[0].set_xticks(x_, lab_, rotation=60, fontsize=7); ax[0].set_ylabel("data RMSE")
+        ax[0].set_title("each residual: H = held-out member, P = prior member"); ax[0].legend(frameon=False, fontsize=7)
+    if sv.size:
+        b_ = ax[1].bar(np.arange(1, sv.size + 1), 100 * share, color="#ff7f0e")
+        ax[1].bar_label(b_, fmt="%.0f%%", fontsize=7, padding=1)
+        ax[1].set_xlabel("direction of C_m (largest first)"); ax[1].set_ylabel("share of model-error variance (%)")
+        ax[1].set_title("how many directions the surrogate error lives in")
+    fig_me = png(fig)
+    me_html = (f"<h3>Model error: what SMC + model error assumes about the surrogate</h3>"
+               f"<p>d = G<sub>surrogate</sub>(m) + e<sub>model</sub> + &epsilon;, e<sub>model</sub> ~ N(b, C<sub>m</sub>), &epsilon; ~ N(0, C<sub>d</sub>). "
+               f"b and C<sub>m</sub> come from NVRS-CUDA minus surrogate on members the surrogate was not trained on; the sampler's misfit is "
+               f"&Phi; = &frac12;(d &minus; G &minus; b)<sup>T</sup>(C<sub>d</sub> + C<sub>m</sub>)<sup>&minus;1</sup>(d &minus; G &minus; b).</p>"
+               f"<table>{stab}</table><br><table><tr><th>source</th><th>member</th><th>NVRS-CUDA vs data</th><th>surrogate vs data</th>"
+               f"<th>NVRS-CUDA vs surrogate</th></tr>{trs}</table>{fig_me}")
+
 note = ""
 if "SMC" in S and S["SMC"]["stats"]["trace"]:
     note = f"<p><b>SMC:</b> {S['SMC']['stats']['trace'].get('note', '')}; {S['SMC']['stats']['trace'].get('n_forward', '?')} surrogate forwards, {S['SMC']['stats']['trace'].get('secs', 0) / 60:.0f} min.</p>"
@@ -279,6 +324,7 @@ noise C<sub>d</sub>, prior ensemble (200 members) and permeability floor. The sa
 prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi;)), &Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G(&xi;) &minus; d)&Vert;&sup2;.</p>
 {note}
 <h3>Cost: data misfit and data RMSE, prior and posterior</h3>{cost_table}{fig_cost}
+{me_html}
 <h3>Summary</h3>
 <table><tr><th rowspan=2>method</th><th colspan=2>surrogate data RMSE</th><th colspan=2>NVRS-CUDA data RMSE</th><th colspan=3>history R<sup>2</sup>, mean model</th><th colspan=3>P10-P90 coverage, history / forecast</th></tr>
 <tr><th>best</th><th>mean</th><th>best</th><th>mean</th>{''.join(f'<th>{q}</th>' for q in Q)}{''.join(f'<th>{q}</th>' for q in Q)}</tr>{rows}</table>

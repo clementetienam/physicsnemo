@@ -320,7 +320,7 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
     if R is None:
         # (user 2026-12-17) first the held-out members whose NVRS-CUDA runs are on disk (no new runs), then
         # n prior members (model_error_runs; 0 uses the held-out members alone)
-        rows = []
+        rows, _info = [], []
         if me_pairs is not None:
             hp = me_pairs()
             if hp is not None:
@@ -328,6 +328,9 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
                 Gh = np.asarray(forward(clip(Zh)), float)
                 for j in range(len(who)):
                     rows.append(Gn[j] - Gh[j])
+                    _info.append(dict(source="held-out", member=int(who[j]), nvrs=float(np.linalg.norm(Gn[j] - d) / d.size),
+                                      surrogate=float(np.linalg.norm(Gh[j] - d) / d.size),
+                                      gap=float(np.linalg.norm(rows[-1]) / d.size)))
                     log(f"    model-error held-out member {who[j]}: data RMSE NVRS-CUDA {np.linalg.norm(Gn[j] - d) / d.size:.4f}, "
                         f"surrogate {np.linalg.norm(Gh[j] - d) / d.size:.4f}, NVRS-CUDA vs surrogate "
                         f"{np.linalg.norm(rows[-1]) / d.size:.4f} (NVRS-CUDA run already on disk)")
@@ -344,6 +347,8 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
             tag = f"ME_{int(i):03d}"
             g = np.asarray(nvrs(clip(P[i])[0], tag), float).ravel()
             rows.append(g - Gs[j])
+            _info.append(dict(source="prior", member=int(i), nvrs=float(np.linalg.norm(g - d) / d.size),
+                              surrogate=float(np.linalg.norm(Gs[j] - d) / d.size), gap=float(np.linalg.norm(rows[-1]) / d.size)))
             log(f"    model-error run {j + 1}/{len(pick)} (prior member {int(i)}): data RMSE NVRS-CUDA "
                 f"{np.linalg.norm(g - d) / d.size:.4f}, surrogate {np.linalg.norm(Gs[j] - d) / d.size:.4f}, "
                 f"NVRS-CUDA vs surrogate {np.linalg.norm(rows[-1]) / d.size:.4f}  ({time.time() - t1:.0f} s)")
@@ -354,6 +359,7 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
         if write:
             cdir.mkdir(parents=True, exist_ok=True)
             np.savez(cache, R=R, key=key, members=pick, lam=lam)
+            json.dump(dict(rows=_info), open(cdir / "model_error.json", "w"), indent=1)
     b = R.mean(0)
     U = (R - b).T / np.sqrt(max(R.shape[0] - 1, 1))          # (n_d, n)
     var = np.var(R, axis=0, ddof=1) if R.shape[0] > 1 else np.zeros_like(b)
@@ -366,6 +372,8 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
     log(f"  model error: bias |b| / n_d {np.linalg.norm(b) / b.size:.4f} (data RMSE units), mean residual variance "
         f"{rat:.3g} x the mean C_d; C_m = {lam:.2f} diag + {1 - lam:.2f} rank-{U.shape[1]} (Woodbury)")
 
+    _sv = np.linalg.svd(R - b, compute_uv=False) if R.shape[0] > 1 else np.zeros(1)
+
     def phi_me(G):
         r = d[None, :] - np.atleast_2d(G) - b[None, :]
         q1 = np.sum(r * r / Dd[None, :], axis=1)
@@ -376,6 +384,22 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
         _ph0 = 0.5 * np.sum(((_G0 - d) / np.sqrt(Cd)) ** 2, axis=1)
         log(f"  model error: prior misfit Phi, median {np.median(_ph0):.4g} with C_d alone, "
             f"{np.median(phi_me(_G0)):.4g} with C_d + C_m (n_d = {d.size})")
+    # (user 2026-12-17) the model error itself, for bayes.html
+    if write:
+        try:
+            jf = cdir / "model_error.json"
+            J = json.load(open(jf)) if jf.exists() else {}
+            ok0 = _G0 is not None and _G0.shape[0] == P.shape[0]
+            J.update(dict(n_residuals=int(R.shape[0]), n_d=int(d.size), shrink=lam,
+                          bias_rmse=float(np.linalg.norm(b) / b.size), var_ratio=rat,
+                          resid_rms=float(np.sqrt(np.mean(var))), noise_rms=float(np.sqrt(np.mean(Cd))),
+                          sv=[float(x) for x in _sv],
+                          phi_prior_cd=(float(np.median(0.5 * np.sum(((_G0 - d) / np.sqrt(Cd)) ** 2, axis=1))) if ok0 else None),
+                          phi_prior_me=(float(np.median(phi_me(_G0))) if ok0 else None)))
+            cdir.mkdir(parents=True, exist_ok=True)
+            json.dump(J, open(jf, "w"), indent=1)
+        except Exception as ex:
+            log("  model error: json not written (%s: %s)" % (type(ex).__name__, ex))
     return phi_me
 
 
