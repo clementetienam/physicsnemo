@@ -195,6 +195,22 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 #sx table.wl{width:100%;border-collapse:collapse;font-size:12.5px}
 #sx table.wl td,#sx table.wl th{border-bottom:1px solid var(--line);padding:3px 4px;text-align:left}
 #sx table.wl input,#sx table.wl select{width:100%;background:#0b0b0b;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit}
+#sx .fbx{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0 10px;background:#0a0a0a}
+#sx .fbx.hide{display:none}
+#sx .fbbar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:6px}
+#sx .fbbar input{background:#0b0b0b;color:var(--text);border:1px solid var(--line);border-radius:5px;padding:4px 8px;font:12.5px ui-monospace,monospace}
+#sx .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;font:12.5px ui-monospace,monospace}
+#sx .crumbs a{color:var(--text);cursor:pointer;padding:2px 5px;border-radius:4px}
+#sx .crumbs a:hover{background:#1d1d1d;color:var(--green2)}
+#sx .crumbs i{color:var(--dim);font-style:normal}
+#sx .roots a{cursor:pointer;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;margin-right:4px;color:var(--text)}
+#sx .roots a:hover{border-color:var(--green)}
+#sx .fblist{max-height:260px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px}
+#sx .fe{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:13px;border:1px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sx .fe:hover{background:#161616;border-color:var(--line)}
+#sx .fe.run{color:var(--green2);border-color:rgba(118,185,0,.35);background:rgba(118,185,0,.06)}
+#sx .fe .c{margin-left:auto;font-size:11px;color:var(--green);font-family:ui-monospace,monospace}
+#sx .fe .ic{width:16px;text-align:center;opacity:.8}
 #sx .ents{max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px;columns:3}
 #sx .ents label{display:block;white-space:nowrap}
 
@@ -334,9 +350,20 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
     <div class="card" id="sx">
       <h3>Explore a run</h3>
       <p class="muted" style="margin-top:0">Any NVRS-CUDA run that wrote its UNRST and summary files. Drag to rotate, scroll to zoom, click a cell to read it; <b>Place a well here</b> adds it to the new run below.</p>
-      <div class="bar"><span>Run</span><select id="sx_run" style="flex:1;min-width:240px"></select>
-        <button class="btn sm ghost" id="sx_reload">Refresh list</button>
+      <div class="bar"><span>Run</span><span class="mono" id="sx_cur" style="color:var(--text)">none open yet</span>
+        <button class="btn sm" id="sx_bbtn">Browse folders</button>
+        <span>or pick from runs/</span><select id="sx_run" style="flex:1;min-width:200px"></select>
+        <button class="btn sm ghost" id="sx_reload">Refresh</button>
         <label><input type="checkbox" id="sx_live"> follow a running simulation</label></div>
+      <div id="sx_fb" class="fbx">
+        <div class="fbbar"><button class="btn sm ghost" id="sx_back" title="Back">&#8592; Back</button><button class="btn sm ghost" id="sx_up" title="Parent folder">&#8593; Up</button>
+          <div class="crumbs" id="sx_crumbs"></div></div>
+        <div class="fbbar"><span class="muted" style="font-size:12px">Go to</span><span id="sx_roots"></span>
+          <input id="sx_path" placeholder="type or paste any folder, e.g. G:/runs/case1 or /mnt/g/..." style="flex:1;min-width:220px">
+          <button class="btn sm ghost" id="sx_go">Open</button><button class="btn sm ghost" id="sx_bclose">Close</button></div>
+        <div class="fblist" id="sx_flist"></div>
+        <p class="muted" style="font-size:12px;margin:6px 0 0">&#9654; marks a run (UNRST + EGRID): click it to open. A green number on a folder counts the runs inside it. Double-click a folder or click its name to go in.</p>
+      </div>
       <div class="sxgrid">
         <div>
           <div class="bar"><span>Property</span><select id="sx_prop"></select>
@@ -1412,14 +1439,44 @@ function sxLive(){
   clearInterval(SX.livet); if (!$("#sx_live").checked) return;
   SX.livet = setInterval(async () => {
     if (TAB !== "solver") return;
-    if (SX.pending) { const r = await sxRuns(true); const hit = r && r.find(x => x.id.startsWith(SX.pending)); if (hit) { $("#sx_run").value = hit.id; SX.pending = null; SX.step = 0; await sxOpen($("#sx_run").value); } return; }
+    if (SX.pending) { const r = await sxRuns(true); const hit = r && r.find(x => x.id.startsWith(SX.pending)); if (hit) { $("#sx_run").value = hit.id; $("#sx_cur").textContent = hit.id; SX.pending = null; SX.step = 0; await sxOpen($("#sx_run").value); } return; }
     if (!SX.run) return;
     const m = await api(`/api/sim/meta?run=${encodeURIComponent(SX.run)}`);
     if (m.days.length !== SX.meta.days.length) { SX.meta = m; $("#sx_step").max = m.days.length - 1; SX.step = m.days.length - 1; $("#sx_step").value = SX.step; SX.plotd = null; await sxField(); sxPlot(); }
   }, 5000);
 }
-$("#sx_run").onchange = () => { SX.step = 0; SX.pick = null; $("#sx_cell").textContent = ""; ["i0","i1","j0","j1","k0","k1"].forEach(k => $("#sx_" + k).value = ""); sxOpen($("#sx_run").value); };
+$("#sx_run").onchange = () => { if ($("#sx_run").value) sxPick($("#sx_run").value); };
 $("#sx_reload").onclick = () => sxRuns(true);
+// ---- folder browser (2026-12-17, user: see all folders, go back, go to any folder)
+const FB = {dir: "", hist: []};
+async function fbOpen(dir, push = true){
+  let r; try { r = await api(`/api/sim/browse?dir=${encodeURIComponent(dir || "")}`); } catch(e) { $("#sx_flist").innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  if (push && FB.dir && FB.dir !== r.dir) FB.hist.push(FB.dir);
+  FB.dir = r.dir; FB.parent = r.parent; $("#sx_path").value = r.dir;
+  $("#sx_back").disabled = !FB.hist.length; $("#sx_up").disabled = !r.parent;
+  const parts = r.dir.split("/"); let acc = "";
+  $("#sx_crumbs").innerHTML = parts.map((p, i) => { acc = i ? acc + "/" + p : (p || "/"); const a = i === 0 && p.endsWith(":") ? p + "/" : acc;
+    return `<a data-d="${esc(a)}">${esc(p || "/")}</a>`; }).join("<i>/</i>");
+  $("#sx_roots").className = "roots";
+  $("#sx_roots").innerHTML = r.roots.map(x => `<a data-d="${esc(x.path)}">${esc(x.name)}</a>`).join("");
+  const runs = r.runs.map(x => `<div class="fe run" data-run="${esc(x.id)}" title="${esc(x.id)}"><span class="ic">&#9654;</span>${esc(x.name)}<span class="c">${x.mb} MB</span></div>`).join("");
+  const fold = r.folders.map(x => `<div class="fe" data-d="${esc(x.path)}" title="${esc(x.path)}"><span class="ic">&#128193;</span>${esc(x.name)}${x.run ? `<span class="c">&#9654; run</span>` : x.below ? `<span class="c">${x.below}</span>` : ""}</div>`).join("");
+  $("#sx_flist").innerHTML = runs + fold || `<p class="muted">Empty folder.</p>`;
+}
+$("#sx_fb").addEventListener("click", e => { const d = e.target.closest("[data-d]"), r = e.target.closest("[data-run]");
+  if (r) { sxPick(r.dataset.run); return; } if (d) fbOpen(d.dataset.d); });
+$("#sx_back").onclick = () => { if (FB.hist.length) fbOpen(FB.hist.pop(), false); };
+$("#sx_up").onclick = () => { if (FB.parent) fbOpen(FB.parent); };
+$("#sx_go").onclick = () => fbOpen($("#sx_path").value.trim());
+$("#sx_path").addEventListener("keydown", e => { if (e.key === "Enter") fbOpen($("#sx_path").value.trim()); });
+$("#sx_bbtn").onclick = () => { const h = $("#sx_fb").classList.toggle("hide"); if (!h && !FB.dir) fbOpen(""); };
+$("#sx_bclose").onclick = () => $("#sx_fb").classList.add("hide");
+function sxPick(id){
+  SX.step = 0; SX.pick = null; $("#sx_cell").textContent = ""; ["i0","i1","j0","j1","k0","k1"].forEach(k => $("#sx_" + k).value = "");
+  $("#sx_cur").textContent = id; $("#sx_cur").title = id; $("#sx_fb").classList.add("hide");
+  if ([...$("#sx_run").options].some(o => o.value === id)) $("#sx_run").value = id; else $("#sx_run").value = "";
+  sxOpen(id);
+}
 $("#sx_prop").onchange = () => { SX.prop = $("#sx_prop").value; sxField(); };
 $("#sx_step").oninput = () => { SX.step = +$("#sx_step").value; clearTimeout(SX.st); SX.st = setTimeout(sxField, 60); };
 $("#sx_play").onclick = () => { if (SX.timer) { clearInterval(SX.timer); SX.timer = null; $("#sx_play").textContent = "Play"; return; }
@@ -1440,6 +1497,7 @@ function sxInit(){
   if (!$("#sx_deck").options.length) api("/api/sim/decks").then(ds => { $("#sx_deck").innerHTML = ds.map(d => `<option value="${esc(d.path)}">${esc(d.label)}</option>`).join(""); }).catch(() => {});
   if (!$("#sx_gpu").options.length && $("#sv_gpu").options.length) { $("#sx_gpu").innerHTML = $("#sv_gpu").innerHTML; $("#sx_gpu").value = String(defaultGpu()); }
   if (!$("#sx_run").options.length) sxRuns(false);
+  if (!FB.dir) fbOpen("");
   requestAnimationFrame(sxDraw);
 }
 

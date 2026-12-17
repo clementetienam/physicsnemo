@@ -160,11 +160,84 @@ def _find_runs() -> list[dict]:
 
 
 def _run(rid: str) -> tuple[Path, str]:
-    d, _, stem = rid.rpartition("/")
-    base = (paths.RUNS / d).resolve()
-    if not base.is_relative_to(paths.RUNS.resolve()) or not (base / f"{stem}.UNRST").exists():
+    """A run id is "<folder under runs/>/<stem>" or, from the folder browser, an absolute "<folder>/<stem>"
+    anywhere on this machine (the app only listens on this machine, and only reads)."""
+    d, _, stem = rid.replace("\\", "/").rpartition("/")
+    if _is_abs(d):
+        base = Path(d)
+    else:
+        base = (paths.RUNS / d).resolve()
+        if not base.is_relative_to(paths.RUNS.resolve()):
+            raise HTTPException(404, f"no run {rid}")
+    if not (base / f"{stem}.UNRST").exists():
         raise HTTPException(404, f"no run {rid}")
     return base, stem
+
+
+def _is_abs(d: str) -> bool:
+    return bool(re.match(r"^([A-Za-z]:|//|/)", d))
+
+
+def _stems(d: Path) -> list[str]:
+    """Run stems in one folder: an UNRST next to an EGRID."""
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    up = {n.upper(): n for n in names}
+    out = []
+    for n in names:
+        if n.upper().endswith(".UNRST"):
+            st = n[:-6]
+            if (st + ".EGRID").upper() in up:
+                out.append(st)
+    return sorted(out)
+
+
+@router.get("/api/sim/browse")
+def sim_browse(dir: str = ""):
+    """One folder for the run browser: its subfolders (those holding a run marked) and its runs,
+    with the parent and a few starting points."""
+    d = Path(dir) if dir else paths.RUNS
+    try:
+        d = d.resolve()
+    except OSError:
+        pass
+    if not d.is_dir():
+        raise HTTPException(404, f"no folder {dir}")
+    folders = []
+    known = [r["id"] for r in _find_runs()]  # runs/ is indexed: count the runs below each of its folders
+    rr = paths.RUNS.resolve()
+    try:
+        ents = sorted(os.scandir(d), key=lambda e: e.name.lower())
+    except OSError as e:
+        raise HTTPException(403, f"cannot read {d}: {e.strerror}")
+    for e in ents:
+        try:
+            if e.is_dir() and not e.name.startswith((".", "__")):
+                fp = Path(e.path)
+                below = None
+                if fp.is_relative_to(rr):
+                    rel = fp.relative_to(rr).as_posix() + "/"
+                    below = sum(1 for k in known if k.startswith(rel))
+                folders.append({"name": e.name, "path": str(fp).replace("\\", "/"), "run": bool(_stems(fp)), "below": below})
+        except OSError:
+            continue
+    runs = []
+    for st in _stems(d):
+        try:
+            f = d / f"{st}.UNRST"; t = f.stat()
+            runs.append({"id": f"{str(d).replace(chr(92), '/')}/{st}", "name": st, "mb": round(t.st_size / 2**20, 1), "mtime": t.st_mtime})
+        except OSError:
+            continue
+    par = d.parent if d.parent != d else None
+    roots = [("runs", paths.RUNS), ("project", paths.ROOT), ("home", Path.home())]
+    if os.name == "nt":
+        import string
+        roots += [(f"{c}:", Path(f"{c}:/")) for c in string.ascii_uppercase if Path(f"{c}:/").exists()]
+    return {"dir": str(d).replace("\\", "/"), "parent": str(par).replace("\\", "/") if par else None,
+            "roots": [{"name": n, "path": str(p).replace("\\", "/")} for n, p in roots if p.exists()],
+            "folders": folders, "runs": runs}
 
 
 def _file(rid, ext) -> Path:
