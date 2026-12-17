@@ -130,6 +130,75 @@ for r, n in enumerate(names):
     axs[r, 0].set_ylabel(f"{n}\nWOPR (sm3/day)")
 fig_fan = png(fig)
 
+# (user 2026-12-17) aREKI mean against SMC mean: permeability beside the truth, and the three rates of every
+# producer with three curves each (true data, aREKI mean, SMC mean)
+import gzip, pickle, sys
+CMP = [n for n in ("aREKI", "SMC") if n in S]
+TAGS = dict((r[0], r[1]) for r in RUNS)
+
+
+def mean_rock(n):
+    for sub in ("MEAN_RESERVOIR_MODEL", "MEAN_CHAMPION_RESERVOIR_MODEL"):
+        f = RES / f"HM_RESULTS_{TAGS[n]}" / sub / f"{sub}.pkl.gz"
+        if f.exists():
+            with gzip.open(f, "rb") as h:
+                return np.asarray(pickle.load(h)["PERM"], float).ravel()
+    return None
+
+
+fig_perm = ""
+try:
+    sys.path.insert(0, str(H / "viz")); import norne3d
+    nx, ny, nz = 46, 112, 22
+    with gzip.open(SUR / "data" / "static.pkl.gz", "rb") as h:
+        act = np.asarray(pickle.load(h)["ensemble"])[:, 0] != 0
+    vals = []
+    kt = np.array([float(x) for x in (SUR / "simulator_data" / "permx.dat").read_text().split()
+                   if x.replace(".", "", 1).replace("e", "", 1).replace("E", "", 1).replace("-", "", 1).replace("+", "", 1).isdigit()])
+    if kt.size >= nx * ny * nz:
+        vals.append(("PERM True", kt[:nx * ny * nz]))
+    for n in CMP:
+        v = mean_rock(n)
+        if v is not None and v.size == nx * ny * nz:
+            vals.append((f"PERM {n} mean", v))
+    fields = []
+    for lab, v in vals:
+        v = np.array(v, float); v[~act] = np.nan
+        fields.append((lab, "jet", v.reshape((nx, ny, nz), order="F")))
+    if fields:
+        fp = OUT / "PERM_AREKI_SMC.png"
+        norne3d.rock_grid(str(fp), "PERM (mD): true, aREKI mean, SMC mean", fields, ncols=len(fields), shared=True, unit="mD")
+        fig_perm = "<img style='max-width:100%' src='data:image/png;base64," + base64.b64encode(fp.read_bytes()).decode() + "'>"
+except Exception as ex:
+    fig_perm = f"<p>Permeability figure not made ({type(ex).__name__}: {ex}).</p>"
+
+CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf"}
+QU = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
+fig_rates = {}
+for q in Q:
+    fig, axs = plt.subplots(4, 6, figsize=(17, 10.5), sharex=True)
+    for i, w in enumerate(WELLS):
+        a = axs.flat[i]
+        a.plot(t, TRUE[q][:, i], "-", color="red", lw=0.4)
+        a.plot(t, TRUE[q][:, i], "o", color="red", ms=1.6, label="True data")
+        for n in CMP:
+            a.plot(t, W(S[n]["M"], "MEAN", q)[:, i], color=CCOL[n], lw=1.3, label=f"{n} mean")
+        a.axvline(t[NA - 1], color="k", ls="--", lw=0.7)
+        a.set_title(w, fontsize=9, fontweight="bold")
+        a.tick_params(labelsize=7)
+    for a in list(axs.flat)[len(WELLS):]:
+        a.axis("off")
+    for a in axs[:, 0]:
+        a.set_ylabel(f"{q} ({QU[q]})", fontsize=8)
+    for a in axs[-1, :]:
+        a.set_xlabel("days", fontsize=8)
+    h_, l_ = axs.flat[0].get_legend_handles_labels()
+    fig.legend(h_, l_, loc="lower right", bbox_to_anchor=(0.97, 0.08), fontsize=11, frameon=False)
+    fig.suptitle(f"{q}: true data, aREKI mean and SMC mean per producer (dashed line ends the history)", fontsize=13)
+    fig.tight_layout(rect=(0, 0, 1, 0.97))
+    fig.savefig(OUT / f"{q}_AREKI_SMC.png", dpi=110)
+    fig_rates[q] = png(fig)
+
 note = ""
 if "SMC" in S and S["SMC"]["stats"]["trace"]:
     note = f"<p><b>SMC:</b> {S['SMC']['stats']['trace'].get('note', '')}; {S['SMC']['stats']['trace'].get('n_forward', '?')} surrogate forwards, {S['SMC']['stats']['trace'].get('secs', 0) / 60:.0f} min.</p>"
@@ -146,6 +215,10 @@ prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi
 <p>Coverage: share of nonzero true rates inside the posterior's P10-P90 band; an honest 80 % band holds about 0.8.</p>
 {fig_bars}<h3>SMC: tempering trace</h3>{fig_trace or '<p>No SMC trace.</p>'}
 <h3>Oil rate, four producers: P10-P90 band, P50 (line), prior mean (grey), true data (red); dashed line ends the history</h3>{fig_fan}
+<h3>Permeability: true model, aREKI mean, SMC mean (3-D corner-point, one shared jet scale, mD)</h3>{fig_perm}
+<h3>Oil rate (WOPR) of every producer: true data (red), aREKI mean (green), SMC mean (blue)</h3>{fig_rates.get("WOPR", "")}
+<h3>Water rate (WWPR) of every producer: true data (red), aREKI mean (green), SMC mean (blue)</h3>{fig_rates.get("WWPR", "")}
+<h3>Gas rate (WGPR) of every producer: true data (red), aREKI mean (green), SMC mean (blue)</h3>{fig_rates.get("WGPR", "")}
 """
 (REP / "bayes.html").write_text(html, encoding="utf-8")
 print("bayes.html written;", {n: {k: S[n]["stats"][k] for k in ("nvrs_best", "nvrs_mean", "R2_WOPR")} for n in S})
