@@ -316,6 +316,61 @@ try:
 except Exception as ex:
     rock_html = f"<p>Rock comparison not made ({type(ex).__name__}: {ex}).</p>"
 
+# (user 2026-12-17) the winner.  Real case (no truth): NVRS-CUDA data RMSE alone.  This twin experiment (truth
+# known): NVRS-CUDA data RMSE and the rock against the truth, R2 and SSIM of PERM and PORO.  Each run is scored
+# on its champion, the one of best member and mean model with the lower NVRS-CUDA data RMSE (the model that
+# goes to placement).  Rank of the data RMSE + rank of the rock (sum of the four rock ranks); ties to the lower
+# data RMSE.  Runs without an NVRS-CUDA check are listed but not ranked.
+win_html = ""
+WINNER = None
+try:
+    cand = []
+    for n in CMP:
+        st = S[n]["stats"]
+        nb, nm = st.get("nvrs_best"), st.get("nvrs_mean")
+        if nb is None and nm is None:
+            continue
+        w_ = "MEAN" if (nm is not None and (nb is None or nm <= nb)) else "BEST"
+        rk = {m: ROCK.get(n, {}).get(k_) for m, k_ in (("PERM R2", ("PERM", w_, "R2")), ("PERM SSIM", ("PERM", w_, "SSIM")),
+                                                       ("PORO R2", ("PORO", w_, "R2")), ("PORO SSIM", ("PORO", w_, "SSIM")))}
+        cand.append(dict(n=n, which=w_, rmse=(nm if w_ == "MEAN" else nb), **rk))
+    if cand:
+        def ranks(vals, low_best):
+            o = sorted(range(len(vals)), key=lambda i: np.inf if vals[i] is None else (vals[i] if low_best else -vals[i]))
+            r = [0] * len(vals)
+            for pos, i in enumerate(o):
+                r[i] = pos + 1
+            return r
+        r_d = ranks([c["rmse"] for c in cand], True)
+        rock_sum = [0] * len(cand)
+        for m in ("PERM R2", "PERM SSIM", "PORO R2", "PORO SSIM"):
+            for i, r_ in enumerate(ranks([c[m] for c in cand], False)):
+                rock_sum[i] += r_
+        r_r = ranks(rock_sum, True)
+        for i, c in enumerate(cand):
+            c.update(r_data=r_d[i], rock_sum=rock_sum[i], r_rock=r_r[i], total=r_d[i] + r_r[i])
+        cand.sort(key=lambda c: (c["total"], c["rmse"]))
+        WINNER = cand[0]
+        real = min(cand, key=lambda c: c["rmse"])
+        _HL = " style='font-weight:bold;background:#eef7ee'"
+        rows_w = "".join(
+            "<tr" + (_HL if c is WINNER else "") + f"><td>{c['n']}</td>"
+            f"<td>{'mean model' if c['which'] == 'MEAN' else 'best member'}</td><td>{f(c['rmse'], 4)}</td>"
+            + "".join(f"<td>{f(c[m], 3)}</td>" for m in ("PERM R2", "PERM SSIM", "PORO R2", "PORO SSIM"))
+            + f"<td>{c['r_data']}</td><td>{c['r_rock']}</td><td>{c['total']}</td></tr>" for c in cand)
+        unchecked = [n for n in CMP if n not in [c["n"] for c in cand]]
+        win_html = ("<table><tr><th>method</th><th>champion</th><th>NVRS-CUDA data RMSE</th><th>PERM R<sup>2</sup></th>"
+                    "<th>PERM SSIM</th><th>PORO R<sup>2</sup></th><th>PORO SSIM</th><th>rank, data</th><th>rank, rock</th>"
+                    "<th>rank sum</th></tr>" + rows_w + "</table>"
+                    f"<p><b>Winner (twin experiment, data and rock): {WINNER['n']}</b>, its "
+                    f"{'mean model' if WINNER['which'] == 'MEAN' else 'best member'}. "
+                    f"On NVRS-CUDA data RMSE alone (the real-case rule, no truth): <b>{real['n']}</b> "
+                    f"({f(real['rmse'], 4)}).</p>"
+                    + (f"<p>Not ranked yet (no NVRS-CUDA check): {', '.join(unchecked)}.</p>" if unchecked else ""))
+        print(f"winner (data + rock): {WINNER['n']} ({WINNER['which']}); on NVRS-CUDA RMSE alone: {real['n']}")
+except Exception as ex:
+    win_html = f"<p>Winner not ranked ({type(ex).__name__}: {ex}).</p>"
+
 CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e", "aREKI + model error": "#e377c2", "SMC + C_m only": "#9467bd", "aREKI + C_m only": "#8c564b", "SMC + C_m only, to t = 1": "#17becf", "aREKI + 0.05 C_m": "#bcbd22"}
 _CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange", "aREKI + model error": "pink", "SMC + C_m only": "purple", "aREKI + C_m only": "brown", "SMC + C_m only, to t = 1": "cyan", "aREKI + 0.05 C_m": "olive"}
 _leg = "true data (red), " + ", ".join(f"{n} mean ({_CN[n]})" for n in CMP)
@@ -470,6 +525,11 @@ td,th{{border:1px solid #ccc;padding:4px 8px;text-align:right}} td:first-child{{
 noise C<sub>d</sub>, prior ensemble (200 members) and permeability floor. The samplers work in the prior-ensemble subspace, where the
 prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi;)), &Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G(&xi;) &minus; d)&Vert;&sup2;.</p>
 {note}
+<h3>Which method wins</h3>
+<p>A real field has no true rock, so there the winner is the lowest NVRS-CUDA data RMSE. In this twin experiment the true
+rock is known, so each run is also scored on how close its PERM and PORO are to the truth (R<sup>2</sup> and 3-D SSIM).
+Each run is judged on its champion (best member or mean model, whichever has the lower NVRS-CUDA data RMSE): rank of the data
+RMSE plus rank of the rock (the sum of its four rock ranks); the lowest total wins, ties to the lower data RMSE.</p>{win_html}
 <h3>Cost: data misfit and data RMSE, prior and posterior</h3>{cost_table}{fig_cost}
 {me_html}
 <h3>Summary</h3>
