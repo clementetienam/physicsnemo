@@ -173,6 +173,44 @@ $`\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta`$ accepted with $`\min\bigl(1, e^{\Ph
 random-walk MCMC. About 25 surrogate forwards each; run them with `runs/norne_wf/bayes_hm.sh` or the
 History matching tab.
 
+**Model error, and which method wins (December 2026).** The surrogate is not the simulator, and a history
+match that ignores this fits the surrogate's errors: plain SMC reached a surrogate data RMSE of 0.08 whose best
+member scored 1.06 in NVRS-CUDA. Following the approximation-error approach (Kaipio and Somersalo), the
+residuals $`r_i = d^{\text{NVRS}}_i - d^{\text{sur}}_i`$ of the 10 held-out members give a model-error
+covariance
+
+```math
+C_m = \lambda\,\mathrm{diag}\bigl(\widehat{\mathrm{Var}}(r)\bigr) + (1-\lambda)\,\tfrac{1}{n-1}\textstyle\sum_i (r_i-\bar r)(r_i-\bar r)^\top ,\qquad \lambda = 0.5,
+```
+
+and the match uses $`C = C_d + s\,C_m`$ in place of $`C_d`$, at no extra simulator cost. The mean $`\bar r`$ is
+measured but not subtracted from the data: with the bias, the posterior was pulled off (NVRS-CUDA RMSE 0.74).
+In aREKI $`C`$ is no longer diagonal, so the gain uses the symmetric $`C^{-1/2}`$ from an eigendecomposition and
+the data perturbations are drawn from $`N(0, C)`$.
+
+Every run below starts from the same prior on the Inside surrogate, and each is judged on its champion (best
+member or ensemble mean, whichever is lower in NVRS-CUDA, the mean every time here). In this twin experiment the
+true rock is known, so each measure is scaled from 0 (worst run) to 1 (best run), the four rock measures are
+averaged, and the total is the mean of the data and rock scores. On a real field only the NVRS-CUDA RMSE exists.
+
+| Method (mean model) | NVRS-CUDA data RMSE | PERM $`R^2`$ | PERM SSIM | PORO $`R^2`$ | PORO SSIM | Total score |
+|---|---:|---:|---:|---:|---:|---:|
+| **aREKI, $`C_d + 0.05\,C_m`$** | 0.136 | **0.703** | **0.778** | **0.760** | **0.903** | **0.94** |
+| aREKI, $`C_d + C_m`$ | 0.161 | 0.654 | 0.740 | 0.674 | 0.881 | 0.88 |
+| SMC, $`C_d + C_m`$, 12 temperatures | 0.060 | 0.273 | 0.575 | −0.015 | 0.706 | 0.74 |
+| SMC, $`C_d + C_m`$, 25 temperatures (to $`t = 1`$) | 0.121 | 0.131 | 0.506 | −0.400 | 0.667 | 0.61 |
+| aREKI, $`C_d`$ only | **0.048** | −0.215 | 0.519 | −1.357 | 0.610 | 0.55 |
+| SMC, $`C_d`$ only | 0.317 | −0.550 | 0.467 | −0.533 | 0.649 | 0.37 |
+| SMC, $`C_d + C_m`$ with the bias | 0.736 | −0.517 | 0.524 | −0.335 | 0.694 | 0.12 |
+
+Without $`C_m`$, aREKI fits the rates best of all and recovers the worst rock; with it, porosity $`R^2`$ goes
+from −1.36 to 0.76. Taking SMC all the way to $`t = 1`$ made it worse, because the pCN step had shrunk to
+$`\beta \approx 0.04`$ and the late temperatures only resampled the same particles. The best members of both
+aREKI runs with $`C_m`$ were far off in NVRS-CUDA (0.79 and 4.15) while their means were good, which is why the
+champion is chosen in the simulator. The defaults are now model error on, no bias, aREKI at
+$`0.05\,C_m`$ (`areki_model_error_scale`), SMC at full $`C_m`$ with 12 temperatures. A 25-temperature SMC with
+five larger pCN moves per temperature, and well placement on the winner's mean model, are running.
+
 **Well placement.** Four producers and two injectors are placed and their rates set on the matched model,
 GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
 gain over the history wells alone,
