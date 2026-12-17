@@ -137,7 +137,7 @@ Runs `moe_ccr.py`: the CCR mixtures of experts (states and rock inputs; XGBoost-
 **Options in the run-settings bar of this tab (2026-12-17).** *HM forward* picks the well models inside the forward: **Inside** (chosen on the history, the default and the better match in NVRS-CUDA) or **AI** (chosen on the out-of-time test). *Samplers* adds SMC, pCN-MCMC or MCMC after aREKI, each from the prior, about 25 surrogate forwards each; their progress and the comparison with aREKI appear in the **Bayesian HM** tab. *Adjoint before placement*: off (the default), the aREKI ensemble mean goes straight to well placement; on, placement takes the best matched model, including the refinements of the **Adjoint HM** tab. The settings live in `runs/norne_gui.json`.
 
 ### 6b · Bayesian HM
-Status, log and comparison page of the samplers (`runs/norne_wf/bayes_hm.sh`, page `runs/norne_wf/reports/bayes.html`): data RMSE on the surrogate and in NVRS-CUDA, history $R^2$ of the posterior mean, and how much of the true data falls inside each posterior's P10 to P90 band. Opening `http://localhost:8770/#bayes` goes straight to it (any tab name works after `#`).
+Status, log and comparison page of the samplers (`runs/norne_wf/bayes_hm.sh`, page `runs/norne_wf/reports/bayes.html`): data RMSE on the surrogate and in NVRS-CUDA, history $`R^2`$ of the posterior mean, and how much of the true data falls inside each posterior's P10 to P90 band. Opening `http://localhost:8770/#bayes` goes straight to it (any tab name works after `#`).
 
 ### 6c · Adjoint HM
 The NVRS-CUDA refinement of the matched model and its comparison with aREKI, all simulated in NVRS-CUDA.

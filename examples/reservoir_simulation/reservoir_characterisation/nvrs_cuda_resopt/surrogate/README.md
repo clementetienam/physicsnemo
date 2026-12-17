@@ -11,8 +11,22 @@ well-rate model, and (iii) an Adaptive Regularised Ensemble Kalman
 Inversion (α-REKI) for posterior characterisation of the permeability,
 porosity and fault-multiplier fields.
 
+<!-- 2026-12-17: the line below described the April 2026 container run; the current chain is in section 6.
 The full pipeline is orchestrated by [`scripts/docker/startup.sh`](scripts/docker/startup.sh)
 which sources [`src/well_modeling.sh`](src/well_modeling.sh).
+-->
+Every training label, every check and the true data come from NVRS-CUDA, the GPU black-oil simulator in
+[`../simulator`](../simulator). The Norne study runs as one chain,
+[`runs/norne_wf/norne110.sh`](../runs/norne_wf/norne110.sh) followed by
+[`runs/norne_wf/post_train.sh`](../runs/norne_wf/post_train.sh), or step by step from the browser app
+(section 6). The December 2026 results are in [section 8.1](#81-current-norne-results-december-2026).
+
+| what | December 2026 result |
+|---|---|
+| state surrogate, member 46, mean $`R^2`$ for $`p, S_w, S_o, S_g`$ | 0.966, 0.996, 0.994, 0.996 |
+| well-model hybrid inside the history, pooled $`R^2`$ WOPR / WWPR / WGPR | 0.97 / 0.78 / 0.96 |
+| aREKI ensemble mean, data RMSE in NVRS-CUDA (prior 0.795) | **0.048** |
+| well placement, 4 producers + 2 injectors, best field NPV gain | -295.4 M\$ (no plan pays) |
 
 ---
 
@@ -33,8 +47,14 @@ which sources [`src/well_modeling.sh`](src/well_modeling.sh).
   - [4.3 Localisation, parametrisation and ensemble inflation](#43-localisation-parametrisation-and-ensemble-inflation)
 - [5. Repository layout](#5-repository-layout)
 - [6. Running the pipeline](#6-running-the-pipeline)
+  - [6.1 The Norne workflow as run in December 2026](#61-the-norne-workflow-as-run-in-december-2026)
+  - [6.2 The browser app](#62-the-browser-app)
+  - [6.3 Container entry point (April 2026 reference run)](#63-container-entry-point-april-2026-reference-run)
 - [7. Configuration deck (`DECK_CONFIG.yaml`)](#7-configuration-deck-deck_configyaml)
 - [8. Outputs and reproduced results](#8-outputs-and-reproduced-results)
+  - [8.1 Current Norne results (December 2026)](#81-current-norne-results-december-2026)
+  - [8.2 Forward surrogate, April 2026 reference run](#82-forward-surrogate-april-2026-reference-run)
+  - [8.3 History matching, April 2026 reference run](#83-history-matching-april-2026-reference-run)
 - [9. Testing and static analysis](#9-testing-and-static-analysis)
 - [10. References](#10-references)
 
@@ -149,8 +169,7 @@ operator
 \big( p(\cdot,t_k), S_w(\cdot,t_k), S_o(\cdot,t_k), S_g(\cdot,t_k) \big)_{k=1}^{T},
 ```
 
-i.e. a tensor map $`\mathbb{R}^{C_\text{in}\times n_z\times n_x\times n_y}
-\to \mathbb{R}^{C_\text{out}\times T\times n_z\times n_x\times n_y}`$.
+i.e. a tensor map $`\mathbb{R}^{C_\text{in}\times n_z\times n_x\times n_y} \to \mathbb{R}^{C_\text{out}\times T\times n_z\times n_x\times n_y}`$.
 For the Norne deck, $`T = \texttt{steppi} = 10`$ recorded snapshots,
 $`n_z=22,\ n_x=46,\ n_y=112`$.
 
@@ -423,8 +442,7 @@ matrix is plotted to
   pushed back through the decoder, guaranteeing the posterior
   realisations remain on the prior data manifold.
 
-**Inflation.** Optional prior-mean reinflation $`\mathbf{m}_j^{(i+1)}
-\leftarrow \bar{\mathbf{m}}^{(i+1)} + \beta \big(\mathbf{m}_j^{(i+1)}-\bar{\mathbf{m}}^{(i+1)}\big)`$
+**Inflation.** Optional prior-mean reinflation $`\mathbf{m}_j^{(i+1)} \leftarrow \bar{\mathbf{m}}^{(i+1)} + \beta \big(\mathbf{m}_j^{(i+1)}-\bar{\mathbf{m}}^{(i+1)}\big)`$
 preserves spread when the ensemble collapses; fault multipliers
 are clipped via [`clip_ensemble_params`](src/inverse/inversion_operation_ensemble.py)
 to honour physical bounds (`minn`, `maxx`, `minnp`, `maxxp` in the deck).
@@ -437,6 +455,38 @@ $`1/N`$).
 ---
 
 ## 5. Repository layout
+
+The surrogate code is in `surrogate/src`; the scripts that chain the Norne study are in `runs/norne_wf`;
+the browser app is in `resopt/app` (paths from the top of `nvrs_cuda_resopt`).
+
+```
+nvrs_cuda_resopt/
+├── surrogate/
+│   ├── src/
+│   │   ├── conf/DECK_CONFIG.yaml   # Hydra deck: PVT, grid, loss weights, inverse problem
+│   │   ├── train.py                # PINO training of the four state networks (DDP)
+│   │   ├── plot_metrics_run.py     # MLflow -> training and validation curves
+│   │   ├── moe_ccr.py              # well models: 13 candidates per rate, per-rate hybrid
+│   │   ├── inference.py            # surrogate against NVRS-CUDA (10 trained steps, or all 247)
+│   │   ├── run_inverse.py          # history matching on the surrogate
+│   │   ├── inverse/competition.py  # entrants, NVRS-CUDA checks, L-BFGS, SMC / pCN / MCMC
+│   │   └── forward/ compare/ data_extract/ utils/ tests/
+│   ├── simulator_data/             # Norne deck and includes (never edited)
+│   └── RESULTS/                    # FORWARD_RESULTS, OOT, HM_RESULTS_INSIDE, HM_RESULTS_AI, ...
+├── runs/norne_wf/
+│   ├── norne110.sh                 # label 110 members, train, then post_train.sh
+│   ├── post_train.sh               # curves, well models, inference, true data, HM, placement
+│   ├── make_true_data.py           # the observed data: one NVRS-CUDA run of the true Norne model
+│   ├── oot_time_test.sh            # well models judged past the history (out of time)
+│   ├── bayes_hm.sh                 # SMC, pCN-MCMC, MCMC from the prior
+│   ├── hm_to_deck.py               # matched model -> NVRS-CUDA deck
+│   ├── placement.ps1               # well placement on the matched model
+│   └── reports/                    # one HTML page per step
+├── resopt/hm/sampling.py           # the samplers
+└── resopt/app/                     # browser app (server.py, static/index.html)
+```
+
+<!-- 2026-12-17: layout of the April 2026 container run, kept for reference
 
 ```
 Physicsnemo_publish/
@@ -469,10 +519,62 @@ Physicsnemo_publish/
     ├── FORWARD_RESULTS/        # per-well comparison plots and CCR scatter plots
     └── HM_RESULTS/             # α-REKI Evolution.gif, percentile fans, alpha.png
 ```
+-->
 
 ---
 
 ## 6. Running the pipeline
+
+### 6.1 The Norne workflow as run in December 2026
+
+GPU 1 is the RTX 6000 Ada and GPU 0 the RTX A6000. Each step writes one HTML page to
+`runs/norne_wf/reports/`.
+
+| step | what runs | GPUs | output |
+|---:|---|---|---|
+| 1 | label 110 members in NVRS-CUDA, 3 at a time (`norne110.sh`) | Ada | training tensors; the 10 held-out runs kept in `val_runs` |
+| 2 | `train.py custom.fno_type=PINO`, 100 training + 10 held-out members, at most 300 epochs, black-oil residual always in the loss | A6000 + Ada (DDP) | best checkpoint (validation loss 2.76, epoch 252) |
+| 3 | `plot_metrics_run.py` | Ada | training curves from MLflow |
+| 4 | `moe_ccr.py`: 13 well-model candidates per rate and the per-rate hybrid | Ada | `well_models_12way.html` |
+| 5 | `inference.py` on the 10 trained steps, then with `NORNE_ALL_STEPS=1` on all 247 | Ada | `compare.html`, `allsteps.html` |
+| 5b | `oot_time_test.sh`, then `oot_pick.py`: 11 report steps added past day 3,312, well models scored inside and past the history | Ada | `oot.html`, `well_models_110/well_model_choice_oot_*.json` |
+| 6 | `make_true_data.py`, then `run_inverse.py`: aREKI, 200 members, the 247 report steps with steps 1 to 200 assimilated | A6000 + Ada (inference) | `HM_RESULTS_INSIDE`, `HM_RESULTS_AI`, `hm.html` |
+| 6b | `bayes_hm.sh` (optional): SMC with pCN moves, pCN-MCMC or MCMC from the prior, 100 particles | A6000 + Ada | `HM_RESULTS_SMC`, `bayes.html` |
+| 6c | Levenberg-Marquardt in NVRS-CUDA from the aREKI mean (optional) | Ada | refined model, kept only if its history $`R^2`$ is higher |
+| 7 | `hm_to_deck.py`, then `placement.ps1`: GA on the locations, SLSQP on the rates, every plan in NVRS-CUDA | A6000 + Ada | `place.html` with the live decision movie |
+
+The whole chain, from the top of `nvrs_cuda_resopt`:
+
+```bash
+bash runs/norne_wf/norne110.sh          # steps 1 and 2, then post_train.sh
+```
+
+After training, any part of it (`SKIP` leaves steps out; `HM_OV` passes Hydra overrides to the history match):
+
+```bash
+bash runs/norne_wf/post_train.sh
+SKIP="plot_metrics_run.py moe_ccr.py inference.py" bash runs/norne_wf/post_train.sh
+BAYES_METHODS="SMC" BAYES_N=100 bash runs/norne_wf/bayes_hm.sh
+```
+
+A sampler can also run alone inside the history match:
+`custom.INVERSE_PROBLEM.assimilation=SMC custom.INVERSE_PROBLEM.competition=No`.
+
+### 6.2 The browser app
+
+```bash
+./startup.sh --gui                            # or: python -m resopt.app.server --port 8770
+# then open http://127.0.0.1:8770
+```
+
+The app opens on a front panel of modules (Dashboard, Deck Studio, then the Norne steps in order);
+**Click to open** opens a module as its own page and **All steps** returns to the panel. In *History
+matching* the forward (well models chosen inside the history or out of time), the samplers and the
+NVRS-CUDA refinement are options; without the refinement the aREKI ensemble mean goes straight to
+placement. See [`docs/GUI_AND_YAML_GUIDE.md`](../docs/GUI_AND_YAML_GUIDE.md).
+
+### 6.3 Container entry point (April 2026 reference run)
+
 
 The entire pipeline is wrapped behind a single command. Inside the
 ptyche container (or any environment that exposes CUDA + `torchrun`),
@@ -488,7 +590,7 @@ end-to-end driver:
 1. Installs PhysicsNeMo into `physicsnemo_venv/` (skipped if already
    present), via [`scripts/docker/install_phynemo.sh`](scripts/docker/install_phynemo.sh).
 2. Activates `physicsnemo_venv`.
-3. **Always** rebuilds OPM-Flow via
+3. **Always** rebuilds the reference simulator via
    [`scripts/docker/opm_install.sh`](scripts/docker/opm_install.sh).
 4. `cd src/` and executes
    [`./well_modeling.sh`](src/well_modeling.sh) forwarding any extra CLI flags.
@@ -620,7 +722,85 @@ batch_size:
 
 ## 8. Outputs and reproduced results
 
-### 8.1 Forward surrogate (`RESULTS/FORWARD_RESULTS/`)
+### 8.1 Current Norne results (December 2026)
+
+**Problem.** Norne is a three-phase black-oil model on a $`46\times112\times22`$ corner-point grid with
+22 producers and 247 report steps over 3,313 days. The unknowns are
+$`m = \bigl(k/k_{\max},\ \phi,\ \mu_{\text{fault}}\bigr) \in \mathbb{R}^{226{,}741}`$ (permeability as a
+fraction of its maximum, porosity, 53 fault multipliers). The data are the producers' WOPR, WWPR and
+WGPR over report steps 1 to 200, $`d \in \mathbb{R}^{4139}`$ once zero rates are removed, from one
+NVRS-CUDA run of the true model (`make_true_data.py`).
+
+**Forward surrogate.** Four U-FNO networks, one each for $`p`$, $`S_w`$, $`S_o`$, $`S_g`$, map the state at one
+anchor step to the next, $`u_{n+1} = \mathcal{F}_\theta\bigl(u_n, m, q_n, \gamma(\Delta t_n), \gamma(t_n)\bigr)`$,
+with Fourier encodings $`\gamma`$ of the step length and time. Training: 110 members (10 held out), 300
+epochs, the black-oil residual always in the loss; the checkpoint kept has the lowest validation loss,
+2.76 at epoch 252.
+
+| member 46, ten anchor steps | $`p`$ | $`S_w`$ | $`S_o`$ | $`S_g`$ |
+|---|---:|---:|---:|---:|
+| mean $`R^2`$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
+
+**Well models.** Thirteen candidates per rate (1-D FNO, LSTM, CCR mixtures of XGBoost and sparse GPs,
+the analytical Peaceman port and its learned correction); the per-rate winner forms the hybrid. Pooled
+$`R^2`$ of the hybrid on the 10 held-out members:
+
+| | WOPR | WWPR | WGPR |
+|---|---:|---:|---:|
+| inside the history, oil head | 0.97 | 0.78 | 0.96 |
+| past day 3,312, oil head | 0.48 | 0.91 | 0.86 |
+| past day 3,312, $`S_o = 1-S_w-S_g`$ | 0.71 | 0.89 | 0.84 |
+
+**History matching.** aREKI with 200 members, Gaspari-Cohn localisation around the wells and
+$`k \ge 1`$ mD; the forward is the surrogate only, and NVRS-CUDA checks the best member and the mean once
+each. Data RMSE $`\|G(m)-d\|/n_d`$:
+
+| well models | prior, mean over members | aREKI best, surrogate | aREKI best, NVRS-CUDA | aREKI mean, NVRS-CUDA |
+|---|---:|---:|---:|---:|
+| chosen inside the history (Inside) | 0.795 | 0.061 | 0.074 | **0.048** |
+| chosen out of time (AI) | 1.631 | 0.107 | 0.366 | 0.084 |
+
+The Inside ensemble mean is the matched model. The AI best member fits the surrogate but not the
+simulator, which is what a surrogate being exploited looks like.
+
+**Refinement in NVRS-CUDA.** Levenberg-Marquardt on a 125-run finite-difference Jacobian of
+low-frequency 3-D DCT and fault coefficients, from the aREKI mean, lowers the weighted misfit from
+42,149 to 14,682 but the pooled history $`R^2`$ from 0.841 to 0.827, so the aREKI mean is kept.
+
+**Well placement.** Four producers and two injectors, GA on the locations and SLSQP on the rates, every
+plan run in NVRS-CUDA, objective the field's NPV gain over the history wells alone. 89 runs (45 min,
+82 s each): the best plan loses 295.4 M\$. The new wells earn 454.4 M\$ on their own before 170 M\$ of
+well cost, but most of their oil is oil the existing wells would have produced anyway.
+
+**Bayesian samplers from the prior** (`resopt/hm/sampling.py`, entrants `SMC`, `pCN`, `MCMC` in
+`inverse/competition.py`). With the prior ensemble's anomalies $`B`$ (rank $`N-1`$), $`m = \bar m + \xi B`$ and
+$`\xi \sim N(0, I)`$, so the posterior on the subspace is
+
+```math
+\pi(\xi) \;\propto\; \exp\!\Bigl(-\tfrac12\|\xi\|^2 - \Phi(\xi)\Bigr), \qquad
+\Phi(\xi) = \tfrac12\bigl\|C_d^{-1/2}\bigl(G(\bar m + \xi B) - d\bigr)\bigr\|^2 .
+```
+
+*SMC* bridges $`\pi_t \propto N(0,I)\,e^{-t\Phi}`$ from $`t=0`$ (the prior, whose members are exact draws) to
+$`t=1`$. Each increment $`\delta t`$ solves $`\mathrm{ESS}\bigl(e^{-\delta t\,\Phi}\bigr) = N/2`$ by bisection; the
+particles are resampled (systematic) and moved by pCN steps that leave $`\pi_t`$ invariant,
+$`\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta`$, accepted with $`\min\bigl(1, e^{-t(\Phi(\xi')-\Phi(\xi))}\bigr)`$, with
+$`\beta`$ tuned toward 25 % acceptance. *pCN-MCMC* runs the same move at $`t = 1`$ from every prior member;
+*MCMC* is random-walk Metropolis. Each particle carries its simulated data, so the posterior costs no extra
+forward. Run alone with
+`custom.INVERSE_PROBLEM.assimilation=SMC custom.INVERSE_PROBLEM.competition=No`
+(`runs/norne_wf/bayes_hm.sh` does this, 100 particles by default); budgets in `competition_settings`:
+`smc_temps` (12), `smc_moves` (2), `mcmc_steps` (25).
+
+The SMC run from the prior (100 particles) is in progress; its comparison with the aREKI posterior
+(`runs/norne_wf/bayes_hm_report.py`, page `reports/bayes.html`) will be added here when it ends.
+
+---
+
+### 8.2 Forward surrogate, April 2026 reference run
+
+Outputs in `RESULTS/FORWARD_RESULTS/` of the April 2026 run on a GB200 node, kept for reference.
+
 
 | File | Content |
 |------|---------|
@@ -628,7 +808,7 @@ batch_size:
 | `CCR/Machine_{WOPR,WWPR,WGPR}_perform.jpg` | parity plots of CCR predictions vs. numerical reference |
 | `COMPARE_RESULTS/{WOPR,WWPR,WGPR}.png` | end-to-end well-rate ribbon plots: Reference vs. CCR vs. FNO vs. FNO+CCR |
 | `COMPARE_RESULTS/Histogram.png` | per-well RMSE histogram across the 41 producers / injectors |
-| `True_Flow/` | reference OPM `.UNRST` / `.SMSPEC` summaries used as ground truth |
+| `True_Flow/` | reference simulator `.UNRST` / `.SMSPEC` summaries used as ground truth |
 
 Headline numbers from
 [`05_inference.log`](src/simulation_logs/20260429_141941/05_inference.log):
@@ -649,11 +829,11 @@ boundaries, while CCR was specifically designed to do so. The hybrid
 > **Note.** The forward-model figures below are restricted to the
 > **WGPR** (gas production rate) channel only, because the cascaded
 > **PINO-FNO + CCR** surrogate is the engine that drives the inverse
-> problem in § 4 / § 8.2, and history matching in this deck is
+> problem in § 4 / § 8.3, and history matching in this deck is
 > conditioned on gas-rate observations. WOPR / WWPR figures still live
 > on disk under `RESULTS/FORWARD_RESULTS/RESULTS/` for reference.
 
-#### 8.1.1 Forward-model training convergence (MLflow)
+#### 8.2.1 Forward-model training convergence (MLflow)
 
 `plot_metrics_run.py` (Stage 3) consumes the MLflow tracking URI
 populated by `train.py` and emits a single grid plot of the per-head
@@ -664,7 +844,7 @@ of the 1000-epoch run:
 |:-------------------------------------:|
 | ![metrics_grid_FNO](RESULTS/FORWARD_RESULTS/RESULTS/metrics_grid_FNO.png) |
 
-#### 8.1.2 CCR Mixture-of-Experts: WGPR performance
+#### 8.2.2 CCR Mixture-of-Experts: WGPR performance
 
 The `RESULTS/FORWARD_RESULTS/RESULTS/CCR/` directory holds the
 held-out evaluation of the Cluster–Classify–Regress well-rate
@@ -674,7 +854,7 @@ surrogate (§ 3) on the gas-rate Peaceman target:
 |:--------------------------------------------:|:----------------------------------------------------------------------------:|
 | ![Machine WGPR](RESULTS/FORWARD_RESULTS/RESULTS/CCR/Machine_WGPR_perform.jpg) | ![WGPR vs Numerical](RESULTS/FORWARD_RESULTS/RESULTS/CCR/WGPR_PhysicsNeMo_vs_Numerical.png) |
 
-#### 8.1.3 Hybrid PINO-FNO + CCR: the inverse-problem engine
+#### 8.2.3 Hybrid PINO-FNO + CCR: the inverse-problem engine
 
 Everything below is sourced from
 `RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/`,
@@ -695,7 +875,10 @@ across the 10 recorded snapshots:**
 
 ![PINO-FNO+CCR Evolution](RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/Evolution.gif)
 
-### 8.2 History matching (`RESULTS/HM_RESULTS/`)
+### 8.3 History matching, April 2026 reference run
+
+Outputs in `RESULTS/HM_RESULTS/` of the same run.
+
 
 | File | Content |
 |------|---------|
@@ -731,7 +914,7 @@ Outer iterations        : 9 (cap 20)
 Wall clock              : 0:32:12
 ```
 
-#### 8.2.1 Convergence and regularisation
+#### 8.3.1 Convergence and regularisation
 
 | Adaptive regularisation $`\alpha_i`$ vs. iteration | Mean / best ensemble cost vs. iteration |
 |:-------------------:|:-------------------:|
@@ -741,13 +924,13 @@ The Tikhonov-flow stopping rule
 $`\sum_{i=0}^{I^\star}1/\alpha_i \ge 1`$ is satisfied at iteration 8:
 visible as the slope change in the cumulative-α curve.
 
-#### 8.2.2 Localisation kernel
+#### 8.3.2 Localisation kernel
 
 | Gaspari–Cohn taper applied element-wise to $`\mathbf{C}_{md}`$ |
 |:------------------------------------------------------------:|
 | ![Localisation matrix](RESULTS/HM_RESULTS/Localisation_matrix.png) |
 
-#### 8.2.3 Prior vs. posterior: WGPR ensemble fans
+#### 8.3.3 Prior vs. posterior: WGPR ensemble fans
 
 | Prior ensemble | Posterior ensemble |
 |:--------------:|:------------------:|
@@ -757,7 +940,7 @@ The posterior fan is collapsed onto the observed history with
 substantially reduced spread compared to the prior, while preserving
 spread in regions where the data is uninformative.
 
-#### 8.2.4 Reservoir realisations: MEAN, BEST, MAP and percentile fields
+#### 8.3.4 Reservoir realisations: MEAN, BEST, MAP and percentile fields
 
 For each summary realisation the pipeline emits a static permeability /
 porosity / fault-multiplier reconstruction (`Petro_Recon.png`), the
@@ -788,13 +971,13 @@ predicted WGPR vs. observed history (`WGPR_MODEL.png`,
 
 ![BEST Evolution](RESULTS/HM_RESULTS/BEST_RESERVOIR_MODEL/Evolution.gif)
 
-#### 8.2.5 Percentile reservoir models (P10 / P50 / P90)
+#### 8.3.5 Percentile reservoir models (P10 / P50 / P90)
 
 | Permeability percentiles | WGPR percentile fan | Per-well RMSE histogram |
 |:------------------------:|:-------------------:|:-----------------------:|
 | ![Percentile fields](RESULTS/HM_RESULTS/PERCENTILE/Reservoir_models.png) | ![WGPR](RESULTS/HM_RESULTS/PERCENTILE/WGPR.png) | ![Histogram](RESULTS/HM_RESULTS/PERCENTILE/HISTOGRAM_WGPR.png) |
 
-#### 8.2.6 Combined comparison
+#### 8.3.6 Combined comparison
 
 | All-realisations summary view |
 |:-----------------------------:|
@@ -804,41 +987,6 @@ predicted WGPR vs. observed history (`WGPR_MODEL.png`,
 |:---------------------------:|
 | ![WGPR History](RESULTS/HM_RESULTS/WGPR_HISTORY.png) |
 
-
-### 8.3 Current Norne results (December 2026) and the Bayesian samplers
-
-The numbers below come from the runs in `RESULTS/HM_RESULTS_{AI,INSIDE}`; the top-level
-[README](../README.md#norne-at-a-glance-the-mathematics-and-the-numbers) sets them in the whole workflow.
-
-* **Forward.** U-FNO state networks, 110 members (10 held out), 300 epochs, best validation loss 2.76 at
-  epoch 252, black-oil residual always in the loss. Mean $`R^2`$ against NVRS-CUDA on member 46:
-  pressure 0.966, $`S_w`$ 0.996, $`S_o`$ 0.994, $`S_g`$ 0.996.
-* **History match.** aREKI, 200 members, $`k \ge 1`$ mD, data $`d \in \mathbb{R}^{4139}`$ (WOPR, WWPR, WGPR,
-  steps 1 to 200). Data RMSE $`\|G(m)-d\|/n_d`$ in NVRS-CUDA: ensemble mean 0.048 and best member 0.074 with
-  the well models chosen inside the history; 0.084 and 0.366 with those chosen out of time. The Inside mean
-  goes to placement.
-
-**Bayesian samplers from the prior** (`resopt/hm/sampling.py`, entrants `SMC`, `pCN`, `MCMC` in
-`inverse/competition.py`). With the prior ensemble's anomalies $`B`$ (rank $`N-1`$), $`m = \bar m + \xi B`$ and
-$`\xi \sim N(0, I)`$, so the posterior on the subspace is
-
-```math
-\pi(\xi) \;\propto\; \exp\!\Bigl(-\tfrac12\|\xi\|^2 - \Phi(\xi)\Bigr), \qquad
-\Phi(\xi) = \tfrac12\bigl\|C_d^{-1/2}\bigl(G(\bar m + \xi B) - d\bigr)\bigr\|^2 .
-```
-
-*SMC* bridges $`\pi_t \propto N(0,I)\,e^{-t\Phi}`$ from $`t=0`$ (the prior, whose members are exact draws) to
-$`t=1`$. Each increment $`\delta t`$ solves $`\mathrm{ESS}\bigl(e^{-\delta t\,\Phi}\bigr) = N/2`$ by bisection; the
-particles are resampled (systematic) and moved by pCN steps that leave $`\pi_t`$ invariant,
-$`\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta`$, accepted with $`\min\bigl(1, e^{-t(\Phi(\xi')-\Phi(\xi))}\bigr)`$, with
-$`\beta`$ tuned toward 25 % acceptance. *pCN-MCMC* runs the same move at $`t = 1`$ from every prior member;
-*MCMC* is random-walk Metropolis. Each particle carries its simulated data, so the posterior costs no extra
-forward. Run alone with
-`custom.INVERSE_PROBLEM.assimilation=SMC custom.INVERSE_PROBLEM.competition=No`
-(`runs/norne_wf/bayes_hm.sh` does this, 100 particles by default); budgets in `competition_settings`:
-`smc_temps` (12), `smc_moves` (2), `mcmc_steps` (25).
-
----
 
 ## 9. Testing and static analysis
 

@@ -14,6 +14,9 @@ Both studies solve the *same* two-field (pressure–saturation) operator with th
 They differ in **one** thing: where the FP64 arithmetic comes from. The third folder takes that
 solver and wraps a complete black-oil and compositional reservoir simulator around it.
 
+How the simulator serves the surrogate, the history match and well placement is in
+[NVRS-CUDA inside the surrogate and optimisation workflow](#nvrs-cuda-inside-the-surrogate-and-optimisation-workflow-december-2026).
+
 ```
 reservoir_simulator/
 ├── mixed_precision_fp64_fp32/     ← Study 1: native FP64 operator + FP32 preconditioner
@@ -39,7 +42,7 @@ are taken from your machine.
 ```bash
 git clone --branch feature/norne-examples --single-branch \
   https://github.com/clementetienam/physicsnemo.git
-cd physicsnemo/examples/reservoir_simulation/reservoir_characterisation/reservoir_simulator
+cd physicsnemo/examples/reservoir_simulation/reservoir_simulator
 ```
 
 **2. Start the container.** You land in a shell at `/workspace/project`, which is this
@@ -261,28 +264,28 @@ cd full_reservoir_simulator/GPU_reservoir_simulator/cuda
 make TENSORCORE=1 test_tc_jacobian && ./test_tc_jacobian tf32
 ```
 
-**The method.** For an oriented connection $(i,j)$ the residual is a product of
-eleven features $z$, the phase mobilities $M_\alpha$, potentials
-$\Delta\Phi_\alpha$ and upstream factors $b_\alpha^u, R_s^u, R_v^u$. With
-$F_\alpha = T_{ij} M_\alpha \Delta\Phi_\alpha$,
+**The method.** For an oriented connection $`(i,j)`$ the residual is a product of
+eleven features $`z`$, the phase mobilities $`M_\alpha`$, potentials
+$`\Delta\Phi_\alpha`$ and upstream factors $`b_\alpha^u, R_s^u, R_v^u`$. With
+$`F_\alpha = T_{ij} M_\alpha \Delta\Phi_\alpha`$,
 
-$$
+```math
 R_o = -\bigl(b_o^u F_o + R_v^u b_g^u F_g\bigr), \qquad
 R_w = -b_w^u F_w, \qquad
 R_g = -\bigl(b_g^u F_g + R_s^u b_o^u F_o\bigr),
-$$
+```
 
-so the chain rule is a matrix product, with $x_{ij}$ the primaries of both cells,
+so the chain rule is a matrix product, with $`x_{ij}`$ the primaries of both cells,
 
-$$
+```math
 \frac{\partial R}{\partial x_{ij}} =
 \underbrace{\frac{\partial R}{\partial z}}_{L_{\mathrm{flux}} \in \mathbb{R}^{b_s \times 11}}
 \underbrace{\frac{\partial z}{\partial x_{ij}}}_{L_{\mathrm{props}} \in \mathbb{R}^{11 \times 2 b_s}} .
-$$
+```
 
-Both factors are padded to $16 \times 16$ tiles and multiplied with WMMA `m16n16k8`
+Both factors are padded to $`16 \times 16`$ tiles and multiplied with WMMA `m16n16k8`
 TF32 instructions, FP32 accumulation, in the error-compensated 3xTF32 form
-($ab \approx a_{hi} b_{hi} + a_{hi} b_{lo} + a_{lo} b_{hi}$, CUTLASS's
+($`ab \approx a_{hi} b_{hi} + a_{hi} b_{lo} + a_{lo} b_{hi}`$, CUTLASS's
 `OpMultiplyAddFastF32`), which keeps the product at FP32 accuracy. With TF32 and
 without `TCVALIDATE` one kernel does everything per connection: each lane builds its
 connection's two factors in shared memory, the warp multiplies them on the Tensor
@@ -293,10 +296,10 @@ analytic kernel still runs first and supplies the residual, accumulation, wells 
 CPR weights; neighbour blocks are replaced by the product and the self block is
 corrected,
 
-$$
+```math
 J_{ii} \leftarrow J_{ii} + \sum_{\mathrm{conn}}
 \bigl(J^{\mathrm{product}}_{\mathrm{conn},i} - J^{\mathrm{FP64}}_{\mathrm{conn},i}\bigr).
-$$
+```
 
 **Status.** `test_tc_jacobian` passes on all five assembly cases with TF32 and FP32:
 the factorisation matches the analytic kernels to FP64 round-off, the product matches
@@ -336,15 +339,15 @@ Black-oil fully implicit runs on one rank learn the Newton initial iterate **dur
 the run**, from their own accepted substeps; there is no training run and no file.
 For pressure, Sw and the third primary (Sg or Rs where its meaning has not switched)
 
-$$
+```math
 \Delta u_{n+1} \approx a\, r\, \Delta u_n + b\, r\, \Delta u_{n-1}, \qquad r = \Delta t_{n+1}/\Delta t_n ,
-$$
+```
 
-with $(a, b)$ refitted after every accepted substep by recursive least squares with
+with $`(a, b)`$ refitted after every accepted substep by recursive least squares with
 forgetting. The whole state moves together: a pressure-only start, inconsistent with
 the saturations and Rs it sits on, made Norne slower. The first substep after a report
 boundary is left alone (its change comes from the new well controls, which the past
-cannot predict) and is not learned from; the second uses $\Delta u_n$ only. A
+cannot predict) and is not learned from; the second uses $`\Delta u_n`$ only. A
 prediction that turned out worse than no prediction rests the prior for 3 substeps.
 Per-block partial sums are added in a fixed order, so runs stay bit-for-bit
 reproducible. With it, inexact-Newton forcing (`LINFORCINGMAX 1e-2`) is switched on
@@ -691,6 +694,27 @@ with Flow's pore-volume-weighted convergence criterion (`DTCONTROL`, `OPMCONV`,
 Reproduce a case with
 `cd full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark && ./nvrs.sh all NORNE`
 (or `SPE10`, or `BENCH3P`).
+
+## NVRS-CUDA inside the surrogate and optimisation workflow (December 2026)
+
+The simulator is the reference for every step of the Norne study in
+[`../surrogate`](../surrogate/README.md) and [`../runs/norne_wf`](../runs/norne_wf). Each use below is a
+full corner-point Norne run (black-oil, $`46\times112\times22`$, 22 producers, 247 report steps) with
+AmgX inside CPR.
+
+| use | runs | GPU | result |
+|---|---|---|---|
+| training labels | 110 members, 3 at a time | RTX 6000 Ada | pressure, saturations and well rates of each member |
+| observed data | 1 run of the true model | Ada | $`d \in \mathbb{R}^{4139}`$: WOPR, WWPR, WGPR, steps 1 to 200, zeros removed |
+| surrogate check | one NVRS-CUDA run of a member | Ada | mean $`R^2`$ on member 46: $`p`$ 0.966, $`S_w`$ 0.996, $`S_o`$ 0.994, $`S_g`$ 0.996 |
+| history-match check | aREKI best member and ensemble mean, once each | Ada | data RMSE 0.074 (best), **0.048** (mean), prior 0.795 |
+| refinement | 125-run finite-difference Jacobian, Levenberg-Marquardt | Ada | misfit 42,149 to 14,682; history $`R^2`$ 0.841 to 0.827, so not kept |
+| well placement | 89 plans, 2 at a time on each GPU | A6000 + Ada | 82 s per run, 45 min in all; best field NPV gain -295.4 M\$ |
+
+The history match itself never calls the simulator inside its loop: the surrogate is the forward, and
+NVRS-CUDA judges the result. The discrete adjoints (rock and well controls) run, one backward pass after
+the forward, but do not yet pass their finite-difference gradient checks, so the history match and
+placement use derivative-free and finite-difference methods until they do.
 
 ## The three folders
 

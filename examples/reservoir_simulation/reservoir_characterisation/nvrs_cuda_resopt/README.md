@@ -80,18 +80,18 @@ HM, adjoint HM, well placement and the control adjoint. Start it with `bash star
 
 ## Norne at a glance: the mathematics and the numbers
 
-**State and data.** Norne is a three-phase black-oil model on a $46\times112\times22$ corner-point grid,
+**State and data.** Norne is a three-phase black-oil model on a $`46\times112\times22`$ corner-point grid,
 22 producers, 247 report steps over 3,313 days. The unknown rock is
-$m = \bigl(k/k_{\max},\ \phi,\ \mu_{\text{fault}}\bigr) \in \mathbb{R}^{n_m}$, $n_m = 226{,}741$
+$`m = \bigl(k/k_{\max},\ \phi,\ \mu_{\text{fault}}\bigr) \in \mathbb{R}^{n_m}`$, $`n_m = 226{,}741`$
 (permeability as a fraction of its maximum, porosity, 53 fault multipliers). The data are the producers'
 oil, water and gas rates over the first 200 report steps,
-$d = (\text{WOPR},\text{WWPR},\text{WGPR})_{1:200} \in \mathbb{R}^{4139}$ after zero rates are removed,
+$`d = (\text{WOPR},\text{WWPR},\text{WGPR})_{1:200} \in \mathbb{R}^{4139}`$ after zero rates are removed,
 from one NVRS-CUDA run of the true model.
 
-**Surrogate.** Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $p$, $S_w$, $S_o$, $S_g$, advance
+**Surrogate.** Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $`p`$, $`S_w`$, $`S_o`$, $`S_g`$, advance
 the state between 10 anchor steps,
-$u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)$, with Fourier
-encodings $\gamma$ of the step length and the time. Training (110 members, 10 held out; 300 epochs) always carries the
+$`u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)`$, with Fourier
+encodings $`\gamma`$ of the step length and the time. Training (110 members, 10 held out; 300 epochs) always carries the
 black-oil residual,
 
 ```math
@@ -101,24 +101,24 @@ black-oil residual,
 ```
 
 and the model kept is the one with the lowest validation loss (2.76, epoch 252). Oil can come from its own
-network or from the closure $S_o = 1 - S_w - S_g$, which is what NVRS-CUDA itself uses.
+network or from the closure $`S_o = 1 - S_w - S_g`$, which is what NVRS-CUDA itself uses.
 
-| member 46, ten anchor steps | $p$ | $S_w$ | $S_o$ | $S_g$ |
+| member 46, ten anchor steps | $`p`$ | $`S_w`$ | $`S_o`$ | $`S_g`$ |
 |---|---:|---:|---:|---:|
-| mean $R^2$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
+| mean $`R^2`$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
 
-**Well models and the out-of-time test.** Rates come from a learned well head $g_\psi(u, m, q)$; thirteen
+**Well models and the out-of-time test.** Rates come from a learned well head $`g_\psi(u, m, q)`$; thirteen
 candidates (1-D FNO, LSTM, CCR mixtures of XGBoost and sparse GPs, an analytical Peaceman port and its
 learned correction) are scored per rate, and the per-rate winner forms the hybrid. Inside the history most
 candidates tie; past day 3,312 they separate, and the closure decides more than the model:
 
-| hybrid, pooled $R^2$ (10 held-out members) | WOPR | WWPR | WGPR |
+| hybrid, pooled $`R^2`$ (10 held-out members) | WOPR | WWPR | WGPR |
 |---|---:|---:|---:|
 | inside the history, oil head | 0.97 | 0.78 | 0.96 |
 | past day 3,312, oil head | 0.48 | 0.91 | 0.86 |
-| past day 3,312, $S_o = 1-S_w-S_g$ | 0.71 | 0.89 | 0.84 |
+| past day 3,312, $`S_o = 1-S_w-S_g`$ | 0.71 | 0.89 | 0.84 |
 
-**History matching.** With $G$ the surrogate and well head, $C_d$ the data noise and $\Phi(m)=\tfrac12\|C_d^{-1/2}(G(m)-d)\|^2$,
+**History matching.** With $`G`$ the surrogate and well head, $`C_d`$ the data noise and $`\Phi(m)=\tfrac12\|C_d^{-1/2}(G(m)-d)\|^2`$,
 aREKI (adaptive regularised ensemble Kalman inversion, Iglesias and Yang) updates 200 members,
 
 ```math
@@ -126,9 +126,9 @@ m_j^{(i+1)} = m_j^{(i)} + C_{mG}\bigl(C_{GG} + \alpha_i C_d\bigr)^{-1}\bigl(d + 
 \qquad \textstyle\sum_i \alpha_i^{-1} = 1,
 ```
 
-with Gaspari-Cohn localisation $\rho$ around the wells and $k \ge 1$ mD so no completion closes. The forward
+with Gaspari-Cohn localisation $`\rho`$ around the wells and $`k \ge 1`$ mD so no completion closes. The forward
 runs only on the surrogate; NVRS-CUDA checks the best member and the ensemble mean once each. Data RMSE
-$\|G(m)-d\|/n_d$:
+$`\|G(m)-d\|/n_d`$:
 
 | | prior, mean over members | aREKI best, surrogate | aREKI best, NVRS-CUDA | aREKI mean, NVRS-CUDA |
 |---|---:|---:|---:|---:|
@@ -140,20 +140,20 @@ simulator, the usual sign of a surrogate being exploited.
 
 **Refinement in the simulator (optional).** Levenberg-Marquardt in NVRS-CUDA on a 125-run finite-difference
 Jacobian of low-frequency 3-D DCT and fault coefficients, from the aREKI mean,
-$\delta z = -(J^\top C_d^{-1} J + \mu I)^{-1} J^\top C_d^{-1} r$, lowers the weighted misfit
-$\Psi$ from 42,149 to 14,682 (65 %) but the pooled history $R^2$ from 0.841 to 0.827, so the selector
-(mean of $1-R^2$ over the three rates) keeps the aREKI mean. In the GUI this step is a checkbox; off,
+$`\delta z = -(J^\top C_d^{-1} J + \mu I)^{-1} J^\top C_d^{-1} r`$, lowers the weighted misfit
+$`\Psi`$ from 42,149 to 14,682 (65 %) but the pooled history $`R^2`$ from 0.841 to 0.827, so the selector
+(mean of $`1-R^2`$ over the three rates) keeps the aREKI mean. In the GUI this step is a checkbox; off,
 the aREKI mean goes straight to placement.
 
-**Bayesian samplers (optional).** In the prior-ensemble subspace $m = \bar m + \xi B$, $\xi \sim N(0,I)$,
-the posterior is $\pi(\xi) \propto N(\xi;0,I)\,e^{-\Phi(\xi)}$. `resopt/hm/sampling.py` samples it from the
+**Bayesian samplers (optional).** In the prior-ensemble subspace $`m = \bar m + \xi B`$, $`\xi \sim N(0,I)`$,
+the posterior is $`\pi(\xi) \propto N(\xi;0,I)\,e^{-\Phi(\xi)}`$. `resopt/hm/sampling.py` samples it from the
 prior with tempered SMC and pCN moves (Kantas, Beskos and Jasra; Beskos, Jasra, Law et al.),
-$\pi_t \propto N(0,I)\,e^{-t\Phi}$, $t: 0 \to 1$ with each step set by $\text{ESS} = N/2$, and with pCN-MCMC,
-$\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta$ accepted with $\min\bigl(1, e^{\Phi(\xi)-\Phi(\xi')}\bigr)$, or
+$`\pi_t \propto N(0,I)\,e^{-t\Phi}`$, $`t: 0 \to 1`$ with each step set by $`\text{ESS} = N/2`$, and with pCN-MCMC,
+$`\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta`$ accepted with $`\min\bigl(1, e^{\Phi(\xi)-\Phi(\xi')}\bigr)`$, or
 random-walk MCMC. About 25 surrogate forwards each; run them with `runs/norne_wf/bayes_hm.sh` or the
 History matching tab.
 
-**Well placement.** Two producers and two injectors are placed and their rates set on the matched model,
+**Well placement.** Four producers and two injectors are placed and their rates set on the matched model,
 GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
 gain over the history wells alone,
 

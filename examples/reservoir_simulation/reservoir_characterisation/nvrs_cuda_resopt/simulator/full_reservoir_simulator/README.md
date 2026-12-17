@@ -1,6 +1,11 @@
 # NVRS-CUDA: A GPU-Native Reservoir Simulator
 
 > Install, run commands, measured results and the paper are in the [top-level README](../README.md).
+>
+> How NVRS-CUDA produces the training labels, the observed data and every check of the Norne surrogate,
+> history match and well placement, with the December 2026 numbers, is in
+> [the simulator README](../README.md#nvrs-cuda-inside-the-surrogate-and-optimisation-workflow-december-2026)
+> and [the surrogate README](../../surrogate/README.md#81-current-norne-results-december-2026).
 
 ### From rock physics to Bayesian inversion, with a mixed-precision CPR solver
 
@@ -1356,7 +1361,7 @@ correction changes that precision boundary.
 
 ### Discrete conservation and connection flow
 
-For phase $\alpha\in\{w,o,g\}$ in cell $i$, backward Euler gives
+For phase $`\alpha\in\{w,o,g\}`$ in cell $`i`$, backward Euler gives
 
 ```math
 R_{\alpha,i}^{n+1}=
@@ -1371,14 +1376,14 @@ F_{\alpha,ij}=T_{ij}\lambda_{\alpha,\mathrm{up}}
 \left[(p_{\alpha,i}-p_{\alpha,j})-\rho_{\alpha,\mathrm{up}}g(z_i-z_j)\right],
 ```
 
-with $\lambda_\alpha=k_{r\alpha}/\mu_\alpha$. The ECLIPSE/OPM default
+with $`\lambda_\alpha=k_{r\alpha}/\mu_\alpha`$. The ECLIPSE/OPM default
 three-phase oil curve is the saturation-weighted interpolation between the two
 oil two-phase curves; it replaces the earlier Baker-product interpretation.
 Endpoint scaling applies its coordinate transform and chain rule consistently
 to residual and Jacobian. Carlson model-0 hysteresis stores the maximum gas
 saturation and shifts the non-wetting gas curve continuously on reversal.
 
-For completion $c$, the signed Peaceman phase rate is
+For completion $`c`$, the signed Peaceman phase rate is
 
 ```math
 q_{\alpha,c}=WI_c\lambda_{\alpha,c}
@@ -1413,9 +1418,9 @@ active. The regional state is computed once per report step and cached; doing
 this work inside each Newton iteration both changes the control while solving
 it and caused the severe slowdown seen in intermediate experiments.
 
-For a producer controlled to scalar total $Q_t$, define a signed connection
-coefficient $C_c=WI_c\sum_\alpha\lambda_{\alpha,c}$ and phase/gravity offset
-$H_c$. The closed-form well pressure used by the schedule path is
+For a producer controlled to scalar total $`Q_t`$, define a signed connection
+coefficient $`C_c=WI_c\sum_\alpha\lambda_{\alpha,c}`$ and phase/gravity offset
+$`H_c`$. The closed-form well pressure used by the schedule path is
 
 ```math
 p_{bh}=\frac{\sum_c(C_c p_c-H_c)-Q_t}{\sum_c C_c}.
@@ -1423,14 +1428,14 @@ p_{bh}=\frac{\sum_c(C_c p_c-H_c)-Q_t}{\sum_c C_c}.
 
 This preserves the target across active completions without adding a new CUDA
 Jacobian kernel. `GCONINJE RATE` is then applied as a phase-specific ceiling:
-if the stated injector targets in group $G$ sum above $Q_G$, each is multiplied
-by $\gamma_G=Q_G/\sum_{i\in G}Q_i$. `RESV`, `REIN` and `VREP` group-injection
+if the stated injector targets in group $`G`$ sum above $`Q_G`$, each is multiplied
+by $`\gamma_G=Q_G/\sum_{i\in G}Q_i`$. `RESV`, `REIN` and `VREP` group-injection
 modes are parsed but are not yet enforced.
 
 ### Units, measured result and remaining error
 
 Norne is metric. Liquid surface rates are converted from sm³/day using
-$1\ \mathrm{m^3}=6.28981077\ \mathrm{stb}$; gas rates use the standard-gas
+$`1\ \mathrm{m^3}=6.28981077\ \mathrm{stb}`$; gas rates use the standard-gas
 volume conversion rather than the liquid factor. Pressures and completion
 hydrostatic offsets are likewise converted exactly once at the parser boundary.
 
