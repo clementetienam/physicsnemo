@@ -1020,6 +1020,68 @@ def run_history_matching_loop(
             arr[arr <= 0] = 0
             return (np.reshape(arr, (-1, 1), "F")[_mask] * _scale).ravel()
 
+        def _me_pairs():
+            """(user 2026-12-17) held-out members with an NVRS-CUDA run already on disk (the out-of-time
+            test's True_Flow folders, members 100-109, never in a gradient step): their rock vector in the
+            competition layout and their NVRS-CUDA data, masked and scaled as _comp_nvrs gives it.  Used by
+            the samplers' model error (inverse/competition.py)."""
+            import glob
+            from inverse.inversion_operation_misc import read_until_line as _rul2
+            from utils.ecl_binary import EclBinaryParser
+            from utils.array_utils import find_first_numeric_row
+            pat = os.environ.get("NORNE_ME_HELDOUT", to_absolute_path("../RESULTS/OOT/oot_d*_m1[0-9][0-9]/allsteps/RESULTS/True_Flow"))
+            seen, Z, G, who = set(), [], [], []
+            _pk = dict(_comp_layout)
+            _o, _sl = 0, {}
+            for k_, n_ in _comp_layout:
+                _sl[k_] = slice(_o, _o + n_); _o += n_
+            _perm_frac = float(np.max(np.atleast_2d(_comp_prior)[:, _sl["PERM"]])) <= 1.0 + 1e-6 if "PERM" in _sl else False
+            deck = os.path.splitext(os.path.basename(cfg.custom.DECK))[0]
+            here = os.getcwd()
+            for f in sorted(glob.glob(pat)):
+                mem = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(f)))).split("_m")[-1].split("_")[0]
+                if mem in seen or not os.path.exists(os.path.join(f, deck + ".UNSMRY")):
+                    continue
+                try:
+                    parts = {}
+                    if "PERM" in _sl:
+                        k_ = np.asarray(_rul2(os.path.join(f, "permx.dat")), float).ravel()
+                        parts["PERM"] = k_ / float(np.asarray(maxK).ravel()[0]) if _perm_frac else k_
+                    if "PORO" in _sl:
+                        parts["PORO"] = np.asarray(_rul2(os.path.join(f, "porosity.dat")), float).ravel()
+                    if "FAULT" in _sl:
+                        vals = []
+                        for ln in open(os.path.join(f, "multflt.dat")):
+                            t_ = ln.replace("/", " ").split()
+                            if len(t_) >= 2:
+                                try:
+                                    vals.append(float(t_[1]))
+                                except ValueError:
+                                    pass
+                        parts["FAULT"] = np.asarray(vals, float)
+                    if any(parts[k_].size != _pk[k_] for k_ in parts):
+                        logger.info(f"  model error: held-out member {mem} skipped (rock sizes "
+                                    f"{ {k_: parts[k_].size for k_ in parts} } vs {_pk})")
+                        continue
+                    os.chdir(f)
+                    try:
+                        vec = EclBinaryParser(deck).read_vectors()
+                        arr = []
+                        for q_ in ("WOPR", "WWPR", "WGPR"):
+                            v = vec[q_][list(well_names)]
+                            r0 = find_first_numeric_row(v)
+                            arr.append(v.iloc[r0:].to_numpy(copy=True).astype(float)[np.asarray(steppi_indices) - 1, :])
+                        arr = np.hstack(arr)
+                    finally:
+                        os.chdir(here)
+                    arr[arr <= 0] = 0
+                    Z.append(np.concatenate([parts[k_] for k_, _ in _comp_layout]))
+                    G.append((np.reshape(arr, (-1, 1), "F")[_mask] * _scale).ravel())
+                    who.append(int(mem)); seen.add(mem)
+                except Exception as _ex:
+                    logger.info(f"  model error: held-out member {mem} not read ({type(_ex).__name__}: {_ex})")
+            return (np.asarray(Z, float), np.asarray(G, float), who) if Z else None
+
         def _norne_method(areki_mode):
             """aREKI or ES-MDA from the prior, exactly as the loop above runs it (same update, data,
             scaling, Cd, perturbations, localisation); the loop's own state is put back after."""
@@ -1160,6 +1222,7 @@ def run_history_matching_loop(
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
+            me_pairs=_me_pairs,
         )
         # (2026-12-17) a sampler run alone (SMC, pCN, MCMC): no main-loop prior, so the prior panel of
         # Cost_Function.png takes the competition's prior forward (same members, same data)

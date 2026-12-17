@@ -24,7 +24,8 @@ SUR = H.parents[1] / "surrogate"
 RES = SUR / "RESULTS"
 OUT = RES / "HM_BAYES"; OUT.mkdir(parents=True, exist_ok=True)
 REP = H / "reports"; REP.mkdir(parents=True, exist_ok=True)
-RUNS = [("aREKI", "INSIDE", "#2ca02c"), ("SMC", "SMC", "#1f5fbf"), ("pCN", "PCN", "#9467bd"), ("MCMC", "MCMC", "#8c564b")]
+RUNS = [("aREKI", "INSIDE", "#2ca02c"), ("SMC", "SMC", "#1f5fbf"), ("SMC + model error", "SMC_ME", "#ff7f0e"),
+        ("pCN", "PCN", "#9467bd"), ("MCMC", "MCMC", "#8c564b")]
 RUNS = [r for r in RUNS if (RES / f"HM_RESULTS_{r[1]}" / "HM_MODELS.joblib").exists()]
 WELLS = ["B-1BH", "B-1H", "B-2H", "B-3H", "B-4BH", "B-4DH", "B-4H", "D-1CH", "D-1H", "D-2H", "D-3AH", "D-3BH",
          "D-4AH", "D-4H", "E-1H", "E-2AH", "E-2H", "E-3AH", "E-3CH", "E-3H", "E-4AH", "K-3H"]
@@ -55,7 +56,7 @@ for name, tag, col in RUNS:
     M = joblib.load(RES / f"HM_RESULTS_{tag}" / "HM_MODELS.joblib")
     c = json.load(open(RES / f"HM_RESULTS_{tag}" / "COMPETITION" / "competition.json"))
     rm = (c.get("rmse", {}).get("methods", {}) or {})
-    rm = rm.get(name) or (next(iter(rm.values())) if rm else {})
+    rm = rm.get(name) or rm.get(name.split(" ")[0]) or (next(iter(rm.values())) if rm else {})
     nv = (c.get("overall_champion", {}) or {}).get("nvrs", {}) or {}
     s = dict(sur_best=rm.get("best"), sur_mean=rm.get("mean"), nvrs_best=nv.get("BEST", rm.get("nvrs")),
              nvrs_mean=nv.get("MEAN", (c.get("champion_mean", {}) or {}).get("nvrs")))
@@ -67,10 +68,10 @@ for name, tag, col in RUNS:
             m = y[sl] > 0
             s[f"cov_{q}_{lab}"] = float(np.mean((y[sl][m] >= lo[sl][m]) & (y[sl][m] <= hi[sl][m]))) if m.any() else None
         s[f"width_{q}"] = float(np.mean(hi[:NA] - lo[:NA]))
-    tr = RES / f"HM_RESULTS_{tag}" / "COMPETITION" / f"{name}_trace.json"
+    tr = RES / f"HM_RESULTS_{tag}" / "COMPETITION" / f"{name.split(' ')[0]}_trace.json"
     s["trace"] = json.load(open(tr)) if tr.exists() else None
     # (user 2026-12-17) the cost: misfit Phi = 1/2 ||Cd^-1/2 (G - d)||^2 and the data RMSE, prior and posterior
-    mm = ((c.get("methods", {}) or {}).get(name) or next(iter((c.get("methods", {}) or {}).values()), {})) or {}
+    mm = ((c.get("methods", {}) or {}).get(name) or (c.get("methods", {}) or {}).get(name.split(" ")[0]) or next(iter((c.get("methods", {}) or {}).values()), {})) or {}
     s["phi_best"], s["phi_mean"] = mm.get("best"), mm.get("mean")
     s["phi_prior_best"], s["phi_prior_mean"] = (c.get("prior", {}) or {}).get("best"), (c.get("prior", {}) or {}).get("mean")
     s["rmse_prior_best"] = ((c.get("rmse", {}) or {}).get("prior", {}) or {}).get("best")
@@ -139,7 +140,7 @@ fig_fan = png(fig)
 # (user 2026-12-17) aREKI mean against SMC mean: permeability beside the truth, and the three rates of every
 # producer with three curves each (true data, aREKI mean, SMC mean)
 import gzip, pickle, sys
-CMP = [n for n in ("aREKI", "SMC") if n in S]
+CMP = [n for n in ("aREKI", "SMC", "SMC + model error") if n in S]
 TAGS = dict((r[0], r[1]) for r in RUNS)
 
 
@@ -173,7 +174,7 @@ try:
         fields.append((lab, "jet", v.reshape((nx, ny, nz), order="F")))
     if fields:
         fp = OUT / "PERM_AREKI_SMC.png"
-        norne3d.rock_grid(str(fp), "PERM (mD): true, aREKI mean, SMC mean", fields, ncols=len(fields), shared=True, unit="mD")
+        norne3d.rock_grid(str(fp), "PERM (mD): true, " + ", ".join(f"{n} mean" for n in CMP), fields, ncols=(2 if len(fields) == 4 else len(fields)), shared=True, unit="mD")
         # norne3d relabels every later Matplotlib text ("NVRS-CUDA" -> "surrogate", for its compare panels):
         # switch that off, or the NVRS-CUDA panels below are titled "surrogate"
         import ablation_compare as _ac
@@ -182,7 +183,9 @@ try:
 except Exception as ex:
     fig_perm = f"<p>Permeability figure not made ({type(ex).__name__}: {ex}).</p>"
 
-CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf"}
+CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e"}
+_CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange"}
+_leg = "true data (red), " + ", ".join(f"{n} mean ({_CN[n]})" for n in CMP)
 QU = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
 fig_rates = {}
 for q in Q:
@@ -204,7 +207,7 @@ for q in Q:
         a.set_xlabel("days", fontsize=8)
     h_, l_ = axs.flat[0].get_legend_handles_labels()
     fig.legend(h_, l_, loc="lower right", bbox_to_anchor=(0.97, 0.08), fontsize=11, frameon=False)
-    fig.suptitle(f"{q}: true data, aREKI mean and SMC mean per producer (dashed line ends the history)", fontsize=13)
+    fig.suptitle(f"{q}: true data, " + ", ".join(f"{n} mean" for n in CMP) + " per producer (dashed line ends the history)", fontsize=13)
     fig.tight_layout(rect=(0, 0, 1, 0.97))
     fig.savefig(OUT / f"{q}_AREKI_SMC.png", dpi=110)
     fig_rates[q] = png(fig)
@@ -277,10 +280,10 @@ prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi
 <p>Coverage: share of nonzero true rates inside the posterior's P10-P90 band; an honest 80 % band holds about 0.8.</p>
 {fig_bars}<h3>SMC: tempering trace</h3>{fig_trace or '<p>No SMC trace.</p>'}
 <h3>Oil rate, four producers: P10-P90 band, P50 (line), prior mean (grey), true data (red); dashed line ends the history</h3>{fig_fan}
-<h3>Permeability: true model, aREKI mean, SMC mean (3-D corner-point, one shared jet scale, mD)</h3>{fig_perm}
-<h3>Oil rate (WOPR) of every producer: true data (red), aREKI mean (green), SMC mean (blue)</h3>{fig_rates.get("WOPR", "")}
-<h3>Water rate (WWPR) of every producer: true data (red), aREKI mean (green), SMC mean (blue)</h3>{fig_rates.get("WWPR", "")}
-<h3>Gas rate (WGPR) of every producer: true data (red), aREKI mean (green), SMC mean (blue)</h3>{fig_rates.get("WGPR", "")}
+<h3>Permeability: true model and the posterior means (3-D corner-point, one shared jet scale, mD)</h3>{fig_perm}
+<h3>Oil rate (WOPR) of every producer: {_leg}</h3>{fig_rates.get("WOPR", "")}
+<h3>Water rate (WWPR) of every producer: {_leg}</h3>{fig_rates.get("WWPR", "")}
+<h3>Gas rate (WGPR) of every producer: {_leg}</h3>{fig_rates.get("WGPR", "")}
 """
 (REP / "bayes.html").write_text(html, encoding="utf-8")
 print("bayes.html written;", {n: {k: S[n]["stats"][k] for k in ("nvrs_best", "nvrs_mean", "R2_WOPR")} for n in S})

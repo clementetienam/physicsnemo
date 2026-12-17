@@ -280,8 +280,107 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
 MAX_NVRS = 10   # the entrants' best members + the L-BFGS result, at most 10
 
 
+def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, log, write, me_pairs=None):
+    """Misfit with model error (approximation-error approach): returns phi(G) -> (P,).  Residuals
+    r_i = G_nvrs(z_i) - G_sur(z_i) on n prior members (competition_settings.model_error_runs, default 20),
+    one NVRS-CUDA run each, cached in RESULTS/MODEL_ERROR/model_error.npz (reused while the prior and the
+    data are the same).  With several ranks, rank 0 (the one with NVRS-CUDA) runs them, the others wait for the file."""
+    import shutil
+    n = int(cfg.get("model_error_runs", 10))   # prior members run in NVRS-CUDA, on top of the held-out members
+    lam = float(cfg.get("model_error_shrink", 0.5))
+    seed = int(cfg.get("model_error_seed", 0))
+    P = np.atleast_2d(prior)
+    key = np.array([P.shape[0], P.shape[1], float(np.round(P.sum(), 6)), d.size, float(np.round(d.sum(), 6)), n, seed])
+    cdir = Path(hm_dir).resolve().parent / "MODEL_ERROR"
+    cache = cdir / "model_error.npz"
+    pick = np.sort(np.random.default_rng(seed).choice(P.shape[0], size=min(max(n, 0), P.shape[0]), replace=False))
+    R = None
+    if cache.exists():
+        z_ = np.load(cache)
+        if z_["key"].shape == key.shape and np.allclose(z_["key"], key):
+            R = np.asarray(z_["R"], float)
+            log(f"  model error: {R.shape[0]} residuals read from {cache}")
+        else:
+            log(f"  model error: {cache} is for another prior or data set; built again")
+    if R is None and nvrs is None:
+        # not rank 0: wait for rank 0's file
+        t0 = time.time()
+        while time.time() - t0 < 4 * 3600:
+            if cache.exists():
+                try:
+                    z_ = np.load(cache)
+                    if np.allclose(z_["key"], key):
+                        R = np.asarray(z_["R"], float)
+                        break
+                except Exception:
+                    pass
+            time.sleep(20)
+        if R is None:
+            raise RuntimeError("model-error residuals not written by rank 0")
+    if R is None:
+        # (user 2026-12-17) first the held-out members whose NVRS-CUDA runs are on disk (no new runs), then
+        # n prior members (model_error_runs; 0 uses the held-out members alone)
+        rows = []
+        if me_pairs is not None:
+            hp = me_pairs()
+            if hp is not None:
+                Zh, Gn, who = hp
+                Gh = np.asarray(forward(clip(Zh)), float)
+                for j in range(len(who)):
+                    rows.append(Gn[j] - Gh[j])
+                    log(f"    model-error held-out member {who[j]}: data RMSE NVRS-CUDA {np.linalg.norm(Gn[j] - d) / d.size:.4f}, "
+                        f"surrogate {np.linalg.norm(Gh[j] - d) / d.size:.4f}, NVRS-CUDA vs surrogate "
+                        f"{np.linalg.norm(rows[-1]) / d.size:.4f} (NVRS-CUDA run already on disk)")
+        if n <= 0:
+            pick = pick[:0]
+        Gs = (np.zeros((0, d.size)) if len(pick) == 0 else
+              np.asarray(prior_G, float)[pick] if prior_G is not None and np.asarray(prior_G).shape[0] == P.shape[0]
+              else np.asarray(forward(clip(P[pick])), float))
+        if len(pick):
+          log(f"  model error: {len(pick)} prior members (seed {seed}: {', '.join(map(str, pick))}) in NVRS-CUDA, "
+            f"one run each, next to their surrogate forward")
+        for j, i in enumerate(pick):
+            t1 = time.time()
+            tag = f"ME_{int(i):03d}"
+            g = np.asarray(nvrs(clip(P[i])[0], tag), float).ravel()
+            rows.append(g - Gs[j])
+            log(f"    model-error run {j + 1}/{len(pick)} (prior member {int(i)}): data RMSE NVRS-CUDA "
+                f"{np.linalg.norm(g - d) / d.size:.4f}, surrogate {np.linalg.norm(Gs[j] - d) / d.size:.4f}, "
+                f"NVRS-CUDA vs surrogate {np.linalg.norm(rows[-1]) / d.size:.4f}  ({time.time() - t1:.0f} s)")
+            shutil.rmtree(Path(hm_dir) / "COMPETITION" / "NVRS" / tag, ignore_errors=True)  # the deck and its output, GBs
+        R = np.asarray(rows, float)
+        if R.shape[0] < 3:
+            raise RuntimeError(f"only {R.shape[0]} model-error residuals")
+        if write:
+            cdir.mkdir(parents=True, exist_ok=True)
+            np.savez(cache, R=R, key=key, members=pick, lam=lam)
+    b = R.mean(0)
+    U = (R - b).T / np.sqrt(max(R.shape[0] - 1, 1))          # (n_d, n)
+    var = np.var(R, axis=0, ddof=1) if R.shape[0] > 1 else np.zeros_like(b)
+    Dd = Cd + lam * var                                       # diagonal part of C_d + C_m
+    U = np.sqrt(1.0 - lam) * U
+    DiU = U / Dd[:, None]
+    K = np.linalg.cholesky(np.eye(U.shape[1]) + U.T @ DiU)   # small (n x n)
+    # report how much of the misfit scale is model error
+    rat = float(np.mean(var) / max(np.mean(Cd), 1e-300))
+    log(f"  model error: bias |b| / n_d {np.linalg.norm(b) / b.size:.4f} (data RMSE units), mean residual variance "
+        f"{rat:.3g} x the mean C_d; C_m = {lam:.2f} diag + {1 - lam:.2f} rank-{U.shape[1]} (Woodbury)")
+
+    def phi_me(G):
+        r = d[None, :] - np.atleast_2d(G) - b[None, :]
+        q1 = np.sum(r * r / Dd[None, :], axis=1)
+        w = np.linalg.solve(K, (r @ DiU).T)                   # K^-1 U^T D^-1 r
+        return 0.5 * (q1 - np.sum(w * w, axis=0))
+    _G0 = np.asarray(prior_G, float) if prior_G is not None else None
+    if _G0 is not None and _G0.shape[0] == P.shape[0]:
+        _ph0 = 0.5 * np.sum(((_G0 - d) / np.sqrt(Cd)) ** 2, axis=1)
+        log(f"  model error: prior misfit Phi, median {np.median(_ph0):.4g} with C_d alone, "
+            f"{np.median(phi_me(_G0)):.4g} with C_d + C_m (n_d = {d.size})")
+    return phi_me
+
+
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
-                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None,
+                    log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None, me_pairs=None,
                     norne_best=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
@@ -553,6 +652,23 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # Jasra, Law et al.), pCN-MCMC and random-walk MCMC, in the prior-ensemble subspace (prior = N(0, I)), each
     # on the same surrogate forward, data and Cd as aREKI.  Budgets: competition_settings smc_temps (12),
     # smc_moves (2), mcmc_steps (25); about 25 surrogate forwards each (user).  The final particles are the posterior (not the best forwarded ensemble).
+    # (user 2026-12-17) model error for the samplers: the Bayesian approximation-error approach (Kaipio &
+    # Somersalo).  d = G_sur(m) + e_model + eps, e_model ~ N(b, C_m), eps ~ N(0, C_d), so
+    #   Phi(m) = 1/2 (d - G_sur(m) - b)^T (C_d + C_m)^-1 (d - G_sur(m) - b).
+    # b and C_m come from residuals r = G_nvrs - G_sur on prior members (one NVRS-CUDA run each, cached in
+    # RESULTS/MODEL_ERROR); C_m = lam diag(var r) + (1 - lam) U U^T (U the centred residuals / sqrt(n - 1)),
+    # inverted by Woodbury.  Off unless competition_settings.model_error is "Yes".  The samplers use it; the
+    # tables, champion picks and NVRS-CUDA checks keep the plain data RMSE.
+    phi_s = phi
+    _me_on = str(cfg.get("model_error", "No")).lower() in ("yes", "true", "1")
+    if _me_on and any((only == m_) or (only is None and _ents is not None and m_ in _ents) for m_ in SAMPLERS):
+        try:
+            phi_s = _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, log, write, me_pairs)
+        except Exception as ex:
+            import traceback
+            log(f"  model error not built ({type(ex).__name__}: {ex}); the samplers use C_d alone")
+            log(traceback.format_exc())
+            phi_s = phi
     for m in SAMPLERS:
         if only is not None and m != only:
             continue
@@ -580,14 +696,14 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         try:
             G0 = np.asarray(prior_G, float) if prior_G is not None else None
             if m == "SMC":
-                r_ = smc_pcn_from_prior(_g, phi, _X0, max_temps=int(cfg.get("smc_temps", 12)),
+                r_ = smc_pcn_from_prior(_g, phi_s, _X0, max_temps=int(cfg.get("smc_temps", 12)),
                                         n_mutate=int(cfg.get("smc_moves", 2)), callback=_cb, G0=G0)
                 _txt = (f"reached t = 1 (the posterior) after {len(r_.temps) - 1} temperatures" if r_.t_final >= 1
                         else f"stopped at t = {r_.t_final:.3e} after {len(r_.temps) - 1} temperatures: the tempered "
                              f"posterior N(0, I) exp(-t Phi), not yet the full posterior")
                 _extra = dict(temps=r_.temps, accept=r_.accept, ess=r_.ess, t_final=r_.t_final)
             else:
-                r_ = chains_from_prior(_g, phi, _X0, kind=("pCN" if m == "pCN" else "RW"),
+                r_ = chains_from_prior(_g, phi_s, _X0, kind=("pCN" if m == "pCN" else "RW"),
                                        n_steps=int(cfg.get("mcmc_steps", 25)), callback=_cb, G0=G0)
                 _txt = f"{len(r_.accept)} steps, mean acceptance {np.mean(r_.accept):.2f}"
                 _extra = dict(accept=r_.accept)
