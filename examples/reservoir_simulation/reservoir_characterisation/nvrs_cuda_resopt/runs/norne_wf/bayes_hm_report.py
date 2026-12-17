@@ -64,7 +64,13 @@ def png(fig):
 S = {}
 for name, tag, col in RUNS:
     M = joblib.load(HD(tag) / "HM_MODELS.joblib")
-    c = json.load(open(HD(tag) / "COMPETITION" / "competition.json"))
+    # c = json.load(open(HD(tag) / "COMPETITION" / "competition.json"))
+    # (2026-12-17) a run without the competition stage has no competition.json (no NVRS-CUDA checks):
+    # it is still shown, with "-" where the NVRS-CUDA numbers would be
+    _cj = HD(tag) / "COMPETITION" / "competition.json"
+    c = json.load(open(_cj)) if _cj.exists() else {}
+    if not _cj.exists():
+        print(f"  {name}: no competition.json (run without NVRS-CUDA checks); NVRS-CUDA columns left empty")
     rm = (c.get("rmse", {}).get("methods", {}) or {})
     rm = rm.get(name) or rm.get(name.split(" ")[0]) or (next(iter(rm.values())) if rm else {})
     nv = (c.get("overall_champion", {}) or {}).get("nvrs", {}) or {}
