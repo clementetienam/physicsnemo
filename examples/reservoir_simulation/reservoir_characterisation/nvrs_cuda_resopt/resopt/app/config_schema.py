@@ -87,6 +87,8 @@ CHOICES_BY_PATH = {
     # Norne: any of the nine alone (competition "No"), or the main loop of the competition (aREKI / ESMDA)
     # "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EKI", "EnKF", "EnRML", "IES2", "RML"],
     "custom.INVERSE_PROBLEM.assimilation": ["aREKI", "ESMDA", "EnRML", "IES2"],
+    # well model used downstream (user 2026-12-17: pick from a list, not typed)
+    "custom.INVERSE_PROBLEM.Train_Moe": ["HYBRID", "FNO", "MoE", "BOTH", "LSTM"],
     "custom.geostats.type_geo": [1, 2, 3],
     "custom.geostats.mps.training_image": ["channels", "checkerboard", "strebelle", "lines", "bangladesh", "stones", "maze", "file"],
     "custom.geostats.mps.method": ["mps_snesim_tree", "mps_snesim_list", "mps_genesim"],
