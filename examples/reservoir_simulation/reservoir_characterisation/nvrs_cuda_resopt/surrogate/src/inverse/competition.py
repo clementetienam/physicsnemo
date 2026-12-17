@@ -687,7 +687,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # 2026-12-17 (user): Bayesian samplers from the prior, alone (assimilation SMC, pCN or MCMC with competition
     # "No") or named in competition_settings.entrants: tempered SMC with pCN moves (Kantas, Beskos & Jasra; Beskos,
     # Jasra, Law et al.), pCN-MCMC and random-walk MCMC, in the prior-ensemble subspace (prior = N(0, I)), each
-    # on the same surrogate forward, data and Cd as aREKI.  Budgets: competition_settings smc_temps (12),
+    # on the same surrogate forward, data and Cd as aREKI.  Budgets: competition_settings smc_temps (25; user 2026-12-17, was 12),
     # smc_moves (2), mcmc_steps (25); about 25 surrogate forwards each (user).  The final particles are the posterior (not the best forwarded ensemble).
     # (user 2026-12-17) model error for the samplers: the Bayesian approximation-error approach (Kaipio &
     # Somersalo).  d = G_sur(m) + e_model + eps, e_model ~ N(b, C_m), eps ~ N(0, C_d), so
@@ -727,13 +727,13 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         _head(f"{m} ({_SFULL[m]})", [
             ("method", _SFULL[m]), ("starts from", "the prior ensemble (its members are N(0, I) draws in the subspace)"),
             ("subspace", f"{_sub.r} prior-ensemble directions"), ("particles / chains", len(prior)),
-            ("budget", (f"up to {int(cfg.get('smc_temps', 12))} temperatures x {int(cfg.get('smc_moves', 2))} pCN moves"
+            ("budget", (f"up to {int(cfg.get('smc_temps', 25))} temperatures x {int(cfg.get('smc_moves', 2))} pCN moves"
                         if m == "SMC" else f"{int(cfg.get('mcmc_steps', 25))} steps")),
             ("data points in D", _nd), ("forward", "surrogate (all report steps)")])
         try:
             G0 = np.asarray(prior_G, float) if prior_G is not None else None
             if m == "SMC":
-                r_ = smc_pcn_from_prior(_g, phi_s, _X0, max_temps=int(cfg.get("smc_temps", 12)),
+                r_ = smc_pcn_from_prior(_g, phi_s, _X0, max_temps=int(cfg.get("smc_temps", 25)),
                                         n_mutate=int(cfg.get("smc_moves", 2)), callback=_cb, G0=G0)
                 _txt = (f"reached t = 1 (the posterior) after {len(r_.temps) - 1} temperatures" if r_.t_final >= 1
                         else f"stopped at t = {r_.t_final:.3e} after {len(r_.temps) - 1} temperatures: the tempered "
