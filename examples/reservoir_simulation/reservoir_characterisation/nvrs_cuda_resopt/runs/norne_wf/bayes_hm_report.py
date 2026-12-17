@@ -288,23 +288,37 @@ if _mef.exists():
             ("prior misfit &Phi;, median, C<sub>d</sub> alone", f"{MJ.get('phi_prior_cd') or 0:,.0f}"),
             ("prior misfit &Phi;, median, C<sub>d</sub> + C<sub>m</sub>", f"{MJ.get('phi_prior_me') or 0:,.0f}")]
     stab = "".join(f"<tr><td>{a_}</td><td>{b_}</td></tr>" for a_, b_ in summ)
-    fig, ax = plt.subplots(1, 2, figsize=(13, 3.4))
+    # (user 2026-12-17: the 2-panel version was muddled) two full-width charts, legend above, values at the tips
+    fig_me = ""
     if rws:
-        lab_ = [f"{'H' if r_['source'] == 'held-out' else 'P'}{r_['member']}" for r_ in rws]
-        x_ = np.arange(len(rws)); w_ = 0.27
-        for k_, (key_, col_, ll_) in enumerate((("nvrs", "#d62728", "NVRS-CUDA vs data"), ("surrogate", "#1f5fbf", "surrogate vs data"),
-                                                 ("gap", "#ff7f0e", "NVRS-CUDA vs surrogate"))):
+        lab_ = [f"{'held-out' if r_['source'] == 'held-out' else 'prior'} {r_['member']}" for r_ in rws]
+        x_ = np.arange(len(rws)); w_ = 0.28
+        fig, ax = plt.subplots(figsize=(max(9, 0.95 * len(rws) + 2), 4.2))
+        for k_, (key_, col_, ll_) in enumerate((("nvrs", "#555555", "NVRS-CUDA vs data"),
+                                                 ("surrogate", "#1f5fbf", "surrogate vs data"),
+                                                 ("gap", "#ff7f0e", "NVRS-CUDA vs surrogate (the model error)"))):
             v_ = [r_[key_] for r_ in rws]
-            b_ = ax[0].bar(x_ + (k_ - 1) * w_, v_, w_, color=col_, label=ll_)
-            ax[0].bar_label(b_, fmt="%.2f", fontsize=5, padding=1)
-        ax[0].set_xticks(x_, lab_, rotation=60, fontsize=7); ax[0].set_ylabel("data RMSE")
-        ax[0].set_title("each residual: H = held-out member, P = prior member"); ax[0].legend(frameon=False, fontsize=7)
+            b_ = ax.bar(x_ + (k_ - 1) * w_, v_, w_ * 0.92, color=col_, label=ll_)
+            ax.bar_label(b_, fmt="%.3f", fontsize=7, padding=2, rotation=90)
+        ax.set_ylim(0, 1.22 * max(max(r_[k] for k in ("nvrs", "surrogate", "gap")) for r_ in rws))
+        ax.set_xticks(x_, lab_, rotation=35, ha="right", fontsize=8)
+        ax.set_ylabel("data RMSE")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="y", lw=0.4, alpha=0.4)
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=3, frameon=False, fontsize=9)
+        fig.tight_layout()
+        fig_me += png(fig)
     if sv.size:
-        b_ = ax[1].bar(np.arange(1, sv.size + 1), 100 * share, color="#ff7f0e")
-        ax[1].bar_label(b_, fmt="%.0f%%", fontsize=7, padding=1)
-        ax[1].set_xlabel("direction of C_m (largest first)"); ax[1].set_ylabel("share of model-error variance (%)")
-        ax[1].set_title("how many directions the surrogate error lives in")
-    fig_me = png(fig)
+        fig, ax = plt.subplots(figsize=(9, 3.2))
+        b_ = ax.bar(np.arange(1, sv.size + 1), 100 * share, color="#ff7f0e", width=0.7)
+        ax.bar_label(b_, fmt="%.0f%%", fontsize=8, padding=2)
+        ax.set_ylim(0, 1.18 * 100 * float(np.max(share)))
+        ax.set_xticks(np.arange(1, sv.size + 1))
+        ax.set_xlabel("direction of C_m, largest first"); ax.set_ylabel("share of model-error variance (%)")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="y", lw=0.4, alpha=0.4)
+        fig.tight_layout()
+        fig_me += "<p>How many independent directions the surrogate error spreads over (a few large bars: the error is concentrated; a flat profile: it is spread out).</p>" + png(fig)
     me_html = (f"<h3>Model error: what SMC + model error assumes about the surrogate</h3>"
                f"<p>d = G<sub>surrogate</sub>(m) + e<sub>model</sub> + &epsilon;, e<sub>model</sub> ~ N(b, C<sub>m</sub>), &epsilon; ~ N(0, C<sub>d</sub>). "
                f"b and C<sub>m</sub> come from NVRS-CUDA minus surrogate on members the surrogate was not trained on; the sampler's misfit is "
