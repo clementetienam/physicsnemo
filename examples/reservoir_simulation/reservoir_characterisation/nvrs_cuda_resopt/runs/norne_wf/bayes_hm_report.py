@@ -69,6 +69,12 @@ for name, tag, col in RUNS:
         s[f"width_{q}"] = float(np.mean(hi[:NA] - lo[:NA]))
     tr = RES / f"HM_RESULTS_{tag}" / "COMPETITION" / f"{name}_trace.json"
     s["trace"] = json.load(open(tr)) if tr.exists() else None
+    # (user 2026-12-17) the cost: misfit Phi = 1/2 ||Cd^-1/2 (G - d)||^2 and the data RMSE, prior and posterior
+    mm = ((c.get("methods", {}) or {}).get(name) or next(iter((c.get("methods", {}) or {}).values()), {})) or {}
+    s["phi_best"], s["phi_mean"] = mm.get("best"), mm.get("mean")
+    s["phi_prior_best"], s["phi_prior_mean"] = (c.get("prior", {}) or {}).get("best"), (c.get("prior", {}) or {}).get("mean")
+    s["rmse_prior_best"] = ((c.get("rmse", {}) or {}).get("prior", {}) or {}).get("best")
+    s["rmse_prior_mean"] = ((c.get("rmse", {}) or {}).get("prior", {}) or {}).get("mean")
     S[name] = dict(stats=s, M=M, col=col)
 
 for name in S:  # band width relative to aREKI
@@ -199,6 +205,56 @@ for q in Q:
     fig.savefig(OUT / f"{q}_AREKI_SMC.png", dpi=110)
     fig_rates[q] = png(fig)
 
+# cost table: one row for the prior, then each method's best member and mean model
+def g(v, d=4):
+    return "-" if v is None else (f"{v:,.0f}" if abs(v) >= 1000 else f"{v:.{d}f}")
+
+
+def red(a_, b_):
+    return "-" if a_ is None or b_ is None or not a_ else f"{100 * (1 - b_ / a_):.1f} %"
+
+
+_p = S[names[0]]["stats"] if names else {}
+crow = (f"<tr><td><b>Prior</b></td><td>{g(_p.get('phi_prior_best'))}</td><td>{g(_p.get('phi_prior_mean'))}</td>"
+        f"<td>{g(_p.get('rmse_prior_best'))}</td><td>{g(_p.get('rmse_prior_mean'))}</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>")
+for n in names:
+    st = S[n]["stats"]
+    crow += (f"<tr><td><b>{n}</b></td><td>{g(st.get('phi_best'))}</td><td>{g(st.get('phi_mean'))}</td>"
+             f"<td>{g(st.get('sur_best'))}</td><td>{g(st.get('sur_mean'))}</td>"
+             f"<td>{g(st.get('nvrs_best'))}</td><td>{g(st.get('nvrs_mean'))}</td>"
+             f"<td>{red(st.get('phi_prior_best'), st.get('phi_best'))}</td><td>{red(st.get('rmse_prior_mean'), st.get('sur_mean'))}</td></tr>")
+cost_table = ("<table><tr><th rowspan=2>model</th><th colspan=2>data misfit &Phi; (surrogate)</th>"
+              "<th colspan=2>data RMSE (surrogate)</th><th colspan=2>data RMSE (NVRS-CUDA)</th><th colspan=2>reduction from the prior</th></tr>"
+              "<tr><th>best member</th><th>mean model</th><th>best member</th><th>mean model</th><th>best member</th><th>mean model</th>"
+              "<th>&Phi; best</th><th>RMSE mean</th></tr>" + crow + "</table>"
+              "<p>&Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G &minus; d)&Vert;&sup2; over the 200 history steps; "
+              "data RMSE = &Vert;g &minus; d&Vert; / n<sub>d</sub> in the HM's scaled units. Lower is better in every column.</p>")
+# the same numbers as bars, values at the tips
+fig, ax = plt.subplots(1, 3, figsize=(13, 3.3))
+lab = ["Prior"] + names
+cols = ["0.6"] + [S[n]["col"] for n in names]
+for a_, ttl, vb, vm, logy in (
+        (ax[0], "misfit Φ (surrogate)", [_p.get("phi_prior_best")] + [S[n]["stats"].get("phi_best") for n in names],
+         [_p.get("phi_prior_mean")] + [S[n]["stats"].get("phi_mean") for n in names], True),
+        (ax[1], "data RMSE (surrogate)", [_p.get("rmse_prior_best")] + [S[n]["stats"].get("sur_best") for n in names],
+         [_p.get("rmse_prior_mean")] + [S[n]["stats"].get("sur_mean") for n in names], False),
+        (ax[2], "data RMSE (NVRS-CUDA)", [None] + [S[n]["stats"].get("nvrs_best") for n in names],
+         [None] + [S[n]["stats"].get("nvrs_mean") for n in names], False)):
+    x = np.arange(len(lab)); w = 0.38
+    for k_, (vals, hatch, ll) in enumerate(((vb, "", "best member"), (vm, "//", "mean model"))):
+        b_ = a_.bar(x + (k_ - 0.5) * w, [v or 0 for v in vals], w, color=cols, hatch=hatch, edgecolor="k", lw=0.4, label=ll)
+        a_.bar_label(b_, labels=[("" if v is None else (f"{v:,.0f}" if v >= 1000 else f"{v:.3f}")) for v in vals], fontsize=7, padding=1)
+    if logy:
+        a_.set_yscale("log")
+    a_.set_xticks(x, lab); a_.set_title(ttl); a_.legend(frameon=False, fontsize=7)
+fig_cost = png(fig)
+print("cost table:")
+print(f"  {'model':8s} {'Phi best':>12s} {'Phi mean':>12s} {'RMSE best':>10s} {'RMSE mean':>10s} {'NVRS best':>10s} {'NVRS mean':>10s}")
+print(f"  {'Prior':8s} {g(_p.get('phi_prior_best')):>12s} {g(_p.get('phi_prior_mean')):>12s} {g(_p.get('rmse_prior_best')):>10s} {g(_p.get('rmse_prior_mean')):>10s} {'-':>10s} {'-':>10s}")
+for n in names:
+    st = S[n]["stats"]
+    print(f"  {n:8s} {g(st.get('phi_best')):>12s} {g(st.get('phi_mean')):>12s} {g(st.get('sur_best')):>10s} {g(st.get('sur_mean')):>10s} {g(st.get('nvrs_best')):>10s} {g(st.get('nvrs_mean')):>10s}")
+
 note = ""
 if "SMC" in S and S["SMC"]["stats"]["trace"]:
     note = f"<p><b>SMC:</b> {S['SMC']['stats']['trace'].get('note', '')}; {S['SMC']['stats']['trace'].get('n_forward', '?')} surrogate forwards, {S['SMC']['stats']['trace'].get('secs', 0) / 60:.0f} min.</p>"
@@ -210,6 +266,8 @@ td,th{{border:1px solid #ccc;padding:4px 8px;text-align:right}} td:first-child{{
 noise C<sub>d</sub>, prior ensemble (200 members) and permeability floor. The samplers work in the prior-ensemble subspace, where the
 prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi;)), &Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G(&xi;) &minus; d)&Vert;&sup2;.</p>
 {note}
+<h3>Cost: data misfit and data RMSE, prior and posterior</h3>{cost_table}{fig_cost}
+<h3>Summary</h3>
 <table><tr><th rowspan=2>method</th><th colspan=2>surrogate data RMSE</th><th colspan=2>NVRS-CUDA data RMSE</th><th colspan=3>history R<sup>2</sup>, mean model</th><th colspan=3>P10-P90 coverage, history / forecast</th></tr>
 <tr><th>best</th><th>mean</th><th>best</th><th>mean</th>{''.join(f'<th>{q}</th>' for q in Q)}{''.join(f'<th>{q}</th>' for q in Q)}</tr>{rows}</table>
 <p>Coverage: share of nonzero true rates inside the posterior's P10-P90 band; an honest 80 % band holds about 0.8.</p>
