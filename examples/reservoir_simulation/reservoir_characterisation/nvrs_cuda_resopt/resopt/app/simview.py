@@ -512,6 +512,34 @@ def sim_field(run: str, key: str, step: int = 0):
     return Response(struct.pack("<ff", lo, hi) + v.astype("<f4").tobytes(), media_type="application/octet-stream")
 
 
+@router.get("/api/sim/fieldall")
+def sim_fieldall(run: str, key: str):
+    """Every report step of one property in one go, for Play: header <iiff (steps, active cells, min, max)
+    then one byte per cell and step, the value scaled to 0..255 on the run's fixed colour range."""
+    un = _file(run, "UNRST")
+    ck = ("all", run, key, un.stat().st_size)
+    if ck in _CACHE:
+        return Response(_CACHE[ck], media_type="application/octet-stream")
+    sim_field(run, key, 0)  # fixes the colour range
+    lo, hi = _CACHE[("range", run, key, un.stat().st_size)]
+    m = sim_meta(run)
+    n = len(m["days"]) if key in m["dynamic"] else 1
+    nact = int(_grid(run)["act"].sum())
+    q = np.zeros((n, nact), np.uint8)
+    span = (hi - lo) or 1.0
+    for s_ in range(n):
+        try:
+            v = np.asarray(_field(run, key, s_), np.float32)
+        except HTTPException:
+            continue
+        q[s_, :v.size] = np.clip(np.rint((v - lo) / span * 255.0), 0, 255).astype(np.uint8)
+    blob = struct.pack("<iiff", n, nact, lo, hi) + q.tobytes()
+    for k in [k for k in _CACHE if isinstance(k, tuple) and k and k[0] == "all"][:-3]:
+        _CACHE.pop(k, None)  # keep the last few in memory
+    _CACHE[ck] = blob
+    return Response(blob, media_type="application/octet-stream")
+
+
 @router.get("/api/sim/summary")
 def sim_summary(run: str, keys: str):
     """keys: 'WOPR:B-2H,WWCT:B-2H,FOPR:FIELD'. Returns the days and each vector."""

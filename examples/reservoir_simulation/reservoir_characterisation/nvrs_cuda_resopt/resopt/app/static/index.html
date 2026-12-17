@@ -185,7 +185,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 #sx .bar input[type=number]{width:54px}
 #sx .bar input[type=range]{accent-color:var(--green)}
 #sx .vbox{position:relative;background:#050505;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-#sx canvas#sx_cv{display:block;width:100%;height:560px;cursor:grab}
+#sx canvas#sx_cv{display:block;width:100%;height:560px;cursor:grab;position:relative}
+#sx canvas#sx_gl{position:absolute;left:0;top:0;width:100%;height:560px;display:block}
 #sx canvas#sx_cv.drag{cursor:grabbing}
 #sx .cbar{position:absolute;right:10px;top:12px;bottom:12px;width:58px;display:flex;flex-direction:column;align-items:flex-end;font-size:11px;color:var(--dim)}
 #sx .cbar .g{flex:1;width:14px;border:1px solid #333;background:linear-gradient(to top,#00008f,#0000ff,#00ffff,#ffff00,#ff0000,#800000)}
@@ -380,7 +381,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
             <span>Report step</span><input type="range" id="sx_step" min="0" max="0" value="0" style="flex:1;min-width:160px">
             <span class="mono" id="sx_day" style="min-width:92px"></span>
             <button class="btn sm ghost" id="sx_play">Play</button>
-            <select id="sx_fps" title="Play speed"><option value="4">slow</option><option value="12" selected>normal</option><option value="25">fast</option><option value="60">fastest</option></select></div>
+            <select id="sx_fps" title="Play speed"><option value="5">slow</option><option value="15">normal</option><option value="30" selected>fast</option><option value="60">faster</option><option value="0">as fast as possible</option></select></div>
           <div class="bar"><span>View</span><button class="btn sm ghost" data-view="3d">3-D</button><button class="btn sm ghost" data-view="top">Top</button>
             <button class="btn sm ghost" data-view="side">Side</button>
             <span>Vertical exaggeration</span><input type="range" id="sx_vex" min="1" max="15" step="0.5" value="5"></div>
@@ -389,7 +390,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
             <span>j</span><input type="number" id="sx_j0" min="1"><input type="number" id="sx_j1" min="1">
             <span>k</span><input type="number" id="sx_k0" min="1"><input type="number" id="sx_k1" min="1">
             <button class="btn sm ghost" id="sx_cut">Apply box</button><button class="btn sm ghost" id="sx_full">Whole grid</button></div>
-          <div class="vbox"><canvas id="sx_cv"></canvas><div class="vtitle" id="sx_title"></div>
+          <div class="vbox"><canvas id="sx_gl"></canvas><canvas id="sx_cv"></canvas><div class="vtitle" id="sx_title"></div>
             <div class="cbar"><span id="sx_hi"></span><div class="g"></div><span id="sx_lo"></span></div>
             <div class="hint">drag: rotate · wheel: zoom · shift-drag: pan · click: read a cell</div></div>
           <div class="cellinfo" id="sx_cell"></div>
@@ -1335,6 +1336,9 @@ async function sxField(){
   if (!SX.run) return;
   const st = SX.meta.dynamic.includes(SX.prop) ? SX.step : 0;
   const F = await sxGet(st); SX.lo = F.lo; SX.hi = F.hi; SX.vals = F.vals;
+  { const sp = (F.hi - F.lo) || 1, ci = new Uint8Array(F.vals.length);
+    for (let a = 0; a < ci.length; a++) { const t = (F.vals[a] - F.lo) / sp * 255; ci[a] = t < 0 ? 0 : t > 255 ? 255 : t + 0.5; }
+    SX.ci = ci; }
   sxAhead(st, SX.timer ? 24 : 6);
   const d = SX.meta.days[SX.step] ?? 0;
   $("#sx_day").textContent = SX.meta.dynamic.includes(SX.prop) ? `day ${fmtNum(d)}` : "static";
@@ -1355,9 +1359,11 @@ function sxDraw(){
   const cv = $("#sx_cv"); if (!cv) return;
   const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   if (cv.width !== Math.round(r.width*dpr) || cv.height !== Math.round(r.height*dpr)) { cv.width = Math.round(r.width*dpr); cv.height = Math.round(r.height*dpr); }
-  const g = cv.getContext("2d"); g.fillStyle = "#050505"; g.fillRect(0, 0, cv.width, cv.height);
-  if (!SX.n || !SX.vals) return;
+  const g = cv.getContext("2d");
+  if (!SX.n || !SX.vals) { g.fillStyle = "#050505"; g.fillRect(0, 0, cv.width, cv.height); return; }
   const T = sxXform(), n = SX.n;
+  if (sxGLDraw()) { g.clearRect(0, 0, cv.width, cv.height); SX.vk = null; sxOverlay(g, T); return; }   // WebGL: faces on the GPU
+  g.fillStyle = "#050505"; g.fillRect(0, 0, cv.width, cv.height);
   const vk = [SX.yaw, SX.pitch, SX.zoom, SX.panx, SX.pany, SX.vex, cv.width, cv.height, n, SX.faces && SX.faces.length].join();
   if (vk !== SX.vk) { SX.vk = vk; sxProject(T, n); }
   const P = SX.proj, L = SX.L, ord = SX.order;
@@ -1373,12 +1379,19 @@ function sxProject(T, n){
     L[f] = 0.55 + 0.45 * Math.abs(ny_ / nn); }
   SX.order = Uint32Array.from({length: n}, (_, i) => i).sort((a, b) => D[b] - D[a]);   // far to near
   SX.proj = P; SX.L = L;
+  SX.path = new Array(n); SX.sh = new Uint8Array(n);
+  for (let f = 0; f < n; f++) { const q = new Path2D(); q.moveTo(P[f*8], P[f*8+1]); q.lineTo(P[f*8+2], P[f*8+3]); q.lineTo(P[f*8+4], P[f*8+5]); q.lineTo(P[f*8+6], P[f*8+7]); q.closePath();
+    SX.path[f] = q; SX.sh[f] = Math.min(15, Math.round((L[f] - 0.55) / 0.45 * 15)); }
 }
+// 16 shade levels x 256 colours, built once
+const SXLUT = (() => { const o = []; for (let s = 0; s < 16; s++) { const l = 0.55 + 0.45 * s / 15;
+  for (let i = 0; i < 256; i++) { const c = sxJet(i / 255); o.push(`rgb(${c[0]*l|0},${c[1]*l|0},${c[2]*l|0})`); } } return o; })();
 function sxPaint(g, P, L, ord, T){
-  const span = (SX.hi - SX.lo) || 1;
-  for (const f of ord) { const v = SX.vals[SX.ai[f]], c = sxJet((v - SX.lo) / span), l = L[f];
-    g.fillStyle = `rgb(${c[0]*l|0},${c[1]*l|0},${c[2]*l|0})`; g.beginPath();
-    g.moveTo(P[f*8], P[f*8+1]); g.lineTo(P[f*8+2], P[f*8+3]); g.lineTo(P[f*8+4], P[f*8+5]); g.lineTo(P[f*8+6], P[f*8+7]); g.closePath(); g.fill(); }
+  const ci = SX.ci, ai = SX.ai, sh = SX.sh, pa = SX.path;
+  if (ci) for (let k = 0; k < ord.length; k++) { const f = ord[k]; g.fillStyle = SXLUT[(sh[f] << 8) | ci[ai[f]]]; g.fill(pa[f]); }
+  sxOverlay(g, T);
+}
+function sxOverlay(g, T){
   // wells of the new run: a white line down the column, the name on top
   const zmin = SX.c[2] - SX.zext/2, zmax = SX.c[2] + SX.zext/2;
   g.lineWidth = 2 * (window.devicePixelRatio || 1); g.font = `${12 * (window.devicePixelRatio || 1)}px sans-serif`;
@@ -1386,10 +1399,63 @@ function sxPaint(g, P, L, ord, T){
     const a = T(p[0], p[1], zmin - SX.zext*0.25), b = T(p[0], p[1], zmax);
     g.strokeStyle = w.kind === "INJ" ? "#4aa3ff" : "#ffffff"; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
     g.fillStyle = g.strokeStyle; g.fillText(w.name, a[0] + 4, a[1] - 4); });
-  if (SX.pick != null) { const f = SX.pick; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(P[f*8], P[f*8+1]);
-    for (let c = 1; c < 4; c++) g.lineTo(P[f*8 + c*2], P[f*8 + c*2 + 1]); g.closePath(); g.stroke(); }
+  if (SX.pick != null) { const f = SX.pick, F = SX.faces; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath();
+    for (let c = 0; c < 4; c++) { const o = f*12 + c*3, q = T(F[o], F[o+1], F[o+2]); c ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } g.closePath(); g.stroke(); }
+}
+// ---- WebGL renderer (2026-12-17): all faces in one draw call, depth-tested, colours from a byte per vertex
+function sxGLInit(){
+  if (SX.gl !== undefined) return SX.gl;
+  const cv = $("#sx_gl"); let gl = null;
+  try { gl = cv.getContext("webgl", {antialias: true}); } catch(e) {}
+  if (!gl) { SX.gl = null; cv.style.display = "none"; return null; }
+  const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(o); return o; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, `attribute vec3 p; attribute vec3 nrm; attribute float ci;
+    uniform vec3 c; uniform float vex, cy, sy, cp, sp, sc, R; uniform vec2 pan, hlf; varying float t; varying float l;
+    void main(){ vec3 q = vec3(p.x - c.x, p.y - c.y, -(p.z - c.z) * vex);
+      float X1 = cy*q.x - sy*q.y, Y1 = sy*q.x + cy*q.y, Yv = cp*Y1 + sp*q.z, Zv = -sp*Y1 + cp*q.z;
+      gl_Position = vec4((X1*sc + pan.x) / hlf.x, (Zv*sc - pan.y) / hlf.y, Yv / R, 1.0);
+      float nY = sy*nrm.x + cy*nrm.y, nZ = -sp*nY + cp*nrm.z; l = 0.55 + 0.45*abs(nZ); t = ci / 255.0; }`));
+  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `precision mediump float; varying float t; varying float l;
+    void main(){ vec3 k = clamp(vec3(1.5 - abs(4.0*t - 3.0), 1.5 - abs(4.0*t - 2.0), 1.5 - abs(4.0*t - 1.0)), 0.0, 1.0); gl_FragColor = vec4(k*l, 1.0); }`));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  SX.gl = {gl, pr, bp: gl.createBuffer(), bn: gl.createBuffer(), bc: gl.createBuffer(), u: n => gl.getUniformLocation(pr, n), a: n => gl.getAttribLocation(pr, n)};
+  return SX.gl;
+}
+function sxGLGeom(G){
+  const gl = G.gl, n = SX.n, F = SX.faces, pos = new Float32Array(n * 18), nr = new Float32Array(n * 18), vx = SX.vex, T6 = [0, 1, 2, 0, 2, 3];
+  for (let f = 0; f < n; f++) {
+    const o = f * 12, ax = F[o+3]-F[o], ay = F[o+4]-F[o+1], az = -(F[o+5]-F[o+2])*vx, bx = F[o+9]-F[o], by = F[o+10]-F[o+1], bz = -(F[o+11]-F[o+2])*vx;
+    let nx = ay*bz - az*by, ny = az*bx - ax*bz, nz = ax*by - ay*bx; const nn = Math.hypot(nx, ny, nz) || 1; nx /= nn; ny /= nn; nz /= nn;
+    for (let v = 0; v < 6; v++) { const c = T6[v], d = (f*6 + v) * 3; pos[d] = F[o+c*3]; pos[d+1] = F[o+c*3+1]; pos[d+2] = F[o+c*3+2]; nr[d] = nx; nr[d+1] = ny; nr[d+2] = nz; } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, G.bp); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, G.bn); gl.bufferData(gl.ARRAY_BUFFER, nr, gl.STATIC_DRAW);
+  G.civ = new Uint8Array(n * 6); G.gk = SX.faces; G.gv = vx;
+}
+function sxGLDraw(){
+  let G; try { G = sxGLInit(); } catch(e) { console.warn("WebGL off:", e); SX.gl = null; $("#sx_gl").style.display = "none"; return false; }
+  if (!G || !SX.ci) return false;
+  const gl = G.gl, cv = $("#sx_gl"), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  if (G.gk !== SX.faces || G.gv !== SX.vex) sxGLGeom(G);
+  const n = SX.n, ci = SX.ci, ai = SX.ai, civ = G.civ;
+  for (let f = 0; f < n; f++) { const v = ci[ai[f]], d = f * 6; civ[d] = civ[d+1] = civ[d+2] = civ[d+3] = civ[d+4] = civ[d+5] = v; }
+  gl.viewport(0, 0, W, H); gl.clearColor(0.02, 0.02, 0.02, 1); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const at = (b, name, k, type) => { const l = G.a(name); if (l < 0) return; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, k, type, false, 0, 0); };
+  at(G.bp, "p", 3, gl.FLOAT); at(G.bn, "nrm", 3, gl.FLOAT);
+  gl.bindBuffer(gl.ARRAY_BUFFER, G.bc); gl.bufferData(gl.ARRAY_BUFFER, civ, gl.DYNAMIC_DRAW); at(G.bc, "ci", 1, gl.UNSIGNED_BYTE);
+  const sc = 0.8 * Math.min(W, H) / SX.ext * SX.zoom;
+  gl.uniform3f(G.u("c"), SX.c[0], SX.c[1], SX.c[2]); gl.uniform1f(G.u("vex"), SX.vex);
+  gl.uniform1f(G.u("cy"), Math.cos(SX.yaw)); gl.uniform1f(G.u("sy"), Math.sin(SX.yaw)); gl.uniform1f(G.u("cp"), Math.cos(SX.pitch)); gl.uniform1f(G.u("sp"), Math.sin(SX.pitch));
+  gl.uniform1f(G.u("sc"), sc); gl.uniform1f(G.u("R"), 1.05 * (SX.ext * 1.5 + SX.zext * SX.vex));
+  gl.uniform2f(G.u("pan"), SX.panx, SX.pany); gl.uniform2f(G.u("hlf"), W / 2, H / 2);
+  gl.drawArrays(gl.TRIANGLES, 0, n * 6);
+  return true;
 }
 function sxHit(px, py){
+  const cv = $("#sx_cv"), vk = [SX.yaw, SX.pitch, SX.zoom, SX.panx, SX.pany, SX.vex, cv.width, cv.height, SX.n, SX.faces && SX.faces.length].join();
+  if (SX.n && vk !== SX.pvk) { SX.pvk = vk; sxProject(sxXform(), SX.n); SX.vk = vk; }
   if (!SX.order) return null;
   const P = SX.proj, inTri = (x, y, a, b, c) => { const d = (b[1]-c[1])*(a[0]-c[0]) + (c[0]-b[0])*(a[1]-c[1]); if (!d) return false;
     const u = ((b[1]-c[1])*(x-c[0]) + (c[0]-b[0])*(y-c[1])) / d, v = ((c[1]-a[1])*(x-c[0]) + (a[0]-c[0])*(y-c[1])) / d; return u >= 0 && v >= 0 && u + v <= 1; };
@@ -1526,18 +1592,34 @@ function sxPick(id, keepOpen){
 $("#sx_prop").onchange = () => { SX.prop = $("#sx_prop").value; sxField(); };
 $("#sx_step").oninput = () => { SX.step = +$("#sx_step").value; clearTimeout(SX.st); SX.st = setTimeout(sxField, 60); };
 $("#sx_play").onclick = () => {
-  if (SX.timer) { SX.timer = null; $("#sx_play").textContent = "Play"; sxPlot(true); return; }
+  if (SX.timer) { SX.timer = null; $("#sx_play").textContent = "Play"; sxField(); return; }
   if (!SX.meta) return;
-  $("#sx_play").textContent = "Pause"; SX.timer = 1; sxAhead(SX.step, 40);
-  let last = 0, busy = false;
-  const tick = async t => {
-    if (!SX.timer) return;
-    const fps = +$("#sx_fps").value || 12;
-    if (!busy && t - last >= 1000 / fps) { busy = true; last = t;
-      SX.step = (SX.step + 1) % SX.meta.days.length; $("#sx_step").value = SX.step; await sxField(); busy = false; }
+  $("#sx_play").textContent = "Pause"; SX.timer = 1;
+  if (!SX.meta.dynamic.includes(SX.prop)) { SX.timer = null; $("#sx_play").textContent = "Play"; return; }
+  const ak = SX.run + "|" + SX.prop;
+  const start = buf => {
+    let last = 0;
+    const N = buf.n, na = buf.na;
+    const tick = t => {
+      if (!SX.timer || SX.run + "|" + SX.prop !== ak) return;
+      const fps = +$("#sx_fps").value || 0;
+      if (!fps || t - last >= 1000 / fps) { last = t;
+        SX.step = (SX.step + 1) % N; $("#sx_step").value = SX.step;
+        SX.ci = buf.q.subarray(SX.step * na, (SX.step + 1) * na); SX.lo = buf.lo; SX.hi = buf.hi;
+        $("#sx_day").textContent = `day ${fmtNum(SX.meta.days[SX.step])}`;
+        $("#sx_title").textContent = `${SX.prop}${sxUnit(SX.prop) ? " (" + sxUnit(SX.prop) + ")" : ""}, report step ${SX.step} of ${N - 1}`;
+        sxDraw();
+        if (!SX.lastPlot || t - SX.lastPlot > 700) { SX.lastPlot = t; sxPlot(true); } }
+      requestAnimationFrame(tick);
+    };
     requestAnimationFrame(tick);
   };
-  requestAnimationFrame(tick);
+  if (SX.all && SX.all.k === ak) { start(SX.all); return; }
+  $("#sx_play").textContent = "Loading..."; 
+  fetch(`/api/sim/fieldall?run=${encodeURIComponent(SX.run)}&key=${SX.prop}`).then(r => r.arrayBuffer()).then(b => {
+    const h = new DataView(b), buf = {k: ak, n: h.getInt32(0, true), na: h.getInt32(4, true), lo: h.getFloat32(8, true), hi: h.getFloat32(12, true), q: new Uint8Array(b, 16)};
+    SX.all = buf; if (!SX.timer) return; $("#sx_play").textContent = "Pause"; start(buf);
+  }).catch(e => { SX.timer = null; $("#sx_play").textContent = "Play"; alert(e.message); });
 };
 $("#sx_vex").oninput = () => { SX.vex = +$("#sx_vex").value; requestAnimationFrame(sxDraw); };
 $$("#sx [data-view]").forEach(b => b.onclick = () => { const v = b.dataset.view;
