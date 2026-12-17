@@ -1082,7 +1082,7 @@ Taking the more conservative and capping by the remaining budget:
 
 ```math
 \alpha_i = \Big[\min\Big(\max\Big(\tfrac{N_d}{2\mu_\Phi},\ \sqrt{\tfrac{N_d}{2\sigma_\Phi^2}}\Big),\
-  1-\textstyle\sum_{k<i}\tfrac{1}{\alpha_k}\Big)\Big]^{-1} ,
+  1-\textstyle\sum_{k \lt i}\tfrac{1}{\alpha_k}\Big)\Big]^{-1} ,
 ```
 
 so the final step lands exactly on $`\sum_i 1/\alpha_i = 1`$. Large early
