@@ -53,8 +53,6 @@ Every training label, every check and the true data come from NVRS-CUDA, the GPU
 - [7. Configuration deck (`DECK_CONFIG.yaml`)](#7-configuration-deck-deck_configyaml)
 - [8. Outputs and reproduced results](#8-outputs-and-reproduced-results)
   - [8.1 Current Norne results (December 2026)](#81-current-norne-results-december-2026)
-  - [8.2 Forward surrogate, April 2026 reference run](#82-forward-surrogate-april-2026-reference-run)
-  - [8.3 History matching, April 2026 reference run](#83-history-matching-april-2026-reference-run)
 - [9. Testing and static analysis](#9-testing-and-static-analysis)
 - [10. References](#10-references)
 
@@ -741,6 +739,18 @@ epochs, the black-oil residual always in the loss; the checkpoint kept has the l
 |---|---:|---:|---:|---:|
 | mean $`R^2`$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
 
+| Training and validation losses (MLflow) |
+|:--:|
+| ![training curves](docs_figs/dec2026/training_curves.png) |
+
+| Pressure and saturations, NVRS-CUDA, surrogate and difference, member 46 | $`R^2`$ and relative $`L^2`$ error over time |
+|:--:|:--:|
+| ![fields](docs_figs/dec2026/forward_fields.gif) | ![R2 L2](docs_figs/dec2026/forward_r2l2.png) |
+
+| Oil rate of every producer, NVRS-CUDA against the surrogate with the hybrid well model, member 46 |
+|:--:|
+| ![WOPR](docs_figs/dec2026/forward_wopr.png) |
+
 **Well models.** Thirteen candidates per rate (1-D FNO, LSTM, CCR mixtures of XGBoost and sparse GPs,
 the analytical Peaceman port and its learned correction); the per-rate winner forms the hybrid. Pooled
 $`R^2`$ of the hybrid on the 10 held-out members:
@@ -750,6 +760,10 @@ $`R^2`$ of the hybrid on the 10 held-out members:
 | inside the history, oil head | 0.97 | 0.78 | 0.96 |
 | past day 3,312, oil head | 0.48 | 0.91 | 0.86 |
 | past day 3,312, $`S_o = 1-S_w-S_g`$ | 0.71 | 0.89 | 0.84 |
+
+| Candidates ranked by $`R^2`$ past day 3,312 (member 100) | Oil rate past the history (dashed line: day 3,312) |
+|:--:|:--:|
+| ![ranking](docs_figs/dec2026/oot_ranking.png) | ![OOT WOPR](docs_figs/dec2026/oot_wopr.png) |
 
 **History matching.** aREKI with 200 members, Gaspari-Cohn localisation around the wells and
 $`k \ge 1`$ mD; the forward is the surrogate only, and NVRS-CUDA checks the best member and the mean once
@@ -762,6 +776,18 @@ each. Data RMSE $`\|G(m)-d\|/n_d`$:
 
 The Inside ensemble mean is the matched model. The AI best member fits the surrogate but not the
 simulator, which is what a surrogate being exploited looks like.
+
+| Data RMSE per member, prior and posterior, and over the iterations (surrogate) | Models against the true data: $`R^2`$ and relative RMSE |
+|:--:|:--:|
+| ![cost](docs_figs/dec2026/hm_cost.png) | ![R2 models](docs_figs/dec2026/hm_r2_models.png) |
+
+| Oil rate, prior ensemble (true data in red) | Oil rate, aREKI posterior ensemble |
+|:--:|:--:|
+| ![prior](docs_figs/dec2026/hm_wopr_prior.png) | ![posterior](docs_figs/dec2026/hm_wopr_posterior.png) |
+
+| Posterior P10, P50 and P90 of the oil rate | Permeability (mD): true, champion, posterior mean, prior mean |
+|:--:|:--:|
+| ![P10 P50 P90](docs_figs/dec2026/hm_wopr_p10_p50_p90.png) | ![perm](docs_figs/dec2026/hm_perm.png) |
 
 **Refinement in NVRS-CUDA.** Levenberg-Marquardt on a 125-run finite-difference Jacobian of
 low-frequency 3-D DCT and fault coefficients, from the aREKI mean, lowers the weighted misfit from
@@ -796,6 +822,8 @@ The SMC run from the prior (100 particles) is in progress; its comparison with t
 (`runs/norne_wf/bayes_hm_report.py`, page `reports/bayes.html`) will be added here when it ends.
 
 ---
+
+<!-- 2026-12-17: the April 2026 GB200 reference run (figures from that run), replaced by section 8.1
 
 ### 8.2 Forward surrogate, April 2026 reference run
 
@@ -986,7 +1014,9 @@ predicted WGPR vs. observed history (`WGPR_MODEL.png`,
 | WGPR history-matching panel |
 |:---------------------------:|
 | ![WGPR History](RESULTS/HM_RESULTS/WGPR_HISTORY.png) |
+-->
 
+---
 
 ## 9. Testing and static analysis
 
