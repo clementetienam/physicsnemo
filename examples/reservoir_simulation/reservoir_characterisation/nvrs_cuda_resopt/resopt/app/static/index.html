@@ -211,6 +211,13 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 #sx .fe:hover{background:#161616;border-color:var(--line)}
 #sx .fe.run{color:var(--green2);border-color:rgba(118,185,0,.35);background:rgba(118,185,0,.06)}
 #sx .fe .c{margin-left:auto;font-size:11px;color:var(--green);font-family:ui-monospace,monospace}
+#sx .fe .fl{display:inline-flex;gap:3px;margin-left:10px}
+#sx .fe .fl b{font:600 9.5px ui-monospace,monospace;padding:1px 4px;border-radius:3px}
+#sx .fe .fl b.y{background:rgba(118,185,0,.18);color:var(--green2)}
+#sx .fe .fl b.n{background:#2a1515;color:#e07a6a;text-decoration:line-through}
+#sx .fe.bad{opacity:.6;cursor:not-allowed}
+#sx .fe.run{flex-wrap:wrap;word-break:normal;overflow-wrap:anywhere}
+#sx .fe.run .fl{order:3;width:100%;margin:3px 0 0 24px}
 #sx .fe .ic{width:16px;text-align:center;opacity:.8}
 #sx .ents{max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px;columns:3}
 #sx .ents label{display:block;white-space:nowrap}
@@ -363,9 +370,9 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
           <input id="sx_path" placeholder="type or paste any folder, e.g. G:/runs/case1 or /mnt/g/..." style="flex:1;min-width:220px">
           <button class="btn sm ghost" id="sx_go">Open</button><button class="btn sm ghost" id="sx_bclose">Close</button></div>
         <div class="fbbar"><span class="muted" style="font-size:12px">Filter</span><input id="sx_filter" placeholder="type part of a name" style="width:220px">
-          <span class="muted" style="font-size:12px" id="sx_fcount"></span></div>
+          <span class="muted" style="font-size:12px" id="sx_fcount"></span><span id="sx_fstat" style="font-size:12px;color:var(--green2)"></span></div>
         <div class="fblist" id="sx_flist"></div>
-        <p class="muted" style="font-size:12px;margin:6px 0 0">&#9654; marks a run (UNRST + EGRID): click it to open. A green number on a folder counts the runs inside it. Double-click a folder or click its name to go in.</p>
+        <p class="muted" style="font-size:12px;margin:6px 0 0">Go to a folder and its run opens by itself (the newest, if there are several; runs one or two folders down are found too). Each run shows the files it has: UNRST and EGRID draw the 3-D fields, INIT adds permeability and porosity, SMSPEC and UNSMRY give the well curves. A green number on a folder counts the runs inside it.</p>
       </div>
       <div class="sxgrid">
         <div>
@@ -1486,6 +1493,9 @@ async function fbOpen(dir, push = true){
   $("#sx_roots").className = "roots";
   $("#sx_roots").innerHTML = r.roots.map(x => `<a data-d="${esc(x.path)}">${esc(x.name)}</a>`).join("");
   FB.last = r; fbRender();
+  const ok = r.runs.filter(x => x.ok).sort((a, b) => b.mtime - a.mtime);
+  if (ok.length && ok[0].id !== SX.run) { $("#sx_fstat").textContent = ok.length > 1 ? `Opened the newest of ${ok.length} runs; click another to switch.` : "Opened the run in this folder."; sxPick(ok[0].id, true); }
+  else $("#sx_fstat").textContent = r.runs.length && !ok.length ? "The run here has no EGRID, so its grid cannot be drawn." : "";
 }
 function fbRender(){
   const r = FB.last; if (!r) return;
@@ -1493,9 +1503,10 @@ function fbRender(){
   const cmp = (a, b) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: "base"});
   const R = r.runs.filter(m).sort(cmp), D = r.folders.filter(m).sort(cmp);
   $("#sx_fcount").textContent = `${D.length} folder${D.length === 1 ? "" : "s"}, ${R.length} run${R.length === 1 ? "" : "s"}${q ? " match" : ""}`;
-  const runs = R.map(x => `<div class="fe run" data-run="${esc(x.id)}" title="${esc(x.id)}"><span class="ic">&#9654;</span>${esc(x.name)}<span class="c">${x.mb} MB</span></div>`).join("");
+  const chk = f => `<span class="fl">${["UNRST","EGRID","INIT","SMSPEC","UNSMRY"].map(k => `<b class="${f[k] ? "y" : "n"}">${k}</b>`).join("")}</span>`;
+  const runs = R.map(x => `<div class="fe run${x.ok ? "" : " bad"}" ${x.ok ? `data-run="${esc(x.id)}"` : ""} title="${esc(x.id)}${x.ok ? "" : " (no EGRID: the grid cannot be drawn)"}"><span class="ic">&#9654;</span>${esc(x.name)}${chk(x.files)}<span class="c">${x.mb} MB</span></div>`).join("");
   const fold = D.map(x => `<div class="fe" data-d="${esc(x.path)}" title="${esc(x.path)}"><span class="ic">&#128193;</span>${esc(x.name)}${x.run ? `<span class="c">&#9654; run</span>` : x.below ? `<span class="c">${x.below}</span>` : ""}</div>`).join("");
-  $("#sx_flist").innerHTML = (runs ? `<div class="grp">Runs here</div>` + runs : "") + (fold ? `<div class="grp">Folders, A to Z</div>` + fold : "") || `<p class="muted">${q ? "Nothing matches." : "Empty folder."}</p>`;
+  $("#sx_flist").innerHTML = (runs ? `<div class="grp">${r.nested ? "Runs inside this folder" : "Runs here"}</div>` + runs : "") + (fold ? `<div class="grp">Folders, A to Z</div>` + fold : "") || `<p class="muted">${q ? "Nothing matches." : "Empty folder."}</p>`;
 }
 $("#sx_fb").addEventListener("click", e => { const d = e.target.closest("[data-d]"), r = e.target.closest("[data-run]");
   if (r) { sxPick(r.dataset.run); return; } if (d) fbOpen(d.dataset.d); });
@@ -1506,9 +1517,9 @@ $("#sx_go").onclick = () => fbOpen($("#sx_path").value.trim());
 $("#sx_path").addEventListener("keydown", e => { if (e.key === "Enter") fbOpen($("#sx_path").value.trim()); });
 $("#sx_bbtn").onclick = () => { const h = $("#sx_fb").classList.toggle("hide"); if (!h && !FB.dir) fbOpen(""); };
 $("#sx_bclose").onclick = () => $("#sx_fb").classList.add("hide");
-function sxPick(id){
+function sxPick(id, keepOpen){
   SX.step = 0; SX.pick = null; $("#sx_cell").textContent = ""; ["i0","i1","j0","j1","k0","k1"].forEach(k => $("#sx_" + k).value = "");
-  $("#sx_cur").textContent = id; $("#sx_cur").title = id; $("#sx_fb").classList.add("hide");
+  $("#sx_cur").textContent = id; $("#sx_cur").title = id; if (!keepOpen) $("#sx_fb").classList.add("hide");
   if ([...$("#sx_run").options].some(o => o.value === id)) $("#sx_run").value = id; else $("#sx_run").value = "";
   sxOpen(id);
 }

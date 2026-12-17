@@ -194,6 +194,32 @@ def _stems(d: Path) -> list[str]:
     return sorted(out)
 
 
+_NEED = ("UNRST", "EGRID", "INIT", "SMSPEC", "UNSMRY")
+
+
+def _runs_in(d: Path, prefix: str) -> list[dict]:
+    """Every UNRST in one folder, with which of the files the viewer reads are there.
+    EGRID and UNRST are needed for the 3-D fields; SMSPEC + UNSMRY for the well curves; INIT for perm/poro."""
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    up = {n.upper() for n in names}
+    out = []
+    for n in sorted(names):
+        if not n.upper().endswith(".UNRST"):
+            continue
+        st = n[:-6]
+        files = {x: f"{st}.{x}".upper() in up for x in _NEED}
+        try:
+            t = (d / n).stat()
+        except OSError:
+            continue
+        out.append({"id": f"{str(d).replace(chr(92), '/')}/{st}", "name": prefix + st, "files": files,
+                    "ok": files["EGRID"], "mb": round(t.st_size / 2**20, 1), "mtime": t.st_mtime})
+    return out
+
+
 @router.get("/api/sim/browse")
 def sim_browse(dir: str = ""):
     """One folder for the run browser: its subfolders (those holding a run marked) and its runs,
@@ -223,19 +249,29 @@ def sim_browse(dir: str = ""):
                 folders.append({"name": e.name, "path": str(fp).replace("\\", "/"), "run": bool(_stems(fp)), "below": below})
         except OSError:
             continue
-    runs = []
-    for st in _stems(d):
-        try:
-            f = d / f"{st}.UNRST"; t = f.stat()
-            runs.append({"id": f"{str(d).replace(chr(92), '/')}/{st}", "name": st, "mb": round(t.st_size / 2**20, 1), "mtime": t.st_mtime})
-        except OSError:
-            continue
+    runs = _runs_in(d, "")
+    nested = False
+    tops = {paths.RUNS.resolve(), paths.ROOT.resolve(), Path.home().resolve()}
+    if not runs and d not in tops and d.parent != d:  # point at a case folder: look one and two levels down (OUTPUT/CASE and the like)
+        for e in folders[:200]:
+            sub = Path(e["path"])
+            runs += _runs_in(sub, e["name"] + "/")
+            if len(runs) < 20:
+                try:
+                    for e2 in sorted(os.scandir(sub), key=lambda x: x.name.lower())[:200]:
+                        if e2.is_dir():
+                            runs += _runs_in(Path(e2.path), f"{e['name']}/{e2.name}/")
+                except OSError:
+                    pass
+            if len(runs) >= 20:
+                break
+        nested = bool(runs)
     par = d.parent if d.parent != d else None
     roots = [("runs", paths.RUNS), ("project", paths.ROOT), ("home", Path.home())]
     if os.name == "nt":
         import string
         roots += [(f"{c}:", Path(f"{c}:/")) for c in string.ascii_uppercase if Path(f"{c}:/").exists()]
-    return {"dir": str(d).replace("\\", "/"), "parent": str(par).replace("\\", "/") if par else None,
+    return {"nested": nested, "dir": str(d).replace("\\", "/"), "parent": str(par).replace("\\", "/") if par else None,
             "roots": [{"name": n, "path": str(p).replace("\\", "/")} for n, p in roots if p.exists()],
             "folders": folders, "runs": runs}
 
