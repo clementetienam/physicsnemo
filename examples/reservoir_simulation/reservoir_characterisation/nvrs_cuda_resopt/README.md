@@ -239,18 +239,15 @@ the surrogate better but the truth worse, another face of the surrogate overfit.
 | ![perm](surrogate/docs_figs/dec2026/hm_cms_perm.png) | ![poro](surrogate/docs_figs/dec2026/hm_cms_poro.png) |
 
 **Layer by layer** (`runs/norne_wf/rock_layers.py`: 2-D SSIM and $`R^2`$ of each layer's active cells against the
-truth, and the 53 fault multipliers against the true `MULTFLT`):
+truth):
 
-| Ensemble mean | PERM SSIM per layer (min / median / max) | PERM $`R^2`$, median layer | PORO SSIM per layer (min / median / max) | PORO $`R^2`$, median layer | Faults: corr. of $`\log_{10}`$ | Faults within 10x |
-|---|---:|---:|---:|---:|---:|---:|
-| **aREKI, $`C_d + 0.05\,C_m`$** | **0.59 / 0.77 / 0.93** | **0.47** | **0.80 / 0.85 / 0.88** | **0.68** | −0.15 | 25 / 53 |
-| aREKI, $`C_d`$ only | 0.22 / 0.45 / 0.80 | −1.04 | 0.24 / 0.39 / 0.45 | −2.29 | 0.28 | 35 / 53 |
+| Ensemble mean | PERM SSIM per layer (min / median / max) | PERM $`R^2`$, median layer | PORO SSIM per layer (min / median / max) | PORO $`R^2`$, median layer |
+|---|---:|---:|---:|---:|
+| **aREKI, $`C_d + 0.05\,C_m`$** | **0.59 / 0.77 / 0.93** | **0.47** | **0.80 / 0.85 / 0.88** | **0.68** |
+| aREKI, $`C_d`$ only | 0.22 / 0.45 / 0.80 | −1.04 | 0.24 / 0.39 / 0.45 | −2.29 |
 
 With $`C_m`$ every one of the 21 active layers is closer to the truth, in both fields: porosity sits between 0.80 and
-0.88 SSIM in all of them, where without $`C_m`$ no layer passes 0.45. The fault multipliers are not recovered by
-either run. The true values span 0.0004 to 14, six of them above 1 and eleven below 0.01, outside the range the match
-searches (0.01 to 1), and the well rates say little about most single faults. Recovering them would need a wider
-prior on the multipliers and data that see the faults (pressure across them, tracers or 4-D seismic).
+0.88 SSIM in all of them, where without $`C_m`$ no layer passes 0.45 (layer 4 has no active cells).
 
 ![rock layer by layer](surrogate/docs_figs/dec2026/hm_cms_rock_layers.png)
 

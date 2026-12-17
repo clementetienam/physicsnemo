@@ -122,7 +122,9 @@ def main():
     (rep / "rock_layers.json").write_text(json.dumps(out, indent=1))
 
     cols = {"aREKI + 0.05 C_m": "#1f5fbf", "aREKI without C_m": "#b0b0b0"}
-    fig, ax = plt.subplots(3, 1, figsize=(16, 15))
+    # fig, ax = plt.subplots(3, 1, figsize=(16, 15))
+    # (user 2026-12-17: "forget about the faults, just 2 plots") PERM and PORO only
+    fig, ax = plt.subplots(2, 1, figsize=(16, 10))
     L = np.arange(1, NZ + 1)
     w = 0.4
     for i, k in enumerate(("PERM", "PORO")):
@@ -140,21 +142,21 @@ def main():
         ax[i].set_title(f"{k}: SSIM per layer, ensemble mean against the true field (1 = identical)", fontweight="bold")
         ax[i].legend(loc="upper right")
         ax[i].grid(axis="y", alpha=0.3)
-    fr = out["models"]["aREKI + 0.05 C_m"]["FAULT"]
-    f0 = out["models"]["aREKI without C_m"]["FAULT"]
-    x = np.arange(fr["n"])
-    ax[2].scatter(x, fr["true"], color="red", s=30, label="true", zorder=3)
-    ax[2].scatter(x, fr["matched"], color=cols["aREKI + 0.05 C_m"], s=24, marker="s", label="aREKI + 0.05 C_m")
-    ax[2].scatter(x, f0["matched"], color="#808080", s=18, marker="^", label="aREKI without C_m")
-    ax[2].set_yscale("log")
-    ax[2].set_xticks(x)
-    ax[2].set_xticklabels(fr["names"], rotation=90, fontsize=7)
-    ax[2].set_ylabel("fault multiplier")
-    ax[2].set_title(f"Fault multipliers: true (red) and matched. aREKI + 0.05 C_m: corr(log10) {fr['corr_log10']:.2f}, "
-                    f"{fr['within_factor_10']}/{fr['n']} within 10x; without C_m: corr {f0['corr_log10']:.2f}, "
-                    f"{f0['within_factor_10']}/{f0['n']} within 10x", fontweight="bold", fontsize=11)
-    ax[2].legend(loc="lower right")
-    ax[2].grid(alpha=0.3)
+    # fr = out["models"]["aREKI + 0.05 C_m"]["FAULT"]
+    # f0 = out["models"]["aREKI without C_m"]["FAULT"]
+    # x = np.arange(fr["n"])
+    # ax[2].scatter(x, fr["true"], color="red", s=30, label="true", zorder=3)
+    # ax[2].scatter(x, fr["matched"], color=cols["aREKI + 0.05 C_m"], s=24, marker="s", label="aREKI + 0.05 C_m")
+    # ax[2].scatter(x, f0["matched"], color="#808080", s=18, marker="^", label="aREKI without C_m")
+    # ax[2].set_yscale("log")
+    # ax[2].set_xticks(x)
+    # ax[2].set_xticklabels(fr["names"], rotation=90, fontsize=7)
+    # ax[2].set_ylabel("fault multiplier")
+    # ax[2].set_title(f"Fault multipliers: true (red) and matched. aREKI + 0.05 C_m: corr(log10) {fr['corr_log10']:.2f}, "
+    #                 f"{fr['within_factor_10']}/{fr['n']} within 10x; without C_m: corr {f0['corr_log10']:.2f}, "
+    #                 f"{f0['within_factor_10']}/{f0['n']} within 10x", fontweight="bold", fontsize=11)
+    # ax[2].legend(loc="lower right")
+    # ax[2].grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(rep / "rock_layers.png", dpi=110)
     for name, res in out["models"].items():
