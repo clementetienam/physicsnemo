@@ -209,7 +209,34 @@ $`\beta \approx 0.04`$ and the late temperatures only resampled the same particl
 aREKI runs with $`C_m`$ were far off in NVRS-CUDA (0.79 and 4.15) while their means were good, which is why the
 champion is chosen in the simulator. The defaults are now model error on, no bias, aREKI at
 $`0.05\,C_m`$ (`areki_model_error_scale`), SMC at full $`C_m`$ with 12 temperatures. A 25-temperature SMC with
-five larger pCN moves per temperature, and well placement on the winner's mean model, are running.
+five larger pCN moves per temperature kept its particles diverse but reached only $`t = 0.81`$ in 100 minutes, with a
+mean of 0.160 in NVRS-CUDA and rock no better (PERM $`R^2`$ 0.24, PORO $`R^2`$ −0.11), so 12 temperatures stays the
+default. Well placement on the winner's mean model is running.
+
+**The winner, aREKI with $`C_d + 0.05\,C_m`$.** Its posterior ensemble (blue) against the true data (red dots); the dashed
+line ends the assimilated history, and the rates after it are predicted, not fitted.
+
+| Oil rate, posterior ensemble | Water rate, posterior ensemble | Gas rate, posterior ensemble |
+|:--:|:--:|:--:|
+| ![WOPR](surrogate/docs_figs/dec2026/hm_cms_wopr_posterior.png) | ![WWPR](surrogate/docs_figs/dec2026/hm_cms_wwpr_posterior.png) | ![WGPR](surrogate/docs_figs/dec2026/hm_cms_wgpr_posterior.png) |
+| ![WOPR P10 P50 P90](surrogate/docs_figs/dec2026/hm_cms_wopr_p10_p50_p90.png) | ![WWPR P10 P50 P90](surrogate/docs_figs/dec2026/hm_cms_wwpr_p10_p50_p90.png) | ![WGPR P10 P50 P90](surrogate/docs_figs/dec2026/hm_cms_wgpr_p10_p50_p90.png) |
+
+How close the matched rock is to the truth, over the whole 3-D grid ($`R^2`$ of 1 and SSIM of 1 would be a perfect copy):
+
+| Model | PERM $`R^2`$ | PERM SSIM | PORO $`R^2`$ | PORO SSIM |
+|---|---:|---:|---:|---:|
+| **Posterior mean** (goes to placement) | **0.703** | **0.778** | **0.760** | **0.903** |
+| Best member | 0.287 | 0.553 | 0.099 | 0.783 |
+| Posterior mean, aREKI without $`C_m`$ | −0.215 | 0.519 | −1.357 | 0.610 |
+
+The posterior mean explains 70 % of the variance of the true permeability and 76 % of the true porosity, and its
+porosity is structurally very close (SSIM 0.90): the main channels and their connections sit where they are in the
+truth. Without $`C_m`$ the same method gives a porosity worse than a constant guess ($`R^2 < 0`$). The best member fits
+the surrogate better but the truth worse, another face of the surrogate overfit.
+
+| Permeability (mD): true, best member, posterior mean, prior mean | Porosity: true, best member, posterior mean, prior mean |
+|:--:|:--:|
+| ![perm](surrogate/docs_figs/dec2026/hm_cms_perm.png) | ![poro](surrogate/docs_figs/dec2026/hm_cms_poro.png) |
 
 **Well placement.** Four producers and two injectors are placed and their rates set on the matched model,
 GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
