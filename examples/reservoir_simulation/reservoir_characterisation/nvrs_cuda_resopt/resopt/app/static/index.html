@@ -177,6 +177,27 @@ table.list th,table.list td{border-bottom:1px solid var(--line);padding:5px 8px;
 table.list th{color:var(--dim);font-weight:500} table.list td.num{text-align:right;font-family:var(--mono)}
 table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} table.list tbody tr:hover td{background:#141414}
 .chart{position:relative} .chart svg{width:100%;height:auto;display:block}
+/* 2026-12-17: run viewer on the Simulate page */
+#sx .sxgrid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px}
+@media (max-width:1100px){#sx .sxgrid{grid-template-columns:1fr}}
+#sx .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:6px 0;font-size:12.5px;color:var(--dim)}
+#sx .bar select,#sx .bar input[type=number]{background:#0b0b0b;color:var(--text);border:1px solid var(--line);border-radius:5px;padding:3px 6px;font:inherit}
+#sx .bar input[type=number]{width:54px}
+#sx .bar input[type=range]{accent-color:var(--green)}
+#sx .vbox{position:relative;background:#050505;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#sx canvas#sx_cv{display:block;width:100%;height:560px;cursor:grab}
+#sx canvas#sx_cv.drag{cursor:grabbing}
+#sx .cbar{position:absolute;right:10px;top:12px;bottom:12px;width:58px;display:flex;flex-direction:column;align-items:flex-end;font-size:11px;color:var(--dim)}
+#sx .cbar .g{flex:1;width:14px;border:1px solid #333;background:linear-gradient(to top,#00008f,#0000ff,#00ffff,#ffff00,#ff0000,#800000)}
+#sx .vtitle{position:absolute;left:12px;top:10px;font-size:13px;color:var(--text);text-shadow:0 0 4px #000}
+#sx .hint{position:absolute;left:12px;bottom:8px;font-size:11.5px;color:var(--dim)}
+#sx .cellinfo{font-size:12.5px;margin-top:6px;min-height:20px}
+#sx table.wl{width:100%;border-collapse:collapse;font-size:12.5px}
+#sx table.wl td,#sx table.wl th{border-bottom:1px solid var(--line);padding:3px 4px;text-align:left}
+#sx table.wl input,#sx table.wl select{width:100%;background:#0b0b0b;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit}
+#sx .ents{max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px;columns:3}
+#sx .ents label{display:block;white-space:nowrap}
+
 .tip{position:absolute;pointer-events:none;background:#000;border:1px solid var(--line);border-radius:4px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap;z-index:5}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin:4px 0}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
@@ -307,6 +328,51 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
         </div>
         <div class="card"><h3>Simulator settings the workflow uses</h3><p>The <span class="mono">simulation</span> section of <span class="mono">config/resopt.yaml</span>: every ensemble and check the Workflow tab runs uses these.</p>
           <div class="row" style="margin-bottom:6px"><button class="btn sm" data-save="resopt">Save changes</button></div><div id="cfg_sim"></div></div>
+      </div>
+    </div>
+    <!-- 2026-12-17 (user): explore any run, view fields and wells at any time, place wells, change the run length -->
+    <div class="card" id="sx">
+      <h3>Explore a run</h3>
+      <p class="muted" style="margin-top:0">Any NVRS-CUDA run that wrote its UNRST and summary files. Drag to rotate, scroll to zoom, click a cell to read it; <b>Place a well here</b> adds it to the new run below.</p>
+      <div class="bar"><span>Run</span><select id="sx_run" style="flex:1;min-width:240px"></select>
+        <button class="btn sm ghost" id="sx_reload">Refresh list</button>
+        <label><input type="checkbox" id="sx_live"> follow a running simulation</label></div>
+      <div class="sxgrid">
+        <div>
+          <div class="bar"><span>Property</span><select id="sx_prop"></select>
+            <span>Report step</span><input type="range" id="sx_step" min="0" max="0" value="0" style="flex:1;min-width:160px">
+            <span class="mono" id="sx_day" style="min-width:92px"></span>
+            <button class="btn sm ghost" id="sx_play">Play</button></div>
+          <div class="bar"><span>View</span><button class="btn sm ghost" data-view="3d">3-D</button><button class="btn sm ghost" data-view="top">Top</button>
+            <button class="btn sm ghost" data-view="side">Side</button>
+            <span>Vertical exaggeration</span><input type="range" id="sx_vex" min="1" max="15" step="0.5" value="5"></div>
+          <div class="bar"><span>Show cells</span>
+            <span>i</span><input type="number" id="sx_i0" min="1"><input type="number" id="sx_i1" min="1">
+            <span>j</span><input type="number" id="sx_j0" min="1"><input type="number" id="sx_j1" min="1">
+            <span>k</span><input type="number" id="sx_k0" min="1"><input type="number" id="sx_k1" min="1">
+            <button class="btn sm ghost" id="sx_cut">Apply box</button><button class="btn sm ghost" id="sx_full">Whole grid</button></div>
+          <div class="vbox"><canvas id="sx_cv"></canvas><div class="vtitle" id="sx_title"></div>
+            <div class="cbar"><span id="sx_hi"></span><div class="g"></div><span id="sx_lo"></span></div>
+            <div class="hint">drag: rotate · wheel: zoom · shift-drag: pan · click: read a cell</div></div>
+          <div class="cellinfo" id="sx_cell"></div>
+        </div>
+        <div>
+          <div class="bar"><span>Vector</span><select id="sx_vec"></select><label><input type="checkbox" id="sx_allw"> all</label></div>
+          <div class="ents" id="sx_ents"></div>
+          <div class="legend" id="sx_leg"></div>
+          <div class="chart" id="sx_plot"></div>
+          <p class="muted" style="font-size:12px">Click the chart to jump the 3-D view to that day.</p>
+          <h3 style="margin-top:14px">New run: place wells, set the length</h3>
+          <div class="bar"><span>Start from</span><select id="sx_deck" style="flex:1;min-width:220px"></select></div>
+          <div class="bar"><span>End of run (days)</span><input type="number" id="sx_tend" value="3313" style="width:84px">
+            <span>Producer BHP floor (bar)</span><input type="number" id="sx_bhp" value="150" style="width:64px">
+            <span>GPU</span><select id="sx_gpu"></select></div>
+          <table class="wl" id="sx_wells"><thead><tr><th>Name</th><th>Type</th><th>i</th><th>j</th><th>k from</th><th>k to</th><th>Rate (injector, sm3/day)</th><th></th></tr></thead><tbody></tbody></table>
+          <div class="row" style="margin-top:8px;gap:8px"><button class="btn sm ghost" id="sx_addw">Add a well</button>
+            <button class="btn sm ghost" id="sx_preview">Show the deck it writes</button><button class="btn" id="sx_launch">Run in NVRS-CUDA</button></div>
+          <pre class="log sm" id="sx_deckout" style="display:none;max-height:220px"></pre>
+          <p class="muted" style="font-size:12px">New wells are added at the start of the field schedule; the history wells keep their own schedule. A shorter end time gives a quicker run; a longer one runs past the history on the last controls. The run streams into the Log above and opens here when its files appear.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -592,6 +658,7 @@ function show(id, fromHistory){
   if (id === "adjoint") loadAdjoint();
   if (id === "adjhm") loadAdjHM();
   if (id === "bayes") loadBayes();
+  if (id === "solver") sxInit();  // 2026-12-17: run viewer
   if (id === "dash") { loadExternal(); loadDashTrain(); }
   if (["label","train","ccr","compare","oot","hm","place"].includes(id)) { loadSummary(); attachTabLog(id); }
   loadNorneStatus();
@@ -1169,6 +1236,212 @@ $("#sv_run").onclick = async () => {
   REP_AFTER = Date.now() / 1000;
   streamTo("solver", j.id, j.name);
 };
+
+// ------------------------------------------------------------- run viewer (Simulate page, 2026-12-17)
+const SX = {run:null, meta:null, faces:null, ai:null, gi:null, n:0, vals:null, lo:0, hi:1, step:0, prop:"PRESSURE",
+  yaw:-0.785, pitch:0.52, zoom:1, panx:0, pany:0, vex:5, order:null, proj:null, timer:null, livet:null, pick:null, wells:[]};
+const sxJet = t => { t = Math.max(0, Math.min(1, t)); const r = Math.max(0, Math.min(1, 1.5 - Math.abs(4*t - 3))), g = Math.max(0, Math.min(1, 1.5 - Math.abs(4*t - 2))), b = Math.max(0, Math.min(1, 1.5 - Math.abs(4*t - 1))); return [r*255|0, g*255|0, b*255|0]; };
+const sxUnit = k => ({PRESSURE: SX.meta?.units === "FIELD" ? "psia" : SX.meta?.units === "LAB" ? "atm" : "bar", PERMX:"mD", PERMY:"mD", PERMZ:"mD", DEPTH: SX.meta?.units === "FIELD" ? "ft" : "m"})[k] || "";
+async function sxRuns(keep){
+  let r; try { r = await api("/api/sim/runs"); } catch(e) { return; }
+  const cur = keep ? $("#sx_run").value : "";
+  const grp = {}; r.forEach(x => { const g = x.id.split("/").slice(0, 2).join("/"); (grp[g] = grp[g] || []).push(x); });
+  $("#sx_run").innerHTML = `<option value="">Choose a run...</option>` + Object.entries(grp).map(([g, xs]) => `<optgroup label="${esc(g)}">` +
+    xs.map(x => `<option value="${esc(x.id)}">${esc(x.id)} (${fmtT(x.mtime)}, ${x.mb} MB)</option>`).join("") + `</optgroup>`).join("");
+  if (cur && r.find(x => x.id === cur)) $("#sx_run").value = cur;
+  return r;
+}
+async function sxOpen(id){
+  SX.run = id; if (!id) return;
+  $("#sx_title").textContent = "loading...";
+  SX.meta = await api(`/api/sim/meta?run=${encodeURIComponent(id)}`);
+  const m = SX.meta, props = [...m.dynamic, ...m.static.filter(k => /^(PERM|PORO|NTG|DEPTH|PORV|SATNUM|FIPNUM)/.test(k))];
+  if (!props.includes(SX.prop)) SX.prop = props[0];
+  $("#sx_prop").innerHTML = props.map(k => `<option ${k === SX.prop ? "selected" : ""}>${k}</option>`).join("");
+  $("#sx_step").max = Math.max(0, m.days.length - 1); SX.step = Math.min(SX.step, m.days.length - 1); $("#sx_step").value = SX.step;
+  [["i", m.nx], ["j", m.ny], ["k", m.nz]].forEach(([a, n]) => { $(`#sx_${a}0`).max = n; $(`#sx_${a}1`).max = n;
+    if (!$(`#sx_${a}0`).value || +$(`#sx_${a}0`).value > n) $(`#sx_${a}0`).value = 1; if (!$(`#sx_${a}1`).value || +$(`#sx_${a}1`).value > n) $(`#sx_${a}1`).value = n; });
+  const vecs = Object.keys(m.vectors); const pv = $("#sx_vec").value;
+  $("#sx_vec").innerHTML = vecs.map(k => `<option>${k}</option>`).join("");
+  $("#sx_vec").value = vecs.includes(pv) ? pv : (vecs.includes("WOPR") ? "WOPR" : vecs[0] || "");
+  if (m.days.length) $("#sx_tend").value = Math.round(m.days[m.days.length - 1]);
+  sxEnts(); await sxGeom(); await sxField(); sxPlot();
+}
+async function sxGeom(){
+  const q = ["i0","i1","j0","j1","k0","k1"].map(k => `${k}=${+$("#sx_" + k).value || 0}`).join("&");
+  const b = await (await fetch(`/api/sim/geom?run=${encodeURIComponent(SX.run)}&${q}`)).arrayBuffer();
+  const n = new Int32Array(b, 0, 1)[0]; SX.n = n;
+  SX.faces = new Float32Array(b, 4, n * 12); SX.ai = new Int32Array(b, 4 + n * 48, n); SX.gi = new Int32Array(b, 4 + n * 52, n);
+  // centre and scale: x, y in metres, z depth (down)
+  let mn = [1e30, 1e30, 1e30], mx = [-1e30, -1e30, -1e30];
+  for (let i = 0; i < n * 4; i++) for (let a = 0; a < 3; a++) { const v = SX.faces[i*3 + a]; if (v < mn[a]) mn[a] = v; if (v > mx[a]) mx[a] = v; }
+  SX.c = mn.map((v, a) => (v + mx[a]) / 2); SX.ext = Math.max(mx[0] - mn[0], mx[1] - mn[1]) || 1; SX.zext = mx[2] - mn[2];
+  // the column (i, j) -> its top face centre, to draw wells
+  const nx = SX.meta.nx, ny = SX.meta.ny; SX.col = new Map();
+  for (let f = 0; f < n; f++) { const g = SX.gi[f], k = Math.floor(g / (nx*ny)), r = g - k*nx*ny, j = Math.floor(r / nx), i = r - j*nx, key = i + "," + j;
+    let x = 0, y = 0, z = 0; for (let c = 0; c < 4; c++) { x += SX.faces[f*12 + c*3]; y += SX.faces[f*12 + c*3 + 1]; z += SX.faces[f*12 + c*3 + 2]; }
+    const o = SX.col.get(key); if (!o || z/4 < o[2]) SX.col.set(key, [x/4, y/4, z/4]); }
+}
+async function sxField(){
+  if (!SX.run) return;
+  const st = SX.meta.dynamic.includes(SX.prop) ? SX.step : 0;
+  const b = await (await fetch(`/api/sim/field?run=${encodeURIComponent(SX.run)}&key=${SX.prop}&step=${st}`)).arrayBuffer();
+  const h = new Float32Array(b, 0, 2); SX.lo = h[0]; SX.hi = h[1]; SX.vals = new Float32Array(b, 8);
+  const d = SX.meta.days[SX.step] ?? 0;
+  $("#sx_day").textContent = SX.meta.dynamic.includes(SX.prop) ? `day ${fmtNum(d)}` : "static";
+  $("#sx_hi").textContent = fmtNum(SX.hi); $("#sx_lo").textContent = fmtNum(SX.lo);
+  $("#sx_title").textContent = `${SX.prop}${sxUnit(SX.prop) ? " (" + sxUnit(SX.prop) + ")" : ""}${SX.meta.dynamic.includes(SX.prop) ? ", report step " + SX.step + " of " + (SX.meta.days.length - 1) : ""}`;
+  sxDraw(); sxPlot(true);
+}
+function sxXform(){
+  const cy = Math.cos(SX.yaw), sy = Math.sin(SX.yaw), cp = Math.cos(SX.pitch), sp = Math.sin(SX.pitch);
+  const cv = $("#sx_cv"), W = cv.width, H = cv.height, sc = 0.8 * Math.min(W, H) / SX.ext * SX.zoom, vz = SX.vex;
+  return (x, y, z) => { x -= SX.c[0]; y -= SX.c[1]; z = -(z - SX.c[2]) * vz;   // up = shallower
+    const X1 = cy*x - sy*y, Y1 = sy*x + cy*y;                                    // yaw about the vertical
+    const Yv = cp*Y1 + sp*z, Zv = -sp*Y1 + cp*z;                                  // pitch: view from above
+    return [W/2 + SX.panx + X1*sc, H/2 + SX.pany - Zv*sc, Yv]; };
+}
+function sxDraw(){
+  const cv = $("#sx_cv"); if (!cv) return;
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(r.width*dpr) || cv.height !== Math.round(r.height*dpr)) { cv.width = Math.round(r.width*dpr); cv.height = Math.round(r.height*dpr); }
+  const g = cv.getContext("2d"); g.fillStyle = "#050505"; g.fillRect(0, 0, cv.width, cv.height);
+  if (!SX.n || !SX.vals) return;
+  const T = sxXform(), n = SX.n, P = new Float32Array(n * 8), D = new Float32Array(n), L = new Float32Array(n);
+  for (let f = 0; f < n; f++) { let dz = 0; const q = [];
+    for (let c = 0; c < 4; c++) { const o = f*12 + c*3, p = T(SX.faces[o], SX.faces[o+1], SX.faces[o+2]); P[f*8 + c*2] = p[0]; P[f*8 + c*2 + 1] = p[1]; dz += p[2]; q.push(p); }
+    D[f] = dz / 4;
+    const ax = q[1][0]-q[0][0], ay = q[1][1]-q[0][1], bx = q[3][0]-q[0][0], by = q[3][1]-q[0][1];   // screen-space normal for shading
+    const az = q[1][2]-q[0][2], bz = q[3][2]-q[0][2]; const nx_ = ay*bz - az*by, ny_ = az*bx - ax*bz, nz_ = ax*by - ay*bx, nn = Math.hypot(nx_, ny_, nz_) || 1;
+    L[f] = 0.55 + 0.45 * Math.abs(ny_ / nn); }
+  const ord = Array.from({length: n}, (_, i) => i).sort((a, b) => D[b] - D[a]);   // far to near
+  SX.order = ord; SX.proj = P;
+  const span = (SX.hi - SX.lo) || 1;
+  for (const f of ord) { const v = SX.vals[SX.ai[f]], c = sxJet((v - SX.lo) / span), l = L[f];
+    g.fillStyle = `rgb(${c[0]*l|0},${c[1]*l|0},${c[2]*l|0})`; g.beginPath();
+    g.moveTo(P[f*8], P[f*8+1]); g.lineTo(P[f*8+2], P[f*8+3]); g.lineTo(P[f*8+4], P[f*8+5]); g.lineTo(P[f*8+6], P[f*8+7]); g.closePath(); g.fill(); }
+  // wells of the new run: a white line down the column, the name on top
+  const zmin = SX.c[2] - SX.zext/2, zmax = SX.c[2] + SX.zext/2;
+  g.lineWidth = 2 * (window.devicePixelRatio || 1); g.font = `${12 * (window.devicePixelRatio || 1)}px sans-serif`;
+  sxWellRows().forEach(w => { const p = SX.col.get((w.i - 1) + "," + (w.j - 1)); if (!p) return;
+    const a = T(p[0], p[1], zmin - SX.zext*0.25), b = T(p[0], p[1], zmax);
+    g.strokeStyle = w.kind === "INJ" ? "#4aa3ff" : "#ffffff"; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.fillStyle = g.strokeStyle; g.fillText(w.name, a[0] + 4, a[1] - 4); });
+  if (SX.pick != null) { const f = SX.pick; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(P[f*8], P[f*8+1]);
+    for (let c = 1; c < 4; c++) g.lineTo(P[f*8 + c*2], P[f*8 + c*2 + 1]); g.closePath(); g.stroke(); }
+}
+function sxHit(px, py){
+  if (!SX.order) return null;
+  const P = SX.proj, inTri = (x, y, a, b, c) => { const d = (b[1]-c[1])*(a[0]-c[0]) + (c[0]-b[0])*(a[1]-c[1]); if (!d) return false;
+    const u = ((b[1]-c[1])*(x-c[0]) + (c[0]-b[0])*(y-c[1])) / d, v = ((c[1]-a[1])*(x-c[0]) + (a[0]-c[0])*(y-c[1])) / d; return u >= 0 && v >= 0 && u + v <= 1; };
+  for (let k = SX.order.length - 1; k >= 0; k--) { const f = SX.order[k], q = [0,1,2,3].map(c => [P[f*8 + c*2], P[f*8 + c*2 + 1]]);
+    if (inTri(px, py, q[0], q[1], q[2]) || inTri(px, py, q[0], q[2], q[3])) return f; }
+  return null;
+}
+function sxCellText(f){
+  const nx = SX.meta.nx, ny = SX.meta.ny, g = SX.gi[f], k = Math.floor(g / (nx*ny)), r = g - k*nx*ny, j = Math.floor(r / nx), i = r - j*nx;
+  SX.cellijk = [i + 1, j + 1, k + 1];
+  $("#sx_cell").innerHTML = `Cell <b>i ${i+1}, j ${j+1}, k ${k+1}</b>: ${SX.prop} = <b>${fmtNum(SX.vals[SX.ai[f]])}</b>
+    <button class="btn sm ghost" id="sx_here" style="margin-left:10px">Place a well here</button>`;
+  $("#sx_here").onclick = () => sxAddWell({i: i + 1, j: j + 1, k1: 1, k2: SX.meta.nz});
+}
+(function sxMouse(){
+  const cv = $("#sx_cv"); let drag = null, moved = false;
+  cv.addEventListener("mousedown", e => { drag = [e.clientX, e.clientY, e.shiftKey]; moved = false; cv.classList.add("drag"); });
+  window.addEventListener("mouseup", e => { if (!drag) return; cv.classList.remove("drag");
+    if (!moved) { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1, f = sxHit((e.clientX - r.left)*d, (e.clientY - r.top)*d);
+      SX.pick = f; if (f != null) sxCellText(f); sxDraw(); }
+    drag = null; });
+  window.addEventListener("mousemove", e => { if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
+    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true; drag[0] = e.clientX; drag[1] = e.clientY;
+    if (drag[2]) { const d = window.devicePixelRatio || 1; SX.panx += dx*d; SX.pany += dy*d; }
+    else { SX.yaw -= dx * 0.01; SX.pitch = Math.max(-1.55, Math.min(1.55, SX.pitch + dy * 0.01)); }
+    requestAnimationFrame(sxDraw); });
+  cv.addEventListener("wheel", e => { e.preventDefault(); SX.zoom *= e.deltaY < 0 ? 1.12 : 1/1.12; requestAnimationFrame(sxDraw); }, {passive:false});
+  window.addEventListener("resize", () => requestAnimationFrame(sxDraw));
+})();
+function sxEnts(){
+  const m = SX.meta, k = $("#sx_vec").value, ws = (m && m.vectors[k]) || [];
+  const prev = new Set($$("#sx_ents input:checked").map(x => x.value));
+  const keep = ws.filter(w => prev.has(w)); const def = keep.length ? keep : ws.slice(0, Math.min(4, ws.length));
+  $("#sx_ents").innerHTML = ws.map(w => `<label><input type="checkbox" value="${esc(w)}" ${def.includes(w) ? "checked" : ""}> ${esc(w)}</label>`).join("");
+  $("#sx_allw").checked = ws.length > 0 && def.length === ws.length;
+}
+const SXCOL = ["#76b900","#4aa3ff","#f2b632","#ff5a4e","#c77dff","#2ec4b6","#ff8fab","#bdb2ff","#e9c46a","#90be6d"];
+async function sxPlot(markOnly){
+  if (!SX.run || !SX.meta) return;
+  const k = $("#sx_vec").value, ws = $$("#sx_ents input:checked").map(x => x.value);
+  if (!markOnly || !SX.plotd || SX.plotk !== k + ws.join()) {
+    if (!k || !ws.length) { $("#sx_plot").innerHTML = `<p class="muted">Tick at least one well or the field.</p>`; return; }
+    SX.plotd = await api(`/api/sim/summary?run=${encodeURIComponent(SX.run)}&keys=${encodeURIComponent(ws.map(w => k + ":" + w).join(","))}`); SX.plotk = k + ws.join(); }
+  const d = SX.plotd, series = d.series.map((s, n) => ({name: s.name, color: SXCOL[n % SXCOL.length], pts: d.days.map((t, i) => [t, s.y[i]])}));
+  const unit = d.series[0]?.unit || "";
+  $("#sx_leg").innerHTML = series.length > 4 ? series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("") : series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
+  const day = SX.meta.days[SX.step];
+  lineChart($("#sx_plot"), series, {xlabel: "days", ylabel: `${k}${unit ? " (" + unit + ")" : ""}`, height: 300,
+    vlines: day != null ? [[day, `day ${fmtNum(day)}`]] : [],
+    onpick: xv => { const ds = SX.meta.days; let b = 0; ds.forEach((t, i) => { if (Math.abs(t - xv) < Math.abs(ds[b] - xv)) b = i; }); SX.step = b; $("#sx_step").value = b; sxField(); }});
+}
+function sxWellRows(){
+  return $$("#sx_wells tbody tr").map(tr => { const v = n => tr.querySelector(`[data-k=${n}]`).value;
+    return {name: v("name"), kind: v("kind"), i: +v("i"), j: +v("j"), k1: +v("k1"), k2: +v("k2"), rate: +v("rate") || 0}; });
+}
+function sxAddWell(w){
+  const n = $$("#sx_wells tbody tr").length + 1, nz = SX.meta ? SX.meta.nz : 1;
+  w = Object.assign({name: `NEW${n}`, kind: "PROD", i: 1, j: 1, k1: 1, k2: nz, rate: 2000}, w || {});
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input data-k="name" value="${esc(w.name)}" maxlength="8"></td>
+    <td><select data-k="kind"><option value="PROD" ${w.kind === "PROD" ? "selected" : ""}>producer</option><option value="INJ" ${w.kind === "INJ" ? "selected" : ""}>water injector</option></select></td>
+    <td><input data-k="i" type="number" min="1" value="${w.i}"></td><td><input data-k="j" type="number" min="1" value="${w.j}"></td>
+    <td><input data-k="k1" type="number" min="1" value="${w.k1}"></td><td><input data-k="k2" type="number" min="1" value="${w.k2}"></td>
+    <td><input data-k="rate" type="number" min="0" value="${w.rate}"></td><td><button class="btn sm ghost" title="Remove">✕</button></td>`;
+  tr.querySelector("button").onclick = () => { tr.remove(); sxDraw(); };
+  tr.addEventListener("input", () => sxDraw());
+  $("#sx_wells tbody").appendChild(tr); sxDraw();
+}
+function sxDeck(){ return $("#sx_deck").value; }
+async function sxLaunch(dry){
+  const deck = sxDeck(); if (!deck) { alert("Choose the model to start from."); return; }
+  const body = {deck, wells: sxWellRows(), t_end: +$("#sx_tend").value || 3313, prod_bhp: +$("#sx_bhp").value || 150,
+                gpu: +($("#sx_gpu").value || defaultGpu()), dry_run: !!dry};
+  let j; try { j = await api("/api/sim/launch", body); } catch(e) { alert(e.message); return; }
+  if (dry) { $("#sx_deckout").style.display = ""; $("#sx_deckout").textContent = j.schedule + "\n...\n" + j.deck; return; }
+  streamTo("solver", j.id, j.name); SX.pending = j.run; $("#sx_live").checked = true; sxLive();
+}
+function sxLive(){
+  clearInterval(SX.livet); if (!$("#sx_live").checked) return;
+  SX.livet = setInterval(async () => {
+    if (TAB !== "solver") return;
+    if (SX.pending) { const r = await sxRuns(true); const hit = r && r.find(x => x.id.startsWith(SX.pending)); if (hit) { $("#sx_run").value = hit.id; SX.pending = null; SX.step = 0; await sxOpen($("#sx_run").value); } return; }
+    if (!SX.run) return;
+    const m = await api(`/api/sim/meta?run=${encodeURIComponent(SX.run)}`);
+    if (m.days.length !== SX.meta.days.length) { SX.meta = m; $("#sx_step").max = m.days.length - 1; SX.step = m.days.length - 1; $("#sx_step").value = SX.step; SX.plotd = null; await sxField(); sxPlot(); }
+  }, 5000);
+}
+$("#sx_run").onchange = () => { SX.step = 0; SX.pick = null; $("#sx_cell").textContent = ""; ["i0","i1","j0","j1","k0","k1"].forEach(k => $("#sx_" + k).value = ""); sxOpen($("#sx_run").value); };
+$("#sx_reload").onclick = () => sxRuns(true);
+$("#sx_prop").onchange = () => { SX.prop = $("#sx_prop").value; sxField(); };
+$("#sx_step").oninput = () => { SX.step = +$("#sx_step").value; clearTimeout(SX.st); SX.st = setTimeout(sxField, 60); };
+$("#sx_play").onclick = () => { if (SX.timer) { clearInterval(SX.timer); SX.timer = null; $("#sx_play").textContent = "Play"; return; }
+  $("#sx_play").textContent = "Pause"; SX.timer = setInterval(async () => { if (!SX.meta) return; SX.step = (SX.step + 1) % SX.meta.days.length; $("#sx_step").value = SX.step; await sxField(); }, 700); };
+$("#sx_vex").oninput = () => { SX.vex = +$("#sx_vex").value; requestAnimationFrame(sxDraw); };
+$$("#sx [data-view]").forEach(b => b.onclick = () => { const v = b.dataset.view;
+  [SX.yaw, SX.pitch] = v === "top" ? [0, 1.55] : v === "side" ? [0, 0] : [-0.785, 0.52]; SX.zoom = 1; SX.panx = SX.pany = 0; sxDraw(); });
+$("#sx_cut").onclick = async () => { SX.pick = null; await sxGeom(); sxDraw(); };
+$("#sx_full").onclick = async () => { const m = SX.meta; if (!m) return; $("#sx_i0").value = 1; $("#sx_i1").value = m.nx; $("#sx_j0").value = 1; $("#sx_j1").value = m.ny; $("#sx_k0").value = 1; $("#sx_k1").value = m.nz; SX.pick = null; await sxGeom(); sxDraw(); };
+$("#sx_vec").onchange = () => { sxEnts(); sxPlot(); };
+$("#sx_ents").onchange = () => { SX.plotd = null; sxPlot(); };
+$("#sx_allw").onchange = () => { $$("#sx_ents input").forEach(x => x.checked = $("#sx_allw").checked); SX.plotd = null; sxPlot(); };
+$("#sx_addw").onclick = () => sxAddWell(SX.cellijk ? {i: SX.cellijk[0], j: SX.cellijk[1]} : {});
+$("#sx_preview").onclick = () => sxLaunch(true);
+$("#sx_launch").onclick = () => sxLaunch(false);
+$("#sx_live").onchange = sxLive;
+function sxInit(){
+  if (!$("#sx_deck").options.length) api("/api/sim/decks").then(ds => { $("#sx_deck").innerHTML = ds.map(d => `<option value="${esc(d.path)}">${esc(d.label)}</option>`).join(""); }).catch(() => {});
+  if (!$("#sx_gpu").options.length && $("#sv_gpu").options.length) { $("#sx_gpu").innerHTML = $("#sv_gpu").innerHTML; $("#sx_gpu").value = String(defaultGpu()); }
+  if (!$("#sx_run").options.length) sxRuns(false);
+  requestAnimationFrame(sxDraw);
+}
 
 // ------------------------------------------------------------- charts
 // One y axis, thin lines, a crosshair tooltip; log scale for losses.

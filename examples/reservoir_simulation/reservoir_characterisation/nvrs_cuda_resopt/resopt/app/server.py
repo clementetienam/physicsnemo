@@ -69,6 +69,8 @@ from resopt.deckassist import lint as deck_lint
 from resopt.deckassist import llm_help
 
 app = FastAPI(title="NVRS_CUDA_RESOPT")
+from resopt.app.simview import router as _simview_router, build_run as _simview_build  # noqa: E402  run viewer (2026-12-17)
+app.include_router(_simview_router)
 STATIC = Path(__file__).with_name("static")
 
 
@@ -114,7 +116,9 @@ def py(*args) -> list[str]:
 # ------------------------------------------------------------------- pages
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (STATIC / "index.html").read_text(encoding="utf-8")
+    # return (STATIC / "index.html").read_text(encoding="utf-8")
+    # no-store: a browser must not keep an old copy of the app after an update (2026-12-17)
+    return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/static/{name}")
@@ -341,6 +345,36 @@ def nvrs(req: NvrsReq):
     if req.compare:
         argv += ["--compare"]
     return start_job(f"nvrs:{Path(req.deck).stem}:{req.backends}", py(*argv))
+
+
+class SimLaunch(BaseModel):
+    """A run from the Simulate viewer: a deck, extra wells (history kept) and its own end time."""
+    deck: str
+    wells: list = []
+    t_end: float = 3313.0
+    prod_bhp: float = 150.0
+    gpu: int = 1
+    name: str = ""
+    dry_run: bool = False
+
+
+@app.post("/api/sim/launch")
+def sim_launch(req: SimLaunch):
+    from resopt.pipeline import _nvrs_cmd
+    run = _simview_build(req.deck, req.wells, req.t_end, req.prod_bhp, name=req.name)
+    rid = f"simview/{run.name}/OUTPUT/"  # prefix: the page opens the first run found under it
+    if req.dry_run:
+        fd = next((run / "field").glob("*.DATA"), None)
+        sch = ""
+        if fd is not None:  # the start of the field schedule, where the new wells go
+            t = fd.read_text(errors="replace")
+            i = t.find("\nSCHEDULE")
+            sch = t[i + 1:i + 1200] if i >= 0 else ""
+        return {"run": rid, "dir": str(run), "schedule": sch, "deck": (run / "CASE.DATA").read_text()[-600:]}
+    cmd = f"cd {paths.to_wsl(run)} && {_nvrs_cmd(run / 'CASE.DATA', req.gpu, autoplot=False)} 2>&1 | tee {paths.to_wsl(run / 'nvrs.log')}"
+    info = start_job(f"sim:{run.name}", paths.shell(cmd), cwd=run)
+    info["run"] = rid
+    return info
 
 
 _REPORT_SKIP = ("/data/", "/MODELS/", "/mlruns/", "/outputs/", "/panels/", "/frames/")
