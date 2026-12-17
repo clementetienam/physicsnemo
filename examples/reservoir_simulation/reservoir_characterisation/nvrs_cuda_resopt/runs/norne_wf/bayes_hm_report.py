@@ -350,7 +350,19 @@ try:
         r_r = ranks(rock_sum, True)
         for i, c in enumerate(cand):
             c.update(r_data=r_d[i], rock_sum=rock_sum[i], r_rock=r_r[i], total=r_d[i] + r_r[i])
-        cand.sort(key=lambda c: (c["total"], c["rmse"]))
+        # cand.sort(key=lambda c: (c["total"], c["rmse"]))
+        # (user 2026-12-17) scores, not ranks: ranks hid how far apart the values were. Each measure min-max scaled
+        # to 0..1 across the runs (1 = best); rock = mean of its four scores; total = (data + rock) / 2, highest wins.
+        def mm(vals, low_best):
+            v = np.array([np.nan if x is None else x for x in vals], float)
+            lo, hi = np.nanmin(v), np.nanmax(v)
+            sc = np.ones_like(v) if hi - lo < 1e-12 else ((hi - v) if low_best else (v - lo)) / (hi - lo)
+            return np.nan_to_num(sc, nan=0.0)
+        s_d = mm([c["rmse"] for c in cand], True)
+        s_r = np.mean([mm([c[m] for c in cand], False) for m in ("PERM R2", "PERM SSIM", "PORO R2", "PORO SSIM")], 0)
+        for i, c in enumerate(cand):
+            c.update(s_data=float(s_d[i]), s_rock=float(s_r[i]), score=float(0.5 * s_d[i] + 0.5 * s_r[i]))
+        cand.sort(key=lambda c: (-c["score"], c["rmse"]))
         WINNER = cand[0]
         real = min(cand, key=lambda c: c["rmse"])
         _HL = " style='font-weight:bold;background:#eef7ee'"
@@ -358,11 +370,12 @@ try:
             "<tr" + (_HL if c is WINNER else "") + f"><td>{c['n']}</td>"
             f"<td>{'mean model' if c['which'] == 'MEAN' else 'best member'}</td><td>{f(c['rmse'], 4)}</td>"
             + "".join(f"<td>{f(c[m], 3)}</td>" for m in ("PERM R2", "PERM SSIM", "PORO R2", "PORO SSIM"))
-            + f"<td>{c['r_data']}</td><td>{c['r_rock']}</td><td>{c['total']}</td></tr>" for c in cand)
+            # + f"<td>{c['r_data']}</td><td>{c['r_rock']}</td><td>{c['total']}</td></tr>" for c in cand)
+            + f"<td>{c['s_data']:.2f}</td><td>{c['s_rock']:.2f}</td><td>{c['score']:.2f}</td></tr>" for c in cand)
         unchecked = [n for n in CMP if n not in [c["n"] for c in cand]]
         win_html = ("<table><tr><th>method</th><th>champion</th><th>NVRS-CUDA data RMSE</th><th>PERM R<sup>2</sup></th>"
-                    "<th>PERM SSIM</th><th>PORO R<sup>2</sup></th><th>PORO SSIM</th><th>rank, data</th><th>rank, rock</th>"
-                    "<th>rank sum</th></tr>" + rows_w + "</table>"
+                    "<th>PERM SSIM</th><th>PORO R<sup>2</sup></th><th>PORO SSIM</th><th>score, data</th><th>score, rock</th>"
+                    "<th>total score</th></tr>" + rows_w + "</table>"
                     f"<p><b>Winner (twin experiment, data and rock): {WINNER['n']}</b>, its "
                     f"{'mean model' if WINNER['which'] == 'MEAN' else 'best member'}. "
                     f"On NVRS-CUDA data RMSE alone (the real-case rule, no truth): <b>{real['n']}</b> "
@@ -529,8 +542,10 @@ prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi
 <h3>Which method wins</h3>
 <p>A real field has no true rock, so there the winner is the lowest NVRS-CUDA data RMSE. In this twin experiment the true
 rock is known, so each run is also scored on how close its PERM and PORO are to the truth (R<sup>2</sup> and 3-D SSIM).
-Each run is judged on its champion (best member or mean model, whichever has the lower NVRS-CUDA data RMSE): rank of the data
-RMSE plus rank of the rock (the sum of its four rock ranks); the lowest total wins, ties to the lower data RMSE.</p>{win_html}
+Each run is judged on its champion (best member or mean model, whichever has the lower NVRS-CUDA data RMSE). Every measure is
+scaled from 0 (worst run) to 1 (best run), so the size of the gaps counts, not only the order: the data score comes from the
+NVRS-CUDA data RMSE, the rock score is the mean of the four rock scores, and the total is their average. The highest total
+wins, ties to the lower data RMSE.</p>{win_html}
 <h3>Cost: data misfit and data RMSE, prior and posterior</h3>{cost_table}{fig_cost}
 {me_html}
 <h3>Summary</h3>
