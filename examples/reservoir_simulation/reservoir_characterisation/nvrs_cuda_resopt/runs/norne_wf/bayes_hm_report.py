@@ -1,0 +1,151 @@
+"""Bayesian HM against aREKI (user 2026-12-17): the samplers run from the prior by bayes_hm.sh (SMC with pCN
+moves, pCN-MCMC, random-walk MCMC; HM_RESULTS_{SMC,PCN,MCMC}) beside the aREKI history match on the same
+forward (HM_RESULTS_INSIDE).  One HTML page, figures embedded: runs/norne_wf/reports/bayes.html, and the numbers
+in surrogate/RESULTS/HM_BAYES/bayes.json.
+
+Measures, over the 200 assimilated report steps unless said:
+  data RMSE      ||g - d|| / n_d on the surrogate (best member, ensemble mean) and in NVRS-CUDA (one run each
+                 of the best member and the mean), the HM's own unit
+  R2             pooled over the 22 producers per rate, the posterior mean model's surrogate rates vs the truth
+  coverage       fraction of nonzero true rates inside the posterior P10-P90 band (an 80 % band should hold
+                 about 80 % of the data if the spread is right), history and forecast (steps 200-246) apart
+  band width     mean P90 - P10 over the wells, relative to aREKI's
+    python runs/norne_wf/bayes_hm_report.py        # WSL, physicsnemo venv
+"""
+import base64, io, json
+from pathlib import Path
+import numpy as np, pandas as pd, joblib
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+H = Path(__file__).resolve().parent
+SUR = H.parents[1] / "surrogate"
+RES = SUR / "RESULTS"
+OUT = RES / "HM_BAYES"; OUT.mkdir(parents=True, exist_ok=True)
+REP = H / "reports"; REP.mkdir(parents=True, exist_ok=True)
+RUNS = [("aREKI", "INSIDE", "#2ca02c"), ("SMC", "SMC", "#1f5fbf"), ("pCN", "PCN", "#9467bd"), ("MCMC", "MCMC", "#8c564b")]
+RUNS = [r for r in RUNS if (RES / f"HM_RESULTS_{r[1]}" / "HM_MODELS.joblib").exists()]
+WELLS = ["B-1BH", "B-1H", "B-2H", "B-3H", "B-4BH", "B-4DH", "B-4H", "D-1CH", "D-1H", "D-2H", "D-3AH", "D-3BH",
+         "D-4AH", "D-4H", "E-1H", "E-2AH", "E-2H", "E-3AH", "E-3CH", "E-3H", "E-4AH", "K-3H"]
+Q = {"WOPR": ("BBL/DAY", 1 / 6.289811), "WWPR": ("BBL/DAY", 1 / 6.289811), "WGPR": ("MSCF/DAY", 1000 / 35.314667)}
+df = pd.read_csv(SUR / "TRUE_MODEL_NVRS" / "RSM_FVM.csv"); df = df[df.iloc[:, 0] > 0].reset_index(drop=True)
+t = df.iloc[:, 0].to_numpy(float)
+TRUE = {q: np.stack([df[f"{w}-{q}({u})"].to_numpy(float) * c for w in WELLS], 1) for q, (u, c) in Q.items()}
+NA = 200
+plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.right": False})
+
+
+def W(M, k, q):
+    j = list(Q).index(q)
+    return np.asarray(M[k]["WELLS"], float)[:, 22 * j:22 * (j + 1)]
+
+
+def r2(y, f):
+    return 1 - np.sum((y - f) ** 2) / max(np.sum((y - y.mean()) ** 2), 1e-30)
+
+
+def png(fig):
+    b = io.BytesIO(); fig.savefig(b, format="png", dpi=110, bbox_inches="tight"); plt.close(fig)
+    return "<img style='max-width:100%' src='data:image/png;base64," + base64.b64encode(b.getvalue()).decode() + "'>"
+
+
+S = {}
+for name, tag, col in RUNS:
+    M = joblib.load(RES / f"HM_RESULTS_{tag}" / "HM_MODELS.joblib")
+    c = json.load(open(RES / f"HM_RESULTS_{tag}" / "COMPETITION" / "competition.json"))
+    rm = (c.get("rmse", {}).get("methods", {}) or {})
+    rm = rm.get(name) or (next(iter(rm.values())) if rm else {})
+    nv = (c.get("overall_champion", {}) or {}).get("nvrs", {}) or {}
+    s = dict(sur_best=rm.get("best"), sur_mean=rm.get("mean"), nvrs_best=nv.get("BEST", rm.get("nvrs")),
+             nvrs_mean=nv.get("MEAN", (c.get("champion_mean", {}) or {}).get("nvrs")))
+    for q in Q:
+        y = TRUE[q]
+        s[f"R2_{q}"] = float(r2(y[:NA].ravel(), W(M, "MEAN", q)[:NA].ravel()))
+        lo, hi = np.minimum(W(M, "P10", q), W(M, "P90", q)), np.maximum(W(M, "P10", q), W(M, "P90", q))
+        for lab, sl in (("hist", slice(0, NA)), ("fcst", slice(NA, None))):
+            m = y[sl] > 0
+            s[f"cov_{q}_{lab}"] = float(np.mean((y[sl][m] >= lo[sl][m]) & (y[sl][m] <= hi[sl][m]))) if m.any() else None
+        s[f"width_{q}"] = float(np.mean(hi[:NA] - lo[:NA]))
+    tr = RES / f"HM_RESULTS_{tag}" / "COMPETITION" / f"{name}_trace.json"
+    s["trace"] = json.load(open(tr)) if tr.exists() else None
+    S[name] = dict(stats=s, M=M, col=col)
+
+for name in S:  # band width relative to aREKI
+    for q in Q:
+        if "aREKI" in S:
+            S[name]["stats"][f"width_rel_{q}"] = S[name]["stats"][f"width_{q}"] / max(S["aREKI"]["stats"][f"width_{q}"], 1e-30)
+json.dump({k: {a: b for a, b in v["stats"].items() if a != "trace"} for k, v in S.items()},
+          open(OUT / "bayes.json", "w"), indent=1)
+
+names = list(S)
+f = lambda v, d=4: "-" if v is None else f"{v:.{d}f}"  # noqa: E731
+rows = "".join(
+    f"<tr><td><b>{n}</b></td><td>{f(S[n]['stats']['sur_best'])}</td><td>{f(S[n]['stats']['sur_mean'])}</td>"
+    f"<td>{f(S[n]['stats']['nvrs_best'])}</td><td>{f(S[n]['stats']['nvrs_mean'])}</td>"
+    + "".join(f"<td>{f(S[n]['stats'][f'R2_{q}'], 3)}</td>" for q in Q)
+    + "".join(f"<td>{f(S[n]['stats'][f'cov_{q}_hist'], 2)} / {f(S[n]['stats'][f'cov_{q}_fcst'], 2)}</td>" for q in Q)
+    + "</tr>" for n in names)
+
+# bars: NVRS-CUDA data RMSE of the best member and the mean (values at the tips)
+fig, ax = plt.subplots(1, 2, figsize=(10, 3.2))
+for a, key, ttl in ((ax[0], "nvrs", "NVRS-CUDA data RMSE"), (ax[1], "sur", "Surrogate data RMSE")):
+    x = np.arange(len(names)); w = 0.38
+    for k, (lab, hatch) in enumerate((("best", ""), ("mean", "//"))):
+        v = [S[n]["stats"][f"{key}_{lab}"] or 0 for n in names]
+        b = a.bar(x + (k - 0.5) * w, v, w, color=[S[n]["col"] for n in names], hatch=hatch, edgecolor="k", lw=0.4,
+                  label=f"{lab} {'member' if lab == 'best' else 'model'}")
+        a.bar_label(b, fmt="%.3f", fontsize=7, padding=1)
+    a.set_xticks(x, names); a.set_title(ttl); a.legend(frameon=False, fontsize=7)
+fig_bars = png(fig)
+
+# SMC trace
+fig_trace = ""
+if "SMC" in S and S["SMC"]["stats"]["trace"]:
+    T = S["SMC"]["stats"]["trace"]
+    fig, ax = plt.subplots(1, 3, figsize=(11, 3))
+    k = np.arange(len(T["temps"]))
+    ax[0].semilogy(k[1:], np.maximum(T["temps"][1:], 1e-12), "o-", color="#1f5fbf"); ax[0].set_title("temperature t"); ax[0].set_xlabel("stage")
+    ax[1].plot(k[1:], T["ess"], "o-", color="#1f5fbf", label="ESS before resampling")
+    ax[1].set_title("effective sample size"); ax[1].set_xlabel("stage")
+    a2 = ax[1].twinx(); a2.plot(k[1:], T["accept"], "s--", color="#d97a1a"); a2.set_ylabel("pCN acceptance", color="#d97a1a"); a2.set_ylim(0, 1)
+    ax[2].semilogy(np.arange(len(T["mean_phi"])), T["mean_phi"], "o-", color="#1f5fbf"); ax[2].set_title(r"mean $\Phi$ of the particles"); ax[2].set_xlabel("stage")
+    fig_trace = png(fig)
+
+# WOPR fans at four producers, one row per method
+SHOW = ["D-1CH", "D-3AH", "D-4H", "E-1H"]
+fig, axs = plt.subplots(len(names), 4, figsize=(12, 2.3 * len(names)), sharex=True, squeeze=False)
+for r, n in enumerate(names):
+    M, col = S[n]["M"], S[n]["col"]
+    for j, w in enumerate(SHOW):
+        a = axs[r, j]; i = WELLS.index(w)
+        lo, hi = W(M, "P10", "WOPR")[:, i], W(M, "P90", "WOPR")[:, i]
+        a.fill_between(t, np.minimum(lo, hi), np.maximum(lo, hi), color=col, alpha=0.35, lw=0)
+        a.plot(t, W(M, "PRIOR", "WOPR")[:, i], color="0.5", lw=0.7)
+        a.plot(t, W(M, "P50", "WOPR")[:, i], color=col, lw=1)
+        a.plot(t, TRUE["WOPR"][:, i], "-o", color="red", lw=0.3, ms=1.2)
+        a.axvline(t[NA - 1], color="k", ls="--", lw=0.6)
+        if r == 0:
+            a.set_title(w)
+    axs[r, 0].set_ylabel(f"{n}\nWOPR (sm3/day)")
+fig_fan = png(fig)
+
+note = ""
+if "SMC" in S and S["SMC"]["stats"]["trace"]:
+    note = f"<p><b>SMC:</b> {S['SMC']['stats']['trace'].get('note', '')}; {S['SMC']['stats']['trace'].get('n_forward', '?')} surrogate forwards, {S['SMC']['stats']['trace'].get('secs', 0) / 60:.0f} min.</p>"
+html = f"""<!doctype html><meta charset="utf-8"><title>Bayesian HM against aREKI</title>
+<style>body{{font-family:Segoe UI,Arial;margin:18px;max-width:1250px}} table{{border-collapse:collapse;font-size:13px}}
+td,th{{border:1px solid #ccc;padding:4px 8px;text-align:right}} td:first-child{{text-align:left}} th{{background:#f2f2f2}}</style>
+<h2>Bayesian history matching from the prior against aREKI</h2>
+<p>All methods use the same surrogate forward (Inside well models), data (WOPR, WWPR, WGPR of 22 producers, report steps 1-200),
+noise C<sub>d</sub>, prior ensemble (200 members) and permeability floor. The samplers work in the prior-ensemble subspace, where the
+prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi;)), &Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G(&xi;) &minus; d)&Vert;&sup2;.</p>
+{note}
+<table><tr><th rowspan=2>method</th><th colspan=2>surrogate data RMSE</th><th colspan=2>NVRS-CUDA data RMSE</th><th colspan=3>history R<sup>2</sup>, mean model</th><th colspan=3>P10-P90 coverage, history / forecast</th></tr>
+<tr><th>best</th><th>mean</th><th>best</th><th>mean</th>{''.join(f'<th>{q}</th>' for q in Q)}{''.join(f'<th>{q}</th>' for q in Q)}</tr>{rows}</table>
+<p>Coverage: share of nonzero true rates inside the posterior's P10-P90 band; an honest 80 % band holds about 0.8.</p>
+{fig_bars}<h3>SMC: tempering trace</h3>{fig_trace or '<p>No SMC trace.</p>'}
+<h3>Oil rate, four producers: P10-P90 band, P50 (line), prior mean (grey), true data (red); dashed line ends the history</h3>{fig_fan}
+"""
+(REP / "bayes.html").write_text(html, encoding="utf-8")
+print("bayes.html written;", {n: {k: S[n]["stats"][k] for k in ("nvrs_best", "nvrs_mean", "R2_WOPR")} for n in S})

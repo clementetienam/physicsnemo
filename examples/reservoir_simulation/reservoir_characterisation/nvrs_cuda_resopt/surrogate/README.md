@@ -1,4 +1,4 @@
-# PhysicsNeMo Reservoir — Black-Oil Forward Modelling and α-REKI History Matching
+# PhysicsNeMo Reservoir: Black-Oil Forward Modelling and α-REKI History Matching
 
 > **End-to-end physics-informed neural-operator workflow for three-phase
 > black-oil reservoir simulation, surrogate training, well-rate
@@ -22,12 +22,12 @@ which sources [`src/well_modeling.sh`](src/well_modeling.sh).
   - [1.1 Black-oil governing equations](#11-black-oil-governing-equations)
   - [1.2 Peaceman well model](#12-peaceman-well-model)
   - [1.3 Relative-permeability closure](#13-relative-permeability-closure)
-- [2. Forward surrogate — FNO / PINO](#2-forward-surrogate--fno--pino)
+- [2. Forward surrogate: FNO / PINO](#2-forward-surrogate-fno--pino)
   - [2.1 Operator-learning formulation](#21-operator-learning-formulation)
   - [2.2 Spectral architecture](#22-spectral-architecture)
   - [2.3 Composite training objective](#23-composite-training-objective)
-- [3. Well-rate surrogate — CCR Mixture-of-Experts](#3-well-rate-surrogate--ccr-mixture-of-experts)
-- [4. Inverse problem — α-REKI](#4-inverse-problem--α-reki)
+- [3. Well-rate surrogate: CCR Mixture-of-Experts](#3-well-rate-surrogate-ccr-mixture-of-experts)
+- [4. Inverse problem: α-REKI](#4-inverse-problem-α-reki)
   - [4.1 Bayesian formulation](#41-bayesian-formulation)
   - [4.2 Adaptive Regularised Ensemble Kalman Inversion](#42-adaptive-regularised-ensemble-kalman-inversion)
   - [4.3 Localisation, parametrisation and ensemble inflation](#43-localisation-parametrisation-and-ensemble-inflation)
@@ -77,7 +77,7 @@ $`\phi(\mathbf{x})`$, and the fault multiplier
 $`T_f(\mathbf{x})\in[0,1]`$ that scales transmissibilities across faults.
 PVT closures are described by the formation-volume factors $`B_\alpha(p)`$,
 viscosities $`\mu_\alpha(p)`$, and the rock/fluid compressibilities
-$`c_\phi`$, $`c_{f,\alpha}`$ — see §1.2 of [`src/conf/DECK_CONFIG.yaml`](src/conf/DECK_CONFIG.yaml).
+$`c_\phi`$, $`c_{f,\alpha}`$, see §1.2 of [`src/conf/DECK_CONFIG.yaml`](src/conf/DECK_CONFIG.yaml).
 
 The compressibility expansion linearises the accumulation term as
 
@@ -134,7 +134,7 @@ classical Corey curves.
 
 ---
 
-## 2. Forward surrogate — FNO / PINO
+## 2. Forward surrogate: FNO / PINO
 
 ### 2.1 Operator-learning formulation
 
@@ -231,9 +231,9 @@ finite-difference gradient operators
 [`src/forward/gradients_extract.py`](src/forward/gradients_extract.py))
 and added with weights $`w \sim 10^{-6}`$.
 
-**Optimisation.** Four independent Adam optimisers — one each for the
+**Optimisation.** Four independent Adam optimisers, one each for the
 pressure, water-, oil- and gas-saturation heads, plus one for the
-Peaceman well-rate head — are stepped per mini-batch with an exponential
+Peaceman well-rate head, are stepped per mini-batch with an exponential
 schedule
 
 ```math
@@ -257,7 +257,7 @@ Wall time: **3 h 22 min** for 1000 epochs.
 
 ---
 
-## 3. Well-rate surrogate — CCR Mixture-of-Experts
+## 3. Well-rate surrogate: CCR Mixture-of-Experts
 
 The well-rate map $`f : \mathbb{R}^{d_\text{in}} \to \mathbb{R}^{N_p \times 3}`$
 (features $`\to`$ {WOPR, WWPR, WGPR}) is *piecewise smooth*: its support
@@ -266,7 +266,7 @@ breakthrough, gas coning). A monolithic regressor blurs across regimes
 and biases predictions near phase transitions.
 
 We therefore use the **Cluster–Classify–Regress (CCR)** decomposition
-of Bernholdt *et al.* (2019) — also known as a discontinuous mixture
+of Bernholdt *et al.* (2019), also known as a discontinuous mixture
 of experts:
 
 1. **Cluster**: $`k`$-means on the joint $`(\mathbf{x},\mathbf{y})`$ space
@@ -277,7 +277,7 @@ of experts:
    $`\pi_\phi : \mathbf{x} \mapsto \Delta^{K-1}`$ is trained on
    the cluster labels.
 3. **Regress**: per-cluster experts $`g_{\theta_k}`$ (XGBoost,
-   polynomial Ridge or sparse-GP — selected by `Type_of_experts`)
+   polynomial Ridge or sparse-GP, selected by `Type_of_experts`)
    are fit on the data in $`C_k`$.
 
 The final prediction is the hard mixture
@@ -303,7 +303,7 @@ Peaceman well model whenever the deck sets `Inference peacemann = "CCR"`.
 
 ---
 
-## 4. Inverse problem — α-REKI
+## 4. Inverse problem: α-REKI
 
 ### 4.1 Bayesian formulation
 
@@ -334,7 +334,7 @@ $`J(\mathbf{m}) = \tfrac12\Vert \mathbf{C}_d^{-1/2}(\mathcal{G}-\mathbf{d}_\text
 
 Direct MCMC on $`\mathcal{G}`$ is intractable, so we use the
 **Adaptive Regularised Ensemble Kalman Inversion (α-REKI)** of
-Iglesias and Yang (2018, 2021) — a derivative-free, parallelisable
+Iglesias and Yang (2018, 2021), a derivative-free, parallelisable
 ensemble method that is mathematically equivalent to a continuous-time
 Tikhonov flow.
 
@@ -378,7 +378,7 @@ with $`\rho<1`$ a damping factor. The iteration stops when the
 \sum_{i=0}^{I^\star} \frac{1}{\alpha_i} \geq 1
 ```
 
-is met — exactly the line printed as `[OK] Converged (Σ1/α ≥ 1)` in the
+is met, exactly the line printed as `[OK] Converged (Σ1/α ≥ 1)` in the
 log. With `Recommend_alpha: "Yes"` and a maximum of 20 outer iterations
 (`iteration_count: 20`), the run
 [`06_inverse_FNO.log`](src/simulation_logs/20260429_141941/06_inverse_FNO.log)
@@ -414,9 +414,9 @@ matrix is plotted to
 **Parametrisation.** Two reduced bases are available:
 
 - **DCT (Discrete Cosine Transform)** truncated at the top
-  `DCT: 15 %` of coefficients — projects to a smooth, orthonormal basis
+  `DCT: 15 %` of coefficients, projects to a smooth, orthonormal basis
   decoupled across $`(n_x, n_y, n_z)`$.
-- **VCAE** — a 3-D Variational Convolutional Auto-Encoder
+- **VCAE**: a 3-D Variational Convolutional Auto-Encoder
   (`VCAE3D` in [`src/inverse/utils/ensemble_generation.py`](src/inverse/utils/ensemble_generation.py))
   that encodes the field into a latent $`\mathbf{z}\in\mathbb{R}^{n_z}`$
   with a Gaussian prior. Updates are performed on $`\mathbf{z}`$ and
@@ -448,15 +448,15 @@ Physicsnemo_publish/
 │   ├── install_phynemo.sh      # creates physicsnemo_venv inside the container
 │   ├── opm_install.sh          # builds OPM-Flow from source (always fresh)
 │   ├── ptyche_build.sh         # cluster-side helper for ptyche images
-│   └── startup.sh              # ENTRY POINT — source this inside the container
+│   └── startup.sh              # ENTRY POINT: source this inside the container
 ├── src/
 │   ├── conf/DECK_CONFIG.yaml   # Hydra deck (PVT, grid, loss, inverse, scheduler …)
-│   ├── extract_data.py         # Stage 1 — OPM ensemble runs → training tensors
-│   ├── train.py                # Stage 2 — FNO / PINO training (DDP)
-│   ├── plot_metrics_run.py     # Stage 3 — MLflow → metrics_grid plots
-│   ├── moe_ccr.py              # Stage 4 — CCR Mixture-of-Experts
-│   ├── inference.py            # Stage 5 — surrogate vs. numerical comparison
-│   ├── run_inverse.py          # Stage 6 — α-REKI history matching
+│   ├── extract_data.py         # Stage 1: OPM ensemble runs → training tensors
+│   ├── train.py                # Stage 2: FNO / PINO training (DDP)
+│   ├── plot_metrics_run.py     # Stage 3: MLflow → metrics_grid plots
+│   ├── moe_ccr.py              # Stage 4: CCR Mixture-of-Experts
+│   ├── inference.py            # Stage 5: surrogate vs. numerical comparison
+│   ├── run_inverse.py          # Stage 6: α-REKI history matching
 │   ├── well_modeling.sh        # ORCHESTRATOR for stages 1-6
 │   ├── forward/                # FNO/Transolver definitions, gradients, residuals
 │   ├── inverse/                # α-REKI / ES-MDA, ensemble generators, plotting
@@ -505,7 +505,7 @@ end-to-end driver:
 | 6     | [run_inverse.py](src/run_inverse.py)      | 32 min  | DDP × N | `RESULTS/HM_RESULTS/` (Evolution.gif, posterior plots, percentile fans) |
 
 †Wall-times are from the run-id `20260429_141941` on a 4-rank
-NVIDIA GB200 node — see
+NVIDIA GB200 node, see
 [`src/simulation_logs/20260429_141941/`](src/simulation_logs/20260429_141941/).
 
 ### Useful flags
@@ -558,8 +558,8 @@ the most consequential parameters and their meaning.
 
 | Key                     | Default      | Meaning                                                                   |
 |-------------------------|-------------:|---------------------------------------------------------------------------|
-| `assimilation`          | `aREKI`      | algorithm choice — `aREKI` or `ESMDA`                                      |
-| `Ensemble_size`         | 1000         | $`N_e`$ — capped to multiples of `--ranks`                                  |
+| `assimilation`          | `aREKI`      | algorithm choice: `aREKI`, `ESMDA`, `EnRML`, `IES2`, `SMC`, `pCN`, `MCMC`                                      |
+| `Ensemble_size`         | 200          | $`N_e`$: capped to multiples of `--ranks`                                  |
 | `iteration_count`       | 20           | maximum outer iterations                                                  |
 | `Recommend_alpha`       | `Yes`        | use $`\alpha_i = n_d/(2\bar\Phi^{(i)})`$ instead of constant inflation       |
 | `Noise_level`           | 25.0 %       | observation-noise magnitude as % of data value                            |
@@ -626,7 +626,7 @@ batch_size:
 |------|---------|
 | [`metrics_grid_FNO.png`](RESULTS/FORWARD_RESULTS/RESULTS/metrics_grid_FNO.png) | training-loss curves per output head (extracted from MLflow) |
 | `CCR/Machine_{WOPR,WWPR,WGPR}_perform.jpg` | parity plots of CCR predictions vs. numerical reference |
-| `COMPARE_RESULTS/{WOPR,WWPR,WGPR}.png` | end-to-end well-rate ribbon plots — Reference vs. CCR vs. FNO vs. FNO+CCR |
+| `COMPARE_RESULTS/{WOPR,WWPR,WGPR}.png` | end-to-end well-rate ribbon plots: Reference vs. CCR vs. FNO vs. FNO+CCR |
 | `COMPARE_RESULTS/Histogram.png` | per-well RMSE histogram across the 41 producers / injectors |
 | `True_Flow/` | reference OPM `.UNRST` / `.SMSPEC` summaries used as ground truth |
 
@@ -649,7 +649,7 @@ boundaries, while CCR was specifically designed to do so. The hybrid
 > **Note.** The forward-model figures below are restricted to the
 > **WGPR** (gas production rate) channel only, because the cascaded
 > **PINO-FNO + CCR** surrogate is the engine that drives the inverse
-> problem in § 4 / § 8.2 — and history matching in this deck is
+> problem in § 4 / § 8.2, and history matching in this deck is
 > conditioned on gas-rate observations. WOPR / WWPR figures still live
 > on disk under `RESULTS/FORWARD_RESULTS/RESULTS/` for reference.
 
@@ -664,17 +664,17 @@ of the 1000-epoch run:
 |:-------------------------------------:|
 | ![metrics_grid_FNO](RESULTS/FORWARD_RESULTS/RESULTS/metrics_grid_FNO.png) |
 
-#### 8.1.2 CCR Mixture-of-Experts — WGPR performance
+#### 8.1.2 CCR Mixture-of-Experts: WGPR performance
 
 The `RESULTS/FORWARD_RESULTS/RESULTS/CCR/` directory holds the
 held-out evaluation of the Cluster–Classify–Regress well-rate
 surrogate (§ 3) on the gas-rate Peaceman target:
 
-| Parity / scatter — `Machine_WGPR_perform.jpg` | Per-well overlay (CCR vs. Numerical) — `WGPR_PhysicsNeMo_vs_Numerical.png` |
+| Parity / scatter: `Machine_WGPR_perform.jpg` | Per-well overlay (CCR vs. Numerical): `WGPR_PhysicsNeMo_vs_Numerical.png` |
 |:--------------------------------------------:|:----------------------------------------------------------------------------:|
 | ![Machine WGPR](RESULTS/FORWARD_RESULTS/RESULTS/CCR/Machine_WGPR_perform.jpg) | ![WGPR vs Numerical](RESULTS/FORWARD_RESULTS/RESULTS/CCR/WGPR_PhysicsNeMo_vs_Numerical.png) |
 
-#### 8.1.3 Hybrid PINO-FNO + CCR — the inverse-problem engine
+#### 8.1.3 Hybrid PINO-FNO + CCR: the inverse-problem engine
 
 Everything below is sourced from
 `RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/`,
@@ -690,7 +690,7 @@ into the α-REKI history-matching loop.
 |:-------------------:|:--------------------------:|
 | ![R²/L²](RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/R2L2.png) | ![Compare-time](RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/Compare_time.png) |
 
-**Animated rollout — PINO-FNO + CCR pressure / saturation evolution
+**Animated rollout: PINO-FNO + CCR pressure / saturation evolution
 across the 10 recorded snapshots:**
 
 ![PINO-FNO+CCR Evolution](RESULTS/FORWARD_RESULTS/RESULTS/COMPARE_RESULTS/FNO/PEACEMANN_FNO_CCR/Evolution.gif)
@@ -738,7 +738,7 @@ Wall clock              : 0:32:12
 | ![alpha](RESULTS/HM_RESULTS/alpha.png)             | ![Cost](RESULTS/HM_RESULTS/Cost_Function.png) |
 
 The Tikhonov-flow stopping rule
-$`\sum_{i=0}^{I^\star}1/\alpha_i \ge 1`$ is satisfied at iteration 8 —
+$`\sum_{i=0}^{I^\star}1/\alpha_i \ge 1`$ is satisfied at iteration 8:
 visible as the slope change in the cumulative-α curve.
 
 #### 8.2.2 Localisation kernel
@@ -747,7 +747,7 @@ visible as the slope change in the cumulative-α curve.
 |:------------------------------------------------------------:|
 | ![Localisation matrix](RESULTS/HM_RESULTS/Localisation_matrix.png) |
 
-#### 8.2.3 Prior vs. posterior — WGPR ensemble fans
+#### 8.2.3 Prior vs. posterior: WGPR ensemble fans
 
 | Prior ensemble | Posterior ensemble |
 |:--------------:|:------------------:|
@@ -757,14 +757,14 @@ The posterior fan is collapsed onto the observed history with
 substantially reduced spread compared to the prior, while preserving
 spread in regions where the data is uninformative.
 
-#### 8.2.4 Reservoir realisations — MEAN, BEST, MAP and percentile fields
+#### 8.2.4 Reservoir realisations: MEAN, BEST, MAP and percentile fields
 
 For each summary realisation the pipeline emits a static permeability /
 porosity / fault-multiplier reconstruction (`Petro_Recon.png`), the
 predicted WGPR vs. observed history (`WGPR_MODEL.png`,
 `WGPR_SINGLE.png`) and an animated 3-D evolution (`Evolution.gif`).
 
-**MAP — Adaptive REKI sample (lowest a-posteriori cost ensemble member):**
+**MAP: Adaptive REKI sample (lowest a-posteriori cost ensemble member):**
 
 | Petrophysical reconstruction | WGPR per-well overlay |
 |:----------------------------:|:---------------------:|
@@ -804,6 +804,40 @@ predicted WGPR vs. observed history (`WGPR_MODEL.png`,
 |:---------------------------:|
 | ![WGPR History](RESULTS/HM_RESULTS/WGPR_HISTORY.png) |
 
+
+### 8.3 Current Norne results (December 2026) and the Bayesian samplers
+
+The numbers below come from the runs in `RESULTS/HM_RESULTS_{AI,INSIDE}`; the top-level
+[README](../README.md#norne-at-a-glance-the-mathematics-and-the-numbers) sets them in the whole workflow.
+
+* **Forward.** U-FNO state networks, 110 members (10 held out), 300 epochs, best validation loss 2.76 at
+  epoch 252, black-oil residual always in the loss. Mean $`R^2`$ against NVRS-CUDA on member 46:
+  pressure 0.966, $`S_w`$ 0.996, $`S_o`$ 0.994, $`S_g`$ 0.996.
+* **History match.** aREKI, 200 members, $`k \ge 1`$ mD, data $`d \in \mathbb{R}^{4139}`$ (WOPR, WWPR, WGPR,
+  steps 1 to 200). Data RMSE $`\|G(m)-d\|/n_d`$ in NVRS-CUDA: ensemble mean 0.048 and best member 0.074 with
+  the well models chosen inside the history; 0.084 and 0.366 with those chosen out of time. The Inside mean
+  goes to placement.
+
+**Bayesian samplers from the prior** (`resopt/hm/sampling.py`, entrants `SMC`, `pCN`, `MCMC` in
+`inverse/competition.py`). With the prior ensemble's anomalies $`B`$ (rank $`N-1`$), $`m = \bar m + \xi B`$ and
+$`\xi \sim N(0, I)`$, so the posterior on the subspace is
+
+```math
+\pi(\xi) \;\propto\; \exp\!\Bigl(-\tfrac12\|\xi\|^2 - \Phi(\xi)\Bigr), \qquad
+\Phi(\xi) = \tfrac12\bigl\|C_d^{-1/2}\bigl(G(\bar m + \xi B) - d\bigr)\bigr\|^2 .
+```
+
+*SMC* bridges $`\pi_t \propto N(0,I)\,e^{-t\Phi}`$ from $`t=0`$ (the prior, whose members are exact draws) to
+$`t=1`$. Each increment $`\delta t`$ solves $`\mathrm{ESS}\bigl(e^{-\delta t\,\Phi}\bigr) = N/2`$ by bisection; the
+particles are resampled (systematic) and moved by pCN steps that leave $`\pi_t`$ invariant,
+$`\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta`$, accepted with $`\min\bigl(1, e^{-t(\Phi(\xi')-\Phi(\xi))}\bigr)`$, with
+$`\beta`$ tuned toward 25 % acceptance. *pCN-MCMC* runs the same move at $`t = 1`$ from every prior member;
+*MCMC* is random-walk Metropolis. Each particle carries its simulated data, so the posterior costs no extra
+forward. Run alone with
+`custom.INVERSE_PROBLEM.assimilation=SMC custom.INVERSE_PROBLEM.competition=No`
+(`runs/norne_wf/bayes_hm.sh` does this, 100 particles by default); budgets in `competition_settings`:
+`smc_temps` (12), `smc_moves` (2), `mcmc_steps` (25).
+
 ---
 
 ## 9. Testing and static analysis
@@ -833,9 +867,9 @@ The test files are:
 ### 9.2 Lint and type-check
 
 ```bash
-ruff check src/      # currently: PASS — no diagnostics
+ruff check src/      # currently: PASS: no diagnostics
 ty check src/        # remaining diagnostics are unresolved-import only
-                     # (numpy / torch / hydra / matplotlib …) — environmental,
+                     # (numpy / torch / hydra / matplotlib …): environmental,
                      # not real code defects.
 ```
 

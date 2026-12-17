@@ -42,6 +42,20 @@ nav button.on{color:var(--green2);border-bottom-color:var(--green)}
 nav button:hover{color:var(--text)}
 nav button .n{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--green);color:var(--green2);font-size:11px;margin-right:6px}
 nav .sep{width:1px;background:var(--line);margin:8px 6px}
+/* 2026-12-17 (user): no horizontal tab bar; a vertical menu, each step opens as its own page with a Back button */
+nav#tabs{display:none}
+#menu{display:none;max-width:760px;margin:22px auto;padding:0 14px}
+#menu.on{display:block}
+#menu h4{color:var(--dim);font-weight:600;font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin:18px 4px 6px}
+#menu button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#0b0b0b;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:11px 14px;margin:6px 0;cursor:pointer;font:inherit}
+#menu button:hover{border-color:var(--green);background:#101a04}
+#menu button .n{display:inline-grid;place-items:center;min-width:26px;height:26px;border-radius:50%;border:1px solid var(--green);color:var(--green2);font-size:12px}
+#menu button .d{color:var(--dim);font-size:12.5px;margin-left:auto;text-align:right}
+#pagebar{display:none;align-items:center;gap:12px;padding:8px 14px;background:#050505;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+#pagebar.on{display:flex}
+#pagebar button{background:none;border:1px solid var(--line);color:var(--green2);border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit}
+#pagebar button:hover{border-color:var(--green)}
+#pagebar .t{color:var(--text);font-weight:600}
 main{padding:16px;max-width:1500px;margin:0 auto}
 section{display:none} section.on{display:block}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
@@ -164,6 +178,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
   <div class="status" id="status"></div>
 </header>
 <nav id="tabs"></nav>
+<div id="pagebar"><button id="backbtn" title="Back to all steps">&larr; All steps</button><span class="t" id="pagetitle"></span></div>
+<div id="menu"></div>
 <main>
 
   <!-- ============================================================ dashboard -->
@@ -381,7 +397,17 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       <div id="cfg_hm_any"></div></div>
   </section>
 
-  <!-- ============================================================ 6b adjoint history matching (2026-12-16) -->
+  <!-- ============================================================ 6b Bayesian history matching (2026-12-17) -->
+  <section id="bayes">
+    <p class="intro"><b>Bayesian history matching from the prior.</b> The posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi;)), &Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G(&xi;) &minus; d)&Vert;&sup2;, sampled in the prior-ensemble subspace (where the prior members are exact N(0, I) draws; 100 particles by default) on the same surrogate forward, data and noise as aREKI. <b>SMC</b>: adaptive tempering &pi;<sub>t</sub> &prop; N(0, I) e<sup>&minus;t&Phi;</sup>, t from 0 to 1, each step set so the effective sample size stays at half the ensemble, then resampling and pCN moves (Kantas, Beskos and Jasra; Beskos, Jasra, Law et al.). <b>pCN-MCMC</b>: &xi;&prime; = &radic;(1&minus;&beta;&sup2;) &xi; + &beta;&eta;, accepted with min(1, e<sup>&Phi;(&xi;)&minus;&Phi;(&xi;&prime;)</sup>). <b>MCMC</b>: random-walk Metropolis. About 25 surrogate forwards each; the posterior's best member and mean get one NVRS-CUDA check each, as aREKI's do. Pick them in the History matching tab.</p>
+    <div class="two">
+      <div class="card"><h3>Status</h3><div id="bay_status" class="muted">No Bayesian history match has run yet.</div></div>
+      <div class="card"><h3>Log</h3><div class="log sm" id="bay_log"></div></div>
+    </div>
+    <div class="card"><h3>Posterior against aREKI</h3><div id="bay_report"><span class="muted">The comparison appears here when a sampler finishes.</span></div></div>
+  </section>
+
+  <!-- ============================================================ 6c adjoint history matching (2026-12-16) -->
   <section id="adjhm">
     <!-- <p class="intro"><b>History matching with the NVRS-CUDA adjoint.</b> One model: permeability (k/maxK) and porosity in every cell and the 53 fault multipliers, matched to WOPR, WWPR and WGPR of the 22 producers (report steps 1 to 200 of the true NVRS model). Every forward run is NVRS-CUDA; one backward pass gives the gradient in all parameters; L-BFGS-B, at most 10 iterations. The page compares the result with aREKI's best (the champion) and mean, all simulated by NVRS-CUDA.</p> -->
     <p class="intro"><b>History matching with the NVRS-CUDA adjoint.</b> One model: permeability and porosity in every cell and the 53 fault multipliers, matched to WOPR, WWPR and WGPR of the 22 producers (report steps 1 to 200 of the true NVRS model, aREKI's data and noise). The optimiser works in ln(k/maxK) with aREKI's bounds (1 mD to maxK, porosity 0.05 to 0.5), in a reduced space: PCA of the prior ensemble or a 3-D DCT of the start field. Four matches, PCA then DCT, each from the prior mean and from the aREKI mean; one backward pass gives each gradient; L-BFGS, at most 10 iterations and 30 minutes each. The comparison page sets the four beside the aREKI mean, all simulated by NVRS-CUDA, and the best by history R2 goes to placement.</p>
@@ -487,12 +513,30 @@ const fmtNum = v => v == null ? "" : (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 
 const TABS = [["dash","Dashboard"],["studio","Deck Studio"],"|",
   ["solver","Simulate",1],["label","Label data",2],["train","Train surrogate",3],["ccr","Well models",4],
   // ["compare","Compare",5],["oot","Out-of-time","5b"],["hm","History matching",6],["place","Well placement",7],"|",
-  ["compare","Compare",5],["oot","Out-of-time","5b"],["hm","History matching",6],["adjhm","Adjoint HM","6b"],["place","Well placement",7],["adjoint","Control adjoint","7b"],"|",
+  ["compare","Compare",5],["oot","Out-of-time","5b"],["hm","History matching",6],["bayes","Bayesian HM","6b"],["adjhm","Adjoint HM","6c"],["place","Well placement",7],["adjoint","Control adjoint","7b"],"|",
   ["workflow","Workflow (any deck)"],["jobs","Jobs"],["results","Results"],["guide","Guide"]];
-let TAB = "dash";
-function show(id){
-  if (!document.getElementById(id)) id = "dash";
+let TAB = "menu";
+const DESC = {dash:"status of the GPUs, the steps and the runs", studio:"write and check NVRS decks", solver:"one NVRS-CUDA run of a deck",
+  label:"the ensemble in NVRS-CUDA", train:"PINO surrogate, with MLflow", ccr:"well models, 13 candidates and the hybrid",
+  compare:"surrogate against NVRS-CUDA", oot:"extrapolation past the history", hm:"aREKI, with forward, samplers and adjoint options",
+  bayes:"SMC, pCN-MCMC and MCMC from the prior", adjhm:"refinement in NVRS-CUDA", place:"new wells and rates on NPV, live movie",
+  adjoint:"well-control adjoint against finite differences", workflow:"priors, ensemble and surrogate for any deck",
+  jobs:"everything running or finished", results:"reports and pages", guide:"how to use the app"};
+function renderMenu(){  // 2026-12-17 (user): the steps as a vertical list; each opens as its own page
+  const groups = [["Start", []], ["Norne workflow, in order", []], ["Any deck and tools", []]]; let g = 0;
+  TABS.forEach(t => { if (t === "|") { g++; return; } groups[Math.min(g, 2)][1].push(t); });
+  $("#menu").innerHTML = groups.map(([h, ts]) => `<h4>${h}</h4>` + ts.map(t =>
+    `<button data-t="${t[0]}">${t[2] ? `<span class="n">${t[2]}</span>` : `<span class="n">&bull;</span>`}<span>${t[1]}</span><span class="d">${DESC[t[0]] || ""}</span></button>`).join("")).join("");
+}
+function show(id, fromHistory){
+  if (id !== "menu" && !document.getElementById(id)) id = "menu";
+  if (!fromHistory && (location.hash.slice(1) || "menu") !== id) history.pushState(null, "", id === "menu" ? location.pathname : "#" + id);
   TAB = id;
+  $("#menu").classList.toggle("on", id === "menu");
+  $("#pagebar").classList.toggle("on", id !== "menu");
+  const tt = TABS.find(t => t !== "|" && t[0] === id); $("#pagetitle").textContent = tt ? (tt[2] ? tt[2] + "  " : "") + tt[1] : "";
+  if (id === "menu") { $$("main > section").forEach(x => x.classList.toggle("on", false)); window.scrollTo(0, 0); return; }
+  window.scrollTo(0, 0);
   $$("main > section").forEach(s => s.classList.toggle("on", s.id === id));
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === id));
   try { localStorage.setItem("resopt.tab", id); } catch(e) {}
@@ -504,6 +548,7 @@ function show(id){
   if (id === "place") loadLive();
   if (id === "adjoint") loadAdjoint();
   if (id === "adjhm") loadAdjHM();
+  if (id === "bayes") loadBayes();
   if (id === "dash") { loadExternal(); loadDashTrain(); }
   if (["label","train","ccr","compare","oot","hm","place"].includes(id)) { loadSummary(); attachTabLog(id); }
   loadNorneStatus();
@@ -511,6 +556,10 @@ function show(id){
 $("#tabs").innerHTML = TABS.map(t => t === "|" ? `<span class="sep"></span>` :
   `<button data-t="${t[0]}">${t[2] ? `<span class="n">${t[2]}</span>` : ""}${t[1]}</button>`).join("");
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) show(b.dataset.t); };
+renderMenu();
+$("#menu").onclick = e => { const b = e.target.closest("button"); if (b) show(b.dataset.t); };
+$("#backbtn").onclick = () => show("menu");
+window.addEventListener("popstate", () => show(location.hash.slice(1) || "menu", true));
 
 // -------------------------------------------------------------- status
 let SYS = {gpus:[]};
@@ -628,13 +677,20 @@ function renderNset(){
       ${s.deck ? `<span class="muted" title="${esc(s.deck.full)}">Deck <a href="#" data-godeck class="mono" style="color:${s.deck.exists ? "var(--green2)" : "var(--red)"}">${esc(s.deck.value)}</a>${s.deck.exists ? "" : " (not found)"}</span>` : ""}
       ${train ? `<label title="Pressure network for training (NORNE_PRESSURE_MODEL); inference uses what was trained">Pressure net <select data-nm="pressure_model">${["FNO","UFNO"].map(m => `<option ${m === (s.pressure_model || "UFNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>
       <label title="Water, oil and gas saturation networks for training (NORNE_SATURATION_MODEL)">Saturation nets <select data-nm="saturation_model">${["FNO","UFNO"].map(m => `<option ${m === (s.saturation_model || "UFNO") ? "selected" : ""}>${m}</option>`).join("")}</select></label>` : ""}
+      ${el.closest("#hm") ? `<label title="Well models inside the HM forward: chosen inside the history (Inside) or on the out-of-time test (AI)">HM forward <select data-hs="hm_forward">${[["INSIDE","Inside"],["AI","AI"]].map(([v,t]) => `<option value="${v}" ${v === (s.hm_forward || "INSIDE") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <span class="muted" title="Bayesian samplers from the prior after aREKI, about 25 surrogate forwards each (Bayesian HM tab)">Samplers</span><span class="gpusel">${[["SMC","SMC"],["pCN","pCN-MCMC"],["MCMC","MCMC"]].map(([v,t]) => `<label class="${(s.hm_samplers||[]).includes(v) ? "on" : ""}"><input type="checkbox" data-hsm value="${v}" ${(s.hm_samplers||[]).includes(v) ? "checked" : ""}> ${t}</label>`).join("")}</span>
+      <span class="gpusel"><label class="${s.hm_adjoint ? "on" : ""}" title="On: the NVRS-CUDA adjoint (Adjoint HM tab) refines and placement takes the best matched model. Off: the aREKI mean goes straight to placement."><input type="checkbox" data-hadj ${s.hm_adjoint ? "checked" : ""}> Adjoint before placement</label></span>` : ""}
       ${train ? `<span class="muted">Training GPUs</span><span class="gpusel">${gs.map(i => `<label class="${s.train_gpus.includes(i) ? "on" : ""}"><input type="checkbox" data-tg value="${i}" ${s.train_gpus.includes(i) ? "checked" : ""}> ${esc(gpuName(i))}</label>`).join("")}</span>` : ""}`;
   });
 }
 document.addEventListener("change", async e => {
   const k = e.target.dataset?.ns, tg = e.target.hasAttribute?.("data-tg"), nm = e.target.dataset?.nm;
-  if (!k && !tg && !nm) return;
+  const hs = e.target.dataset?.hs, hsm = e.target.hasAttribute?.("data-hsm"), hadj = e.target.hasAttribute?.("data-hadj");
+  if (!k && !tg && !nm && !hs && !hsm && !hadj) return;
   const upd = {};
+  if (hs) upd[hs] = e.target.value;
+  if (hsm) upd.hm_samplers = [...e.target.closest(".gpusel").querySelectorAll("input:checked")].map(i => i.value);
+  if (hadj) upd.hm_adjoint = e.target.checked;
   if (nm) upd[nm] = e.target.value;
   if (k) { const v = Number(e.target.value); if (isNaN(v) || v <= 0) return; upd[k] = k === "val_frac" ? v : Math.round(v); }
   if (tg) { const v = [...e.target.closest(".gpusel").querySelectorAll("input:checked")].map(i => Number(i.value)); if (!v.length) { e.target.checked = true; return; } upd.train_gpus = v; }
@@ -1496,13 +1552,29 @@ $("#aibtn").onclick = async () => {
 };
 
 // ---------------------------------------------------------------- boot
-let start = "dash"; try { start = localStorage.getItem("resopt.tab") || "dash"; } catch(e) {}
+// let start = "dash"; try { start = localStorage.getItem("resopt.tab") || "dash"; } catch(e) {}
+// let start = "dash"; try { start = (location.hash || "").slice(1) || localStorage.getItem("resopt.tab") || "dash"; } catch(e) {}  // 2026-12-17: #tab opens that tab
+let start = (location.hash || "").slice(1) || "menu";  // 2026-12-17 (user): open on the vertical menu; #tab opens that page
 renderFlow();
 loadStatus(); loadDecks(); loadConfig("resopt"); loadConfig("norne"); loadConfig("placement"); loadJobs();
 loadNorneStatus().then(() => { renderNset(); show(start); });
 setInterval(loadJobs, 3000); setInterval(loadStatus, 15000);
 // setInterval(() => { loadNorneStatus(); if (TAB === "place") loadLive(); }, 4000);
-setInterval(() => { loadNorneStatus(); if (TAB === "place") loadLive(); if (TAB === "adjoint") loadAdjoint(); if (TAB === "adjhm") loadAdjHM(); }, 4000);
+setInterval(() => { loadNorneStatus(); if (TAB === "place") loadLive(); if (TAB === "adjoint") loadAdjoint(); if (TAB === "adjhm") loadAdjHM(); if (TAB === "bayes") loadBayes(); }, 4000);
+async function loadBayes(){  // Bayesian HM from the prior: SMC / pCN-MCMC / MCMC, status, log, comparison with aREKI (2026-12-17)
+  let d; try { d = await api("/api/norne/bayes_hm"); } catch(e) { return; }
+  const st = document.getElementById("bay_status"), lg = document.getElementById("bay_log"), rp = document.getElementById("bay_report");
+  st.innerHTML = d.running ? "<b>Running</b>: one surrogate forward of the whole ensemble per line in the log (about 100 s each)."
+    : (d.lines.length ? "Not running. The log shows the last run." : "No Bayesian history match has run yet. Tick SMC, pCN-MCMC or MCMC in the History matching tab and run it.");
+  const atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30;
+  lg.textContent = d.lines.join("\n");
+  if (atEnd) lg.scrollTop = lg.scrollHeight;
+  if (d.report && rp.dataset.built !== String(d.built)) {
+    rp.dataset.built = String(d.built);
+    const u = `/api/report?path=${encodeURIComponent(d.report)}&t=${d.built}`;
+    rp.innerHTML = `<div class="row" style="margin:4px 0"><a class="btn sm ghost" href="${u}" target="_blank" rel="noopener">Open in a new tab</a></div><iframe src="${u}" style="width:100%;height:1600px;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
+  }
+}
 async function loadAdjHM(){  // the NVRS-CUDA adjoint history match: status, log tail, comparison page (2026-12-16)
   let d; try { d = await api("/api/norne/adjoint_hm"); } catch(e) { return; }
   const st = document.getElementById("ahm_status"), lg = document.getElementById("ahm_log"), rp = document.getElementById("ahm_report");

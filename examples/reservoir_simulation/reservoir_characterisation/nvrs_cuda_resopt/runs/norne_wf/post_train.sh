@@ -79,6 +79,8 @@ if [[ -z "${NORNE_WELL_HEAD_LAYOUT:-}" && -f "$WH" ]]; then
   echo "== well head layout from the checkpoint: $NORNE_WELL_HEAD_LAYOUT"
 fi
 OV="custom.fno_type=PINO custom.ntrain=${NTRAIN:-110} custom.interest=No custom.enter=No custom.file_response=no custom.reset_models=No custom.model_Distributed=2"
+# 2026-12-17: extra Hydra overrides for the HM (e.g. custom.INVERSE_PROBLEM.assimilation=SMC custom.INVERSE_PROBLEM.competition=No)
+OV="$OV ${HM_OV:-}"
 step() {  # name, command...
   local n=$1; shift
   skip "$n" && { echo "== $n skipped"; return 0; }

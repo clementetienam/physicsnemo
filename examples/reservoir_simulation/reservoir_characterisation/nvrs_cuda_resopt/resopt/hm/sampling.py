@@ -280,3 +280,103 @@ def gauss_newton(g_fn, xi0, d, sd, iters=10, h=0.05, lam=1.0, callback=None) -> 
     res.Phi = np.array([J - 0.5 * float(x @ x)])
     res.map_xi, res.map_logpost = x.copy(), -J
     return res
+
+
+# ── 2026-12-17 (user): SMC and MCMC history matching straight from the prior ─────────────────────────────
+# The samplers above start from an ensemble smoother's posterior.  These start from the prior ensemble itself
+# (its members are exact draws of N(0, I) in the subspace coordinates) and carry each particle's simulated data
+# G, so the final posterior needs no extra forward.  g_fn(Xi (P, r)) -> G (P, n_d), batched (one surrogate
+# forward of the whole ensemble); phi_of(G) -> Phi (P,).
+#
+# SMC: adaptive tempering with pCN mutations (Kantas, Beskos & Jasra 2014; Beskos, Jasra, Law, Tempone & Zhou
+#      2017), pi_t ~ N(0, I) exp(-t Phi), t 0 -> 1, each increment set by bisection so the effective sample size
+#      of the incremental weights exp(-dt Phi) is ess_frac P; systematic resampling; n_mutate pCN steps per
+#      temperature, invariant for pi_t (accept min(1, exp(-t (Phi' - Phi)))), beta adapted toward 25 %
+#      acceptance.  Stops at t = 1 or after max_temps (then the result is the tempered posterior at t, said so).
+# pCN: N parallel pCN chains on the full posterior (t = 1), from the prior members.
+# MCMC: N parallel random-walk Metropolis chains, same start and target.
+
+def _ess(lw):
+    w = np.exp(lw - lw.max())
+    w /= w.sum()
+    return 1.0 / np.sum(w ** 2), w
+
+
+def smc_pcn_from_prior(g_fn, phi_of, Xi0, max_temps=25, n_mutate=3, ess_frac=0.5, beta=0.2, target=0.25,
+                       seed=0, callback=None, G0=None):
+    rng = np.random.default_rng(seed)
+    X = np.array(Xi0, float)
+    P = len(X)
+    G = np.asarray(g_fn(X) if G0 is None else G0, float)
+    F = phi_of(G)
+    res = SampleResult(X, F, X[int(np.argmin(F))].copy(), -np.inf, [float(F.mean())], [], 0 if G0 is not None else P)
+    res.temps, res.accept, res.ess = [0.0], [], []
+    t = 0.0
+    for k in range(max_temps):
+        if _ess(-(1.0 - t) * F)[0] >= ess_frac * P:
+            dt = 1.0 - t
+        else:
+            lo, hi = 0.0, 1.0 - t
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if _ess(-mid * F)[0] >= ess_frac * P else (lo, mid)
+            dt = max(lo, 1e-12)
+        e, w = _ess(-dt * F)
+        t = min(1.0, t + dt)
+        idx = _systematic(w, rng)
+        X, G, F = X[idx].copy(), G[idx].copy(), F[idx].copy()
+        nd = len(np.unique(idx))
+        accs = []
+        for _ in range(n_mutate):
+            Xn = np.sqrt(1.0 - beta ** 2) * X + beta * rng.standard_normal(X.shape)
+            Gn = np.asarray(g_fn(Xn), float)
+            Fn = phi_of(Gn)
+            res.n_forward += P
+            acc = np.log(rng.uniform(size=P)) < -t * (Fn - F)
+            X[acc], G[acc], F[acc] = Xn[acc], Gn[acc], Fn[acc]
+            a = float(acc.mean())
+            accs.append(a)
+            beta = float(np.clip(beta * np.exp(a - target), 0.002, 1.0))
+        res.temps.append(t); res.accept.append(float(np.mean(accs))); res.ess.append(float(e))
+        res.history.append(float(F.mean()))
+        msg = (f"SMC temperature {k + 1}: t {t:.3e}, ESS {e:.0f}/{P}, {nd} distinct after resampling, pCN "
+               f"acceptance {np.mean(accs):.2f}, beta {beta:.4f}, mean Phi {F.mean():.6g}, min Phi {F.min():.6g}")
+        res.log.append(msg)
+        if callback:
+            callback(msg)
+        if t >= 1.0:
+            break
+    res.Xi, res.Phi, res.G, res.t_final = X, F, G, t
+    return res
+
+
+def chains_from_prior(g_fn, phi_of, Xi0, kind="pCN", n_steps=50, step=0.05, target=0.25, burn=None, seed=1,
+                      callback=None, G0=None):
+    rng = np.random.default_rng(seed)
+    X = np.array(Xi0, float)
+    P = len(X)
+    G = np.asarray(g_fn(X) if G0 is None else G0, float)
+    F = phi_of(G)
+    res = SampleResult(X, F, X[int(np.argmin(F))].copy(), -np.inf, [float(F.mean())], [], 0 if G0 is not None else P)
+    res.accept = []
+    burn = n_steps // 2 if burn is None else burn
+    for s in range(n_steps):
+        eta = rng.standard_normal(X.shape)
+        Xn = np.sqrt(1.0 - step ** 2) * X + step * eta if kind == "pCN" else X + step * eta
+        Gn = np.asarray(g_fn(Xn), float)
+        Fn = phi_of(Gn)
+        res.n_forward += P
+        la = (F - Fn) if kind == "pCN" else (_logprior(Xn) - Fn) - (_logprior(X) - F)
+        acc = np.log(rng.uniform(size=P)) < la
+        X[acc], G[acc], F[acc] = Xn[acc], Gn[acc], Fn[acc]
+        a = float(acc.mean())
+        if s < burn:
+            step = float(np.clip(step * np.exp(a - target), 1e-4, 1.0 if kind == "pCN" else 2.0))
+        res.accept.append(a); res.history.append(float(F.mean()))
+        msg = (f"{'pCN' if kind == 'pCN' else 'random-walk'} MCMC step {s + 1}/{n_steps}: acceptance {a:.2f}, "
+               f"step {step:.4f}, mean Phi {F.mean():.6g}, min Phi {F.min():.6g}")
+        res.log.append(msg)
+        if callback:
+            callback(msg)
+    res.Xi, res.Phi, res.G = X, F, G
+    return res

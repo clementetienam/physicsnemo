@@ -54,7 +54,12 @@ _R = Path(__file__).resolve().parents[3]          # nvrs_cuda_resopt
 if str(_R) not in sys.path:
     sys.path.insert(0, str(_R))
 
-ENSEMBLE_METHODS = ("EnRML", "IES2")   # on top of aREKI and ES-MDA; EKI, EnKF, IES removed 2026-12-12
+ENSEMBLE_METHODS = ("EnRML", "IES2")
+# 2026-12-17 (user): Bayesian samplers from the prior (resopt.hm.sampling); run alone or when named in entrants
+SAMPLERS = ("SMC", "pCN", "MCMC")
+_SFULL = {"SMC": "Sequential Monte Carlo, adaptive tempering with pCN moves",
+          "pCN": "preconditioned Crank-Nicolson MCMC", "MCMC": "random-walk Metropolis MCMC"}
+_SAMPLER_INFO = {}   # on top of aREKI and ES-MDA; EKI, EnKF, IES removed 2026-12-12
 # rule (2026-12-11): the best of the best goes to L-BFGS alone (no pCN-MCMC, no SMC), at most 100 iterations
 # REFINERS = ("L-BFGS",)
 # rule (2026-12-15, user): L-BFGS removed completely; the champions are the best member and the mean of aREKI
@@ -543,6 +548,62 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             enter(m, r.ensembles[-1], time.time() - t1)
         except Exception as ex:  # one method failing does not stop the competition
             log(f"  [{m}] failed: {type(ex).__name__}: {ex}")
+    # 2026-12-17 (user): Bayesian samplers from the prior, alone (assimilation SMC, pCN or MCMC with competition
+    # "No") or named in competition_settings.entrants: tempered SMC with pCN moves (Kantas, Beskos & Jasra; Beskos,
+    # Jasra, Law et al.), pCN-MCMC and random-walk MCMC, in the prior-ensemble subspace (prior = N(0, I)), each
+    # on the same surrogate forward, data and Cd as aREKI.  Budgets: competition_settings smc_temps (12),
+    # smc_moves (2), mcmc_steps (25); about 25 surrogate forwards each (user).  The final particles are the posterior (not the best forwarded ensemble).
+    for m in SAMPLERS:
+        if only is not None and m != only:
+            continue
+        if only is None and (_ents is None or m not in _ents):
+            continue
+        from resopt.hm.sampling import smc_pcn_from_prior, chains_from_prior
+        _sub = Subspace(prior)
+        _X0 = _sub.coords(prior)
+        _nf = [0]
+        _hist = []
+
+        def _g(Xi, _s=_sub):
+            _nf[0] += 1
+            return np.asarray(forward(clip(_s.z(Xi))), float)
+
+        def _cb(msg, _m=m):
+            log(f"    {_m}: {msg}  [{time.time() - t1:.0f} s]")
+        t1 = time.time()
+        _head(f"{m} ({_SFULL[m]})", [
+            ("method", _SFULL[m]), ("starts from", "the prior ensemble (its members are N(0, I) draws in the subspace)"),
+            ("subspace", f"{_sub.r} prior-ensemble directions"), ("particles / chains", len(prior)),
+            ("budget", (f"up to {int(cfg.get('smc_temps', 12))} temperatures x {int(cfg.get('smc_moves', 2))} pCN moves"
+                        if m == "SMC" else f"{int(cfg.get('mcmc_steps', 25))} steps")),
+            ("data points in D", _nd), ("forward", "surrogate (all report steps)")])
+        try:
+            G0 = np.asarray(prior_G, float) if prior_G is not None else None
+            if m == "SMC":
+                r_ = smc_pcn_from_prior(_g, phi, _X0, max_temps=int(cfg.get("smc_temps", 12)),
+                                        n_mutate=int(cfg.get("smc_moves", 2)), callback=_cb, G0=G0)
+                _txt = (f"reached t = 1 (the posterior) after {len(r_.temps) - 1} temperatures" if r_.t_final >= 1
+                        else f"stopped at t = {r_.t_final:.3e} after {len(r_.temps) - 1} temperatures: the tempered "
+                             f"posterior N(0, I) exp(-t Phi), not yet the full posterior")
+                _extra = dict(temps=r_.temps, accept=r_.accept, ess=r_.ess, t_final=r_.t_final)
+            else:
+                r_ = chains_from_prior(_g, phi, _X0, kind=("pCN" if m == "pCN" else "RW"),
+                                       n_steps=int(cfg.get("mcmc_steps", 25)), callback=_cb, G0=G0)
+                _txt = f"{len(r_.accept)} steps, mean acceptance {np.mean(r_.accept):.2f}"
+                _extra = dict(accept=r_.accept)
+            log(f"    {m}: {_txt}; {_nf[0]} surrogate forwards of {len(prior)} members, {time.time() - t1:.0f} s")
+            _Zf = clip(_sub.z(r_.Xi))
+            # the final particles and their data: enter() uses them without another forward
+            _bt[m] = dict(rmse=np.inf, Z=None, G=None, hist=[], lastZ=_Zf, lastG=r_.G)
+            _SAMPLER_INFO[m] = dict(note=_txt, n_forward=_nf[0], secs=round(time.time() - t1, 1),
+                                    mean_phi=r_.history, **_extra)
+            enter(m, _Zf, time.time() - t1)
+            if write:
+                json.dump(_SAMPLER_INFO[m], open(out / f"{m}_trace.json", "w"), indent=1, default=float)
+        except Exception as ex:
+            import traceback
+            log(f"  [{m}] failed: {type(ex).__name__}: {ex}")
+            log(traceback.format_exc())
     sub = Subspace(prior)
     t1 = time.time()
     # _run_rml = only is None or only == "RML"

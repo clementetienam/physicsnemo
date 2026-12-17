@@ -46,6 +46,8 @@ The app is a web page served by your GPU machine, so any browser can use it, inc
 
 ## 3. Start here: one tab per step
 
+The app opens on a vertical list of every step (2026-12-17). A click opens that step as its own page; the **All steps** button at the top of the page, or the browser's Back, returns to the list. `http://localhost:8770/#hm` (or any other step name) opens a page directly.
+
 The numbered tabs are the steps of the workflow, in the order they run. The **Dashboard** draws them as a row of boxes with the state of each one (*not run yet*, *running*, *done* with the date, *failed*); click a box to go to its tab.
 
 | Tab | Step | Needs first |
@@ -55,7 +57,9 @@ The numbered tabs are the steps of the workflow, in the order they run. The **Da
 | 3 · Train surrogate | The PINO surrogate trained on the labelled data, followed live in MLflow. | 2 |
 | 4 · Well models | The learned well models (CCR mixture of experts, LSTM) that turn the surrogate's states into well rates. | 3 |
 | 5 · Compare | Surrogate and well models against NVRS-CUDA: on the trained report steps, then on all 247. | 3 and 4 |
-| 6 · History matching | The observed data (one NVRS-CUDA run of the true model), then the history match: the competition of ensemble methods, refined by pCN, SMC and L-BFGS. | 3, 4 and the observed data |
+| 6 · History matching | The observed data (one NVRS-CUDA run of the true model), then the history match: aREKI on the surrogate, with the forward's well models (Inside or AI), the Bayesian samplers and the adjoint as options. | 3, 4 and the observed data |
+| 6b · Bayesian HM | SMC, pCN-MCMC or random-walk MCMC from the prior on the same forward, and their comparison with aREKI. | 6 |
+| 6c · Adjoint HM | Refinement of the matched model in NVRS-CUDA (adjoint or Levenberg-Marquardt), compared with aREKI. | 6 |
 | 7 · Well placement | GA or PSO places the wells, EnOpt tunes the rates, one NVRS-CUDA run checks the best plan; a live movie shows the search. | 6 |
 
 Every numbered tab is laid out the same way:
@@ -129,6 +133,14 @@ Runs `moe_ccr.py`: the CCR mixtures of experts (states and rock inputs; XGBoost-
 
 ### 6 · History matching
 **Observed data** runs the true Norne model once in NVRS-CUDA and writes its rates at the trained report steps to `simulator_data/Flow.xlsx` (skipped when that run exists). **History match** runs `run_inverse.py`. When it finishes the tab shows the competition: the champion, the best of the best, the number of NVRS-CUDA runs, and per method the surrogate misfit of its best member, the ensemble mean and the NVRS-CUDA misfit; then the refiners. Settings: the `INVERSE_PROBLEM` block (`competition`, `assimilation`, `competition_settings`).
+
+**Options in the run-settings bar of this tab (2026-12-17).** *HM forward* picks the well models inside the forward: **Inside** (chosen on the history, the default and the better match in NVRS-CUDA) or **AI** (chosen on the out-of-time test). *Samplers* adds SMC, pCN-MCMC or MCMC after aREKI, each from the prior, about 25 surrogate forwards each; their progress and the comparison with aREKI appear in the **Bayesian HM** tab. *Adjoint before placement*: off (the default), the aREKI ensemble mean goes straight to well placement; on, placement takes the best matched model, including the refinements of the **Adjoint HM** tab. The settings live in `runs/norne_gui.json`.
+
+### 6b · Bayesian HM
+Status, log and comparison page of the samplers (`runs/norne_wf/bayes_hm.sh`, page `runs/norne_wf/reports/bayes.html`): data RMSE on the surrogate and in NVRS-CUDA, history $R^2$ of the posterior mean, and how much of the true data falls inside each posterior's P10 to P90 band. Opening `http://localhost:8770/#bayes` goes straight to it (any tab name works after `#`).
+
+### 6c · Adjoint HM
+The NVRS-CUDA refinement of the matched model and its comparison with aREKI, all simulated in NVRS-CUDA.
 
 *Any other deck* runs history matching on the case of the Workflow tab, with `history_matching` from `config/resopt.yaml`: `assimilation` picks an ensemble method (aREKI, ESMDA, EnKF, EnRML, IES), a gradient method (DGN; RML, an L-BFGS-B fit per member; ADJOINT, the surrogate's adjoint with L-BFGS-B) or DDPM-DSI. **Run NVRS adjoint HM** uses the simulator's own adjoint gradients with L-BFGS-B (experimental).
 

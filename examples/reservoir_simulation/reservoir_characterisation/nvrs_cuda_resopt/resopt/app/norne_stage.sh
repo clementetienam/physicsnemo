@@ -144,10 +144,22 @@ hm)
   need "$MODEL" "train the surrogate first (Train surrogate tab)"
   need "$R/surrogate/ML_MACHINE" "build the well models first (Well models tab)"
   export CUDA_VISIBLE_DEVICES=$GPU NVRS_GPU=$GPU
-  python run_inverse.py $OV ;;
+  # python run_inverse.py $OV ;;
+  # 2026-12-17 (user): the HM forward's well models (HM_FORWARD inside|ai), then any Bayesian samplers from the
+  # prior (HM_SAMPLERS, e.g. SMC or SMC,pCN,MCMC; none by default) on the same forward
+  WC="$H/well_models_110/well_model_choice_oot_${HM_FORWARD:-inside}.json"
+  [[ -f "$WC" ]] && export NORNE_WELL_CHOICE="$WC" && echo "== HM forward: well models $(basename "$WC")"
+  python run_inverse.py $OV || exit $?
+  if [[ -n "${HM_SAMPLERS:-}" && "${HM_SAMPLERS}" != "none" ]]; then
+    echo "== Bayesian samplers from the prior: ${HM_SAMPLERS//,/ }"
+    BAYES_METHODS="${HM_SAMPLERS//,/ }" bash "$H/bayes_hm.sh" > "$H/bayes_hm.log" 2>&1
+  fi
+  [[ "${HM_ADJOINT:-0}" == "1" ]] && echo "== adjoint refinement on: run it in the Adjoint HM tab; placement then takes the best matched model (AUTO)" \
+    || echo "== adjoint refinement off: placement takes the aREKI mean" ;;
 place)  # outside Windows; on Windows the GUI runs runs/norne_wf/placement.ps1 itself
   need "$R/surrogate/RESULTS/HM_RESULTS/CHAMPION_RESERVOIR_MODEL" "run the history match first (History matching tab)"
-  python "$H/hm_to_deck.py" --which CHAMPION || exit $?
+  # python "$H/hm_to_deck.py" --which CHAMPION || exit $?
+  python "$H/hm_to_deck.py" --which "$([[ "${HM_ADJOINT:-0}" == "1" ]] && echo CHAMPION || echo MEAN)" || exit $?  # 2026-12-17
   (cd "$R" && python -m resopt.pipeline deck --config "$H/placement.yaml") || exit $?
   python "$H/placement_nvrs_check.py" ;;
 *) echo "unknown step $STEP"; exit 1 ;;

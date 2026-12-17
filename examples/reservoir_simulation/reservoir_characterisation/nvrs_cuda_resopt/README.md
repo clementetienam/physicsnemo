@@ -10,18 +10,22 @@ One self-contained application for the whole reservoir workflow on NVIDIA GPUs:
 * **label data and train surrogates**: the Norne PINO/FNO surrogate, with NVRS-CUDA replacing OPM Flow
   as the labelling simulator, and an autoregressive flow-map surrogate for any deck;
 * **learn the solver's own aids**: timestep prediction and Newton-start priors from earlier runs;
-* **history match**: seven ensemble methods (ES-MDA, aREKI, EKI, EnKF, EnRML, IES, IES2) set up as
+<!-- (2026-12-17) * **history match**: seven ensemble methods (ES-MDA, aREKI, EKI, EnKF, EnRML, IES, IES2) set up as
   in the Norne example, on the surrogate or on NVRS, in the cell fields directly or through a joint
   permeability + porosity VCAE, level set, PCA or DCT; DDPM-DSI; and (experimental) gradients from
-  the simulator's adjoint;
+  the simulator's adjoint; -->
+* **history match**: aREKI by default (ES-MDA, EnRML and IES2 on request), on the surrogate with NVRS-CUDA
+  checks, in the cell fields directly or through a VCAE, level set, PCA or DCT; DDPM-DSI; optional
+  Bayesian samplers from the prior (tempered SMC with pCN moves, pCN-MCMC, random-walk MCMC); optional
+  Levenberg-Marquardt or adjoint refinement in NVRS-CUDA (the adjoints are experimental);
 * **optimise**: well placement, completions and rates by GA, PSO, EnOpt (StoSAG) or GA+EnOpt on NPV,
   over the history-matched realisations, with the best plans confirmed in NVRS.
 
 From the command line everything goes through one script, **`nvrs_wf.sh`** (next section): install,
 the whole workflow, any single step, or one deck in the simulator. A YAML deck (`config/resopt.yaml`)
-and a browser app drive the same work for those who prefer them; both are optional. The case is
-Equinor's Norne field throughout: the simulator runs, the surrogate, the history match and the
-well-placement study are all on Norne.
+and a browser app drive the same work for those who prefer them; both are optional. The closed-loop
+field study (truth, prior, surrogate, history match, optimisation, report) has its own deck per
+case, `config/small3p.yaml` and `config/small3p_mps.yaml`.
 
 Nothing outside the repository is needed. The simulator source, the surrogate code and the decks are
 in this folder. The Norne surrogate's training tensors and corner-point deck (about 1.3 GB) are
@@ -36,8 +40,10 @@ nvrs_cuda_resopt/
 ├── startup.sh            ← optional: the YAML deck runner and the browser app
 ├── build_container.sh    ← NVIDIA HPC SDK container with this folder mounted
 ├── config/
-│   └── resopt.yaml       ← THE DECK: which tasks to run and every setting they use
-├── decks/                ← NVRS run deck: NORNE.DATA
+│   ├── resopt.yaml       ← THE DECK: which tasks to run and every setting they use
+│   ├── small3p.yaml      ← field-study deck: synthetic three-phase case
+│   └── small3p_mps.yaml  ← field-study deck: channelised (MPS) case
+├── decks/                ← NVRS run decks: NORNE.DATA, SMALL3P*, with each case's truth rock
 ├── simulator/            ← NVRS-CUDA: mixed-precision studies and the full simulator (CUDA/C++)
 ├── surrogate/            ← Norne PINO/FNO surrogate: training, CCR, inference, alpha-REKI HM
 │   ├── src/              ←   extract_data.py, train.py, moe_ccr.py, inference.py, run_inverse.py
@@ -45,16 +51,122 @@ nvrs_cuda_resopt/
 │   └── simulator_data/   ←   the Norne corner-point deck (the same script)
 ├── resopt/               ← the Python application
 │   ├── app/              ←   browser app (FastAPI + Monaco), NVIDIA look
+│   ├── cases/            ←   the synthetic and MPS (channelised) cases, with known truths
 │   ├── deckassist/       ←   NVRS keyword database, deck linting, hover help
 │   ├── ml/               ←   timestep model, Newton-start / pressure priors
 │   ├── generic_ar/       ←   autoregressive flow-map surrogate, learned well models, rate proxies
 │   ├── hm/               ←   priors, the ensemble methods, parameterisations, NVRS-adjoint HM
 │   ├── optim/            ←   NPV, well space, CRM proxy, GA / PSO / EnOpt
 │   ├── physics/          ←   TPFA black-oil residuals (PINO loss)
+│   ├── study*.py         ←   the closed-loop field study and its optimisation and report stages
 │   └── pipeline.py       ←   every stage, and the deck runner
 ├── scripts/              ← install_nvrs.sh, get_norne.sh, get_surrogate_data.sh, nvrs_env.sh
+│   └── study/            ←   history-matching comparison, final report, live log watcher
 └── tests/                ← pytest suite (CPU)
 ```
+
+---
+
+## The browser app in one minute
+
+![The resopt GUI, tab by tab](docs/gui_tour.gif)
+
+*The app opens on a vertical list of the steps; each opens as its own page, and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
+out-of-time test, history matching (aREKI, with the forward, the samplers and the adjoint as options), Bayesian
+HM, adjoint HM, well placement and the control adjoint. Start it with `bash startup.sh` and open
+`http://localhost:8770`; `#hm`, `#bayes` and the other step names in the address open that page directly.*
+
+---
+
+## Norne at a glance: the mathematics and the numbers
+
+**State and data.** Norne is a three-phase black-oil model on a $46\times112\times22$ corner-point grid,
+22 producers, 247 report steps over 3,313 days. The unknown rock is
+$m = \bigl(k/k_{\max},\ \phi,\ \mu_{\text{fault}}\bigr) \in \mathbb{R}^{n_m}$, $n_m = 226{,}741$
+(permeability as a fraction of its maximum, porosity, 53 fault multipliers). The data are the producers'
+oil, water and gas rates over the first 200 report steps,
+$d = (\text{WOPR},\text{WWPR},\text{WGPR})_{1:200} \in \mathbb{R}^{4139}$ after zero rates are removed,
+from one NVRS-CUDA run of the true model.
+
+**Surrogate.** Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $p$, $S_w$, $S_o$, $S_g$, advance
+the state between 10 anchor steps,
+$u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)$, with Fourier
+encodings $\gamma$ of the step length and the time. Training (110 members, 10 held out; 300 epochs) always carries the
+black-oil residual,
+
+$$
+\mathcal{L}(\theta) = \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|^2
++ \lambda \sum_n \bigl\| R\bigl(\hat u_{n+1};\hat u_n\bigr)\bigr\|^2 ,
+\qquad R = \frac{\partial (\phi\, b_\alpha S_\alpha)}{\partial t} - \nabla\cdot\bigl(b_\alpha\lambda_\alpha \mathbf{K}\nabla\Phi_\alpha\bigr) - q_\alpha ,
+$$
+
+and the model kept is the one with the lowest validation loss (2.76, epoch 252). Oil can come from its own
+network or from the closure $S_o = 1 - S_w - S_g$, which is what NVRS-CUDA itself uses.
+
+| member 46, ten anchor steps | $p$ | $S_w$ | $S_o$ | $S_g$ |
+|---|---:|---:|---:|---:|
+| mean $R^2$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
+
+**Well models and the out-of-time test.** Rates come from a learned well head $g_\psi(u, m, q)$; thirteen
+candidates (1-D FNO, LSTM, CCR mixtures of XGBoost and sparse GPs, an analytical Peaceman port and its
+learned correction) are scored per rate, and the per-rate winner forms the hybrid. Inside the history most
+candidates tie; past day 3,312 they separate, and the closure decides more than the model:
+
+| hybrid, pooled $R^2$ (10 held-out members) | WOPR | WWPR | WGPR |
+|---|---:|---:|---:|
+| inside the history, oil head | 0.97 | 0.78 | 0.96 |
+| past day 3,312, oil head | 0.48 | 0.91 | 0.86 |
+| past day 3,312, $S_o = 1-S_w-S_g$ | 0.71 | 0.89 | 0.84 |
+
+**History matching.** With $G$ the surrogate and well head, $C_d$ the data noise and $\Phi(m)=\tfrac12\|C_d^{-1/2}(G(m)-d)\|^2$,
+aREKI (adaptive regularised ensemble Kalman inversion, Iglesias and Yang) updates 200 members,
+
+$$
+m_j^{(i+1)} = m_j^{(i)} + C_{mG}\bigl(C_{GG} + \alpha_i C_d\bigr)^{-1}\bigl(d + \sqrt{\alpha_i}\,\varepsilon_j - G(m_j^{(i)})\bigr) \circ \rho,
+\qquad \textstyle\sum_i \alpha_i^{-1} = 1,
+$$
+
+with Gaspari-Cohn localisation $\rho$ around the wells and $k \ge 1$ mD so no completion closes. The forward
+runs only on the surrogate; NVRS-CUDA checks the best member and the ensemble mean once each. Data RMSE
+$\|G(m)-d\|/n_d$:
+
+| | prior, mean over members | aREKI best, surrogate | aREKI best, NVRS-CUDA | aREKI mean, NVRS-CUDA |
+|---|---:|---:|---:|---:|
+| well models chosen inside the history | 0.795 | 0.061 | 0.074 | **0.048** |
+| well models chosen out of time (AI) | 1.631 | 0.107 | 0.366 | 0.084 |
+
+The Inside ensemble mean is the model that goes on. The AI best member fits the surrogate well but not the
+simulator, the usual sign of a surrogate being exploited.
+
+**Refinement in the simulator (optional).** Levenberg-Marquardt in NVRS-CUDA on a 125-run finite-difference
+Jacobian of low-frequency 3-D DCT and fault coefficients, from the aREKI mean,
+$\delta z = -(J^\top C_d^{-1} J + \mu I)^{-1} J^\top C_d^{-1} r$, lowers the weighted misfit
+$\Psi$ from 42,149 to 14,682 (65 %) but the pooled history $R^2$ from 0.841 to 0.827, so the selector
+(mean of $1-R^2$ over the three rates) keeps the aREKI mean. In the GUI this step is a checkbox; off,
+the aREKI mean goes straight to placement.
+
+**Bayesian samplers (optional).** In the prior-ensemble subspace $m = \bar m + \xi B$, $\xi \sim N(0,I)$,
+the posterior is $\pi(\xi) \propto N(\xi;0,I)\,e^{-\Phi(\xi)}$. `resopt/hm/sampling.py` samples it from the
+prior with tempered SMC and pCN moves (Kantas, Beskos and Jasra; Beskos, Jasra, Law et al.),
+$\pi_t \propto N(0,I)\,e^{-t\Phi}$, $t: 0 \to 1$ with each step set by $\text{ESS} = N/2$, and with pCN-MCMC,
+$\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta$ accepted with $\min\bigl(1, e^{\Phi(\xi)-\Phi(\xi')}\bigr)$, or
+random-walk MCMC. About 25 surrogate forwards each; run them with `runs/norne_wf/bayes_hm.sh` or the
+History matching tab.
+
+**Well placement.** Two producers and two injectors are placed and their rates set on the matched model,
+GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
+gain over the history wells alone,
+
+$$
+\Delta\text{NPV} = \sum_n \frac{\Delta t_n}{(1+r)^{t_n/365}}\Bigl(p_o \Delta Q_o - c_w \Delta Q_w - c_{wi} \Delta Q_{wi}\Bigr) - C_{\text{capex}} .
+$$
+
+89 runs (45 min, 82 s each) found no plan that pays: the best loses 295 M\$, because the new wells' oil
+(their own NPV 454 M\$ before 170 M\$ of capex) is mostly oil the field would have produced anyway.
+
+**Status of the adjoints.** The NVRS-CUDA control adjoint and rock adjoint run (one backward pass after the
+forward) but do not yet pass their finite-difference gradient checks; until they do, placement and the
+history match use derivative-free and finite-difference methods.
 
 ---
 
@@ -372,7 +484,7 @@ To run one deck in the simulator: `bash nvrs_wf.sh nvrs my/DECK.DATA` (see "One 
 | `run` | which tasks run, in this order: build, simulate, regression, solver_comparison, priors, forward, dataset, train_dt, train_prior, ml_check, surrogate, ar_surrogate, history_matching, nvrs_adjoint_hm, optimise, report |
 | `workflow` | the case (`NORNE` = `decks/NORNE.DATA`), GPUs, MPI ranks per run, stop on error |
 | `simulation` | binary (standard, Tensor Core, FP64), LINSOLVER, MIXED, EMULATE, Jacobian, Newton and linear tolerances, inexact-Newton forcing, online Newton start (on, cooldown, forgetting, cap), ML timestep file with fallback, prior file, ADJOINT, extra keywords |
-| `priors` | two-point Gaussian fields as in Norne: ensemble size, ranges, correlation, seed |
+| `priors` | two-point, built-in multiple-point or mpslib; ensemble size, ranges, correlation, seed |
 | `forward` | how many members, keep restarts, resume |
 | `ml` | timestep model (QuantileGBM, FNO1d), Newton-start model (Extrapolate, PODRidge, FNO3d) |
 | `surrogate` | Norne surrogate: labelling simulator (`nvrs` or `flow`), which steps run, GPUs, FNO or PINO, FNO or Transolver, ensemble size, any Hydra override |
@@ -483,34 +595,31 @@ The surrogate's mathematics, its configuration keys and its reproduced results a
 
 ---
 
-## The Norne study: history matching and well placement
+## The field study: history matching and optimisation (`resopt/study.py`)
 
-Every stage runs on Norne (46 x 112 x 22 corner-point cells, 44,431 active, 3,312 days of
-history). The chain is the PhysicsNeMo Norne workflow with NVRS-CUDA as the simulator, followed by
-the optimisation:
-
-| Step | Command | What it does |
-|---|---|---|
-| 1 | `bash nvrs_wf.sh label` | 110 prior members, each with its own permeability, porosity and 53 fault multipliers, run in NVRS-CUDA and packed into training tensors (10 held out) |
-| 2 | `bash nvrs_wf.sh train` | the PINO surrogate of pressure and saturations, physics loss always on, DDP over the GPUs |
-| 3 | `bash nvrs_wf.sh metrics` | training curves |
-| 4 | `bash nvrs_wf.sh wells` | the 13 learned well models and the per-quantity hybrid |
-| 5-6 | `bash nvrs_wf.sh compare`, `allsteps` | the surrogate and its well model against NVRS-CUDA on held-out members, at the 10 trained steps and on every report step |
-| 7 | `bash nvrs_wf.sh truedata` | the observed data from the reference model in NVRS-CUDA |
-| 8 | `bash nvrs_wf.sh hm` | aREKI through the surrogate on permeability (as k/k<sub>max</sub>), porosity and the fault multipliers; the champions are run in NVRS-CUDA |
-| 9 | `bash nvrs_wf.sh place` | new-well locations and rates on NPV over the matched model; the best plan is confirmed in NVRS-CUDA |
+A closed loop on a case with a known truth (`resopt/cases`). Each stage runs on its own or in a
+chain, and every setting is in the case's deck (`config/small3p_mps.yaml`):
 
 ```bash
-bash nvrs_wf.sh all          # the nine steps in order; or one at a time as above
+python -m resopt.study --config config/small3p_mps.yaml --stages truth,prior,surrogate,hm,optimise,report
 ```
 
-The YAML deck runner has the same chain as stages (`python -m resopt.pipeline sur-data`, `sur-train`,
-`sur-infer`, `sur-hm`, `optimise`, `report`); see "Optional: the YAML deck and the browser app".
+| Stage | What it does |
+|---|---|
+| `truth` | NVRS-CUDA runs the true rock over the history; its per-well WOPR, WWPR, WGPR, WWCT, WGOR and injector WBHP are the observed data |
+| `prior` | the prior ensemble (two-point or MPS) is simulated to the forecast end, each member under a random post-history plan (new wells, rates): the history-matching prior and the surrogate's training design |
+| `surrogate` | the autoregressive flow-map surrogate (pressure, saturations) with learned well models, trained on those runs (`resopt/generic_ar`, physics loss always on) |
+| `hm` | one history match (method, forward, parameterisation) |
+| `optimise` | well placement and rates over the forecast, on the matched realisations |
+| `report` | HTML report, Excel workbook and CSVs |
 
 **Forward model.** As in the Norne example (`ensemble_pytorch` then `Forward_model_ensemble`), the
 whole ensemble is gathered into tensors and run through the states surrogate, and a learned well
-model maps the predicted states to well rates. There is no analytical Peaceman term anywhere in the
-learned forward.
+model maps the predicted states to well rates (`history_matching.well_model`: `states_lstm`,
+`states_gp_fno1d`, `states_ccr`). There is no analytical Peaceman term anywhere. Rock-to-rates
+proxies (`ccr`, `gp_ccr_ar`, `lstm`, `fno1d`) are there for screening. Before a long run, check a
+forward on the true rock against the observed data: an autoregressive proxy that collapses after
+its first step (as `ccr_ar` does on SMALL3P_MPS) matches nothing.
 
 **Ensemble methods** (`resopt/hm/ensemble.py`), all with Norne's setup:
 - the data kept above 1e-4, each row scaled into [1, 10), and C<sub>D</sub> = 0.05 &times; the
@@ -522,18 +631,37 @@ learned forward.
 - Norne's keep-or-discard rule: an iteration's ensemble is kept only when its mean-prediction RMSE
   improves, and the last one kept is the calibrated ensemble.
 
-**Parameterisations** (`resopt/hm/param.py`): `direct` (the cell fields themselves), `vcae` (a
-joint permeability + porosity variational convolutional autoencoder), `level_set`, `pca`, `dct`,
-and others.
+**Parameterisations** (`resopt/hm/param.py`): `direct` (the ln k and porosity fields themselves),
+`vcae` (a joint permeability + porosity variational convolutional autoencoder), `level_set`, `pca`,
+`dct`, and others.
 
-**Optimisation** (deck section `optimisation`):
+**Checks.** Each run's best-fitting member is run once in NVRS-CUDA. The report compares it with the
+observed data, next to the ensembles' production curves (Norne's `plot_rsm`).
+
+**Comparing the methods and building the report** (`scripts/study`):
+
+```bash
+# every method, direct then VCAE, on the states surrogate: 500 members, cap 20, best member in NVRS
+CMP_FWD=states_lstm CMP_N=500 CMP_PARAMS=direct python scripts/study/hm_compare.py EKI EnRML IES2 aREKI IES ESMDA EnKF
+# the forward surrogate, the history matches and the optimisation on one page
+python scripts/study/final_report.py      # runs/study/SMALL3P_MPS/final_report/Final.html
+```
+
+`scripts/study/run_hm_compare.ps1` runs the comparison overnight on Windows. `watch_hm.ps1` follows
+its log (iterations, loss per member, the calibrated ensemble).
+
+**Optimisation** (`resopt/study_optimise.py`, deck section `optimisation`):
 - the objective is NPV of oil and gas, net of water handling and new-well capex;
 - it averages over `realisations` matched members, best fit first;
 - GA places 0 to `max_new_wells` new wells and EnOpt tunes the rates (`GA+EnOpt`), or GA, PSO or
   EnOpt alone;
-- the top plans are confirmed in NVRS-CUDA.
+- the top plans are confirmed in NVRS-CUDA;
+- sweeps map NPV over a new well's (I, J) and over the rates;
+- the report adds 3-D placement views, the placement's evolution per generation and the NPV rise
+  as GIFs.
 
 **Other routes.**
+* alpha-REKI over the Norne PINO/FNO + CCR surrogate (`surrogate` step 6).
 * DDPM-DSI.
 * With NVRS gradients (experimental), `ADJOINT 1` records the trajectory. The discrete adjoint
   returns dF/dlog(m) for per-layer transmissibility and pore-volume multipliers, and `nvrs-hm`

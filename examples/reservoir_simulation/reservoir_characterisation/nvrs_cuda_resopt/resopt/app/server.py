@@ -505,7 +505,11 @@ NORNE_STAGE_SH = Path(__file__).with_name("norne_stage.sh")
 # NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
 NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "oot", "truedata", "hm", "place"]
 NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1],
-                  "pressure_model": "UFNO", "saturation_model": "UFNO"}  # state networks: FNO or UFNO
+                  "pressure_model": "UFNO", "saturation_model": "UFNO",  # state networks: FNO or UFNO
+                  # 2026-12-17 (user): the HM forward's well models (INSIDE: chosen inside the history, AI: chosen
+                  # out of time), Bayesian samplers after aREKI (any of SMC, pCN, MCMC, from the prior) and whether
+                  # the NVRS-CUDA adjoint refines before placement (off: the aREKI mean goes straight to placement)
+                  "hm_forward": "INSIDE", "hm_samplers": [], "hm_adjoint": False}
 
 
 def _norne_settings_file() -> Path:
@@ -544,6 +548,10 @@ def norne_settings():
 def put_norne_settings(upd: dict):
     s = _norne_settings()
     s.update({k: v for k, v in upd.items() if k in NORNE_DEFAULTS})
+    s["hm_forward"] = "AI" if str(s.get("hm_forward", "INSIDE")).upper() == "AI" else "INSIDE"
+    s["hm_samplers"] = [m for m in ("SMC", "pCN", "MCMC") if m in (s.get("hm_samplers") or [])]
+    s["hm_adjoint"] = bool(s.get("hm_adjoint", False))
+    s.pop("deck", None)
     paths.RUNS.mkdir(parents=True, exist_ok=True)
     _norne_settings_file().write_text(json.dumps(s, indent=1))
     return s
@@ -569,7 +577,10 @@ def norne_run(req: NorneRun):
         raise HTTPException(409, f"{running[0].name} is still running; wait for it or stop it in Jobs")
     ps1 = paths.ROOT / "runs" / "norne_wf" / "placement.ps1"
     if req.step == "place" and sys.platform == "win32" and ps1.exists():
-        return start_job("norne:place", ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)])
+        # return start_job("norne:place", ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)])
+        # 2026-12-17 (user): adjoint off -> the aREKI mean straight to placement; on -> AUTO (best matched model)
+        return start_job("norne:place", ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1),
+                                         "-Which", "AUTO" if s.get("hm_adjoint") else "MEAN"])
     kv = {"NTRAIN": int(s["ntrain"]), "NORNE_VAL_FRAC": float(s["val_frac"]), "GPU": int(s["gpu"]),
           "TRAIN_GPUS": ",".join(str(int(g)) for g in s["train_gpus"]) or str(int(s["gpu"])),
           "SOLVER": _norne_solver(),
@@ -577,6 +588,9 @@ def norne_run(req: NorneRun):
           "NORNE_SATURATION_MODEL": "FNO" if str(s.get("saturation_model", "UFNO")).upper() == "FNO" else "UFNO"}
     if os.environ.get("RESOPT_NVRS_HOME"):
         kv["RESOPT_NVRS_HOME"] = os.environ["RESOPT_NVRS_HOME"]
+    kv.update({"HM_FORWARD": s.get("hm_forward", "INSIDE").lower(),
+               "HM_SAMPLERS": ",".join(s.get("hm_samplers") or []) or "none",
+               "HM_ADJOINT": 1 if s.get("hm_adjoint") else 0})
     if req.force:
         kv["FORCE"] = 1
     if req.step == "oot":
@@ -707,6 +721,37 @@ def norne_adjoint(n: int = 200):
     rep = sorted((wf / "adjoint_ctrl_check").glob("*/report.html"), key=lambda p: p.stat().st_mtime)
     return {"running": "adjoint" in (_EXT.get("steps") or []), "lines": lines, "file": str(f),
             "report": str(rep[-1]) if rep else None, "built": rep[-1].stat().st_mtime if rep else 0}
+
+
+@app.get("/api/norne/bayes_hm")
+def norne_bayes_hm(n: int = 200):
+    """Bayesian history matching from the prior (runs/norne_wf/bayes_hm.sh): SMC with pCN moves, pCN-MCMC and
+    random-walk MCMC on the HM surrogate; log tail (the sampler lines) and the comparison page (2026-12-17)."""
+    wf = paths.RUNS / "norne_wf"
+    f = wf / "bayes_hm.log"
+    lines = _undouble(f.read_text(encoding="utf-8", errors="replace").splitlines()) if f.exists() else []
+    # post_train.sh writes the HM's own lines to norne110.log (bayes_<m>.log stays short): the sampler lines of
+    # the current run are read from there, after the last "Bayesian HM from the prior" start
+    _t0 = f.stat().st_mtime - 60 if f.exists() else 0
+    for m in ("SMC", "pCN", "MCMC"):
+        g = wf / f"bayes_{m}.log"
+        if (not g.exists() or g.stat().st_size < 2000) and (wf / "norne110.log").exists():
+            g = wf / "norne110.log"
+        if g.exists():
+            _all = g.read_text(encoding="utf-8", errors="replace").splitlines()[-40000:]
+            _st = [i for i, x in enumerate(_all) if f"COMPETITION ENTRANT: {m.upper()} " in x.upper()]
+            _all = _all[_st[-1]:] if _st else []  # this sampler's last run only
+            ls_ = [x.strip() for x in _all if f"{m}:" in x or "COMPETITION ENTRANT" in x or f"RMSE: {m}" in x]
+            if ls_:
+                lines += ["", f"---- {m} ----"] + _undouble(ls_)
+    lines = lines[-int(n):]
+    rep = wf / "reports" / "bayes.html"
+    txt = "\n".join(lines)
+    running = bool(lines) and "Bayesian HM done" not in txt and f.exists() and time.time() - max(
+        [f.stat().st_mtime] + [(wf / f"bayes_{m}.log").stat().st_mtime for m in ("SMC", "pCN", "MCMC")
+                                if (wf / f"bayes_{m}.log").exists()]) < 1800
+    return {"running": running, "lines": lines, "file": str(f),
+            "report": str(rep) if rep.exists() else None, "built": rep.stat().st_mtime if rep.exists() else 0}
 
 
 @app.get("/api/norne/adjoint_hm")
