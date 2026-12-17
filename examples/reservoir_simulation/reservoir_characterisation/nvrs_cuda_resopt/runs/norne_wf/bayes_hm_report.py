@@ -61,6 +61,46 @@ def png(fig):
     return "<img style='max-width:100%' src='data:image/png;base64," + base64.b64encode(b.getvalue()).decode() + "'>"
 
 
+def hbar(panels, labels, cols, fmt=None, fig_w=15):
+    """(user 2026-12-17: the vertical bars were muddled) one row per method, names on the left, best member
+    (solid) and mean model (hatched) side by side, the value printed at each bar tip.
+    panels: [(title, best_values, mean_values, log_x)]"""
+    n = len(labels)
+    fig, axs = plt.subplots(1, len(panels), figsize=(fig_w, 0.62 * n + 1.3), sharey=True)
+    axs = np.atleast_1d(axs)
+    y = np.arange(n)[::-1]
+    h = 0.38
+    for a, (ttl, vb, vm, logx) in zip(axs, panels):
+        allv = [v for v in list(vb) + list(vm) if v is not None and np.isfinite(v)]
+        for k, (vals, hatch) in enumerate(((vb, ""), (vm, "//"))):
+            yy = y + (0.5 - k) * h
+            vv = [np.nan if v is None else v for v in vals]
+            a.barh(yy, vv, h, color=cols, hatch=hatch, edgecolor="k", lw=0.4)
+            for yi, v in zip(yy, vv):
+                if np.isfinite(v):
+                    t = fmt(v) if fmt else (f"{v:,.0f}" if abs(v) >= 1000 else f"{v:.3f}")
+                    a.text(v, yi, (" " + t) if v >= 0 else (t + " "), va="center",
+                           ha="left" if v >= 0 else "right", fontsize=8)
+        if logx:
+            a.set_xscale("log")
+            if allv:
+                a.set_xlim(min(allv) / 1.5, max(allv) * 8)
+        elif allv:
+            lo, hi = min(0.0, min(allv)), max(0.0, max(allv))
+            a.set_xlim(lo - 0.28 * (hi - lo) * (lo < 0), hi + 0.28 * (hi - lo))
+        a.set_title(ttl, fontsize=10)
+        a.grid(axis="x", color="0.9", lw=0.6); a.set_axisbelow(True)
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
+    axs[0].set_yticks(y, labels, fontsize=9)
+    from matplotlib.patches import Patch
+    fig.legend(handles=[Patch(facecolor="0.75", edgecolor="k", label="best member"),
+                        Patch(facecolor="0.75", edgecolor="k", hatch="//", label="mean model")],
+               loc="upper center", ncol=2, frameon=False, fontsize=9, bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    return png(fig)
+
+
 S = {}
 for name, tag, col in RUNS:
     M = joblib.load(HD(tag) / "HM_MODELS.joblib")
@@ -111,16 +151,19 @@ rows = "".join(
     + "</tr>" for n in names)
 
 # bars: NVRS-CUDA data RMSE of the best member and the mean (values at the tips)
-fig, ax = plt.subplots(1, 2, figsize=(10, 3.2))
-for a, key, ttl in ((ax[0], "nvrs", "NVRS-CUDA data RMSE"), (ax[1], "sur", "Surrogate data RMSE")):
-    x = np.arange(len(names)); w = 0.38
-    for k, (lab, hatch) in enumerate((("best", ""), ("mean", "//"))):
-        v = [S[n]["stats"][f"{key}_{lab}"] or 0 for n in names]
-        b = a.bar(x + (k - 0.5) * w, v, w, color=[S[n]["col"] for n in names], hatch=hatch, edgecolor="k", lw=0.4,
-                  label=f"{lab} {'member' if lab == 'best' else 'model'}")
-        a.bar_label(b, fmt="%.3f", fontsize=7, padding=1)
-    a.set_xticks(x, names); a.set_title(ttl); a.legend(frameon=False, fontsize=7)
-fig_bars = png(fig)
+# fig, ax = plt.subplots(1, 2, figsize=(10, 3.2))
+# for a, key, ttl in ((ax[0], "nvrs", "NVRS-CUDA data RMSE"), (ax[1], "sur", "Surrogate data RMSE")):
+#     x = np.arange(len(names)); w = 0.38
+#     for k, (lab, hatch) in enumerate((("best", ""), ("mean", "//"))):
+#         v = [S[n]["stats"][f"{key}_{lab}"] or 0 for n in names]
+#         b = a.bar(x + (k - 0.5) * w, v, w, color=[S[n]["col"] for n in names], hatch=hatch, edgecolor="k", lw=0.4,
+#                   label=f"{lab} {'member' if lab == 'best' else 'model'}")
+#         a.bar_label(b, fmt="%.3f", fontsize=7, padding=1)
+#     a.set_xticks(x, names); a.set_title(ttl); a.legend(frameon=False, fontsize=7)
+# fig_bars = png(fig)
+fig_bars = hbar([(ttl, [S[n]["stats"][f"{key}_best"] for n in names], [S[n]["stats"][f"{key}_mean"] for n in names], False)
+                 for key, ttl in (("nvrs", "NVRS-CUDA data RMSE"), ("sur", "surrogate data RMSE"))],
+                names, [S[n]["col"] for n in names], fig_w=12)
 
 # SMC trace
 fig_trace = ""
@@ -199,6 +242,80 @@ try:
 except Exception as ex:
     fig_perm = f"<p>Permeability figure not made ({type(ex).__name__}: {ex}).</p>"
 
+# (user 2026-12-17) R2 and SSIM of PERM and PORO against the true model, every run's mean model and best member
+def read_rock(n, which):
+    sub = {"MEAN": "MEAN_RESERVOIR_MODEL", "BEST": "BEST_RESERVOIR_MODEL"}[which]
+    f = HD(TAGS[n]) / sub / f"{sub}.pkl.gz"
+    if not f.exists():
+        return None
+    with gzip.open(f, "rb") as h:
+        d = pickle.load(h)
+    return {k: np.asarray(d[k], float).ravel() for k in ("PERM", "PORO") if k in d}
+
+
+def read_dat(path):
+    v = []
+    for x in Path(path).read_text().split():
+        try:
+            v.append(float(x))
+        except ValueError:
+            pass
+    return np.asarray(v, float)
+
+
+def ssim3d(z, t, win=7):
+    """3-D SSIM on the GPU, as the HM's champion rule (competition.rock_ssim): both fields scaled by the
+    truth's range, box window, mean over active cells (truth nonzero)."""
+    import torch
+    import torch.nn.functional as F
+    nx_, ny_, nz_ = 46, 112, 22
+    act_ = t != 0
+    lo, hi = t[act_].min(), t[act_].max()
+    sh = lambda v: torch.tensor(((v - lo) / max(hi - lo, 1e-12)).reshape((nx_, ny_, nz_), order="F"),  # noqa: E731
+                                dtype=torch.float32, device="cuda")[None, None]
+    a, b = sh(z), sh(t)
+    p = win // 2
+    mu_a, mu_b = F.avg_pool3d(a, win, 1, p), F.avg_pool3d(b, win, 1, p)
+    va = F.avg_pool3d(a * a, win, 1, p) - mu_a ** 2
+    vb = F.avg_pool3d(b * b, win, 1, p) - mu_b ** 2
+    cab = F.avg_pool3d(a * b, win, 1, p) - mu_a * mu_b
+    c1, c2 = 0.01 ** 2, 0.03 ** 2
+    s_ = ((2 * mu_a * mu_b + c1) * (2 * cab + c2)) / ((mu_a ** 2 + mu_b ** 2 + c1) * (va + vb + c2))
+    m = torch.tensor(act_.reshape((nx_, ny_, nz_), order="F"), device="cuda")[None, None]
+    return float(s_[m].mean())
+
+
+ROCK = {}
+rock_html, fig_rock = "", ""
+try:
+    TR = {"PERM": read_dat(SUR / "simulator_data" / "permx.dat"), "PORO": read_dat(SUR / "simulator_data" / "porosity.dat")}
+    for n in CMP:
+        ROCK[n] = {}
+        for which in ("MEAN", "BEST"):
+            r = read_rock(n, which) or {}
+            for k in ("PERM", "PORO"):
+                t_, z_ = TR[k], r.get(k)
+                if z_ is None or z_.size != t_.size:
+                    continue
+                a_ = t_ != 0
+                ROCK[n][(k, which, "R2")] = float(r2(t_[a_], z_[a_]))
+                ROCK[n][(k, which, "SSIM")] = float(ssim3d(z_, t_))
+    g = lambda n, k, w, m: ROCK.get(n, {}).get((k, w, m))  # noqa: E731
+    rows_r = "".join(f"<tr><td>{n}</td>" + "".join(f"<td>{f(g(n, k, w, m), 3)}</td>" for k in ("PERM", "PORO")
+                                                    for m in ("R2", "SSIM") for w in ("MEAN", "BEST")) + "</tr>" for n in CMP)
+    rock_html = ("<table><tr><th rowspan=2>method</th><th colspan=2>PERM R<sup>2</sup></th><th colspan=2>PERM SSIM</th>"
+                 "<th colspan=2>PORO R<sup>2</sup></th><th colspan=2>PORO SSIM</th></tr><tr>"
+                 + "<th>mean model</th><th>best member</th>" * 4 + "</tr>" + rows_r + "</table>")
+    fig_rock = hbar([(f"{k} {'R²' if m == 'R2' else 'SSIM'}", [g(n, k, "BEST", m) for n in CMP],
+                      [g(n, k, "MEAN", m) for n in CMP], False)
+                     for k in ("PERM", "PORO") for m in ("R2", "SSIM")], CMP, [S[n]["col"] for n in CMP], fig_w=17)
+    print("rock against the truth (mean | best):")
+    for n in CMP:
+        print(f"  {n:26s} " + "  ".join(f"{k} {m} {f(g(n, k, 'MEAN', m), 3)} | {f(g(n, k, 'BEST', m), 3)}"
+                                          for k in ("PERM", "PORO") for m in ("R2", "SSIM")))
+except Exception as ex:
+    rock_html = f"<p>Rock comparison not made ({type(ex).__name__}: {ex}).</p>"
+
 CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e", "aREKI + model error": "#e377c2", "SMC + C_m only": "#9467bd", "aREKI + C_m only": "#8c564b", "SMC + C_m only, to t = 1": "#17becf", "aREKI + 0.05 C_m": "#bcbd22"}
 _CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange", "aREKI + model error": "pink", "SMC + C_m only": "purple", "aREKI + C_m only": "brown", "SMC + C_m only, to t = 1": "cyan", "aREKI + 0.05 C_m": "olive"}
 _leg = "true data (red), " + ", ".join(f"{n} mean ({_CN[n]})" for n in CMP)
@@ -253,8 +370,10 @@ cost_table = ("<table><tr><th rowspan=2>model</th><th colspan=2>data misfit &Phi
               "<p>&Phi; = &frac12;&Vert;C<sub>d</sub><sup>&minus;1/2</sup>(G &minus; d)&Vert;&sup2; over the 200 history steps; "
               "data RMSE = &Vert;g &minus; d&Vert; / n<sub>d</sub> in the HM's scaled units. Lower is better in every column.</p>")
 # the same numbers as bars, values at the tips
-fig, ax = plt.subplots(1, 3, figsize=(13, 3.3))
+# fig, ax = plt.subplots(1, 3, figsize=(13, 3.3))
+fig, ax = plt.subplots(1, 3, figsize=(13, 3.3)); plt.close(fig)  # (the old vertical bars, kept below as comments)
 lab = ["Prior"] + names
+_cost_panels = []
 cols = ["0.6"] + [S[n]["col"] for n in names]
 for a_, ttl, vb, vm, logy in (
         (ax[0], "misfit Φ (surrogate)", [_p.get("phi_prior_best")] + [S[n]["stats"].get("phi_best") for n in names],
@@ -263,14 +382,17 @@ for a_, ttl, vb, vm, logy in (
          [_p.get("rmse_prior_mean")] + [S[n]["stats"].get("sur_mean") for n in names], False),
         (ax[2], "data RMSE (NVRS-CUDA)", [None] + [S[n]["stats"].get("nvrs_best") for n in names],
          [None] + [S[n]["stats"].get("nvrs_mean") for n in names], False)):
-    x = np.arange(len(lab)); w = 0.38
-    for k_, (vals, hatch, ll) in enumerate(((vb, "", "best member"), (vm, "//", "mean model"))):
-        b_ = a_.bar(x + (k_ - 0.5) * w, [v or 0 for v in vals], w, color=cols, hatch=hatch, edgecolor="k", lw=0.4, label=ll)
-        a_.bar_label(b_, labels=[("" if v is None else (f"{v:,.0f}" if v >= 1000 else f"{v:.3f}")) for v in vals], fontsize=7, padding=1)
-    if logy:
-        a_.set_yscale("log")
-    a_.set_xticks(x, lab); a_.set_title(ttl); a_.legend(frameon=False, fontsize=7)
-fig_cost = png(fig)
+    pass  # _cost_panels made before the loop
+    _cost_panels.append((ttl, vb, vm, logy))
+    # x = np.arange(len(lab)); w = 0.38
+    # for k_, (vals, hatch, ll) in enumerate(((vb, "", "best member"), (vm, "//", "mean model"))):
+    #     b_ = a_.bar(x + (k_ - 0.5) * w, [v or 0 for v in vals], w, color=cols, hatch=hatch, edgecolor="k", lw=0.4, label=ll)
+    #     a_.bar_label(b_, labels=[("" if v is None else (f"{v:,.0f}" if v >= 1000 else f"{v:.3f}")) for v in vals], fontsize=7, padding=1)
+    # if logy:
+    #     a_.set_yscale("log")
+    # a_.set_xticks(x, lab); a_.set_title(ttl); a_.legend(frameon=False, fontsize=7)
+# fig_cost = png(fig)
+fig_cost = hbar(_cost_panels, lab, cols)
 print("cost table:")
 print(f"  {'model':8s} {'Phi best':>12s} {'Phi mean':>12s} {'RMSE best':>10s} {'RMSE mean':>10s} {'NVRS best':>10s} {'NVRS mean':>10s}")
 print(f"  {'Prior':8s} {g(_p.get('phi_prior_best')):>12s} {g(_p.get('phi_prior_mean')):>12s} {g(_p.get('rmse_prior_best')):>10s} {g(_p.get('rmse_prior_mean')):>10s} {'-':>10s} {'-':>10s}")
@@ -357,6 +479,9 @@ prior is N(0, I). Posterior &pi;(&xi;) &prop; N(&xi;; 0, I) exp(&minus;&Phi;(&xi
 {fig_bars}<h3>SMC: tempering trace</h3>{fig_trace or '<p>No SMC trace.</p>'}
 <h3>Oil rate, four producers: P10-P90 band, P50 (line), prior mean (grey), true data (red); dashed line ends the history</h3>{fig_fan}
 <h3>Permeability: true model and the posterior means (3-D corner-point, one shared jet scale, mD)</h3>{fig_perm}
+<h3>Rock against the true model: R<sup>2</sup> and 3-D SSIM of PERM and PORO, mean model and best member</h3>
+<p>R<sup>2</sup> over the active cells; SSIM in 3-D with a 7-cell window, both fields scaled by the truth's range, as the HM's champion rule.
+1 is a perfect match for both.</p>{rock_html}{fig_rock}
 <h3>Oil rate (WOPR) of every producer: {_leg}</h3>{fig_rates.get("WOPR", "")}
 <h3>Water rate (WWPR) of every producer: {_leg}</h3>{fig_rates.get("WWPR", "")}
 <h3>Gas rate (WGPR) of every producer: {_leg}</h3>{fig_rates.get("WGPR", "")}
