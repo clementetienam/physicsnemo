@@ -369,7 +369,8 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
           <div class="bar"><span>Property</span><select id="sx_prop"></select>
             <span>Report step</span><input type="range" id="sx_step" min="0" max="0" value="0" style="flex:1;min-width:160px">
             <span class="mono" id="sx_day" style="min-width:92px"></span>
-            <button class="btn sm ghost" id="sx_play">Play</button></div>
+            <button class="btn sm ghost" id="sx_play">Play</button>
+            <select id="sx_fps" title="Play speed"><option value="4">slow</option><option value="12" selected>normal</option><option value="25">fast</option><option value="60">fastest</option></select></div>
           <div class="bar"><span>View</span><button class="btn sm ghost" data-view="3d">3-D</button><button class="btn sm ghost" data-view="top">Top</button>
             <button class="btn sm ghost" data-view="side">Side</button>
             <span>Vertical exaggeration</span><input type="range" id="sx_vex" min="1" max="15" step="0.5" value="5"></div>
@@ -1297,7 +1298,7 @@ async function sxOpen(id){
 async function sxGeom(){
   const q = ["i0","i1","j0","j1","k0","k1"].map(k => `${k}=${+$("#sx_" + k).value || 0}`).join("&");
   const b = await (await fetch(`/api/sim/geom?run=${encodeURIComponent(SX.run)}&${q}`)).arrayBuffer();
-  const n = new Int32Array(b, 0, 1)[0]; SX.n = n;
+  const n = new Int32Array(b, 0, 1)[0]; SX.n = n; SX.vk = null;
   SX.faces = new Float32Array(b, 4, n * 12); SX.ai = new Int32Array(b, 4 + n * 48, n); SX.gi = new Int32Array(b, 4 + n * 52, n);
   // centre and scale: x, y in metres, z depth (down)
   let mn = [1e30, 1e30, 1e30], mx = [-1e30, -1e30, -1e30];
@@ -1309,16 +1310,28 @@ async function sxGeom(){
     let x = 0, y = 0, z = 0; for (let c = 0; c < 4; c++) { x += SX.faces[f*12 + c*3]; y += SX.faces[f*12 + c*3 + 1]; z += SX.faces[f*12 + c*3 + 2]; }
     const o = SX.col.get(key); if (!o || z/4 < o[2]) SX.col.set(key, [x/4, y/4, z/4]); }
 }
+// fields kept in memory per run/property/step, the next steps fetched ahead (2026-12-17: fast Play)
+SX.fc = new Map();
+function sxGet(st){
+  const k = `${SX.run}|${SX.prop}|${st}`; let p = SX.fc.get(k);
+  if (!p) { p = fetch(`/api/sim/field?run=${encodeURIComponent(SX.run)}&key=${SX.prop}&step=${st}`).then(r => r.arrayBuffer())
+      .then(b => { const h = new Float32Array(b, 0, 2); return {lo: h[0], hi: h[1], vals: new Float32Array(b, 8)}; });
+    p.catch(() => SX.fc.delete(k)); SX.fc.set(k, p);
+    if (SX.fc.size > 600) SX.fc.delete(SX.fc.keys().next().value); }
+  return p;
+}
+function sxAhead(st, n){ if (!SX.meta || !SX.meta.dynamic.includes(SX.prop)) return; const N = SX.meta.days.length; for (let i = 1; i <= n; i++) sxGet((st + i) % N); }
 async function sxField(){
   if (!SX.run) return;
   const st = SX.meta.dynamic.includes(SX.prop) ? SX.step : 0;
-  const b = await (await fetch(`/api/sim/field?run=${encodeURIComponent(SX.run)}&key=${SX.prop}&step=${st}`)).arrayBuffer();
-  const h = new Float32Array(b, 0, 2); SX.lo = h[0]; SX.hi = h[1]; SX.vals = new Float32Array(b, 8);
+  const F = await sxGet(st); SX.lo = F.lo; SX.hi = F.hi; SX.vals = F.vals;
+  sxAhead(st, SX.timer ? 24 : 6);
   const d = SX.meta.days[SX.step] ?? 0;
   $("#sx_day").textContent = SX.meta.dynamic.includes(SX.prop) ? `day ${fmtNum(d)}` : "static";
   $("#sx_hi").textContent = fmtNum(SX.hi); $("#sx_lo").textContent = fmtNum(SX.lo);
   $("#sx_title").textContent = `${SX.prop}${sxUnit(SX.prop) ? " (" + sxUnit(SX.prop) + ")" : ""}${SX.meta.dynamic.includes(SX.prop) ? ", report step " + SX.step + " of " + (SX.meta.days.length - 1) : ""}`;
-  sxDraw(); sxPlot(true);
+  sxDraw();
+  const now = performance.now(); if (!SX.timer || !SX.lastPlot || now - SX.lastPlot > 600) { SX.lastPlot = now; sxPlot(true); }
 }
 function sxXform(){
   const cy = Math.cos(SX.yaw), sy = Math.sin(SX.yaw), cp = Math.cos(SX.pitch), sp = Math.sin(SX.pitch);
@@ -1334,15 +1347,24 @@ function sxDraw(){
   if (cv.width !== Math.round(r.width*dpr) || cv.height !== Math.round(r.height*dpr)) { cv.width = Math.round(r.width*dpr); cv.height = Math.round(r.height*dpr); }
   const g = cv.getContext("2d"); g.fillStyle = "#050505"; g.fillRect(0, 0, cv.width, cv.height);
   if (!SX.n || !SX.vals) return;
-  const T = sxXform(), n = SX.n, P = new Float32Array(n * 8), D = new Float32Array(n), L = new Float32Array(n);
+  const T = sxXform(), n = SX.n;
+  const vk = [SX.yaw, SX.pitch, SX.zoom, SX.panx, SX.pany, SX.vex, cv.width, cv.height, n, SX.faces && SX.faces.length].join();
+  if (vk !== SX.vk) { SX.vk = vk; sxProject(T, n); }
+  const P = SX.proj, L = SX.L, ord = SX.order;
+  sxPaint(g, P, L, ord, T);
+}
+function sxProject(T, n){
+  const P = new Float32Array(n * 8), D = new Float32Array(n), L = new Float32Array(n);
   for (let f = 0; f < n; f++) { let dz = 0; const q = [];
     for (let c = 0; c < 4; c++) { const o = f*12 + c*3, p = T(SX.faces[o], SX.faces[o+1], SX.faces[o+2]); P[f*8 + c*2] = p[0]; P[f*8 + c*2 + 1] = p[1]; dz += p[2]; q.push(p); }
     D[f] = dz / 4;
     const ax = q[1][0]-q[0][0], ay = q[1][1]-q[0][1], bx = q[3][0]-q[0][0], by = q[3][1]-q[0][1];   // screen-space normal for shading
     const az = q[1][2]-q[0][2], bz = q[3][2]-q[0][2]; const nx_ = ay*bz - az*by, ny_ = az*bx - ax*bz, nz_ = ax*by - ay*bx, nn = Math.hypot(nx_, ny_, nz_) || 1;
     L[f] = 0.55 + 0.45 * Math.abs(ny_ / nn); }
-  const ord = Array.from({length: n}, (_, i) => i).sort((a, b) => D[b] - D[a]);   // far to near
-  SX.order = ord; SX.proj = P;
+  SX.order = Uint32Array.from({length: n}, (_, i) => i).sort((a, b) => D[b] - D[a]);   // far to near
+  SX.proj = P; SX.L = L;
+}
+function sxPaint(g, P, L, ord, T){
   const span = (SX.hi - SX.lo) || 1;
   for (const f of ord) { const v = SX.vals[SX.ai[f]], c = sxJet((v - SX.lo) / span), l = L[f];
     g.fillStyle = `rgb(${c[0]*l|0},${c[1]*l|0},${c[2]*l|0})`; g.beginPath();
@@ -1479,8 +1501,20 @@ function sxPick(id){
 }
 $("#sx_prop").onchange = () => { SX.prop = $("#sx_prop").value; sxField(); };
 $("#sx_step").oninput = () => { SX.step = +$("#sx_step").value; clearTimeout(SX.st); SX.st = setTimeout(sxField, 60); };
-$("#sx_play").onclick = () => { if (SX.timer) { clearInterval(SX.timer); SX.timer = null; $("#sx_play").textContent = "Play"; return; }
-  $("#sx_play").textContent = "Pause"; SX.timer = setInterval(async () => { if (!SX.meta) return; SX.step = (SX.step + 1) % SX.meta.days.length; $("#sx_step").value = SX.step; await sxField(); }, 700); };
+$("#sx_play").onclick = () => {
+  if (SX.timer) { SX.timer = null; $("#sx_play").textContent = "Play"; sxPlot(true); return; }
+  if (!SX.meta) return;
+  $("#sx_play").textContent = "Pause"; SX.timer = 1; sxAhead(SX.step, 40);
+  let last = 0, busy = false;
+  const tick = async t => {
+    if (!SX.timer) return;
+    const fps = +$("#sx_fps").value || 12;
+    if (!busy && t - last >= 1000 / fps) { busy = true; last = t;
+      SX.step = (SX.step + 1) % SX.meta.days.length; $("#sx_step").value = SX.step; await sxField(); busy = false; }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+};
 $("#sx_vex").oninput = () => { SX.vex = +$("#sx_vex").value; requestAnimationFrame(sxDraw); };
 $$("#sx [data-view]").forEach(b => b.onclick = () => { const v = b.dataset.view;
   [SX.yaw, SX.pitch] = v === "top" ? [0, 1.55] : v === "side" ? [0, 0] : [-0.785, 0.52]; SX.zoom = 1; SX.panx = SX.pany = 0; sxDraw(); });
