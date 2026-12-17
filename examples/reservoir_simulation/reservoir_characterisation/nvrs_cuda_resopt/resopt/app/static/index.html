@@ -455,7 +455,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 
   <!-- ============================================================ 4 well models -->
   <section id="ccr">
-    <p class="intro"><b>Learned well models.</b> The surrogate gives pressure and saturations; the well rates (oil, water, gas) come from models trained on the simulator's states and rates: a CCR mixture of experts (XGBoost and sparse-GP variants) and an LSTM. They need the trained surrogate, and they come before the comparison, which uses them.</p>
+    <p class="intro"><b>Learned well models.</b> The surrogate gives pressure and saturations; the well rates (oil, water, gas) come from models trained on the simulator's states and rates: 13 candidates (a 1-D FNO, an LSTM, CCR mixtures of experts with XGBoost and sparse-GP variants on states or rock, and the analytical Peaceman model with and without a learned correction), scored on held-out members, and the hybrid that takes the best one for each rate. They need the trained surrogate, and they come before the comparison, which uses them.</p>
     <div class="nset" data-nset></div>
     <div class="two">
       <div>
@@ -740,7 +740,7 @@ const STEPS = {
   metrics: {tab:"train",   title:"Training curves", needs:["train"],
             desc:"Plots the losses of the last training run. It can run while training continues."},
   ccr:     {tab:"ccr",     title:"Train the well models", needs:["train"],
-            desc:"CCR mixture of experts (states and rock inputs, XGBoost-XGBoost and XGBoost-sparse GP, hard and soft) and the LSTM, from the simulator's states and rates."},
+            desc:"13 well models (1-D FNO, LSTM, CCR mixtures of experts on states or rock, analytical Peaceman with and without a correction), scored on held-out members; the hybrid takes the best per rate."},
   compare: {tab:"compare", title:"Compare on the trained report steps", needs:["train","ccr"],
             desc:"Surrogate and well models against one NVRS-CUDA run of a member: pressure, saturation maps and well rates at the report steps used in training."},
   allsteps:{tab:"compare", title:"Every report step of the deck", needs:["train","ccr"],
