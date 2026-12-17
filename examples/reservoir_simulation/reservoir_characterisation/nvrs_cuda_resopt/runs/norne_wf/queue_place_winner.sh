@@ -22,6 +22,9 @@ echo "== winner: $NAME ($TAG), $WHICH"
 [[ -z "$TAG" || -z "$WHICH" ]] && { echo "== winner not found; placement not run"; exit 1; }
 SRC="$S/HM_RESULTS/$TAG"; [[ "$TAG" == "INSIDE" ]] && SRC="$S/HM_RESULTS_INSIDE"
 [[ -f "$SRC/HM_MODELS.joblib" ]] || { echo "== no results in $SRC; placement not run"; exit 1; }
+# (2026-12-17 fix) placement/adjoint_model.txt, left by the 12-16 rerun, made hm_to_deck.py load that run's aREKI
+# mean (placement/areki_model.npz) instead of HM_RESULTS: move it aside so the winner's model is used
+[[ -f "$H/placement/adjoint_model.txt" ]] && mv "$H/placement/adjoint_model.txt" "$H/placement/stale_adjoint_model_$(date +%m%d_%H%M).txt"
 STORE="$S/HM_RESULTS_store_during_placement"
 mv "$S/HM_RESULTS" "$STORE" || exit 1
 if [[ "$TAG" == "INSIDE" ]]; then cp -r "$S/HM_RESULTS_INSIDE" "$S/HM_RESULTS"; else cp -r "$STORE/$TAG" "$S/HM_RESULTS"; fi
