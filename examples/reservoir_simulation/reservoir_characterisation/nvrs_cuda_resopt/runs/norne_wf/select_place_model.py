@@ -9,7 +9,12 @@ import adjoint_hm_compare as C
 t0 = float(sys.argv[1]) if len(sys.argv) > 1 else 0.0  # epoch of the aREKI rerun start
 cj = sorted((H / "adjoint_hm").glob("2*/compare.json"), key=lambda p: p.stat().st_mtime)[-1]
 met = json.load(open(cj))
-fold = {lab: fd for lab, fd in C.RUNS if fd is not None}
+# fold = {lab: fd for lab, fd in C.RUNS if fd is not None}
+# (2026-12-17) RUNS lives inside adjoint_hm_compare.main(): the folders from its newest() here
+_SP = {"prior + DCT adjoint": ("prior", "dct"), "aREKI mean + DCT adjoint": ("mean", "dct"),
+       "prior + PCA adjoint": ("prior", "pca"), "aREKI mean + PCA adjoint": ("mean", "pca"),
+       "aREKI mean + DCT LM": ("mean", "dctlm")}
+fold = {lab: fd for lab, fd in ((lab, C.newest(*sp)) for lab, sp in _SP.items()) if fd is not None}
 # cand = {}
 # for m, d in met.items():
 #     r2 = d.get("pooled_assim", [None])[0]
