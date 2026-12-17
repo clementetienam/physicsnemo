@@ -502,6 +502,12 @@ def run_history_matching_loop(
         lam = float(z_["lam"]) if "lam" in z_.files else 0.5
         b = R.mean(0)
         Rc = R - b
+        # (user 2026-12-17) model_error_bias "No": C_m only, d not shifted by the mean residual
+        _use_b = str(_cs.get("model_error_bias", "Yes")).lower() in ("yes", "true", "1")
+        if not _use_b:
+            b = np.zeros_like(b)
+            if dist.rank == 0:
+                logger.info("  model error in aREKI: bias not used (model_error_bias No), C = C_d + C_m only")
         var = np.var(R, axis=0, ddof=1)
         cd = np.asarray(_to_np(CDd), np.float64)
         cd = np.diag(cd) if cd.ndim == 2 else cd.ravel()

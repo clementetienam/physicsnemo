@@ -373,6 +373,13 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
         f"{rat:.3g} x the mean C_d; C_m = {lam:.2f} diag + {1 - lam:.2f} rank-{U.shape[1]} (Woodbury)")
 
     _sv = np.linalg.svd(R - b, compute_uv=False) if R.shape[0] > 1 else np.zeros(1)
+    # (user 2026-12-17) model_error_bias "No": C_m only, the mean residual b is not taken off the data
+    # (b from 10 held-out members pulled the posterior away from the truth); C_m stays the centred spread
+    _use_b = str(cfg.get("model_error_bias", "Yes")).lower() in ("yes", "true", "1")
+    b_meas = b
+    if not _use_b:
+        b = np.zeros_like(b)
+        log("  model error: bias not used (model_error_bias No): likelihood N(d | G, C_d + C_m)")
 
     def phi_me(G):
         r = d[None, :] - np.atleast_2d(G) - b[None, :]
@@ -391,7 +398,7 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
             J = json.load(open(jf)) if jf.exists() else {}
             ok0 = _G0 is not None and _G0.shape[0] == P.shape[0]
             J.update(dict(n_residuals=int(R.shape[0]), n_d=int(d.size), shrink=lam,
-                          bias_rmse=float(np.linalg.norm(b) / b.size), var_ratio=rat,
+                          bias_rmse=float(np.linalg.norm(b_meas) / b_meas.size), bias_used=bool(_use_b), var_ratio=rat,
                           resid_rms=float(np.sqrt(np.mean(var))), noise_rms=float(np.sqrt(np.mean(Cd))),
                           sv=[float(x) for x in _sv],
                           phi_prior_cd=(float(np.median(0.5 * np.sum(((_G0 - d) / np.sqrt(Cd)) ** 2, axis=1))) if ok0 else None),

@@ -26,6 +26,8 @@ OUT = RES / "HM_BAYES"; OUT.mkdir(parents=True, exist_ok=True)
 REP = H / "reports"; REP.mkdir(parents=True, exist_ok=True)
 RUNS = [("aREKI", "INSIDE", "#2ca02c"), ("SMC", "SMC", "#1f5fbf"), ("SMC + model error", "SMC_ME", "#ff7f0e"),
         ("aREKI + model error", "AREKI_ME", "#e377c2"),
+        ("SMC + C_m only", "SMC_CM", "#9467bd"),
+        ("aREKI + C_m only", "AREKI_CM", "#8c564b"),
         ("pCN", "PCN", "#9467bd"), ("MCMC", "MCMC", "#8c564b")]
 def HD(tag):
     """(user 2026-12-17) a sampler's results in HM_RESULTS/<method>; aREKI in HM_RESULTS_INSIDE; older runs HM_RESULTS_<method>."""
@@ -146,7 +148,7 @@ fig_fan = png(fig)
 # (user 2026-12-17) aREKI mean against SMC mean: permeability beside the truth, and the three rates of every
 # producer with three curves each (true data, aREKI mean, SMC mean)
 import gzip, pickle, sys
-CMP = [n for n in ("aREKI", "SMC", "SMC + model error", "aREKI + model error") if n in S]
+CMP = [n for n in ("aREKI", "SMC", "SMC + model error", "aREKI + model error", "SMC + C_m only", "aREKI + C_m only") if n in S]
 TAGS = dict((r[0], r[1]) for r in RUNS)
 
 
@@ -189,8 +191,8 @@ try:
 except Exception as ex:
     fig_perm = f"<p>Permeability figure not made ({type(ex).__name__}: {ex}).</p>"
 
-CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e", "aREKI + model error": "#e377c2"}
-_CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange", "aREKI + model error": "pink"}
+CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e", "aREKI + model error": "#e377c2", "SMC + C_m only": "#9467bd", "aREKI + C_m only": "#8c564b"}
+_CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange", "aREKI + model error": "pink", "SMC + C_m only": "purple", "aREKI + C_m only": "brown"}
 _leg = "true data (red), " + ", ".join(f"{n} mean ({_CN[n]})" for n in CMP)
 QU = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
 fig_rates = {}
