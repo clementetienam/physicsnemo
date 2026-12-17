@@ -1584,12 +1584,17 @@ $("#sx_path").addEventListener("keydown", e => { if (e.key === "Enter") fbOpen($
 $("#sx_bbtn").onclick = () => { const h = $("#sx_fb").classList.toggle("hide"); if (!h && !FB.dir) fbOpen(""); };
 $("#sx_bclose").onclick = () => $("#sx_fb").classList.add("hide");
 function sxPick(id, keepOpen){
+  if (SX.timer) { SX.timer = null; $("#sx_play").textContent = "Play"; }
   SX.step = 0; SX.pick = null; $("#sx_cell").textContent = ""; ["i0","i1","j0","j1","k0","k1"].forEach(k => $("#sx_" + k).value = "");
   $("#sx_cur").textContent = id; $("#sx_cur").title = id; if (!keepOpen) $("#sx_fb").classList.add("hide");
   if ([...$("#sx_run").options].some(o => o.value === id)) $("#sx_run").value = id; else $("#sx_run").value = "";
   sxOpen(id);
 }
-$("#sx_prop").onchange = () => { SX.prop = $("#sx_prop").value; sxField(); };
+$("#sx_prop").onchange = async () => {   // keeps playing on the new property, from the same report step
+  const was = !!SX.timer; SX.timer = null; SX.prop = $("#sx_prop").value;
+  await sxField();
+  if (was) { if (SX.meta.dynamic.includes(SX.prop)) $("#sx_play").click(); else $("#sx_play").textContent = "Play"; }
+};
 $("#sx_step").oninput = () => { SX.step = +$("#sx_step").value; clearTimeout(SX.st); SX.st = setTimeout(sxField, 60); };
 $("#sx_play").onclick = () => {
   if (SX.timer) { SX.timer = null; $("#sx_play").textContent = "Play"; sxField(); return; }
