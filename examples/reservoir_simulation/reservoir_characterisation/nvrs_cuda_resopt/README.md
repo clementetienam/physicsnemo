@@ -211,7 +211,7 @@ champion is chosen in the simulator. The defaults are now model error on, no bia
 $`0.05\,C_m`$ (`areki_model_error_scale`), SMC at full $`C_m`$ with 12 temperatures. A 25-temperature SMC with
 five larger pCN moves per temperature kept its particles diverse but reached only $`t = 0.81`$ in 100 minutes, with a
 mean of 0.160 in NVRS-CUDA and rock no better (PERM $`R^2`$ 0.24, PORO $`R^2`$ −0.11), so 12 temperatures stays the
-default. Well placement on the winner's mean model is running.
+default. Well placement on the winner's mean model is below.
 
 **The winner, aREKI with $`C_d + 0.05\,C_m`$.** Its posterior ensemble (blue) against the true data (red dots); the dashed
 line ends the assimilated history, and the rates after it are predicted, not fitted.
@@ -251,6 +251,31 @@ With $`C_m`$ every one of the 21 active layers is closer to the truth, in both f
 
 ![rock layer by layer](surrogate/docs_figs/dec2026/hm_cms_rock_layers.png)
 
+The three mean models beside the prior mean and the truth. With $`C_m`$ the high-permeability bodies and the
+high-porosity band of the true field come back; without it the mean grows stripes the truth does not have, and the
+SMC mean stays close to the smooth prior.
+
+![permeability means](surrogate/docs_figs/dec2026/hm_mean_fields_perm.png)
+
+![porosity means](surrogate/docs_figs/dec2026/hm_mean_fields_poro.png)
+
+The same permeability as ln k, layer by layer, in the five layers where the true field has most of its high values
+(each map tilted back 45 degrees, one colour scale): the truth on top, then the three matched means. The $`C_m`$ mean puts the high-permeability bodies where the truth has them, with lower
+peaks as an ensemble mean should.
+
+![permeability by layer](surrogate/docs_figs/dec2026/hm_layers_tilt_perm.png)
+
+The rates of the three mean models, each run in NVRS-CUDA, against the true data: field total and the three largest
+producers. Pooled $`R^2`$ over all 22 producers and 247 steps:
+
+| mean model | WOPR | WWPR | WGPR |
+|---|---|---|---|
+| **aREKI + 0.05 $`C_m`$** | **0.958** | 0.813 | **0.963** |
+| aREKI, no $`C_m`$ | 0.934 | 0.804 | 0.952 |
+| SMC + $`C_m`$ | 0.952 | **0.840** | 0.960 |
+
+![rates of the three means](surrogate/docs_figs/dec2026/hm_mean_rates.png)
+
 **Well placement.** Four producers and two injectors are placed and their rates set on the matched model,
 GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
 gain over the history wells alone,
@@ -259,8 +284,26 @@ gain over the history wells alone,
 \Delta\text{NPV} = \sum_n \frac{\Delta t_n}{(1+r)^{t_n/365}}\Bigl(p_o \Delta Q_o - c_w \Delta Q_w - c_{wi} \Delta Q_{wi}\Bigr) - C_{\text{capex}} .
 ```
 
+<!-- (2026-12-17) on the mean without C_m:
 89 runs (45 min, 82 s each) found no plan that pays: the best loses 295 M\$, because the new wells' oil
 (their own NPV 454 M\$ before 170 M\$ of capex) is mostly oil the field would have produced anyway.
+-->
+On the mean of aREKI with $`C_D + 0.05\,C_m`$, 104 runs (36.5 min, 53 s each on two GPUs) found a plan that **adds
+156.2 M\$** to the field (17,444.0 to 17,600.2 M\$), within the water limits (peak 9,491 of 9,500 sm³/day produced).
+On the mean without $`C_m`$ the same search found no plan that pays: the best lost 295.4 M\$, because on that rock the
+new wells mostly took oil the field would have produced anyway. Same economics, bounds and search; only the rock
+differs, so the development decision depends on the history match.
+
+| well | type | i | j | layers | control |
+|---|---|---|---|---|---|
+| P1 | producer | 29 | 30 | 1 | oil 1,479 sm³/day, BHP 150 bar |
+| P2 | producer | 39 | 102 | 14-15 | oil 2,165 sm³/day |
+| P3 | producer | 30 | 94 | 1-16 | oil 787 sm³/day |
+| P4 | producer | 29 | 11 | 5-16 | oil 5,314 sm³/day |
+| I1 | injector | 40 | 65 | 7-8 | 1,633 sm³/day |
+| I2 | injector | 6 | 14 | 14-15 | 8,000 sm³/day |
+
+![placement on the C_m mean](surrogate/docs_figs/dec2026/place_cms.png)
 
 **Status of the adjoints.** The NVRS-CUDA control adjoint and rock adjoint run (one backward pass after the
 forward) but do not yet pass their finite-difference gradient checks; until they do, placement and the
