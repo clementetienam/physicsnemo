@@ -43,9 +43,9 @@ def load(csv):
 
 
 t, TRUE = load(SUR / "TRUE_MODEL_NVRS" / "RSM_FVM.csv")
-RUNS = [("aREKI + 0.05 $C_M$", hm_dir("AREKI_CMS") / "COMPETITION/NVRS/aREKI_mean/RSM_FVM.csv", "#1f5fbf", "-", 2.2),
-        ("aREKI, no $C_M$", hm_dir("INSIDE") / "COMPETITION/NVRS/aREKI_mean/RSM_FVM.csv", "#ff7f0e", "--", 1.8),
-        ("SMC + $C_M$", hm_dir("SMC_CM") / "COMPETITION/NVRS/SMC_mean/RSM_FVM.csv", "#2ca02c", "-.", 1.8)]
+RUNS = [("aREKI + 0.05 $C_M$", hm_dir("AREKI_CMS") / "COMPETITION/NVRS/aREKI_mean/RSM_FVM.csv", "#1f5fbf", "-", 1.3),
+        ("aREKI, no $C_M$", hm_dir("INSIDE") / "COMPETITION/NVRS/aREKI_mean/RSM_FVM.csv", "#ff7f0e", "--", 1.1),
+        ("SMC + $C_M$", hm_dir("SMC_CM") / "COMPETITION/NVRS/SMC_mean/RSM_FVM.csv", "#2ca02c", "-.", 1.1)]
 SIM = {}
 for name, csv, *_ in RUNS:
     tt, d = load(csv)
@@ -68,8 +68,9 @@ for r, (q, (_, _, ylab)) in enumerate(Q.items()):
            [(WELLS[w], TRUE[q][:, w], {k: v[q][:, w] for k, v in SIM.items()}) for w in top]
     for c, (title, y, sims) in enumerate(cols):
         ax = axs[r, c]
-        ax.plot(t, y, color="red", lw=0.8, zorder=4)
-        ax.plot(t, y, "o", color="red", ms=2.6, zorder=5, label="true")
+        # (user 2026-12-17: red too thick) thin line, small sparse dots, under the model lines
+        ax.plot(t, y, color="red", lw=0.4, alpha=0.7, zorder=2)
+        ax.plot(t, y, "o", color="red", ms=1.6, markevery=3, alpha=0.8, zorder=2, label="true")
         for name, _, col, ls, lw in RUNS:
             ax.plot(t, sims[name], color=col, ls=ls, lw=lw, label=name, zorder=3)
         ax.axvline(T_ASSIM, color="k", ls="--", lw=1.0)
@@ -80,7 +81,9 @@ for r, (q, (_, _, ylab)) in enumerate(Q.items()):
         if r == 2:
             ax.set_xlabel("time (days)")
 h, l = axs[0, 0].get_legend_handles_labels()
-fig.legend(h, l, loc="upper center", ncol=4, fontsize=13, frameon=False)
+leg = fig.legend(h, l, loc="upper center", ncol=4, fontsize=13, frameon=False, markerscale=3)
+for ln in leg.get_lines():
+    ln.set_linewidth(2.5)
 fig.tight_layout(rect=(0, 0, 1, 0.95))
 fig.savefig(OUT / "hm_mean_rates.png", dpi=110)
 fig.savefig(OUT / "hm_mean_rates.pdf")
