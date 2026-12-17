@@ -2002,10 +2002,24 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     # the caller passes (prior, posterior) as (E12, E11): name them so, panel 1 = prior, panel 2 = posterior
     E11, E12 = np.asarray(E12, float).ravel(), np.asarray(E11, float).ravel()
     N         = int(to_numpy(N))
-    E11       = to_numpy(E11).reshape(N)
-    E12       = to_numpy(E12).reshape(N)
-    mean_cost = np.vstack(to_numpy(mean_cost)).reshape(-1)
-    best_cost = np.vstack(to_numpy(best_cost)).reshape(-1)
+    # E11       = to_numpy(E11).reshape(N)
+    # E12       = to_numpy(E12).reshape(N)
+    # mean_cost = np.vstack(to_numpy(mean_cost)).reshape(-1)
+    # best_cost = np.vstack(to_numpy(best_cost)).reshape(-1)
+    # (2026-12-17) a sampler run alone can arrive without a per-member prior (one value) or without an
+    # iteration history: plot what there is, never stop the HM's outputs over a figure
+    def _per_member(a):
+        a = np.asarray(to_numpy(a) if a is not None else np.nan, float).ravel()
+        return a if a.size == N else np.full(N, np.nan)
+    E11, E12 = _per_member(E11), _per_member(E12)
+    def _hist(c):
+        try:
+            return np.vstack(to_numpy(c)).reshape(-1).astype(float) if c is not None and len(c) else np.zeros(0)
+        except Exception:
+            return np.zeros(0)
+    mean_cost, best_cost = _hist(mean_cost), _hist(best_cost)
+    if best_cost.size != mean_cost.size:
+        best_cost = np.full(mean_cost.size, np.nan)
 
     reali  = np.arange(1, N + 1)
     timezz = np.arange(1, mean_cost.shape[0] + 1)
@@ -2043,11 +2057,17 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     # ── helper: bar + scatter panel — independent y-axis per panel ───────────
     def bar_panel(ax, values, color, title):
         """Each panel scales to its own data — no shared ymax."""
+        if not np.isfinite(values).any():
+            ax.text(0.5, 0.5, "not recorded for this method", transform=ax.transAxes, ha="center", va="center",
+                    fontsize=13, fontweight="bold", color="#888888")
+            ax.set_title(title, fontsize=13, fontweight="bold", pad=10); ax.set_xlim(0.5, N + 0.5)
+            ax.spines[["top", "right"]].set_visible(False)
+            return
         ax.bar(reali, values, color=color, width=0.75,
                edgecolor="white", linewidth=0.6, zorder=3, alpha=0.88)
         ax.scatter(reali, values, s=20, color=CLR_SCATTER, zorder=5)
 
-        mean_val = np.mean(values)
+        mean_val = np.nanmean(values)
         ax.axhline(mean_val, color=CLR_SCATTER, linestyle="--",
                    linewidth=1.4, alpha=0.75,
                    label=f"Mean = {mean_val:.4f}")
@@ -2061,7 +2081,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
         ax.set_ylabel("RMSE",         fontsize=16, fontweight="bold", labelpad=6)
         ax.set_title(title,           fontsize=13, fontweight="bold", pad=10)
         ax.set_xlim(0.5, N + 0.5)
-        ax.set_ylim(bottom=0, top=values.max() * 1.15)
+        ax.set_ylim(bottom=0, top=np.nanmax(values) * 1.15)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=10))
         ax.yaxis.set_major_locator(MaxNLocator(6))
         ax.tick_params(which="both", length=4, labelsize=14)
@@ -2088,16 +2108,18 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     bar_panel(ax2, E12, CLR_FINAL,
               "Posterior ensemble (green): data RMSE of each member")
     # same y range on both, so the two panels compare by eye
-    _ytop = max(float(np.max(E11)), float(np.max(E12))) * 1.15
+    _fin = np.concatenate([E11[np.isfinite(E11)], E12[np.isfinite(E12)]])
+    _ytop = (float(np.max(_fin)) if _fin.size else 1.0) * 1.15
     ax1.set_ylim(0, _ytop)
     ax2.set_ylim(0, _ytop)
 
     # improvement annotation
-    mean_init  = np.mean(E11)
-    mean_final = np.mean(E12)
+    mean_init  = np.nanmean(E11) if np.isfinite(E11).any() else np.nan
+    mean_final = np.nanmean(E12) if np.isfinite(E12).any() else np.nan
     pct_improv = (mean_init - mean_final) / (mean_init + 1e-12) * 100.0
     sign       = "↓" if pct_improv > 0 else "↑"
-    ax2.annotate(
+    if np.isfinite(pct_improv):
+      ax2.annotate(
         f"{sign} {abs(pct_improv):.1f}% mean {'improvement' if pct_improv > 0 else 'degradation'}",
         # xy=(0.50, 0.97), xycoords="axes fraction",
         # ha="center", va="top",
@@ -2112,6 +2134,10 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
 
     # ── Panel 3: cost evolution ───────────────────────────────────────────────
     ax3 = fig.add_subplot(gs[1, :])
+    if mean_cost.size == 0:  # no iteration history (a sampler run alone): a note, not a crash
+        mean_cost = np.array([np.nan]); best_cost = np.array([np.nan]); timezz = np.array([1])
+        ax3.text(0.5, 0.5, "no iteration history for this method (see its own trace)", transform=ax3.transAxes,
+                 ha="center", va="center", fontsize=13, fontweight="bold", color="#888888")
 
     ax3.fill_between(timezz, mean_cost, best_cost,
                      alpha=0.15, color=CLR_MEAN, label="_nolegend_")
@@ -2135,7 +2161,7 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     ax3.set_title("Data RMSE evolution (mean and best member)",
                   fontsize=14, fontweight="bold", pad=10)
     ax3.set_xlim(timezz[0] - 0.3, timezz[-1] + 0.3)
-    ax3.set_ylim(bottom=0, top=mean_cost.max() * 1.15)
+    ax3.set_ylim(bottom=0, top=(np.nanmax(mean_cost) if np.isfinite(mean_cost).any() else 1.0) * 1.15)
     ax3.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=10))
     ax3.yaxis.set_major_locator(MaxNLocator(6))
     ax3.tick_params(which="both", length=4, labelsize=14)
@@ -2152,8 +2178,8 @@ def Plot_Histogram_now(N, E12, E11, mean_cost, best_cost, oldfolder):
     # fig.suptitle(..., y=1.02): with constrained_layout a fixed y put it over the panel titles
     fig.suptitle(
         f"History matching: data RMSE per member, prior vs posterior  ({N} members)\n"
-        f"prior mean {mean_init:.4f}  →  posterior mean {mean_final:.4f}  "
-        f"({abs(pct_improv):.1f}% {sign_label})",
+        + (f"prior mean {mean_init:.4f}  →  posterior mean {mean_final:.4f}  ({abs(pct_improv):.1f}% {sign_label})"
+         if np.isfinite(pct_improv) else f"posterior mean {mean_final:.4f}"),
         fontsize=15, fontweight="bold",
     )
 

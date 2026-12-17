@@ -814,4 +814,5 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             pickle.dump(model_m, f)
     summary["_z_mean_champion"] = z_m   # not in competition.json (written above); the HM's MEAN
     summary["_overall"] = overall        # BEST or MEAN: which one CHAMPION_RESERVOIR_MODEL holds
+    summary["_prior_G"] = _G0            # (2026-12-17) the prior's forward, for the prior panel when a sampler runs alone
     return z_ch, ent[bob]["Z"], summary

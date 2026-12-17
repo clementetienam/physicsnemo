@@ -853,6 +853,7 @@ def run_history_matching_loop(
     tinumeanprior = tinubestprior = best_cost_mean = best_cost_best = None
     cc_ini = None
     _PRIOR_SIM = []    # (prior forward (N, n_d), its data) from the main loop's first iteration
+    _PRIOR_RMSE = []   # (2026-12-17) per-member prior RMSE from the competition, when the main loop did not run
     _BEST_IT = {}      # per Norne loop ("main", "aREKI", "ESMDA"): its best forwarded ensemble so far
     _CUR_LOOP = ["main"]
     _ESMDA_SCHED = {}  # per loop: ES-MDA's geometric α schedule, set at its first iteration
@@ -1160,6 +1161,15 @@ def run_history_matching_loop(
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
         )
+        # (2026-12-17) a sampler run alone (SMC, pCN, MCMC): no main-loop prior, so the prior panel of
+        # Cost_Function.png takes the competition's prior forward (same members, same data)
+        try:
+            if not _PRIOR_SIM and isinstance(_comp_out[2], dict) and _comp_out[2].get("_prior_G") is not None:
+                _g0 = np.asarray(_comp_out[2]["_prior_G"], np.float64)
+                _PRIOR_RMSE.append((np.linalg.norm(_g0 - np.asarray(_d, np.float64).ravel()[None, :], axis=1)
+                                    / np.asarray(_d).size).reshape(-1, 1))
+        except Exception as _ex:
+            logger.info(f"  prior RMSE per member not taken from the competition ({type(_ex).__name__}: {_ex})")
         # the champion saved as BEST/MEAN_RESERVOIR_MODEL are (ensemble_results.py, the Norne way): rock
         # PERM/PORO/FAULT plus the surrogate's PRESSURE (bar), SWAT, SOIL, SGAS and Simulated_data_plots,
         # so well placement reads the matched model's states.  Every rank runs the forward (it is
@@ -1301,7 +1311,7 @@ def run_history_matching_loop(
         # the prior's per-member data RMSE from its forward with today's data (mask, scaling), the same
         # measure as the posterior panel; the loop's cc_ini could come from a different data set
         (np.linalg.norm(_PRIOR_SIM[0][0] - _PRIOR_SIM[0][1][None, :], axis=1) / _PRIOR_SIM[0][1].size).reshape(-1, 1)
-        if _PRIOR_SIM else cc_ini,
+        if _PRIOR_SIM else (_PRIOR_RMSE[0] if _PRIOR_RMSE else cc_ini),
         ensemble_dict,
         base_k,
         base_p,
