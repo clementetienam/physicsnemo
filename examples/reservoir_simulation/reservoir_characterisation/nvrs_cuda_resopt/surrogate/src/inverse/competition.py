@@ -363,6 +363,12 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
     b = R.mean(0)
     U = (R - b).T / np.sqrt(max(R.shape[0] - 1, 1))          # (n_d, n)
     var = np.var(R, axis=0, ddof=1) if R.shape[0] > 1 else np.zeros_like(b)
+    # (user 2026-12-17) model_error_scale s: C_m -> s C_m (default 1)
+    _s = float(cfg.get("model_error_scale", 1.0))
+    if _s != 1.0:
+        var = _s * var
+        U = np.sqrt(_s) * U
+        log(f"  model error: C_m scaled by {_s:g} (model_error_scale)")
     Dd = Cd + lam * var                                       # diagonal part of C_d + C_m
     U = np.sqrt(1.0 - lam) * U
     DiU = U / Dd[:, None]

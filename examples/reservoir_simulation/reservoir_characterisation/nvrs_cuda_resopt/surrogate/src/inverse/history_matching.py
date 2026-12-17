@@ -509,6 +509,13 @@ def run_history_matching_loop(
             if dist.rank == 0:
                 logger.info("  model error in aREKI: bias not used (model_error_bias No), C = C_d + C_m only")
         var = np.var(R, axis=0, ddof=1)
+        # (user 2026-12-17) model_error_scale s: C_m -> s C_m (s < 1 lets aREKI fit tighter; default 1)
+        _s = float(_cs.get("model_error_scale", 1.0))
+        if _s != 1.0:
+            var = _s * var
+            Rc = np.sqrt(_s) * Rc
+            if dist.rank == 0:
+                logger.info(f"  model error in aREKI: C_m scaled by {_s:g} (model_error_scale)")
         cd = np.asarray(_to_np(CDd), np.float64)
         cd = np.diag(cd) if cd.ndim == 2 else cd.ravel()
         C = np.diag(cd + lam * var) + (1.0 - lam) * (Rc.T @ Rc) / max(R.shape[0] - 1, 1)
