@@ -25,6 +25,7 @@ RES = SUR / "RESULTS"
 OUT = RES / "HM_BAYES"; OUT.mkdir(parents=True, exist_ok=True)
 REP = H / "reports"; REP.mkdir(parents=True, exist_ok=True)
 RUNS = [("aREKI", "INSIDE", "#2ca02c"), ("SMC", "SMC", "#1f5fbf"), ("SMC + model error", "SMC_ME", "#ff7f0e"),
+        ("aREKI + model error", "AREKI_ME", "#e377c2"),
         ("pCN", "PCN", "#9467bd"), ("MCMC", "MCMC", "#8c564b")]
 def HD(tag):
     """(user 2026-12-17) a sampler's results in HM_RESULTS/<method>; aREKI in HM_RESULTS_INSIDE; older runs HM_RESULTS_<method>."""
@@ -145,7 +146,7 @@ fig_fan = png(fig)
 # (user 2026-12-17) aREKI mean against SMC mean: permeability beside the truth, and the three rates of every
 # producer with three curves each (true data, aREKI mean, SMC mean)
 import gzip, pickle, sys
-CMP = [n for n in ("aREKI", "SMC", "SMC + model error") if n in S]
+CMP = [n for n in ("aREKI", "SMC", "SMC + model error", "aREKI + model error") if n in S]
 TAGS = dict((r[0], r[1]) for r in RUNS)
 
 
@@ -179,7 +180,7 @@ try:
         fields.append((lab, "jet", v.reshape((nx, ny, nz), order="F")))
     if fields:
         fp = OUT / "PERM_AREKI_SMC.png"
-        norne3d.rock_grid(str(fp), "PERM (mD): true, " + ", ".join(f"{n} mean" for n in CMP), fields, ncols=(2 if len(fields) == 4 else len(fields)), shared=True, unit="mD")
+        norne3d.rock_grid(str(fp), "PERM (mD): true, " + ", ".join(f"{n} mean" for n in CMP), fields, ncols=(2 if len(fields) == 4 else 3 if len(fields) >= 5 else len(fields)), shared=True, unit="mD")
         # norne3d relabels every later Matplotlib text ("NVRS-CUDA" -> "surrogate", for its compare panels):
         # switch that off, or the NVRS-CUDA panels below are titled "surrogate"
         import ablation_compare as _ac
@@ -188,8 +189,8 @@ try:
 except Exception as ex:
     fig_perm = f"<p>Permeability figure not made ({type(ex).__name__}: {ex}).</p>"
 
-CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e"}
-_CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange"}
+CCOL = {"aREKI": "#2ca02c", "SMC": "#1f5fbf", "SMC + model error": "#ff7f0e", "aREKI + model error": "#e377c2"}
+_CN = {"aREKI": "green", "SMC": "blue", "SMC + model error": "orange", "aREKI + model error": "pink"}
 _leg = "true data (red), " + ", ".join(f"{n} mean ({_CN[n]})" for n in CMP)
 QU = {"WOPR": "sm3/day", "WWPR": "sm3/day", "WGPR": "sm3/day"}
 fig_rates = {}

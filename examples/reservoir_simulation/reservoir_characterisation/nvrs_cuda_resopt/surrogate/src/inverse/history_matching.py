@@ -473,6 +473,57 @@ def run_history_matching_loop(
     # ─────────────────────────────────────────────────────────────────────────
     _PRIOR_PLOTTED = []  # the prior plots are drawn by the first loop only
 
+    # (user 2026-12-17) aREKI with model error, the approximation-error approach as the samplers use it:
+    # d - b in the update and the misfit, C = C_d + C_m in place of C_d, the data perturbations drawn
+    # from C.  b and C_m from the residuals saved in RESULTS/MODEL_ERROR/model_error.npz (NVRS-CUDA minus
+    # surrogate on the held-out members); competition_settings.model_error "Yes".  Tables, the competition
+    # and the NVRS-CUDA checks keep the plain data.
+    _ME = {}
+
+    def _me_setup(True_data):
+        if "done" in _ME:
+            return _ME.get("v")
+        _ME["done"] = True
+        _cs = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
+        if str(_cs.get("model_error", "No")).lower() not in ("yes", "true", "1"):
+            return None
+        f_ = to_absolute_path("../RESULTS/MODEL_ERROR/model_error.npz")
+        n_d = int(np.asarray(True_data).size)
+        if not os.path.exists(f_):
+            if dist.rank == 0:
+                logger.info(f"  model error: {f_} not found; aREKI runs with C_d alone")
+            return None
+        z_ = np.load(f_)
+        R = np.asarray(z_["R"], np.float64)
+        if R.shape[1] != n_d:
+            if dist.rank == 0:
+                logger.info(f"  model error: residuals have {R.shape[1]} data, this run {n_d}; aREKI runs with C_d alone")
+            return None
+        lam = float(z_["lam"]) if "lam" in z_.files else 0.5
+        b = R.mean(0)
+        Rc = R - b
+        var = np.var(R, axis=0, ddof=1)
+        cd = np.asarray(_to_np(CDd), np.float64)
+        cd = np.diag(cd) if cd.ndim == 2 else cd.ravel()
+        C = np.diag(cd + lam * var) + (1.0 - lam) * (Rc.T @ Rc) / max(R.shape[0] - 1, 1)
+        Ct = torch.as_tensor(C, dtype=torch.float64, device=device)
+        w, V = torch.linalg.eigh(Ct)
+        w = torch.clamp(w, min=float(w.max()) * 1e-12)
+        isq = (V * w.rsqrt()) @ V.T
+        g_ = np.random.default_rng(int(getattr(cfg.custom, "seed", 12345)) + 17)
+        pert = (np.asarray(perturbations, np.float64)
+                + np.sqrt(1.0 - lam) * (Rc.T / np.sqrt(max(R.shape[0] - 1, 1))) @ g_.standard_normal((R.shape[0], Ne))
+                + np.sqrt(lam * var)[:, None] * g_.standard_normal((n_d, Ne)))
+        _ME["v"] = dict(b=torch.as_tensor(b, dtype=torch.float32, device=device),
+                        C=Ct.to(torch.float32), isq=isq.to(torch.float32),
+                        d=(np.asarray(True_data, np.float64).reshape(-1, 1) - b[:, None]),
+                        pert=pert.astype(np.float32))
+        if dist.rank == 0:
+            logger.info(f"  model error in aREKI: {R.shape[0]} residuals, bias |b| / n_d {np.linalg.norm(b) / n_d:.4f}, "
+                        f"mean C_m diagonal {np.mean(lam * var + (1 - lam) * np.sum(Rc ** 2, 0) / max(R.shape[0] - 1, 1)) / np.mean(cd):.3g} "
+                        f"x the mean C_d; C = C_d + C_m, C^-1/2 by eigendecomposition; d - b in the update")
+        return _ME["v"]
+
     def _run_one_iteration(iteration_count, iteration_converged,
                            ensemble, ensemblep, ensemblef,
                            tinumeanprior, tinubestprior,
@@ -604,6 +655,10 @@ def run_history_matching_loop(
         CDd_t        = torch.as_tensor(CDd,          dtype=torch.float32, device=device)
         Dd           = True_dataa.repeat(1, Ne)
         simDatafinal = torch.as_tensor(simDatafinal, dtype=torch.float32, device=device)
+        _me = _me_setup(True_data) if alpha_fixed is None else None   # aREKI only
+        if _me is not None:
+            CDd_t = _me["C"]
+            Dd = Dd - _me["b"].reshape(-1, 1)
 
         # ── data mismatch and α ───────────────────────────────────────────────
         yyy         = 0.5 * (Dd - simDatafinal).T @ torch.linalg.inv(CDd_t) @ (Dd - simDatafinal)
@@ -707,8 +762,11 @@ def run_history_matching_loop(
         for key, Y in overall.items():
             if dist.rank == 0:
                 logger.debug(f"  Processing key: {key}")
-            upd = kalman_fn(Y, simDatafinal, CDd_t, alpha,
-                            device, perturbations, True_data, Ne, dist)
+            # upd = kalman_fn(Y, simDatafinal, CDd_t, alpha,
+            #                 device, perturbations, True_data, Ne, dist)
+            upd = (kalman_fn(Y, simDatafinal, CDd_t, alpha, device, perturbations, True_data, Ne, dist)
+                   if _me is None else
+                   kalman_fn(Y, simDatafinal, CDd_t, alpha, device, _me["pert"], _me["d"], Ne, dist, inv_sqrt=_me["isq"]))
             if (
                 Do_parametrisation == "No"
                 and do_localisation == "Yes"

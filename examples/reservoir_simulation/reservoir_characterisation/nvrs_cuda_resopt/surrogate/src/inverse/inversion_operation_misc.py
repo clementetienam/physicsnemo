@@ -453,7 +453,7 @@ def pinvmatt(A, tol=0):
     return Vt.t().to(device), X.to(device), U.to(device)
 
 def Get_Kalman_Gain_EKI(
-    Y, simDatafinal, CDd, alpha, device, pertubations, True_data, Ne, dist,
+    Y, simDatafinal, CDd, alpha, device, pertubations, True_data, Ne, dist, inv_sqrt=None,
 ):
     """Compute ensemble Kalman update term given data covariance and alpha.
 
@@ -477,8 +477,15 @@ def Get_Kalman_Gain_EKI(
     Cdd_anom  = S      / sqrt_Ne_1
     Cydd_anom = yprime / sqrt_Ne_1
 
-    GDT     = Cdd_anom.t() @ torch.linalg.inv(CDd).sqrt()
-    inv_CDd = torch.linalg.inv(CDd).sqrt()
+    # GDT     = Cdd_anom.t() @ torch.linalg.inv(CDd).sqrt()
+    # inv_CDd = torch.linalg.inv(CDd).sqrt()
+    # (2026-12-17) inv(CDd).sqrt() is the elementwise root, right only for a diagonal CDd; with model error
+    # (C_d + C_m, not diagonal) the caller passes the symmetric C^-1/2
+    if inv_sqrt is None:
+        inv_CDd = torch.linalg.inv(CDd).sqrt()
+    else:
+        inv_CDd = torch.as_tensor(inv_sqrt, dtype=torch.float32, device=device)
+    GDT     = Cdd_anom.t() @ inv_CDd
     Cdd     = GDT.t() @ GDT
     Cyd     = Cydd_anom @ GDT
 
