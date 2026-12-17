@@ -174,6 +174,10 @@ try:
     if fields:
         fp = OUT / "PERM_AREKI_SMC.png"
         norne3d.rock_grid(str(fp), "PERM (mD): true, aREKI mean, SMC mean", fields, ncols=len(fields), shared=True, unit="mD")
+        # norne3d relabels every later Matplotlib text ("NVRS-CUDA" -> "surrogate", for its compare panels):
+        # switch that off, or the NVRS-CUDA panels below are titled "surrogate"
+        import ablation_compare as _ac
+        _ac._RELABEL[:] = []
         fig_perm = "<img style='max-width:100%' src='data:image/png;base64," + base64.b64encode(fp.read_bytes()).decode() + "'>"
 except Exception as ex:
     fig_perm = f"<p>Permeability figure not made ({type(ex).__name__}: {ex}).</p>"
