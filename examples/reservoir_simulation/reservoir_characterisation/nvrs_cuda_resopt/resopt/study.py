@@ -435,6 +435,7 @@ class Study:
                 "--J", str(a.get("J", 3)), "--K", str(a.get("K", 4)),
                 "--horizon-frac", str(a.get("horizon_frac", 1.0)), "--device", str(_device()),
                 "--lr", str(a.get("lr", 5e-4)), "--lr-final", str(a.get("lr_final", 5e-5)),
+                "--lr-scaling", str(a.get("lr_scaling", "batch")), "--lr-ref-batch", str(a.get("lr_ref_batch", 4)),
                 "--phys-trust", str(a.get("phys_trust", 0.1)),
                 # physics weight: learned (uncertainty) or gradient (balanced against the data gradient)
                 "--phys-weighting", str(a.get("phys_weighting", "learned")).lower(),

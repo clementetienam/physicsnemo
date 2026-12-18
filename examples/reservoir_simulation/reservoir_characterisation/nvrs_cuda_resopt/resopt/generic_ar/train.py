@@ -518,6 +518,13 @@ def main(argv=None):
     ap.add_argument("--lr", type=float, default=5e-4,
                     help="AdamW learning rate.  Norne: 1e-3 at batch 16 (100 samples); sqrt batch scaling to the "
                          "AUTO unroll's batch of 4 runs gives 5e-4")
+    ap.add_argument("--lr-scaling", choices=["batch", "none"], default="batch",
+                    help="batch: --lr and --lr-final are the rates at a global batch of --lr-ref-batch "
+                         "trajectories; the run uses lr x sqrt(GPUs x batch-runs / lr-ref-batch), so a smaller "
+                         "batch or more GPUs cannot push the rate too high (a batch of 8 on 4 GPUs at an "
+                         "unscaled rate diverged in the Shell Tau port).  none: --lr as written")
+    ap.add_argument("--lr-ref-batch", type=int, default=4,
+                    help="global batch (GPUs x --batch-runs) the --lr default was tuned for: one GPU, 4 runs")
     ap.add_argument("--lr-final", type=float, default=5e-5,
                     help="learning rate at the last step: exponential decay lr -> lr_final over the whole run "
                          "(Norne's YAML 0.95 / 1000 steps is never applied there -- its gamma = 1.0)")
@@ -861,6 +868,16 @@ def main(argv=None):
         vdata = [(r, *tens(r)) for r, *_ in vdata]
         a.lr *= 0.3  # fine-tune: a full one-cycle peak would undo what the warm start knows
         print(f"  warm start from {a.init} (lr {a.lr:.2e})")
+    # 2026-12-18: learning rate scaled to the global batch (as the Shell Tau port), one rule for one
+    # GPU and for DDP; lr_final scales with it so the decay keeps its shape
+    if a.lr_scaling == "batch":
+        _gb = world * int(a.batch_runs)
+        _fac = math.sqrt(_gb / max(1, int(a.lr_ref_batch)))
+        if _fac != 1.0 and rank == 0:
+            logger.info(f"learning rate {a.lr * _fac:.2e} = {a.lr:.2e} x sqrt({world} GPU x {a.batch_runs} runs / "
+                        f"{a.lr_ref_batch}); final {a.lr_final * _fac:.2e}")
+        a.lr *= _fac
+        a.lr_final *= _fac
     phys = None
     if a.w_phys > 0:
         from .physics import Physics
