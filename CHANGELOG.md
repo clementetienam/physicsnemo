@@ -73,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trains ISLA on SHIFT-SUV with the faces of its CFD box as boundaries, through
   the new model-config key `dataset_prepend_transforms`. Other models' SHIFT-SUV
   samples are unchanged.
+- Unified external aero recipe: the new `isla_surface_highlift` config trains
+  ISLA on HiLift with its hemisphere far field as `inlet` and `outlet`, built
+  from constants and split by each case's freestream. Other models' HiLift
+  samples are unchanged.
 - Adds `physicsnemo.optim.ExponentialMovingAverage`, an average of a model's
   weights over a fixed number of steps (`decay`) or a fixed fraction of the run
   so far (`relative_std`), that checkpoints as a file of its own next to the
@@ -87,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified external aero recipe: trains Transolver and GeoTransolver on the
   converted AirfRANS cases (`dataset=airfrans_volume`). Since the speed varies
   per case, they read the freestream direction and the standardized speed.
+- Unified external aero recipe: a dataset file's `metric_spatial_dims` caps the
+  per-axis metric keys. AirfRANS sets it to 2, since a relative error of its zero
+  z velocity is meaningless.
 - `physicsnemo.metrics.cae.surface_forces.surface_force_moment_coefficients`
   integrates surface pressure and skin-friction coefficients into drag, lift,
   side and moment coefficients on a `physicsnemo.mesh` surface, on the device.
