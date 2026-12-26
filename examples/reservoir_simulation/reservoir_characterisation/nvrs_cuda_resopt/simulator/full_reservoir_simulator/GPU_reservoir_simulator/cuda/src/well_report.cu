@@ -1427,6 +1427,18 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
         }
       }
       const double xbhp = limited_x ? ceiling : 0.5 * (lo + hi);
+      // At the pressure limit the surface rate is the unknown, not the BHP.
+      // Mixing the full request into the wellbore stream would inject a
+      // composition the well never received, so find the rate it can take.
+      if (limited_x) {
+        double tlo = 0.0, thi = target_total;
+        for (int it = 0; it < 40; ++it) {
+          target_total = 0.5 * (tlo + thi);
+          target_common[target_eq] = target_total;
+          if (evaluate_crossflow(xbhp, mix, false) < 0.0) thi = target_total;
+          else tlo = target_total;
+        }
+      }
       evaluate_crossflow(xbhp, mix, true);
 
       double well_D[9] = {};
@@ -1534,7 +1546,11 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
         net_component[1] += (double)k.qw_inj;
         net_component[2] += (double)k.qg_inj;
         k.mix_o = mix[0]; k.mix_w = mix[1]; k.mix_g = mix[2];
-        if (!limited_x) {
+        // A well at its pressure limit has a fixed BHP, so it adds no well
+        // equation, but its rate still falls as the cell pressure rises.
+        // Leaving that derivative out made the rate explicit, and a strong
+        // injector swung between over-injection and back-flow.
+        {
           double dq_dg[3][3] = {};
           const double gh[3] = {
               std::max(1.0e-5, 1.0e-6 * std::fabs(g0[0])),
@@ -1573,7 +1589,7 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
             const double rhs[3] =
                 {-dq_du[0][v], -dq_du[1][v], -dq_du[2][v]};
             double dg[3] = {};
-            solve_D(rhs, dg);
+            if (!limited_x) solve_D(rhs, dg);
             for (int mode = 0; mode < well_modes; ++mode)
               k.inj_dgdu[3 * mode + v] = (Real)dg[mode];
           }
@@ -1584,7 +1600,7 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
                   (Real)(scale * dq_du[eq][v]);
             for (int mode = 0; mode < well_modes; ++mode)
               k.inj_drdg[3 * eq + mode] =
-                  (Real)(-scale * dq_dg[eq][mode]);
+                  limited_x ? (Real)0 : (Real)(-scale * dq_dg[eq][mode]);
           }
           k.inj_xflow_coupled = 1;
         }
