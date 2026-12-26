@@ -268,6 +268,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "PRODBHP") S(d.prod_bhp);
     else if (k == "PRODDRAW") S(d.prod_draw_max);
     else if (k == "WELLXFLOW") I(d.well_crossflow);
+    else if (k == "WELLRESV") I(d.well_resv_region);
     else if (k == "INJBHP") S(d.inj_bhp);
     else if (k == "WELLITER") I(d.well_iter);
     else if (k == "WELLFREEZE") I(d.well_freeze);

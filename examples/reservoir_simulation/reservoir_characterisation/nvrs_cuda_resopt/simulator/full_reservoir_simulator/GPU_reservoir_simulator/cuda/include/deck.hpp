@@ -124,6 +124,7 @@ struct Deck {
   // only way to attribute a change in the comparison to this and not to
   // something else.  See include/well_control.hpp.
   int well_crossflow = 0;
+  int well_resv_region = 1;  // WELLRESV: 1 = a history RESV producer's volume is taken at region-average conditions, as its target is; 0 = at the completion cells
   // Pressure ceiling for an injector whose deck record defaults one.
   //
   // Without a ceiling the injector is a constant source: the kernel's

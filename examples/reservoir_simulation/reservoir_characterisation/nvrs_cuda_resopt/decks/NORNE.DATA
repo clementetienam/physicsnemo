@@ -164,6 +164,12 @@ PRODBHP  500
 -- Set to 1 to reproduce that run exactly.
 WELLXFLOW 2
 
+-- How a history producer on RESV measures the volume it has produced.
+-- 1: at the field's average pressure, as its target is (OPM Flow's rule).
+-- 0: at the pressure of its completion cells. Gas takes up more room there,
+-- so every well met its target early: 8 % too little gas and water on Norne.
+WELLRESV 1
+
 -- Pressure ceiling for an injector whose WCONINJE record defaults one.
 -- 600 bar = 8702 psia, which is what Norne's own records state for the
 -- wells that do give a limit.  Without it those wells inject their full

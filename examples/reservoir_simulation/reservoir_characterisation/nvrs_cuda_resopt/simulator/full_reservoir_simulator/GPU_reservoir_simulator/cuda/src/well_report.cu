@@ -2508,7 +2508,84 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
     const double q = co * (double)w.state.hist_orat +
                      cw * (double)w.state.hist_wrat +
                      cg * (double)w.state.hist_grat;
-    target[iw] = (Real)std::max(0.0, q);
+    // The control equation compares like with like: Flow converts the well's
+    // own surface rates with the same region-average algebra as the target
+    // (WellAssemble::assembleControlEqProd).  The pressure solve further down
+    // works in completion-cell volumes, SUM A_k (theta_k - pwf), and gas takes
+    // up more room in drawn-down cells, so equating that sum to the target
+    // under-delivers.  Solve Flow's equation for pwf at the current state here
+    // and hand on the completion-cell volume that goes with it.
+    double t = std::max(0.0, q);
+    if (d.well_resv_region && q > 0 && well_pvt.valid && region_p > 0) {
+      const double ft3 = (double)units::kFt3PerBbl;
+      double top = -1.0e300;
+      for (size_t ci = conn_off[iw]; ci < conn_off[iw + 1]; ++ci)
+        if (conn_acc[2 * ci] > 0)
+          top = std::max(top, conn_acc[2 * ci + 1] / conn_acc[2 * ci]);
+      // Region-average volume of the well's net surface rates at pwf; `cells`
+      // receives the same flow in completion-cell volumes.  A completion above
+      // the wellbore pressure takes back the mixture of the producing ones.
+      auto region_volume = [&](double pw, double& vcell) {
+        double z[3] = {0, 0, 0}, mix[3];
+        vcell = 0.0;
+        for (int pass = 0; pass < 2; ++pass) {
+          if (pass) {
+            const double sum = z[0] + z[1] + z[2] / ft3;
+            if (!(sum > 0)) return 0.0;
+            for (int m = 0; m < 3; ++m) mix[m] = z[m] / sum;
+          }
+          for (size_t ci = conn_off[iw]; ci < conn_off[iw + 1]; ++ci) {
+            const double A = conn_acc[2 * ci];
+            if (!(A > 0)) continue;
+            const double dd = conn_acc[2 * ci + 1] / A - pw;
+            if (!pass && dd > 0) {
+              z[0] += dd * (double)conn_scoef[3 * ci + 0];
+              z[1] += dd * (double)conn_scoef[3 * ci + 1];
+              z[2] += dd * (double)conn_scoef[3 * ci + 2] * ft3;
+              vcell += A * dd;
+            } else if (pass && dd < 0) {
+              const double bo = conn_rev[6 * ci + 1], bw = conn_rev[6 * ci + 2],
+                           bg = conn_rev[6 * ci + 3], rs = conn_rev[6 * ci + 4],
+                           rv = conn_rev[6 * ci + 5];
+              vcell += A * dd;
+              if (!(bo > 0 && bw > 0 && bg > 0)) continue;
+              const double dis = std::max(1.0e-12, 1.0 - rs * rv);
+              const double vr = mix[1] / bw + (mix[0] - rv * mix[2]) / (bo * dis) +
+                                (mix[2] - rs * mix[0]) / (bg * dis);
+              if (vr > 0)
+                for (int m = 0; m < 3; ++m) z[m] += mix[m] * A * dd / vr;
+            }
+          }
+        }
+        for (double& x : z) x = std::max(0.0, x);
+        const double rsa = z[0] > 0 ? std::min(region_rs, z[2] / z[0]) : 0.0;
+        const double rva = z[2] > 0 ? std::min(region_rv, z[0] / z[2]) : 0.0;
+        Real bo = 1, bw = 1, bg = 1, mu = 1;
+        dev_oil(well_pvt, (Real)region_p, (Real)rsa, bo, mu);
+        dev_water(well_pvt, (Real)region_p, bw, mu);
+        dev_gas(well_pvt, (Real)region_p, (Real)rva, bg, mu);
+        const double da = std::max(1.0e-12, 1.0 - rsa * rva);
+        return (double)bw * z[1] + ((double)bo - rsa * (double)bg) / da * z[0] +
+               ((double)bg - rva * (double)bo) / da * z[2];
+      };
+      double vcell = 0.0, span = 50.0;
+      while (top > -1.0e299 && span < 1.0e9 &&
+             region_volume(top - span, vcell) < q)
+        span *= 2.0;
+      if (top > -1.0e299 && span < 1.0e9) {
+        double hi = top, lo = top - span;
+        for (int it = 0; it < 60 && hi - lo > 1.0e-7 * (1.0 + std::fabs(lo)); ++it) {
+          const double mid = 0.5 * (lo + hi);
+          (region_volume(mid, vcell) < q ? hi : lo) = mid;
+        }
+        region_volume(0.5 * (lo + hi), vcell);
+        t = std::max(0.0, vcell);
+      }
+      if (fm.part.rank == 0 && debug_well() && w.name == debug_well())
+        std::printf("  [resv %s] step %d region p=%.1f restate=%.4f\n",
+                    w.name.c_str(), step, region_p, t / q);
+    }
+    target[iw] = (Real)t;
     last_target()[w.name] = std::make_pair(5, (double)target[iw]);
   }
 
