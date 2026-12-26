@@ -390,6 +390,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
             <span>j</span><input type="number" id="sx_j0" min="1"><input type="number" id="sx_j1" min="1">
             <span>k</span><input type="number" id="sx_k0" min="1"><input type="number" id="sx_k1" min="1">
             <button class="btn sm ghost" id="sx_cut">Apply box</button><button class="btn sm ghost" id="sx_full">Whole grid</button></div>
+          <div class="muted" id="sx_time" style="margin:6px 0"></div>
           <div class="vbox"><canvas id="sx_gl"></canvas><canvas id="sx_cv"></canvas><div class="vtitle" id="sx_title"></div>
             <div class="cbar"><span id="sx_hi"></span><div class="g"></div><span id="sx_lo"></span></div>
             <div class="hint">drag: rotate · wheel: zoom · shift-drag: pan · click: read a cell</div></div>
@@ -1304,7 +1305,20 @@ async function sxOpen(id){
   $("#sx_vec").innerHTML = vecs.map(k => `<option>${k}</option>`).join("");
   $("#sx_vec").value = vecs.includes(pv) ? pv : (vecs.includes("WOPR") ? "WOPR" : vecs[0] || "");
   if (m.days.length) $("#sx_tend").value = Math.round(m.days[m.days.length - 1]);
-  sxEnts(); await sxGeom(); await sxField(); sxPlot();
+  sxTime(); sxEnts(); await sxGeom(); await sxField(); sxPlot();
+}
+function sxTime(){  // run time and solver counts of the open run
+  const t = SX.meta.timing || {}, n = v => Number(v).toLocaleString("en-GB"), s = v => `${Number(v).toFixed(1)} s`;
+  const w = t.wall_seconds, p = [];
+  if (w !== undefined) p.push(`<b>Run time ${s(w)}${w >= 120 ? ` (${Math.floor(w / 60)} min ${Math.round(w % 60)} s)` : ""}</b>`);
+  if (t.gpu) p.push(esc(t.gpu));
+  if (t.simulated_days !== undefined) p.push(`${n(t.simulated_days)} days simulated`);
+  p.push(`${n(SX.meta.nactive)} active cells`);
+  if (t.linear_seconds !== undefined) p.push(`linear solver ${s(t.linear_seconds)}`);
+  if (t.accepted_substeps !== undefined) p.push(`${n(t.accepted_substeps)} time steps`);
+  if (t.newton_total !== undefined) p.push(`${n(t.newton_total)} Newton`);
+  if (t.linear_total !== undefined) p.push(`${n(t.linear_total)} linear iterations`);
+  $("#sx_time").innerHTML = (w === undefined ? "Run time not recorded for this run · " : "") + p.join(" · ");
 }
 async function sxGeom(){
   const q = ["i0","i1","j0","j1","k0","k1"].map(k => `${k}=${+$("#sx_" + k).value || 0}`).join("&");

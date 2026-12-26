@@ -433,7 +433,29 @@ def sim_meta(run: str):
                 vecs[k].append(w)
     out["vectors"] = vecs
     out["running"] = time.time() - un.stat().st_mtime < 30
+    out["timing"] = _timing(base)
     return out
+
+
+def _timing(base) -> dict:
+    """Run time and solver counts the simulator wrote (meta.json), and the GPU named in its log. {} when absent."""
+    import json
+    import re
+    try:
+        m = json.loads((base / "meta.json").read_text(errors="replace"))
+    except (OSError, ValueError):
+        return {}
+    keep = ("wall_seconds", "linear_seconds", "amg_setup_seconds", "simulated_days", "accepted_substeps",
+            "newton_total", "linear_total", "nranks")
+    t = {k: m[k] for k in keep if k in m}
+    for log in (base / "nvrs.log", base.parent / "nvrs.log", base / "run.log", base.parent / "run.log"):
+        if log.exists():
+            with open(log, errors="replace") as f:
+                g = re.search(r"NVIDIA [^\n,(|]+", f.read(20000))
+            if g:
+                t["gpu"] = g.group(0).strip()
+                break
+    return t
 
 
 @router.get("/api/sim/geom")
