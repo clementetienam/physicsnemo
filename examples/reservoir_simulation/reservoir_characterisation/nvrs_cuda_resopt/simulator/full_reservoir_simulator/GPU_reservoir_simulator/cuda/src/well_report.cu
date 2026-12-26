@@ -148,6 +148,17 @@ void host_endscale(const FieldModel& fm, SatTables& T, int enabled) {
     for (int i = 0; i < 22; ++i)
       if (fm.grid.has_array(nm[i])) {
         a[i] = fm.grid.active_array(nm[i]);
+        // An I-prefixed array may cover part of the grid.  Mark the cells the
+        // deck left out as missing, as field_model.cu does for the kernels,
+        // so imb_cell_end() takes the table's endpoint.  Read as zero they
+        // removed the gas mobility of a well on every saturation reversal
+        // (Norne layers 1-4).
+        if (nm[i][0] == 'I') {
+          const std::vector<char> given = fm.grid.active_array_defined(nm[i]);
+          if (given.size() == a[i].size())
+            for (size_t q = 0; q < given.size(); ++q)
+              if (!given[q]) a[i][q] = std::numeric_limits<Real>::quiet_NaN();
+        }
         if ((int)a[i].size() == fm.grid.n_active()) ++nfound;
         else a[i].clear();
       }
@@ -900,11 +911,19 @@ std::vector<WellRateRow> field_well_rates(const Deck& d, const FieldModel& fm,
         const Real lam = m.Mo + m.Mw + m.Mg;
         const Real q_res = k.wi * lam * draw;
         qres_k = q_res;
-        const Real q_res_o = k.mix_o * q_res, q_res_w = k.mix_w * q_res,
-                  q_res_g = k.mix_g * q_res;
-        qo_k = F.bo * q_res_o + F.rv * F.bg * q_res_g;
-        qw_k = F.bw * q_res_w;
-        qg_k = F.bg * q_res_g + F.rs * F.bo * q_res_o;
+        // mix_* are SURFACE fractions (wellcell.hpp), so they divide by this
+        // cell's volume ratio, as in the assembly.  Reading them as reservoir
+        // fractions overstated the gas a completion takes back.
+        const Real kvol = (Real)units::kFt3PerBbl;
+        const Real bgc = F.bg / kvol, rsc = F.rs / kvol, rvc = F.rv * kvol;
+        const Real dis = std::max((Real)1e-12, (Real)1 - F.rs * F.rv);
+        const Real vr = std::max((Real)1e-20,
+            k.mix_w / F.bw + (k.mix_o - rvc * k.mix_g) / (F.bo * dis) +
+            (k.mix_g - rsc * k.mix_o) / (bgc * dis));
+        const Real q_s = q_res / vr;
+        qo_k = k.mix_o * q_s;
+        qw_k = k.mix_w * q_s;
+        qg_k = kvol * k.mix_g * q_s;
       } else {
         qres_k = k.wi * (m.Mo + m.Mw + m.Mg) * draw;
         qo_k = (F.bo * k.wi * m.Mo + F.rv * F.bg * k.wi * m.Mg) * draw;
