@@ -5,6 +5,17 @@
 H="$(cd "$(dirname "$0")" && pwd)"; R="$(cd "$H/../.." && pwd)"
 cd "$H"; source /root/physicsnemo_venv/bin/activate
 while pgrep -f "oot_members.sh" >/dev/null || pgrep -f "oot_extrapolate.py" >/dev/null; do sleep 20; done
+# RESUME_AI=1 (2026-12-15): the AI HM is already running from an earlier start of this script: wait for it and go on
+# from the results move (no oil pick, no new HM)
+if [[ "${RESUME_AI:-0}" == "1" ]]; then
+  while pgrep -f "post_train.sh" >/dev/null; do sleep 30; done
+  T="$R/surrogate/RESULTS/HM_DUAL/timing.tsv"
+  echo "== AI HM finished $(date) (resumed)"
+  t1=$(date +%s); t0=$(date -d "2026-12-15 12:51:42" +%s); echo -e "ai\t0\t$t0\t$t1" >> "$T"
+  [[ -d "$R/surrogate/RESULTS/HM_RESULTS" ]] && mv "$R/surrogate/RESULTS/HM_RESULTS" "$R/surrogate/RESULTS/HM_RESULTS_AI"
+  cp "$H/well_models_110/well_model_choice_oot_ai.json" "$R/surrogate/RESULTS/HM_RESULTS_AI/" 2>/dev/null
+  SKIP_HM_LOOP=1
+fi
 echo "== dual HM starts $(date)"
 # 2026-12-15 (user): oil from the oil network ("head") or 1 - Sw - Sg ("derived"), both run out of time on the
 # 10 held-out members; oil_pick.py pools them like the competition and the winner (deployed hybrid, mean of inside
@@ -33,7 +44,9 @@ T="$R/surrogate/RESULTS/HM_DUAL/timing.tsv"; : > "$T"
 # competition's per-quantity hybrid, well_model_choice.json)
 cp "$H/well_models_110/well_model_choice.json" "$H/well_models_110/well_model_choice_oot_inside.json"
 # for tag in ai analytic; do
-for tag in ai analytic inside; do
+# for tag in ai analytic inside; do
+# 2026-12-15 (user): the AI combo (picked out of distribution) and the inside-only hybrid; no analytical HM (analytical in placement only); HM_TAGS overrides
+for tag in $([[ "${SKIP_HM_LOOP:-0}" == "1" ]] || echo ${HM_TAGS:-ai inside}); do
   TAG=$(echo $tag | tr a-z A-Z)
   echo "== HM with the $TAG combo starts $(date)"
   t0=$(date +%s)
@@ -48,6 +61,13 @@ for tag in ai analytic inside; do
 done
 python "$H/dual_hm_report.py"
 echo "== dual HM done $(date)"
+# 2026-12-15 (user): the Ada ablation for the papers runs here, after both HMs and before placement, on an idle Ada
+echo "== Ada ablation starts $(date)"
+bash "$H/../paper_ablation/run_ablation.sh" > "$H/../paper_ablation/run.log" 2>&1
+echo "== Ada ablation done $(date)"
+# 2026-12-15 (user): placement waits until the ablation results are in the papers (touch PLACEMENT_GO)
+echo "== waiting for PLACEMENT_GO (ablation into the papers) $(date)"
+until [[ -e "$H/PLACEMENT_GO" ]]; do sleep 30; done; echo "== PLACEMENT_GO seen $(date)"
 # 2026-12-15 (user): placement on the better of the two history matches (lower NVRS-CUDA data RMSE of its
 # champions, aREKI then L-BFGS), with that run's well models
 WIN=$(python -c "

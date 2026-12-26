@@ -313,7 +313,7 @@ force the weaker aggregation hierarchy.
 Built and run on NVIDIA GB200 (`sm_100`) with both backends, at 1, 2 and 4
 GPUs, on grids from 4,800 to 5M cells, plus SPE10 model 2 at 1.12M cells, and
 on one VR72 GPU. Against OPM Flow 2024.10 using its own GPU linear solver on the
-same device and the same schedule, NVRS is **10.45× faster** on the Norne field deck (46.75 s, median of three runs, against 488.51 s), cumulative oil agrees to 0.54 %, and 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. On SPE10 model 2 one VR72 is 18.5× faster than Flow on its host CPU, at a mean per-well
+same device and the same schedule, NVRS is **10.45× faster** on the Norne field deck (46.75 s, median of three runs, against 488.51 s), cumulative oil agrees to 0.54 %, and 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. The current code agrees more closely: on an RTX 6000 Ada all 22 producers match Flow 2024.10 at R^2 >= 0.70 on the oil, water and gas rates (medians 0.999, 0.998 and 1.000) and 20 on bottom-hole pressure, and after 3,312 days cumulative oil, water and gas differ by +0.4 %, +1.5 % and -0.6 %. The GB200 and VR72 timings above are from version 2 and have not been repeated with it. `WELLRESV 1` (the default) measures the reservoir volume of a history producer at the average conditions of the field, as Flow does; `WELLRESV 0` restores the earlier measure at the completion cells. On SPE10 model 2 one VR72 is 18.5× faster than Flow on its host CPU, at a mean per-well
 R^2 of 0.999.
 
 Still open:
