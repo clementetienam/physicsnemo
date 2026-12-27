@@ -2,6 +2,9 @@
 
 **Author:** Clement Etienam
 
+**Manuals**, both in [`docs/`](docs): the [NVRS-ResOpt manual](docs/NVRS_ResOpt_manual.pdf) (this application) and the
+[NVRS-CUDA manual](docs/NVRS_CUDA_manual.pdf) (the simulator: every keyword, how to run it, the methods).
+
 One self-contained application for the whole reservoir workflow on NVIDIA GPUs:
 
 * **simulate** with NVRS-CUDA, the fully implicit black-oil simulator with the mixed-precision CPR
@@ -39,6 +42,7 @@ nvrs_cuda_resopt/
 ├── install.sh            ←   the installer that `bash nvrs_wf.sh install` calls
 ├── startup.sh            ← optional: the YAML deck runner and the browser app
 ├── build_container.sh    ← NVIDIA HPC SDK container with this folder mounted
+├── docs/                 ← the two manuals, the GUI and YAML guide, technical notes
 ├── config/
 │   ├── resopt.yaml       ← THE DECK: which tasks to run and every setting they use
 │   ├── small3p.yaml      ← field-study deck: synthetic three-phase case
@@ -71,7 +75,7 @@ nvrs_cuda_resopt/
 
 ![The resopt GUI: the front panel, the run viewer on Simulate, then the other steps](docs/gui_tour.gif)
 
-*The app opens on a front panel of modules. The tour then opens **Simulate**, whose run viewer browses to a folder and opens its run by itself, plays pressure and then water saturation over all 248 report steps in 3-D (WebGL, up to 60 steps a second), rotates the model and places a new well by clicking a cell, beside the well curves from the summary files. Each module opens as its own page; each opens as its own page (a **Click to open** button on every module), and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
+*The app opens on a front panel of modules. The tour then opens **Simulate**, whose run viewer browses to a folder and opens its run by itself, plays pressure and then water saturation over all 248 report steps in 3-D (WebGL, up to 60 steps a second), rotates the model and places a new well by clicking a cell, beside the well curves from the summary files. Each module opens as its own page (a **Click to open** button on every module), and **All steps** (or the browser's Back) returns to the list. The Norne steps in order: simulate, label, train, well models, compare with NVRS-CUDA, the
 out-of-time test, history matching (aREKI, with the forward, the samplers and the adjoint as options), Bayesian
 HM, adjoint HM, well placement and the control adjoint. Start it with `bash startup.sh` and open
 `http://localhost:8770`; `#hm`, `#bayes` and the other step names in the address open that page directly.*
@@ -135,6 +139,21 @@ the 3,312 days of history. History matching uses the best model of each rate amo
 | All thirteen models | Rates of the best models against NVRS-CUDA |
 |:--:|:--:|
 | ![well models](surrogate/docs_figs/norne/well_models.png) | ![rates](surrogate/docs_figs/norne/surrogate_rates.png) |
+
+**Ten rocks used for nothing else.** The frozen surrogate, started from the training-mean initial state, reaches a mean
+$`R^2`$ of 0.864 for pressure (one rock falls to 0.64), 0.994 for water, 0.984 for oil and 0.985 for gas saturation. Over all 247
+steps the hybrid's rates reach 0.893, 0.892 and 0.920 for oil, water and gas.
+
+![Ten independent test rocks](surrogate/docs_figs/norne/test_rocks.png)
+
+**Past the history.** Five held-out runs were continued from day 3,312 to day 3,650 with the last controls held:
+
+| hybrid, pooled $`R^2`$ | WOPR | WWPR | WGPR |
+|---|---:|---:|---:|
+| inside the history | 0.982 | 0.961 | 0.981 |
+| after day 3,312 | 0.878 | 0.944 | 0.902 |
+
+![Well models inside and past the history](surrogate/docs_figs/norne/out_of_time.png)
 
 An ensemble forecast of 200 members at all 247 steps takes 74 to 76 s on two GPUs (RTX 6000 Ada and RTX A6000), 0.4 s per
 member, against 23 to 32 s for one NVRS-CUDA run.
@@ -203,6 +222,27 @@ The data are red; the dotted line ends the matched period.
 
 The seismic map adds little here: permeability $`R^2`$ 0.628 against 0.623, porosity 0.235 against 0.237. The surrogate's error on
 the map is almost two thirds of its signal.
+
+**What the surrogate's error does to a match, and a sampler as a check.** Case 1 was repeated with the surrogate's error scaled
+by $`s`$, without localisation, and with tempered sequential Monte Carlo (SMC, pCN moves, 200 particles, no localisation):
+
+| case 1, average rock in NVRS-CUDA | updates | surrogate runs | misfit, matched | misfit, held back | permeability $`R^2`$ | porosity $`R^2`$ |
+|---|---:|---:|---:|---:|---:|---:|
+| prior average | | | 4.94 | 17.34 | 0.58 | 0.21 |
+| **aREKI, $`s=1`$ (used)** | 1 | 400 | **3.77** | 5.00 | **0.60** | **0.22** |
+| aREKI, $`s=0.05`$ | 1 | 400 | 5.08 | 4.51 | 0.55 | 0.19 |
+| aREKI, $`s=10^{-4}`$, error left out | 3 | 800 | 5.42 | 4.20 | 0.43 | -0.06 |
+| aREKI, $`s=1`$, not localised | 1 | 400 | 3.43 | 3.10 | 0.54 | 0.12 |
+| SMC, $`s=1`$ | 10 | 4,200 | 7.51 | 5.39 | 0.36 | -0.37 |
+| SMC, $`s=0.05`$ | 19 | 7,800 | 8.23 | 9.63 | 0.42 | -0.21 |
+
+![Step size alpha and the path from prior to posterior](surrogate/docs_figs/norne/alpha.png)
+
+![Misfit and rock of each variant](surrogate/docs_figs/norne/variants.png)
+
+Leaving the error out damages the rock although the held-back forecast still improves. SMC reaches the posterior, but its 200
+particles descend from only 6 prior rocks with $`s=1`$ and from one with $`s=0.05`$, so its average is close to a single rock. That
+holds for this budget; SMC needs many more particles on a field of this size.
 
 The mean-error correction, the time-correlated $`C_M`$ and the per-column update are the defaults of
 `competition_settings` in `surrogate/src/conf/DECK_CONFIG.yaml` (`inverse/local_update.py`). The rock-physics step of case 4 is not part of this repository.
@@ -352,7 +392,7 @@ GPU is fastest; several GPUs pay off from about a million cells.
 | `bash nvrs_wf.sh compare` | Runs one member in NVRS-CUDA and in the surrogate and compares them at the 10 trained steps: 3-D pressure and saturation maps, movies, R2 and L2 | wells | `surrogate/RESULTS/COMPARE_RESULTS/` | `compare.html` |
 | `bash nvrs_wf.sh allsteps` | The same comparison on every report step (247 on Norne): the surrogate's 10 states are interpolated to every step and the hybrid gives rates at each one; rate plots and accuracy at every step | wells | `surrogate/RESULTS/COMPARE_RESULTS/.../ALL_STEPS_*` | `allsteps.html`, updates `compare.html` |
 | `bash nvrs_wf.sh truedata` | Runs the true model in NVRS-CUDA and saves its WOPR, WWPR and WGPR as the observed data, at the trained steps and at every step | install | `surrogate/TRUE_MODEL_NVRS/`, the observed-data files | none |
-| `bash nvrs_wf.sh hm` | History matching on the surrogate only: aREKI with 200 members on every GPU with `torchrun`, matching report steps 1 to `ASSIM_STEPS` (200) and forecasting the rest. Two champions (best member and mean, each with and without an L-BFGS polish) are then checked in NVRS-CUDA | wells, truedata | `surrogate/RESULTS/HM_RESULTS/` (incl. `HM_MODELS.joblib`) | `hm.html` |
+| `bash nvrs_wf.sh hm` | History matching on the surrogate only: aREKI with 200 members on every GPU with `torchrun`, matching report steps 1 to `ASSIM_STEPS` (200) and forecasting the rest. The best member and the mean are then run once each in NVRS-CUDA | wells, truedata | `surrogate/RESULTS/HM_RESULTS/` (incl. `HM_MODELS.joblib`) | `hm.html` |
 | `bash nvrs_wf.sh place` | Turns the matched model (`PLACE_MODEL`, AUTO by default) into a deck, searches new well locations and rates on the surrogate with three competing forward models (per-well hybrid, analytical, CRM proxy), and checks the best plan once in NVRS-CUDA | hm | `runs/optimise*/` | `place.html` |
 | `bash nvrs_wf.sh all` | Every step above, in order, skipping the finished ones; rerun after a time limit or a failure to carry on | install | all of the above | all of the above |
 | `bash nvrs_wf.sh list` | Shows which steps are finished and which result pages exist | | | |
@@ -605,9 +645,9 @@ The method, the benchmark harness (`benchmark/nvrs.sh`) and the GB200/VR72 resul
   product. It needs the `nvrs_cuda_tc` binary.
 * **Learned Newton start (on by default).** Each run fits, online, a model of the next state from
   the last few accepted states:
-  - it covers pressure, saturations and Rs, and responds to well-control changes;
-  - a prediction is accepted only when it lowers the starting residual;
-  - after a rejection it waits 3 substeps before trying again.
+  - it covers pressure, saturations and Rs;
+  - it makes no prediction for the first substep after a report date, because new well controls cause that change;
+  - after a prediction that turned out worse than none, it waits 3 accepted substeps before trying again.
 
   `ONLINEPRIOR 0` turns it off, and `ONLINEDT 0` turns off the learned step length.
 * **What they are worth on Norne** (one RTX 6000 Ada, three interleaved rounds per setting). Letting
@@ -691,7 +731,7 @@ its first step (as `ccr_ar` does on SMALL3P_MPS) matches nothing.
   scaled datum, with seeded perturbations;
 - Norne's Kalman gains (`kalman: norne`);
 - aREKI with Norne's adaptive &alpha; (row means of &frac12;(D&minus;S)<sup>T</sup>C<sub>D</sub><sup>&minus;1</sup>(D&minus;S),
-  stopping at &Sigma;1/&alpha; = 1), ES-MDA, EKI, EnKF (windowed), EnRML, IES and IES2;
+  stopping at &Sigma;1/&alpha; = 1), ES-MDA, EnRML and IES2;
 - at most 20 iterations, no localisation and no inflation unless asked for;
 - Norne's keep-or-discard rule: an iteration's ensemble is kept only when its mean-prediction RMSE
   improves, and the last one kept is the calibrated ensemble.
@@ -707,7 +747,7 @@ observed data, next to the ensembles' production curves (Norne's `plot_rsm`).
 
 ```bash
 # every method, direct then VCAE, on the states surrogate: 500 members, cap 20, best member in NVRS
-CMP_FWD=states_lstm CMP_N=500 CMP_PARAMS=direct python scripts/study/hm_compare.py EKI EnRML IES2 aREKI IES ESMDA EnKF
+CMP_FWD=states_lstm CMP_N=500 CMP_PARAMS=direct python scripts/study/hm_compare.py aREKI ESMDA EnRML IES2
 # the forward surrogate, the history matches and the optimisation on one page
 python scripts/study/final_report.py      # runs/study/SMALL3P_MPS/final_report/Final.html
 ```

@@ -199,7 +199,7 @@ broke the launcher.
 ## Results on GB200 and VR72
 
 Open these in a browser after cloning, or from the Results tab of the interface.
-GitHub does not render HTML files of this size.
+The repository browser does not render HTML files of this size.
 
 | Case | GB200 | VR72 |
 |---|---|---|
@@ -332,7 +332,7 @@ every stage, so it lengthens the run).
 
 ## Learned Newton start (on by default)
 
-Black-oil fully implicit runs on one rank learn the Newton initial iterate **during
+Black-oil fully implicit runs learn the Newton initial iterate **during
 the run**, from their own accepted substeps; there is no training run and no file.
 For pressure, Sw and the third primary (Sg or Rs where its meaning has not switched)
 
@@ -353,10 +353,14 @@ reach the wall, because each solve still has to reach the same relative toleranc
 
 | Deck keyword | Default | Meaning |
 |---|---|---|
-| `ONLINEPRIOR` | `1` | `0` turns it off (also off for compositional, `SCHEME` sequential, several ranks, or a `PRESSUREPRIOR` file) |
+| `ONLINEPRIOR` | `1` | `0` turns it off (also off for compositional, `SCHEME` sequential, or a `PRESSUREPRIOR` file) |
 | `ONLINEPRIORCOOLDOWN` | `3` | accepted substeps without a prior after one that hurt |
 | `ONLINEPRIORFORGET` | `0.9` | RLS forgetting factor per accepted substep |
 | `ONLINEPRIORMAXDP` | `300` | per-cell cap on the predicted pressure change [psi] |
+| `ONLINEPRIORSTART` | `0` | `1` also predicts the first substep of a report step |
+| `ONLINEDT` | `1` | learns the substep length from the run's own substeps; `0` turns it off |
+| `ONLINEDTFORGET` | `0.95` | its forgetting factor per substep |
+| `ONLINEDTSTART` | `6` | samples it waits for before it proposes a length |
 
 Norne, AmgX, mixed precision, one RTX 6000 Ada, first run of the deck:
 

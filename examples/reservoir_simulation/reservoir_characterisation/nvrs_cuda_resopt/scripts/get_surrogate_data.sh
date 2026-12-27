@@ -48,7 +48,7 @@ for d in data simulator_data; do
     fi
     echo "  $d: pulling the LFS objects"
     # (cd "$NORNE/../../.." && git lfs pull --include="examples/reservoir_simulation/norne/$d/**")
-    # the path of norne/ inside whichever repository holds it (GitLab: norne/, GitHub: .../reservoir_characterisation/norne)
+    # the path of norne/ inside whichever repository holds it
     _top="$(git -C "$NORNE" rev-parse --show-toplevel)"; _rel="$(realpath --relative-to="$_top" "$NORNE")"
     (cd "$_top" && git lfs pull --include="$_rel/$d/**")
   fi

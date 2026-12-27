@@ -100,8 +100,8 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{val\_\allowbreak{}frac} & \texttt{0.15} & Fraction of runs held out for validation\\
 \texttt{ranks} & \texttt{1} & GPUs (torchrun DDP; runs are sharded across ranks)\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching}}}\\[1pt]
-\texttt{assimilation} & \texttt{aREKI} & Inversion method: aREKI (default), ESMDA, EnKF, EnRML, IES, DGN, RML, ADJOINT or DDPM-DSI\\
-\texttt{parameterisation} & \texttt{vcae} & Parameterisation of the field: vcae (default), none, pca, dct, ksvd, kmeans, normal\_score, logit, level\_set, autoencoder, gan, wgan, ddim\\
+\texttt{assimilation} & \texttt{aREKI} & Inversion method: aREKI (default), ESMDA, EnRML, IES2, RML, ADJOINT or DDPM-DSI\\
+\texttt{parameterisation} & \texttt{vcae} & Generic HM parameterisation (resopt/hm, not the Norne surrogate HM, which uses Do\_param\_method): vcae (default), none, pca, dct, ksvd, kmeans, normal\_score, logit, level\_set, autoencoder, gan, wgan, ddim\\
 \texttt{n\_\allowbreak{}assim} & \texttt{4} & ES-MDA assimilation count, and alpha-REKI iteration cap\\
 \texttt{max\_\allowbreak{}iter} & \texttt{20} & \\
 \texttt{noise\_\allowbreak{}percent} & \texttt{10.0} & Observation noise as a percentage of the data value\\

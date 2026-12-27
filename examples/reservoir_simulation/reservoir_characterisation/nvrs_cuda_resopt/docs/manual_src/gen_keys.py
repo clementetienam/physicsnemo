@@ -32,6 +32,30 @@ DECKS = {
     "surrogate": ROOT / "surrogate" / "src" / "conf" / "DECK_CONFIG.yaml",
 }
 
+# keys whose comments in the deck are working notes: the text the manual prints instead
+TEXT = {
+    ("surrogate", "competition"): "Yes: aREKI and the other entrants run from the same prior and data; the best member and the ensemble "
+        "mean are run once each in NVRS-CUDA and the better one is written as CHAMPION_RESERVOIR_MODEL. No: the method "
+        "named in assimilation runs alone",
+    ("surrogate", "competition_settings"): "entrants: aREKI, all (adds ESMDA, EnRML, IES2) or a list. max_iter: iterations. champion_rule: "
+        "rmse+ssim, or rmse for a field case with no true rock. noise_relative and noise_floor: measurement error. "
+        "model_error, model_error_bias, model_error_scale, areki_model_error_scale: the surrogate's own error. "
+        "local_update, local_half_width: each well acts on the columns near it. smc_temps, smc_moves, mcmc_steps: samplers",
+    ("surrogate", "iteration_count"): "largest number of outer iterations (aREKI cap, ES-MDA steps)",
+    ("surrogate", "near_well_weight"): "weight of the near-well loss: 1 - R2 of pressure and saturations on the cells around the wells",
+    ("surrogate", "near_well_max_frac"): "cap on the near-well loss as a multiple of the field loss; 0 = no cap",
+    ("surrogate", "front_grad_weight"): "weight of the loss on saturation differences between neighbour cells at the fronts; 0 = off",
+    ("surrogate", "sources"): "share of the well-model training rows from simulator states and from predicted states; 0 skips a source",
+    ("resopt", "assimilation"): "Inversion method: aREKI (default), ESMDA, EnRML, IES2, RML, ADJOINT or DDPM-DSI",
+    ("small3p", "method", "auto"): "auto (by forward model: nvrs -> ADJOINT alone, surrogate -> HYBRID), IES2 (iES version 2, Luo 2015; the "
+        "default ensemble method), aREKI, ESMDA, EnRML, RML, ADJOINT (deterministic, grid), PCN, SMC, or HYBRID (IES2 -> pCN -> "
+        "SMC -> ADJOINT, each stage started from the previous stage's MAP)",
+    ("small3p", "verify_with_nvrs"): "After a match on the surrogate, run the whole matched ensemble with NVRS. No: only the MAP, "
+        "the best member and the P10, P50 and P90 members",
+    ("small3p", "early_stopping"): "Early stopping: stop once the best model's selection score has improved by less than min_delta "
+        "(relative) over the last patience epochs",
+}
+
 _TEX = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
         "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}",
         "<": r"\textless{}", ">": r"\textgreater{}"}
@@ -84,6 +108,15 @@ def parse(path):
     return rows
 
 
+def _text(name, key, val, hlp):
+    """The help text to print: the entry of TEXT for the key (and value, when it names one), else the comment."""
+    hlp = TEXT.get((name, key, val), TEXT.get((name, key), hlp))
+    for a, b in (("ESMDA, EKI, aREKI", "ESMDA, aREKI"), ("for EKI / aREKI", "for aREKI"),
+                 ("(the user's setting for N = 20)", "(for N = 20)")):
+        hlp = hlp.replace(a, b)
+    return hlp
+
+
 def table(rows, caption, label):
     out = [r"\begin{small}", r"\begin{longtable}{@{}p{0.25\textwidth}p{0.17\textwidth}p{0.52\textwidth}@{}}",
            rf"\caption{{{caption}}}\label{{{label}}}\\\toprule",
@@ -113,7 +146,7 @@ def main():
                       "tab:keys-surrogate"),
     }
     for name, path in DECKS.items():
-        rows = parse(path)
+        rows = [(s, k, v, _text(name, k, v, h)) for s, k, v, h in parse(path)]
         (HERE / f"keys_{name}.tex").write_text(table(rows, *caps[name]), encoding="utf-8")
         print(f"{name}: {len(rows)} keys -> keys_{name}.tex")
 

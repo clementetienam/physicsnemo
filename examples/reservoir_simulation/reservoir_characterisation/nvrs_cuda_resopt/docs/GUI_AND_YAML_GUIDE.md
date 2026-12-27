@@ -132,7 +132,7 @@ Runs `moe_ccr.py`: the CCR mixtures of experts (states and rock inputs; XGBoost-
 **Compare on the trained report steps** runs `inference.py`: the surrogate and well models against one NVRS-CUDA run of a member. **Every report step** runs it with all 247 report steps on a random training member. The figures and the every-step reports appear in the tab.
 
 ### 6 · History matching
-**Observed data** runs the true Norne model once in NVRS-CUDA and writes its rates at the trained report steps to `simulator_data/Flow.xlsx` (skipped when that run exists). **History match** runs `run_inverse.py`. When it finishes the tab shows the competition: the champion, the best of the best, the number of NVRS-CUDA runs, and per method the surrogate misfit of its best member, the ensemble mean and the NVRS-CUDA misfit; then the refiners. Settings: the `INVERSE_PROBLEM` block (`competition`, `assimilation`, `competition_settings`).
+**Observed data** runs the true Norne model once in NVRS-CUDA and writes its rates at the trained report steps to `simulator_data/Flow.xlsx` (skipped when that run exists). **History match** runs `run_inverse.py`. When it finishes the tab shows the champion, the number of NVRS-CUDA runs, and the surrogate and NVRS-CUDA misfits of the best member and of the ensemble mean. Settings: the `INVERSE_PROBLEM` block (`competition`, `assimilation`, `competition_settings`).
 
 **Options in the run-settings bar of this tab (2026-12-17).** *HM forward* picks the well models inside the forward: **Inside** (chosen on the history, the default and the better match in NVRS-CUDA) or **AI** (chosen on the out-of-time test). *Samplers* adds SMC, pCN-MCMC or MCMC after aREKI, each from the prior, about 25 surrogate forwards each; their progress and the comparison with aREKI appear in the **Bayesian HM** tab. *Adjoint before placement*: off (the default), the aREKI ensemble mean goes straight to well placement; on, placement takes the best matched model, including the refinements of the **Adjoint HM** tab. The settings live in `runs/norne_gui.json`.
 
@@ -226,22 +226,21 @@ cd surrogate/src
 bash well_modeling.sh
 ```
 
-It asks how many GPU ranks to use and then runs, in order: data extraction with NVRS, surrogate training, the comparison with NVRS on the 10 training steps, inference, a 247-step test on a random training member, the true data from the true Norne model (written once to `simulator_data/Flow.xlsx`), the history-matching competition, and well placement with one final NVRS check.
+It asks how many GPU ranks to use and then runs, in order: data extraction with NVRS, surrogate training, the comparison with NVRS on the 10 training steps, inference, a 247-step test, the true data from the true Norne model (written once to `simulator_data/Flow.xlsx`), history matching with aREKI, and well placement with a final NVRS check. `bash nvrs_wf.sh all`, from the top folder, runs the same steps and resumes where it stopped.
 
 ### `DECK_CONFIG.yaml` (tabs 2 to 6)
 The blocks you are most likely to touch:
 
 - `custom.fno_type` (FNO or PINO), `custom.ntrain`, `custom.steppi` (10 report steps), `custom.numerical_solver` (`nvrs`).
 - `loss`: the fixed weights of each term (pressure, saturations, physics, Peaceman). The physics term is always on.
-- `custom.INVERSE_PROBLEM`: the history match. `assimilation` picks the main Norne method (aREKI or ESMDA). `competition: "Yes"` runs all the methods and picks a champion. `competition_settings` holds iterations, ensemble sizes and the pCN, SMC and L-BFGS budgets.
+- `custom.INVERSE_PROBLEM`: the history match. `assimilation` picks the method (aREKI by default). `competition_settings` holds the entrants (`"aREKI"`, or `"all"` to add ES-MDA, EnRML and IES2), the iterations, the measurement noise, the surrogate's own error (`model_error`, `model_error_bias`) and the local update.
 
-### How the history-matching competition works
-1. Every ensemble method runs through the surrogate (no NVRS inside the loop): aREKI, ES-MDA, EKI, EnKF, EnRML, IES, IES2 and RML.
-2. The best member of each method is run once with NVRS (8 runs). The member with the lowest NVRS misfit on WOPR, WWPR and WGPR is the best of the best.
-3. Starting from it, pCN-MCMC, SMC and L-BFGS each refine the model through the surrogate, and each result is run once with NVRS (3 runs).
-4. The lowest NVRS misfit among those is the **champion**. It goes to well placement.
+### How the history match works
+1. aREKI updates 200 members through the surrogate, with no NVRS run inside the loop. It matches the oil, water and gas rates of report steps 1 to 200 and forecasts the last 47.
+2. The mean error of the surrogate, measured on rocks outside its training set, is added to its rates, and the rest of that error enters the misfit as a covariance correlated in time. Each well updates only the grid columns near it.
+3. The best member and the ensemble mean are each run once with NVRS. The one with the lower misfit is the **champion** and goes to well placement.
 
-At most 11 NVRS runs happen in history matching. Every ensemble is saved under `RESULTS/HM_RESULTS/COMPETITION/`, the champion under `CHAMPION_RESERVOIR_MODEL/`, and the winner's ensemble under `POSTERIOR_ENSEMBLE/`. The data are the true-model rates at the 10 training steps, with zero-rate points removed, each rate scaled to one digit, and 5% noise.
+The champion is saved under `RESULTS/HM_RESULTS/CHAMPION_RESERVOIR_MODEL/` and the matched ensemble under `POSTERIOR_ENSEMBLE/`. The samplers (SMC, pCN and MCMC) are optional and start from the prior.
 
 ### `placement.yaml` (tab 7)
 The same layout as `resopt.yaml`, set up for Norne: `optimisation.base_deck` is the champion deck written by `runs/norne_wf/hm_to_deck.py`, `optimiser: GA+EnOpt`, `forward: proxy`, `gpus: [1]` (the Ada). One NVRS run checks the best plan afterwards (`runs/optimise/nvrs_check.json`).

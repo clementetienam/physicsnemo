@@ -42,7 +42,7 @@ are taken from your machine.
 ```bash
 git clone --branch feature/norne-examples --single-branch \
   https://github.com/clementetienam/physicsnemo.git
-cd physicsnemo/examples/reservoir_simulation/reservoir_simulator
+cd physicsnemo/examples/reservoir_simulation/reservoir_characterisation/nvrs_cuda_resopt/simulator
 ```
 
 **2. Start the container.** You land in a shell at `/workspace/project`, which is this
@@ -202,7 +202,7 @@ broke the launcher.
 ## Results on GB200 and VR72
 
 Open these in a browser after cloning, or from the Results tab of the interface.
-GitHub does not render HTML files of this size.
+The repository browser does not render HTML files of this size.
 
 | Case | GB200 | VR72 |
 |---|---|---|
@@ -335,7 +335,7 @@ every stage, so it lengthens the run).
 
 ## Learned Newton start (on by default)
 
-Black-oil fully implicit runs on one rank learn the Newton initial iterate **during
+Black-oil fully implicit runs learn the Newton initial iterate **during
 the run**, from their own accepted substeps; there is no training run and no file.
 For pressure, Sw and the third primary (Sg or Rs where its meaning has not switched)
 
@@ -356,10 +356,14 @@ reach the wall, because each solve still has to reach the same relative toleranc
 
 | Deck keyword | Default | Meaning |
 |---|---|---|
-| `ONLINEPRIOR` | `1` | `0` turns it off (also off for compositional, `SCHEME` sequential, several ranks, or a `PRESSUREPRIOR` file) |
+| `ONLINEPRIOR` | `1` | `0` turns it off (also off for compositional, `SCHEME` sequential, or a `PRESSUREPRIOR` file) |
 | `ONLINEPRIORCOOLDOWN` | `3` | accepted substeps without a prior after one that hurt |
 | `ONLINEPRIORFORGET` | `0.9` | RLS forgetting factor per accepted substep |
 | `ONLINEPRIORMAXDP` | `300` | per-cell cap on the predicted pressure change [psi] |
+| `ONLINEPRIORSTART` | `0` | `1` also predicts the first substep of a report step |
+| `ONLINEDT` | `1` | learns the substep length from the run's own substeps; `0` turns it off |
+| `ONLINEDTFORGET` | `0.95` | its forgetting factor per substep |
+| `ONLINEDTSTART` | `6` | samples it waits for before it proposes a length |
 
 Norne, AmgX, mixed precision, one RTX 6000 Ada, first run of the deck:
 
@@ -368,15 +372,23 @@ Norne, AmgX, mixed precision, one RTX 6000 Ada, first run of the deck:
 | `ONLINEPRIOR 0` (previous default) | 49.9 s | 2.704 | 3 | |
 | default (learned start + forcing) | 43.0 s | 3.162 | 9 | +0.03 % / -0.40 % |
 
+These times are from the build that introduced the learned start. With the current code (version 3) Newton
+needs only 1.3 iterations per substep on Norne: `LINFORCINGMAX 1e-2` alone takes the run from 31.5 s to
+23.1 s, the learned start makes it about 16 % slower and the learned step does not shorten it. For a deck
+that behaves like Norne, set `ONLINEPRIOR 0`, `ONLINEDT 0` and `LINFORCINGMAX 1e-2`.
+
+`WELLRESV 1` (the default) measures the reservoir volume of a history producer at the average conditions of
+the field, as OPM Flow does; `0` uses the completion cells.
+
 A prior learned beforehand from a run of the same deck (`PRESSUREPRIOR` with
-`PRIORMODE DELTA`, plus a `DTSEQFILE` timestep sequence, `DTSEQFALLBACK`) reaches
-33.2 s on a re-run; the difference is the first substep after each control change.
+`PRIORMODE DELTA`, plus a `DTSEQFILE` timestep sequence, `DTSEQFALLBACK`) reached
+33.2 s on a re-run with that same build; the difference is the first substep after each control change.
 
 ---
 
 ## Gradients (experimental)
 
-`ADJOINT 1` records the trajectory and, after the run, computes a discrete adjoint (and, with `NVRS_ADJ_TL`, tangent-linear sensitivities) for per-layer transmissibility and pore-volume multipliers. The recording, the transposed CPR solve and the parameter derivatives work; the backward recursion is not yet stable on Norne, so the gradients are not usable yet. Off by default; forward runs are unaffected. Status and next steps: `../nvrs_cuda_resopt/docs/nvrs_adjoint_status.md`.
+`ADJOINT 1` records the trajectory and, after the run, computes a discrete adjoint (and, with `NVRS_ADJ_TL`, tangent-linear sensitivities) for per-layer transmissibility and pore-volume multipliers. The recording, the transposed CPR solve and the parameter derivatives work; the backward recursion is not yet stable on Norne, so the gradients are not usable yet. Off by default; forward runs are unaffected. Status and next steps: [`../docs/nvrs_adjoint_status.md`](../docs/nvrs_adjoint_status.md).
 
 ---
 
@@ -695,26 +707,27 @@ Reproduce a case with
 `cd full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark && ./nvrs.sh all NORNE`
 (or `SPE10`, or `BENCH3P`).
 
-## NVRS-CUDA inside the surrogate and optimisation workflow (December 2026)
+## NVRS-CUDA inside the surrogate and optimisation workflow
 
 The simulator is the reference for every step of the Norne study in
-[`../surrogate`](../surrogate/README.md) and [`../runs/norne_wf`](../runs/norne_wf). Each use below is a
-full corner-point Norne run (black-oil, $`46\times112\times22`$, 22 producers, 247 report steps) with
-AmgX inside CPR.
+[`../surrogate`](../surrogate/README.md). Each use below is a full corner-point Norne run (black-oil,
+$`46\times112\times22`$, 22 producers, 247 report steps) with AmgX inside CPR.
 
-| use | runs | GPU | result |
-|---|---|---|---|
-| training labels | 110 members, 3 at a time | RTX 6000 Ada | pressure, saturations and well rates of each member |
-| observed data | 1 run of the true model | Ada | $`d \in \mathbb{R}^{4139}`$: WOPR, WWPR, WGPR, steps 1 to 200, zeros removed |
-| surrogate check | one NVRS-CUDA run of a member | Ada | mean $`R^2`$ on member 46: $`p`$ 0.966, $`S_w`$ 0.996, $`S_o`$ 0.994, $`S_g`$ 0.996 |
-| history-match check | aREKI best member and ensemble mean, once each | Ada | data RMSE 0.074 (best), **0.048** (mean), prior 0.795 |
-| refinement | 125-run finite-difference Jacobian, Levenberg-Marquardt | Ada | misfit 42,149 to 14,682; history $`R^2`$ 0.841 to 0.827, so not kept |
-| well placement | 89 plans, 2 at a time on each GPU | A6000 + Ada | 82 s per run, 45 min in all; best field NPV gain -295.4 M\$ |
+| use | runs | result |
+|---|---|---|
+| training labels | 110 members, 3 at a time on one RTX 6000 Ada | pressure, saturations and well rates of each member |
+| check on ten rocks used for nothing else | 10 | mean $`R^2`$ of the surrogate: pressure 0.864, water 0.994, oil 0.984 and gas saturation 0.985 |
+| history-match check | the average rock of each match, once | misfit on the held-back steps, before and after: 17.34 to 5.00, 4.14 to 2.26 and 85.13 to 3.55 in cases 1 to 3 |
+| well placement | every plan of the search | median field NPV gain on the true rock: 562 M\$ planned on the prior average, 466 M\$ on the matched average, 692 M\$ on the true rock |
 
-The history match itself never calls the simulator inside its loop: the surrogate is the forward, and
-NVRS-CUDA judges the result. The discrete adjoints (rock and well controls) run, one backward pass after
-the forward, but do not yet pass their finite-difference gradient checks, so the history match and
-placement use derivative-free and finite-difference methods until they do.
+One run takes 23 to 32 s on the RTX 6000 Ada. Compare plans on one GPU only: two GPU models take
+different substeps and shift a gain by about 100 M\$.
+
+The observed data come from OPM Flow run on a hidden true rock, so the data and NVRS-CUDA are two
+different simulators. The history match never calls NVRS-CUDA inside its loop: the surrogate is the
+forward model, and NVRS-CUDA judges the result. The discrete adjoints (rock and well controls) run, one
+backward pass after the forward, but do not yet pass their finite-difference gradient checks, so the
+history match and placement use derivative-free and finite-difference methods until they do.
 
 ## The three folders
 
@@ -820,7 +833,8 @@ In the ablation they took SPE10 from **861 s to 342 s** on one GB200, a 2.52× s
 over the out-of-the-box configuration. On the matched SPE10 deck (1000 days) SPE10 model 2 completes in **53.06 s** on one GB200 and **41.21 s** on one VR72 under AmgX, 18.5× faster than OPM Flow on the VR72 host, with a mean per-well R² of 0.999.
 
 **[`docs/manual.pdf`](docs/manual.pdf):
-the user reference manual**: every deck keyword with its admissible values and defaults,
+the user reference manual** (also [`../docs/NVRS_CUDA_manual.pdf`](../docs/NVRS_CUDA_manual.pdf), beside the ResOpt
+manual), with a complete first run from an empty machine: every deck keyword with its admissible values and defaults,
 the numerical formulation, adaptive implicit, parallel execution, output formats, verification,
 a tuning guide and troubleshooting, with a clickable keyword index.  It carries a complete
 Norne/OPM parity chapter: schedule semantics, metric-unit conversions, well-rate and history-RESV

@@ -1,8 +1,8 @@
-"""Make README math render the same on GitHub and GitLab (2026-12-17).
+"""Make README math render the same in every repository browser.
 
     python scripts/fix_readme_math.py FILE.md [...]       # rewrites in place, prints what changed
 
-Inline  $x$        -> $`x`$       (both sites render it, and Markdown no longer eats _ * \\ inside)
+Inline  $x$        -> $`x`$       (every browser renders it, and Markdown no longer eats _ * \\ inside)
 Display $$ ... $$  -> ```math     (a fenced math block; a "+" or "-" at a line start is no longer a list)
 Fenced code, inline code, escaped \\$ and math already in $`...`$ or ```math are left alone.
 """

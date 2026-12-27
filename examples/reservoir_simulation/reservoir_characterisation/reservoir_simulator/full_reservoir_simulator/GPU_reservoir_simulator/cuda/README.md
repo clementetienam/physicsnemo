@@ -149,8 +149,8 @@ Both build with a plain host compiler: no CUDA, no MPI.
 
 ## Documentation
 
-**[`docs/manual.pdf`](../../../docs/manual.pdf) is the user reference manual**: 100
-pages covering every deck keyword with its default, the numerical methods,
+**[`docs/manual.pdf`](../../../docs/manual.pdf) is the user reference manual**: 135
+pages with a complete first run, covering every deck keyword with its default, the numerical methods,
 adaptive implicit, parallel execution, output formats, the benchmarks, a
 complete Norne/OPM parity derivation and a troubleshooting chapter. Start
 there.
@@ -169,7 +169,7 @@ LINMAXIT RESTART MIXED EMULATE STAGE2 {JACOBI|ZLINE}` ·
 `FIELDSATFUNC PROPSARRAYS USEENDSCALE` (how much of the field deck to take) ·
 `WELLS` (`I J TYPE RATE RW SKIN PWF PERF NAME`).
 
-Full reference with defaults: [`docs/manual.pdf`](../../../docs/manual.pdf) chapter 4.
+Full reference with defaults: [`docs/manual.pdf`](../../../docs/manual.pdf) chapter 5.
 
 **Adaptive implicit (`AIM`, on by default).** A cell whose throughput CFL over
 the coming substep is below `AIMCFL` (0.5) runs *explicit in saturation*: its

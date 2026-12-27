@@ -27,8 +27,8 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{perm\_\allowbreak{}max} & \texttt{20000} & \\
 \multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching}}}\\[1pt]
 \texttt{forward} & \texttt{nvrs} & Forward model: nvrs (NVRS-CUDA) or surrogate (the autoregressive surrogate)\\
-\texttt{method} & \texttt{auto} & Method: auto (by forward model: nvrs -\textgreater{} ADJOINT alone, surrogate -\textgreater{} HYBRID), IES2 (iES version 2, Luo 2015; the default ensemble method), aREKI, EKI, ESMDA, EnKF, EnRML, IES (Evensen 2019), DGN, RML, ADJOINT (deterministic, grid), PCN, SMC, or HYBRID (IES2 -\textgreater{} pCN -\textgreater{} SMC -\textgreater{} ADJOINT, each stage started from the previous stage's MAP)\\
-\texttt{parameterisation} & \texttt{vcae} & Parameterisation of the field: none, pca, dct, ksvd, kmeans, normal\_score, logit, level\_set, autoencoder, vcae, gan, wgan, ddim (default vcae)\\
+\texttt{method} & \texttt{auto} & auto (by forward model: nvrs -\textgreater{} ADJOINT alone, surrogate -\textgreater{} HYBRID), IES2 (iES version 2, Luo 2015; the default ensemble method), aREKI, ESMDA, EnRML, RML, ADJOINT (deterministic, grid), PCN, SMC, or HYBRID (IES2 -\textgreater{} pCN -\textgreater{} SMC -\textgreater{} ADJOINT, each stage started from the previous stage's MAP)\\
+\texttt{parameterisation} & \texttt{vcae} & Generic HM parameterisation (resopt/hm): none, pca, dct, ksvd, kmeans, normal\_score, logit, level\_set, autoencoder, vcae, gan, wgan, ddim (default vcae)\\
 \texttt{data} & \texttt{[WOPR, WWPR, WGPR, WWCT, WGOR, WBHP]} & Data matched: producers WOPR WWPR WGPR WWCT WGOR, injectors WBHP\\
 \texttt{n\_\allowbreak{}assim} & \texttt{4} & \\
 \texttt{max\_\allowbreak{}iter} & \texttt{10} & aREKI iteration cap (stops earlier once the annealing reaches 1)\\
@@ -79,7 +79,7 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{porosity} & \texttt{independent} & porosity: independent (a second field: the porosity-ln k fit of the current ln k times a smooth log correction, its gradient from the pore-volume part of NVRS's adjoint) or tied (the fit only)\\
 \texttt{first\_\allowbreak{}step} & \texttt{[null, 0.05]} & largest change on L-BFGS's first step: [level set in cells (or ln k), ln phi]; null = 1 cell for level\_set, 0.5 for ln k.  torch's own first step (g / |g|\_1 over 50,000 variables) moved the facies boundaries by a fraction of a cell\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching}}}\\[1pt]
-\texttt{els} & \texttt{(section)} & ELS-\textless{}assimilation\textgreater{} / SELE-\textless{}assimilation\textgreater{} (forward nvrs), C. Etienam's ensemble level set and sparse ensemble level set: the state [a, phi\_k, b, phi\_poro], phi the signed distance to the sand / shale boundary (+ sand), the update times [loc, narrow band, loc, narrow band], then the field / level-set recombination (disagreeing cells take the facies mean).  ELS: a, b = ln k, poro.  SELE: a, b the codes of ln k and poro from the parameterisation given as param (ksvd = K-SVD + OMP, as in the thesis; pca, dct, kmeans, ae, vcae).  \textless{}assimilation\textgreater{}: ESMDA, EKI, aREKI, EnRML, IES, IES2 (n\_assim, max\_iter, inflation, ies2 above apply)\\
+\texttt{els} & \texttt{(section)} & ELS-\textless{}assimilation\textgreater{} / SELE-\textless{}assimilation\textgreater{} (forward nvrs), C. Etienam's ensemble level set and sparse ensemble level set: the state [a, phi\_k, b, phi\_poro], phi the signed distance to the sand / shale boundary (+ sand), the update times [loc, narrow band, loc, narrow band], then the field / level-set recombination (disagreeing cells take the facies mean).  ELS: a, b = ln k, poro.  SELE: a, b the codes of ln k and poro from the parameterisation given as param (ksvd = K-SVD + OMP, as in the thesis; pca, dct, kmeans, ae, vcae).  \textless{}assimilation\textgreater{}: ESMDA, aREKI, EnRML, IES2 (n\_assim, max\_iter, inflation, ies2 above apply)\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching.els}}}\\[1pt]
 \texttt{band} & \texttt{1.0} & narrow band half-width in cells\\
 \texttt{localisation} & \texttt{norne} & localisation of the field rows (norne: Norne's well distance; none); code rows take 1\\
@@ -88,9 +88,9 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{kalman} & \texttt{norne} & aREKI / ES-MDA update: norne (Norne's Get\_Kalman\_Gain\_EKI / \_ESMDA, rows scaled with Norne's compute\_rowwise\_scaling, perturbations drawn once) or resopt (ensemble-subspace SVD)\\
 \texttt{localisation} & \texttt{auto} & localisation: auto (Norne's: the update times a Gaspari-Cohn weight on the distance to the nearest well, for grid-space parameters (parameterisation none); none in a latent space), norne, distance, adaptive (correlation-based) or none\\
 \texttt{loc\_\allowbreak{}length} & \texttt{10} & \\
-\texttt{inflation} & \texttt{[multiplicative, 1.05]} & inflation after every update against ensemble collapse: [rtps, f] (relaxation to prior spread, Whitaker \& Hamill 2012), [multiplicative, factor] or none (0.7: best MAP for EKI / aREKI / ES-MDA over 5 toy truths, and twice the coverage of 0.5) multiplicative 1.05 on every update (the user's setting for N = 20)\\
+\texttt{inflation} & \texttt{[multiplicative, 1.05]} & inflation after every update against ensemble collapse: [rtps, f] (relaxation to prior spread, Whitaker \& Hamill 2012), [multiplicative, factor] or none (0.7: best MAP for aREKI / ES-MDA over 5 toy truths, and twice the coverage of 0.5) multiplicative 1.05 on every update (for N = 20)\\
 \texttt{retrain\_\allowbreak{}surrogate} & \texttt{No} & Train the surrogate again even if one exists\\
-\texttt{verify\_\allowbreak{}with\_\allowbreak{}nvrs} & \texttt{No} & After a match on the surrogate, run the whole matched ensemble with NVRS (the user, 2026-12-06: never; NVRS checks only the MAP, the best member and the P10 / P50 / P90 members)\\
+\texttt{verify\_\allowbreak{}with\_\allowbreak{}nvrs} & \texttt{No} & After a match on the surrogate, run the whole matched ensemble with NVRS. No: only the MAP, the best member and the P10, P50 and P90 members\\
 \texttt{noise} & \texttt{(section)} & Observation errors: [relative, absolute floor]\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{history\_matching.noise}}}\\[1pt]
 \texttt{WOPR} & \texttt{[0.10, 5.0]} & \\
@@ -116,7 +116,7 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{ddim\_\allowbreak{}steps} & \texttt{50} & \\
 \multicolumn{3}{@{}l}{\textbf{\texttt{ar\_surrogate}}}\\[1pt]
 \texttt{epochs} & \texttt{600} & Norne's AUTO unroll runs 1000 epochs (training\_function.py: max\_epoch = 1000), i.e. 1000 passes over its 100 samples.  With train\_on: all (35 runs in batches of 4 = 9 steps/epoch), 600 epochs = 5400 optimiser steps, about the 5000 of the earlier 20-run, 1000-epoch training\\
-\texttt{early\_\allowbreak{}stopping} & \texttt{(section)} & Early stopping: stop once the best model's selection score has improved by less than min\_delta (relative) over the last patience epochs.  The 2026-12-03 retrain: 0.403 at epoch 89, 0.388 at 206, only 0.7 \% over its last 50 epochs, this rule stops it at about epoch 203 of 600\\
+\texttt{early\_\allowbreak{}stopping} & \texttt{(section)} & Early stopping: stop once the best model's selection score has improved by less than min\_delta (relative) over the last patience epochs\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{ar\_surrogate.early\_stopping}}}\\[1pt]
 \texttt{patience} & \texttt{50} & \\
 \texttt{min\_\allowbreak{}delta} & \texttt{0.01} & \\

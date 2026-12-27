@@ -30,7 +30,7 @@ srun \
     --comment="Interactive GEOSX container run" \
     -t 05:00:00 \
     --mpi=pmix \
-    --container-image="gitlab-master.nvidia.com/globalenergyteam/customers/total/total_rfp_reservoir:athena_armm" \
+    --container-image="${CONTAINER_IMAGE:?set CONTAINER_IMAGE to the container image to run}" \
     --container-mounts=/lustre/fsw/coreai_devtech_all/cetienam/physicsnemo_publish:/workspace/project \
     --container-mount-home \
     --container-workdir=/workspace/project \

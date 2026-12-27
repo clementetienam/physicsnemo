@@ -530,15 +530,15 @@ GPU 1 is the RTX 6000 Ada and GPU 0 the RTX A6000. Each step writes one HTML pag
 | step | what runs | GPUs | output |
 |---:|---|---|---|
 | 1 | label 110 members in NVRS-CUDA, 3 at a time (`norne110.sh`) | Ada | training tensors; the 10 held-out runs kept in `val_runs` |
-| 2 | `train.py custom.fno_type=PINO`, 100 training + 10 held-out members, at most 300 epochs, black-oil residual always in the loss | A6000 + Ada (DDP) | best checkpoint (validation loss 2.76, epoch 252) |
+| 2 | `train.py custom.fno_type=PINO`, 100 training + 10 held-out members, 300 epochs and 60 more on the final runs, black-oil residual always in the loss | Ada | best checkpoint by validation loss |
 | 3 | `plot_metrics_run.py` | Ada | training curves from MLflow |
 | 4 | `moe_ccr.py`: 13 well-model candidates per rate and the per-rate hybrid | Ada | `well_models_12way.html` |
 | 5 | `inference.py` on the 10 trained steps, then with `NORNE_ALL_STEPS=1` on all 247 | Ada | `compare.html`, `allsteps.html` |
 | 5b | `oot_time_test.sh`, then `oot_pick.py`: 11 report steps added past day 3,312, well models scored inside and past the history | Ada | `oot.html`, `well_models_110/well_model_choice_oot_*.json` |
-| 6 | `make_true_data.py`, then `run_inverse.py`: aREKI, 200 members, the 247 report steps with steps 1 to 200 assimilated | A6000 + Ada (inference) | `HM_RESULTS_INSIDE`, `HM_RESULTS_AI`, `hm.html` |
-| 6b | `bayes_hm.sh` (optional): SMC with pCN moves, pCN-MCMC or MCMC from the prior, 100 particles | A6000 + Ada | `HM_RESULTS_SMC`, `bayes.html` |
+| 6 | `make_true_data.py`, then `run_inverse.py`: aREKI, 200 members, the 247 report steps with steps 1 to 200 assimilated | A6000 + Ada (inference) | `HM_RESULTS`, `hm.html` |
+| 6b | `bayes_hm.sh` (optional): SMC with pCN moves, pCN-MCMC or MCMC from the prior, `BAYES_N` particles (100 by default; section 8.1 used 200) | A6000 + Ada | `HM_RESULTS_SMC`, `bayes.html` |
 | 6c | Levenberg-Marquardt in NVRS-CUDA from the aREKI mean (optional) | Ada | refined model, kept only if its history $`R^2`$ is higher |
-| 7 | `hm_to_deck.py`, then `placement.ps1`: GA on the locations, SLSQP on the rates, every plan in NVRS-CUDA | A6000 + Ada | `place.html` with the live decision movie |
+| 7 | `hm_to_deck.py`, then `placement.ps1`: GA on the locations, SLSQP on the rates, every plan in NVRS-CUDA | one card for all plans | `place.html` with the live decision movie |
 
 The whole chain, from the top of `nvrs_cuda_resopt`:
 
@@ -763,15 +763,34 @@ the 3,312 days of history. History matching uses the best model of each rate amo
 
 | quantity | model | reads | $`R^2`$, held-out runs |
 |---|---|---|---:|
+| **Stage 1: reservoir state** | | | |
 | pressure | U-FNO | rock, controls, previous state, time | 0.882 |
-| water, oil, gas saturation | three U-FNOs | rock, controls, previous state, time | 0.990, 0.978, 0.981 |
-| **WOPR** | **1-D FNO** | states at the completions, controls | 0.982 |
-| **WWPR** | **CCR, XGBoost gate and experts, soft** | states at the completions, controls | 0.961 |
-| **WGPR** | **1-D FNO** | states at the completions, controls | 0.981 |
+| water saturation | U-FNO | rock, controls, previous state, time | 0.990 |
+| gas saturation | U-FNO | rock, controls, previous state, time | 0.981 |
+| oil saturation | 1 - water - gas | predicted water and gas saturation | 0.978 |
+| **Stage 2: well rates** | | | |
+| **WOPR** (oil) | **1-D FNO** | states at the completions, controls | 0.982 |
+| **WWPR** (water) | **CCR mixture (XGBoost), soft gate** | states at the completions, controls | 0.961 |
+| **WGPR** (gas) | **1-D FNO** | states at the completions, controls | 0.981 |
 
 | All thirteen models | Rates of the best models against NVRS-CUDA |
 |:--:|:--:|
 | ![well models](docs_figs/norne/well_models.png) | ![rates](docs_figs/norne/surrogate_rates.png) |
+
+**Ten rocks used for nothing else.** The frozen surrogate, started from the training-mean initial state, reaches a mean
+$`R^2`$ of 0.864 for pressure (one rock falls to 0.64), 0.994 for water, 0.984 for oil and 0.985 for gas saturation. Over all 247
+steps the hybrid's rates reach 0.893, 0.892 and 0.920 for oil, water and gas.
+
+![Ten independent test rocks](docs_figs/norne/test_rocks.png)
+
+**Past the history.** Five held-out runs were continued from day 3,312 to day 3,650 with the last controls held:
+
+| hybrid, pooled $`R^2`$ | WOPR | WWPR | WGPR |
+|---|---:|---:|---:|
+| inside the history | 0.982 | 0.961 | 0.981 |
+| after day 3,312 | 0.878 | 0.944 | 0.902 |
+
+![Well models inside and past the history](docs_figs/norne/out_of_time.png)
 
 An ensemble forecast of 200 members at all 247 steps takes 74 to 76 s on two GPUs (RTX 6000 Ada and RTX A6000), 0.4 s per
 member, against 23 to 32 s for one NVRS-CUDA run.
@@ -840,6 +859,27 @@ The data are red; the dotted line ends the matched period.
 
 The seismic map adds little here: permeability $`R^2`$ 0.628 against 0.623, porosity 0.235 against 0.237. The surrogate's error on
 the map is almost two thirds of its signal.
+
+**What the surrogate's error does to a match, and a sampler as a check.** Case 1 was repeated with the surrogate's error scaled
+by $`s`$, without localisation, and with tempered sequential Monte Carlo (SMC, pCN moves, 200 particles, no localisation):
+
+| case 1, average rock in NVRS-CUDA | updates | surrogate runs | misfit, matched | misfit, held back | permeability $`R^2`$ | porosity $`R^2`$ |
+|---|---:|---:|---:|---:|---:|---:|
+| prior average | | | 4.94 | 17.34 | 0.58 | 0.21 |
+| **aREKI, $`s=1`$ (used)** | 1 | 400 | **3.77** | 5.00 | **0.60** | **0.22** |
+| aREKI, $`s=0.05`$ | 1 | 400 | 5.08 | 4.51 | 0.55 | 0.19 |
+| aREKI, $`s=10^{-4}`$, error left out | 3 | 800 | 5.42 | 4.20 | 0.43 | -0.06 |
+| aREKI, $`s=1`$, not localised | 1 | 400 | 3.43 | 3.10 | 0.54 | 0.12 |
+| SMC, $`s=1`$ | 10 | 4,200 | 7.51 | 5.39 | 0.36 | -0.37 |
+| SMC, $`s=0.05`$ | 19 | 7,800 | 8.23 | 9.63 | 0.42 | -0.21 |
+
+![Step size alpha and the path from prior to posterior](docs_figs/norne/alpha.png)
+
+![Misfit and rock of each variant](docs_figs/norne/variants.png)
+
+Leaving the error out damages the rock although the held-back forecast still improves. SMC reaches the posterior, but its 200
+particles descend from only 6 prior rocks with $`s=1`$ and from one with $`s=0.05`$, so its average is close to a single rock. That
+holds for this budget; SMC needs many more particles on a field of this size.
 
 The mean-error correction, the time-correlated $`C_M`$ and the per-column update are the defaults of
 `competition_settings` in `surrogate/src/conf/DECK_CONFIG.yaml` (`inverse/local_update.py`). The rock-physics step of case 4 is not part of this repository.

@@ -1,6 +1,6 @@
 # NVRS ResOpt: GPU reservoir simulation, surrogates, history matching and optimisation
 
-**Authors:** Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko, Nick Luiken, Issam Said
+**Authors:** Clement Etienam, Tsubasa Onishi (NVRS-CUDA), Oleg Ovcharenko, Nick Luiken, Issam Said
 
 ![A rig drilling into an anticline trap, with the reservoir gridded for the GPU](docs/reservoir_rig.svg)
 
@@ -20,15 +20,16 @@ how they fit together and where to start.
 
 | Folder | What it is | Start here |
 |---|---|---|
-| [`reservoir_simulator/`](reservoir_simulator/) | **NVRS-CUDA**, the GPU simulator, and the two mixed-precision studies it grew from. Black-oil and compositional models on corner-point grids, a CPR preconditioner (AmgX, HYPRE or Ginkgo in FP32 inside an FP64 FGMRES), an optional Tensor Core Jacobian, an online learned timestep and Newton start, and an adaptive linear tolerance. Benchmarked against OPM Flow on Norne and SPE10, on GB200 and VR72. | [README](reservoir_simulator/README.md), [manual](reservoir_simulator/docs/manual.pdf) |
+| [`reservoir_simulator/`](reservoir_simulator/) | **NVRS-CUDA**, the GPU simulator, and the two mixed-precision studies it grew from. Black-oil and compositional models on corner-point grids, a CPR preconditioner (AmgX, HYPRE or Ginkgo in FP32 inside an FP64 FGMRES), an optional Tensor Core Jacobian, an online learned timestep and Newton start, and an adaptive linear tolerance. This is version 2, benchmarked against OPM Flow on Norne and SPE10, on GB200 and VR72. | [README](reservoir_simulator/README.md), [manual](reservoir_simulator/docs/manual.pdf) |
 | [`norne/`](norne/) | The **PhysicsNeMo Norne example**. A PINO/FNO surrogate of the black-oil equations with the physics loss always on, a Cluster-Classify-Regress mixture of experts for the well rates, and adaptive regularised ensemble Kalman inversion (aREKI) for permeability, porosity and fault multipliers. It holds the Norne deck and the labelled training tensors (Git LFS). | [README](norne/README.md), [theory](norne/papers/Theory_V2.pdf) |
-| [`nvrs_cuda_resopt/`](nvrs_cuda_resopt/) | **ResOpt**, one application for the whole loop, driven by a single YAML deck from the command line or a browser app. It carries its own copy of NVRS-CUDA under `simulator/` and of the Norne surrogate under `surrogate/`, labels the surrogate with NVRS instead of OPM Flow, runs seven ensemble history-matching methods, and optimises well placement, completions and rates on NPV. | [README](nvrs_cuda_resopt/README.md), [manual](nvrs_cuda_resopt/docs/manual.pdf) |
+| [`nvrs_cuda_resopt/`](nvrs_cuda_resopt/) | **ResOpt**, one application for the whole loop, driven by a single YAML deck from the command line or a browser app. It carries version 3 of NVRS-CUDA under `simulator/` and a copy of the Norne surrogate under `surrogate/`, labels the surrogate with NVRS instead of OPM Flow, history matches with aREKI (ES-MDA, EnRML, IES2 and Bayesian samplers on request), and optimises well placement, completions and rates on NPV. | [README](nvrs_cuda_resopt/README.md), [ResOpt manual](nvrs_cuda_resopt/docs/NVRS_ResOpt_manual.pdf), [NVRS-CUDA manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) |
 
 In practice:
 
-- **`reservoir_simulator` is the source of the simulator.** Solver and physics changes are made and
-  benchmarked there first. `nvrs_cuda_resopt/simulator/` is a copy kept in step with it, so that
-  ResOpt builds and runs on its own.
+- **There are two versions of the simulator.** `nvrs_cuda_resopt/simulator/` is version 3, the current one:
+  it has the latest corrections to the wells and to the reading of field decks, and it agrees best with
+  OPM Flow on Norne. `reservoir_simulator/` is version 2, the one the GB200 and VR72 benchmarks were
+  measured with. One [manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) covers both.
 - **`norne` is the reference surrogate workflow.** `nvrs_cuda_resopt/surrogate/` runs the same code
   with NVRS-CUDA as the labelling simulator. `nvrs_cuda_resopt/scripts/get_surrogate_data.sh` copies
   the Norne training tensors and deck from `../norne` into it, so check out both folders together.

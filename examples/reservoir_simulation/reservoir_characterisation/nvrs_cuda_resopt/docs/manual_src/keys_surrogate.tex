@@ -37,39 +37,40 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{DY} & \texttt{95.54} & \\
 \texttt{DZ} & \texttt{8.647} & \\
 \texttt{KVKH} & \texttt{1.0} & PERMZ/PERMX for the single predicted permeability\\
-\texttt{nx} & \texttt{46} &  Reservoir grid dimensions [grid blocks]  cells in X\\
-\texttt{ny} & \texttt{112} & cells in Y\\
-\texttt{nz} & \texttt{22} & cells in Z (layers)\\
-\texttt{minn} & \texttt{50.0} &  Rock-property bounds (used to clip / honour ensemble updates)  minimum permeability [mD]\\
+\texttt{nx} & \texttt{46} &  Reservoir grid dimensions [grid blocks]  cells in X; the prior is generated on this grid (must match the deck)\\
+\texttt{ny} & \texttt{112} & cells in Y (must match the deck)\\
+\texttt{nz} & \texttt{22} & cells in Z, layers; MPS simulates each layer (must match the deck)\\
+\texttt{minn} & \texttt{50.0} &  Rock-property bounds (used to clip / honour ensemble updates)  minimum permeability [mD]; the prior's permeability is clipped to [minn, maxx]\\
 \texttt{maxx} & \texttt{20000.0} & maximum permeability [mD]\\
-\texttt{minnp} & \texttt{0.01} & minimum porosity     [fraction]\\
+\texttt{minnp} & \texttt{0.01} & minimum porosity     [fraction]; the prior's porosity is clipped to [minnp, maxxp]\\
 \texttt{maxxp} & \texttt{0.6} & maximum porosity     [fraction]\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom}}}\\[1pt]
-\texttt{geostats} & \texttt{(section)} & 1.3  GEOSTATISTICAL PARAMETERS FOR ENSEMBLE GENERATION geostats controls the spatial variability of the permeability and porosity fields used to generate the prior ensemble. Two generation modes are supported: type\_geo = 1 : Gaussian random field with exponential variogram, parameterised by len\_scale (correlation length in grid blocks) and varr (log-normal variance of the permeability field). type\_geo = 2 : Norne field geostatistical prior, conditioned to the published Norne field geological model (Equinor open dataset). Ignores varr and len\_scale.\\
+\texttt{geostats} & \texttt{(section)} & 1.3  GEOSTATISTICAL PARAMETERS FOR ENSEMBLE GENERATION geostats controls the spatial variability of the permeability and porosity fields used to generate the prior ensemble. Three generation modes are supported: type\_geo = 1 : Gaussian random field with exponential variogram, parameterised by len\_scale (correlation length in grid blocks) and varr (log-normal variance of the permeability field). type\_geo = 2 : Norne field geostatistical prior, conditioned to the published Norne field geological model (Equinor open dataset). Ignores varr and len\_scale. type\_geo = 3 : multiple-point statistics with MPSlib: every layer is simulated from a 2-D training image (geostats.mps), and each facies gets its own permeability and porosity.\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom.geostats}}}\\[1pt]
 \texttt{varr} & \texttt{4} & log-normal variance of permeability field\\
 \texttt{len\_\allowbreak{}scale} & \texttt{5} & spatial correlation length [grid blocks]\\
-\texttt{type\_\allowbreak{}geo} & \texttt{2} & 1 = Gaussian random field, 2 = Norne field prior\\
+\texttt{type\_\allowbreak{}geo} & \texttt{2} & 1 = Gaussian random field, 2 = Norne field prior, 3 = multiple-point statistics (MPSlib)\\
+\texttt{mps} & \texttt{(section)} & type\_geo 3: each layer simulated from a 2-D training image with MPSlib, then rock per facies\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom}}}\\[1pt]
 \texttt{INVERSE\_\allowbreak{}PROBLEM} & \texttt{(section)} & 1.4  INVERSE PROBLEM ,  HISTORY MATCHING AND PARAMETER ESTIMATION INVERSE\_PROBLEM configures ensemble-based history matching (HM). Two inversion algorithms are supported: aREKI  : Adaptive Regularised Ensemble Kalman Inversion (Etienam et al., 2024) ,  adaptive inflation, no fixed  schedule. ESMDA  : Ensemble Smoother with Multiple Data Assimilation (Emerick \& Reynolds, 2013) ,  N\_a assimilation steps with \_i = N\_a for all i. Two reparameterisation options are available to reduce the effective dimensionality of the parameter space: DCT    : Discrete Cosine Transform ,  retains the top DCT\% of spectral coefficients as the inversion parameter vector, exploiting the spatial smoothness of reservoir property fields. VCAE   : Variational Convolutional Autoencoder ,  encodes the 3D permeability/porosity fields into a low-dimensional latent vector (latent\_dim=600) learned from the geological prior. Requires a pre-trained VCAE model in ../MODELS/.\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom.INVERSE\_PROBLEM}}}\\[1pt]
 \texttt{DEFAULT} & \texttt{Yes} &  Workflow toggles  enable default inversion framework\\
 \texttt{parametrization\_\allowbreak{}options} & \texttt{No} & apply domain parametrisation [Yes/No]\\
 \texttt{DO\_\allowbreak{}DCT} & \texttt{Yes} & use Discrete Cosine Transform [Yes/No]\\
-\texttt{Do\_\allowbreak{}param\_\allowbreak{}method} & \texttt{VCAE} & parametrisation: "DCT" | "VCAE"\\
+\texttt{Do\_\allowbreak{}param\_\allowbreak{}method} & \texttt{VCAE} & Norne surrogate HM parameterisation: DCT or VCAE only (the reduced space of this loop; the generic HM's "parameterisation" in resopt.yaml / placement.yaml is a different setting) parametrisation: "DCT" | "VCAE"\\
 \texttt{DCT} & \texttt{15} & \% of DCT coefficients retained (10-50)\\
-\texttt{assimilation} & \texttt{aREKI} & Inversion algorithm: "aREKI" or "ESMDA"\\
-\texttt{competition} & \texttt{Yes} & History-matching competition (inverse/competition.py): aREKI and ES-MDA exactly as this loop runs them, plus EKI, EnKF, EnRML, IES, IES2 and RML, all from the same prior and data (WOPR, WWPR, WGPR, zeros removed, Norne's row scaling and Cd); the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion is written as CHAMPION\_RESERVOIR\_MODEL for well placement. Every ensemble is saved. NVRS-CUDA never runs inside the loops: one run per method's best member (8), one per refiner result (3), so at most 11; the best of the best and the champion are chosen on those runs.\\
-\texttt{competition\_\allowbreak{}settings} & \texttt{\{max\_\allowbreak{}iter: 10, enkf\_\allowbreak{}windows: 4, rm...} & \\
+\texttt{assimilation} & \texttt{aREKI} & aREKI, ESMDA, EnRML or IES2 (others alone need competition "No")\\
+\texttt{competition} & \texttt{Yes} & Yes: aREKI and the other entrants run from the same prior and data; the best member and the ensemble mean are run once each in NVRS-CUDA and the better one is written as CHAMPION\_RESERVOIR\_MODEL. No: the method named in assimilation runs alone\\
+\texttt{competition\_\allowbreak{}settings} & \texttt{\{max\_\allowbreak{}iter: 10, entrants: "aREKI", k...} & entrants: aREKI, all (adds ESMDA, EnRML, IES2) or a list. max\_iter: iterations. champion\_rule: rmse+ssim, or rmse for a field case with no true rock. noise\_relative and noise\_floor: measurement error. model\_error, model\_error\_bias, model\_error\_scale, areki\_model\_error\_scale: the surrogate's own error. local\_update, local\_half\_width: each well acts on the columns near it. smc\_temps, smc\_moves, mcmc\_steps: samplers\\
 \texttt{Pretrained\_\allowbreak{}Model} & \texttt{Yes} &  Generative-model \& training options  load a pretrained generative model\\
-\texttt{Train\_\allowbreak{}Moe} & \texttt{BOTH} & training mode: "FNO" | "MoE" | "BOTH"\\
+\texttt{Train\_\allowbreak{}Moe} & \texttt{HYBRID} & well model: "FNO" | "MoE" | "BOTH" | "LSTM" | "HYBRID" (best per quantity, well\_model\_choice.json)\\
 \texttt{Generate\_\allowbreak{}ensemble} & \texttt{pre-trained} & ensemble source: "afresh" | "pre-trained"\\
 \texttt{Decorrelationn} & \texttt{No} &  Statistical post-processing  apply ensemble decorrelation\\
 \texttt{Covariance\_\allowbreak{}localisation} & \texttt{Yes} & apply covariance localisation\\
 \texttt{CD\_\allowbreak{}matrix} & \texttt{Percentage of data value} & CD construction method\\
-\texttt{Ensemble\_\allowbreak{}size} & \texttt{1000} &  Ensemble \& iteration controls  number of ensemble realisations\\
+\texttt{Ensemble\_\allowbreak{}size} & \texttt{200} &  Ensemble \& iteration controls  number of ensemble realisations (200 for the HM)\\
 \texttt{Recommend\_\allowbreak{}alpha} & \texttt{Yes} & use recommended inflation factor\\
-\texttt{iteration\_\allowbreak{}count} & \texttt{20} & max outer iterations\\
+\texttt{iteration\_\allowbreak{}count} & \texttt{10} & largest number of outer iterations (aREKI cap, ES-MDA steps)\\
 \texttt{Noise\_\allowbreak{}level} & \texttt{25.0} & measurement-noise level [\%]\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{custom}}}\\[1pt]
 \texttt{PERMX\_\allowbreak{}INCLUDE} & \texttt{permx.dat} &  Simulation deck files \& numerical-solver back-end  Paths to ECLIPSE-style include files plus the choice of numerical engine used when the surrogate is bypassed or benchmarked against a full solver.  permeability field\\
@@ -94,6 +95,16 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{reset\_\allowbreak{}models} & \texttt{No} & Wipe model = Yes, Dont wipe = No\\
 \texttt{reset\_\allowbreak{}mlruns} & \texttt{No} & "Yes" wipes MLflow run history, "No" is opposite\\
 \texttt{model\_\allowbreak{}type} & \texttt{FNO} &  Architecture selection  backbone: "FNO" | "TRANSOLVER"\\
+\texttt{state\_\allowbreak{}model} & \texttt{UFNO} & state heads (pressure, water, oil, gas): "FNO" | "UFNO" (U-FNO)\\
+\texttt{well\_\allowbreak{}head\_\allowbreak{}layout} & \texttt{perwell} & 1-D FNO well head: "perwell" (one FNO shared by all wells, any number of wells) | "fixed" (old 4 N\_pr + 2 head)\\
+\texttt{near\_\allowbreak{}well\_\allowbreak{}rings} & \texttt{2} & near-well state loss: completion cells + this many rings around them (-1 = off)\\
+\texttt{near\_\allowbreak{}well\_\allowbreak{}weight} & \texttt{1.0} & weight of the near-well loss: 1 - R2 of pressure and saturations on the cells around the wells\\
+\texttt{near\_\allowbreak{}well\_\allowbreak{}rings\_\allowbreak{}k} & \texttt{1} & and this many layers above and below (a 3-D bubble; 0 = same layer only)\\
+\texttt{near\_\allowbreak{}well\_\allowbreak{}completion\_\allowbreak{}weight} & \texttt{3.0} & extra weight on the completion cells themselves (0 = off)\\
+\texttt{near\_\allowbreak{}well\_\allowbreak{}dp\_\allowbreak{}weight} & \texttt{1.0} & pressure differences between neighbouring completion cells (0 = off)\\
+\texttt{near\_\allowbreak{}well\_\allowbreak{}max\_\allowbreak{}frac} & \texttt{0.0} & cap on the near-well loss as a multiple of the field loss; 0 = no cap\\
+\texttt{front\_\allowbreak{}grad\_\allowbreak{}weight} & \texttt{1.0} & weight of the loss on saturation differences between neighbour cells at the fronts; 0 = off\\
+\texttt{front\_\allowbreak{}grad\_\allowbreak{}near\_\allowbreak{}well\_\allowbreak{}weight} & \texttt{2.0} & front pairs inside the near-well bubble count (1 + this) times\\
 \texttt{fno\_\allowbreak{}type} & \texttt{FNO} & variant : "FNO" (data-driven) | "PINO" (physics-informed)\\
 \texttt{unroll} & \texttt{TRUE} &  Autoregressive training  enable truncated-BPTT rollout [TRUE/FALSE]\\
 \texttt{K\_\allowbreak{}unroll} & \texttt{4} & TBPTT window length (1 ... steppi)\\
@@ -121,7 +132,7 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \texttt{learned} & \texttt{false} & \\
 \texttt{outputs} & \texttt{[WOPR, WWPR, WGPR]} & \\
 \texttt{start} & \texttt{\{WOPR: 1.0, WWPR: 1.0, WGPR: 1.0\}} & \\
-\texttt{sources} & \texttt{\{nvrs: 0.9, predicted: 0.1\}} & \\
+\texttt{sources} & \texttt{\{nvrs: 1.0, predicted: 0.0\}} & share of the well-model training rows from simulator states and from predicted states; 0 skips a source\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{loss}}}\\[1pt]
 \texttt{learned\_\allowbreak{}weights} & \texttt{false} &  Caps on the learned data weights  A learned weight settles near 1 / loss, so it grows as a term is fitted; the cap stops it running away (water and oil at 7.7 preceded the epoch-110 blow-up on 7 Dec).  lambda\_max caps every learned data term; lambda\_max\_terms lifts or lowers it for the terms named. fixed\_weights holds the terms named at that weight: not learned, no cap. learned\_weights: false holds every weight at its value under loss.weights below (pressure 10, water/oil/gas 2, physics residuals 1e-3, Peaceman Y 1): the data always outweigh the physics. true learns them (uncertainty weighting) within the caps that follow.\\
 \texttt{lambda\_\allowbreak{}max} & \texttt{2.0} & \\
@@ -181,9 +192,9 @@ Key & Default & Meaning\\\midrule\endfirsthead
 \multicolumn{3}{@{}l}{\textbf{\texttt{jit}}}\\[1pt]
 \texttt{jit} & \texttt{false} & TorchScript JIT compilation\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{use\_mlflow}}}\\[1pt]
-\texttt{use\_\allowbreak{}mlflow} & \texttt{True} & MLflow experiment tracking\\
+\texttt{use\_\allowbreak{}mlflow} & \texttt{true} & MLflow experiment tracking\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{use\_default}}}\\[1pt]
-\texttt{use\_\allowbreak{}default} & \texttt{True} & fall back to default config when keys missing\\
+\texttt{use\_\allowbreak{}default} & \texttt{true} & fall back to default config when keys missing\\
 \multicolumn{3}{@{}l}{\textbf{\texttt{ckpt\_path}}}\\[1pt]
 \texttt{ckpt\_\allowbreak{}path} & \texttt{./\allowbreak{}checkpoints} & model-checkpoint directory\\
 \end{longtable}
