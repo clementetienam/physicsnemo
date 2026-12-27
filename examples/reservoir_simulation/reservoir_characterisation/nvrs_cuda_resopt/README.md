@@ -122,11 +122,15 @@ the 3,312 days of history. History matching uses the best model of each rate amo
 
 | quantity | model | reads | $`R^2`$, held-out runs |
 |---|---|---|---:|
+| **Stage 1: reservoir state** | | | |
 | pressure | U-FNO | rock, controls, previous state, time | 0.882 |
-| water, oil, gas saturation | three U-FNOs | rock, controls, previous state, time | 0.990, 0.978, 0.981 |
-| **WOPR** | **1-D FNO** | states at the completions, controls | 0.982 |
-| **WWPR** | **CCR, XGBoost gate and experts, soft** | states at the completions, controls | 0.961 |
-| **WGPR** | **1-D FNO** | states at the completions, controls | 0.981 |
+| water saturation | U-FNO | rock, controls, previous state, time | 0.990 |
+| gas saturation | U-FNO | rock, controls, previous state, time | 0.981 |
+| oil saturation | 1 - water - gas | predicted water and gas saturation | 0.978 |
+| **Stage 2: well rates** | | | |
+| **WOPR** (oil) | **1-D FNO** | states at the completions, controls | 0.982 |
+| **WWPR** (water) | **CCR mixture (XGBoost), soft gate** | states at the completions, controls | 0.961 |
+| **WGPR** (gas) | **1-D FNO** | states at the completions, controls | 0.981 |
 
 | All thirteen models | Rates of the best models against NVRS-CUDA |
 |:--:|:--:|
