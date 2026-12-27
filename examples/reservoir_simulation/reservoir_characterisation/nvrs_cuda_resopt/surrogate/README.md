@@ -849,7 +849,16 @@ The mean-error correction, the time-correlated $`C_M`$ and the per-column update
 Four producers and two injectors are placed, and their rates set, with every plan run in NVRS-CUDA: a genetic search on
 the locations, then SLSQP on the rates, within the water limits. The objective is the field's NPV gain over the history wells alone.
 
-The plans are being scored again on the true rock on one GPU with several time-step limits; the gains follow here.
+| rock used in the search | gain on the true rock, median (M\$) | range over 4 time-step limits | peak water produced / injected (sm³/day) |
+|---|---:|---|---|
+| prior average | 562 | 518 to 661 | 6,380 / 8,940 |
+| matched average, case 1 | 466 | 407 to 565 | 6,269 / 8,119 |
+| true rock (upper reference) | 692 | 657 to 758 | 8,263 / 11,645 |
+
+All three plans raise the field's value on the true rock and stay within the water limits. The plan made on the matched average is
+worth less than the plan made on the prior average at every time-step limit, by 71 to 120 M\$: in this case the match improved the
+forecast of the existing wells but not the choice of new ones. Compare plans on one GPU only; two GPU models take different
+substeps and shift a gain by about 100 M\$.
 
 **Bayesian samplers from the prior** (`resopt/hm/sampling.py`, entrants `SMC`, `pCN`, `MCMC` in
 `inverse/competition.py`). With the prior ensemble's anomalies $`B`$ (rank $`N-1`$), $`m = \bar m + \xi B`$ and
