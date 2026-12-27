@@ -165,8 +165,12 @@ def clip_ensemble_params(filcc, nx, ny, nz, N_ens, High_K, Low_K, High_P, Low_P,
             return torch.clamp(a, min=lo, max=hi)
         return np.clip(a, lo, hi)
 
-    filcc["PERM"] = _clip(filcc["PERM"], lk, hk)
-    filcc["PORO"] = _clip(filcc["PORO"], lp, hp)
+    # a cell that is zero in every member is inactive: it stays zero, as in the training runs, and is not lifted to the floor
+    for key, lo, hi in (("PERM", lk, hk), ("PORO", lp, hp)):
+        x = filcc[key]
+        live = (x != 0).any(1)
+        x = _clip(x, lo, hi)
+        filcc[key] = x * (live[:, None].to(x.dtype) if isinstance(x, torch.Tensor) else live[:, None].astype(x.dtype))
     return filcc
 
 

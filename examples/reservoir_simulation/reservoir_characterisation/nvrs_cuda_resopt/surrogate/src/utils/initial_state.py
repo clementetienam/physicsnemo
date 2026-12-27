@@ -74,6 +74,6 @@ def training_initial_state(name: str, Ne: int, nz: int, nx: int, ny: int) -> np.
     """(Ne, 1, nz, nx, ny) float32 field for "pini" or "sini", as the surrogate was trained."""
     a = _load()[name]
     assert a.shape[2:] == (nz, nx, ny), (a.shape, (nz, nx, ny))
-    m = os.environ.get("NORNE_INIT_MEMBER")
+    m = None if os.environ.get("NORNE_INIT_MEAN") == "1" else os.environ.get("NORNE_INIT_MEMBER")
     one = a[int(m)] if m not in (None, "") else a.mean(axis=0)
     return np.ascontiguousarray(np.broadcast_to(one[None], (Ne, 1, nz, nx, ny))).astype(np.float32)

@@ -360,7 +360,11 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
         if write:
             cdir.mkdir(parents=True, exist_ok=True)
             np.savez(cache, R=R, key=key, members=pick, lam=lam)
-            json.dump(dict(rows=_info), open(cdir / "model_error.json", "w"), indent=1)
+            with open(cdir / "model_error.json", "w") as _jf:
+                json.dump(dict(rows=_info), _jf, indent=1)
+            if os.environ.get("NORNE_ME_ONLY") == "1":
+                log("  model error: residuals written, stopping here (NORNE_ME_ONLY)")
+                os._exit(0)
     b = R.mean(0)
     U = (R - b).T / np.sqrt(max(R.shape[0] - 1, 1))          # (n_d, n)
     var = np.var(R, axis=0, ddof=1) if R.shape[0] > 1 else np.zeros_like(b)
@@ -419,7 +423,7 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
                     log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None, me_pairs=None,
-                    norne_best=None):
+                    norne_best=None, phi_full=None):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -699,7 +703,11 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # tables, champion picks and NVRS-CUDA checks keep the plain data RMSE.
     phi_s = phi
     _me_on = str(cfg.get("model_error", "Yes")).lower() in ("yes", "true", "1")  # (user 2026-12-17: always C_m) was "No"
-    if _me_on and any((only == m_) or (only is None and _ents is not None and m_ in _ents) for m_ in SAMPLERS):
+    if phi_full is not None:
+        # the same C_d + C_m as aREKI's update; the mean residual is already in the forward
+        phi_s = phi_full
+        log("  samplers: misfit with aREKI's error covariance C_d + C_m")
+    elif _me_on and any((only == m_) or (only is None and _ents is not None and m_ in _ents) for m_ in SAMPLERS):
         try:
             phi_s = _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, log, write, me_pairs)
         except Exception as ex:
@@ -754,6 +762,10 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
             _Zf = clip(_sub.z(r_.Xi))
             # the final particles and their data: enter() uses them without another forward
             _bt[m] = dict(rmse=np.inf, Z=None, G=None, hist=[], lastZ=_Zf, lastG=r_.G)
+            if write:
+                np.savez_compressed(out / f"{m}_particles.npz", G=np.asarray(r_.G, np.float32), Phi=r_.Phi, Xi=np.asarray(r_.Xi, np.float32),
+                                    ancestor=np.asarray(getattr(r_, "anc", [])), n_ancestors=np.asarray(getattr(r_, "n_anc", [])),
+                                    temps=np.asarray(getattr(r_, "temps", [])))
             _SAMPLER_INFO[m] = dict(note=_txt, n_forward=_nf[0], secs=round(time.time() - t1, 1),
                                     mean_phi=r_.history, **_extra)
             enter(m, _Zf, time.time() - t1)

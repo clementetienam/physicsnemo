@@ -127,6 +127,9 @@ def _barrier():
 
 
 def compute_rowwise_scaling(True_data: np.ndarray) -> np.ndarray:
+    from inverse.utils import ensemble_generation as _eg
+    if _eg.noise_model() is not None:
+        return _eg.noise_scaling(True_data)
     """
     Build a (Nop, 1) scaling vector that brings each value into roughly 1-digit range
     (i.e. magnitude in [1, 10)). Works in both directions:
@@ -480,6 +483,71 @@ def run_history_matching_loop(
     # and the NVRS-CUDA checks keep the plain data.
     _ME = {}
 
+    _BIAS = {}
+
+    def _bias_on():
+        _cs = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
+        return (str(_cs.get("model_error", "Yes")).lower() in ("yes", "true", "1")
+                and str(_cs.get("model_error_bias", "No")).lower() in ("yes", "true", "1")
+                and os.environ.get("NORNE_ME_ONLY") != "1")   # the residuals themselves need the plain surrogate
+
+    def _bias(True_data):
+        """Mean residual (n_d,) in the units of the scaled data, zeros when the setting is off."""
+        n_d = int(np.asarray(True_data).size)
+        if not _bias_on():
+            return np.zeros(n_d)
+        if "b" not in _BIAS:
+            from inverse.utils import ensemble_generation as _eg
+            f_ = to_absolute_path("../RESULTS/MODEL_ERROR/model_error.npz")
+            if not os.path.exists(f_):
+                raise RuntimeError(f"model_error_bias is on but {f_} does not exist")
+            z_ = np.load(f_)
+            R = np.asarray(z_["R"], np.float64)
+            if R.shape[1] != n_d:
+                raise RuntimeError(f"model error: residuals have {R.shape[1]} data, this run {n_d}")
+            if _eg.noise_model() is None:
+                raise RuntimeError("model_error_bias needs the measurement-error weights (NORNE_HM_NOISE_REL, NORNE_HM_NOISE_FLOOR)")
+            _sc = _eg._NOISE_SCALE["scale"]
+            _raw = np.asarray(True_data, np.float64).ravel() / _sc
+            _dec = np.asarray(_eg.decade_scaling(_raw.reshape(-1, 1)), np.float64).ravel()
+            _ks = float(z_["key"][4])
+            if np.isclose(_ks, (_raw * _dec).sum(), rtol=1e-5):
+                R = R * (_sc / _dec)[None, :]
+            elif not np.isclose(_ks, (_raw * _sc).sum(), rtol=1e-5):
+                raise RuntimeError("model error: the residual file belongs to another data vector")
+            _BIAS["b"], _BIAS["R"] = R.mean(0), R
+            if dist.rank == 0:
+                logger.info(f"  surrogate correction: mean of {R.shape[0]} residuals added to the surrogate's rates, "
+                            f"rms {np.sqrt(np.mean(_BIAS['b'] ** 2)):.3f} noise units; residual rms "
+                            f"{np.sqrt(np.mean(R ** 2)):.3f} before, {np.sqrt(np.mean((R - R.mean(0)) ** 2)):.3f} after")
+        return _BIAS["b"]
+
+    # NORNE_HM_LOCAL=1: surrogate error that persists in time and a taper per well (inverse/local_update.py)
+    _LOCAL = {}
+
+    def _local_setup(True_data, mask):
+        if os.environ.get("NORNE_HM_LOCAL", "0") != "1":
+            return None
+        if "u" not in _LOCAL:
+            from inverse.local_update import LocalUpdate
+            if not _bias_on():
+                raise RuntimeError("NORNE_HM_LOCAL needs model_error and model_error_bias")
+            _bias(True_data)
+            idx = np.where(np.asarray(mask).ravel())[0]
+            n_t = np.asarray(mask).size // (3 * N_pr)
+            _cs = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
+            _s = float(_cs.get("areki_model_error_scale", 1.0))
+            half = float(os.environ.get("NORNE_HM_LOCAL_HALF", "10"))
+            u = LocalUpdate(well=(idx // n_t) % N_pr, phase=idx // (n_t * N_pr), day=np.asarray(Time_unie1, float).ravel()[idx % n_t],
+                            wells_ij=[(int(w[0]), int(w[1])) for w in producers], nx=nx, ny=ny, nz=nz, R=_BIAS["R"], half=half,
+                            scale=_s, device=device, seed=int(getattr(cfg.custom, "seed", 12345)) + 17)
+            _LOCAL["u"] = u
+            if dist.rank == 0:
+                logger.info(f"  model error in aREKI: {_BIAS['R'].shape[0]} residuals, scale {_s:g}, correlated in time within a well and "
+                            f"phase (e-folding {u.tau:.0f} days, last data day {float(np.max(np.asarray(Time_unie1, float).ravel()[idx % n_t])):.0f}), "
+                            f"mean C_m diagonal {u.cm_mean:.3g} x the mean C_d; taper per well, half-width {half:g} cells")
+        return _LOCAL["u"]
+
     def _me_setup(True_data):
         if "done" in _ME:
             return _ME.get("v")
@@ -499,12 +567,25 @@ def run_history_matching_loop(
             if dist.rank == 0:
                 logger.info(f"  model error: residuals have {R.shape[1]} data, this run {n_d}; aREKI runs with C_d alone")
             return None
+        from inverse.utils import ensemble_generation as _eg
+        if _eg.noise_model() is not None:
+            # residuals are stored in the scaling they were made with; its data sum (key[4]) says which
+            _sc = _eg._NOISE_SCALE["scale"]
+            _raw = np.asarray(True_data, np.float64).ravel() / _sc
+            _dec = np.asarray(_eg.decade_scaling(_raw.reshape(-1, 1)), np.float64).ravel()
+            _ks = float(z_["key"][4])
+            if np.isclose(_ks, (_raw * _dec).sum(), rtol=1e-5):
+                R = R * (_sc / _dec)[None, :]
+            elif not np.isclose(_ks, (_raw * _sc).sum(), rtol=1e-5):
+                raise RuntimeError("model error: the residual file belongs to another data vector")
         lam = float(z_["lam"]) if "lam" in z_.files else 0.5
         b = R.mean(0)
         Rc = R - b
         # (user 2026-12-17) model_error_bias "No": C_m only, d not shifted by the mean residual
         _use_b = str(_cs.get("model_error_bias", "No")).lower() in ("yes", "true", "1")  # (user 2026-12-17: always C_m) was "Yes"
-        if not _use_b:
+        if _use_b:
+            b = np.zeros_like(b)   # already in the surrogate's rates (_bias): not taken off the data again
+        else:
             b = np.zeros_like(b)
             if dist.rank == 0:
                 logger.info("  model error in aREKI: bias not used (model_error_bias No), C = C_d + C_m only")
@@ -643,6 +724,8 @@ def run_history_matching_loop(
 
         assert simout["sim"].shape[0] == flat_true.shape[0], "row mismatch"
         simDatafinal = simout["sim"][mask] * scale_mat
+        if _bias_on():
+            simDatafinal = np.maximum(np.asarray(_to_np(simDatafinal), np.float64) + _bias(True_data).reshape(-1, 1), 0.0)
         if iteration_count == 0 and not _PRIOR_SIM:  # the prior's forward, reused by the competition
             _PRIOR_SIM.append((np.asarray(_to_np(simDatafinal), np.float64).T.copy(),
                                np.asarray(True_data, np.float64).ravel().copy()))
@@ -671,7 +754,10 @@ def run_history_matching_loop(
         CDd_t        = torch.as_tensor(CDd,          dtype=torch.float32, device=device)
         Dd           = True_dataa.repeat(1, Ne)
         simDatafinal = torch.as_tensor(simDatafinal, dtype=torch.float32, device=device)
-        _me = _me_setup(True_data) if alpha_fixed is None else None   # aREKI only
+        _lu = _local_setup(True_data, mask) if alpha_fixed is None else None
+        if _lu is not None:
+            CDd_t = _lu.C.to(torch.float32)
+        _me = _me_setup(True_data) if (alpha_fixed is None and _lu is None) else None   # aREKI only
         if _me is not None:
             CDd_t = _me["C"]
             Dd = Dd - _me["b"].reshape(-1, 1)
@@ -771,11 +857,21 @@ def run_history_matching_loop(
             )
             locmat = torch.as_tensor(locmat_np, dtype=torch.float32, device=device)
 
+        if os.environ.get("NORNE_DUMP_PRIOR") and iteration_count == 0:   # the prior, its plain surrogate rates and the taper
+            if dist.rank == 0:
+                np.savez(os.environ["NORNE_DUMP_PRIOR"], sim=np.asarray(_to_np(simout["sim"]), np.float32), Z=_comp_prior.astype(np.float32),
+                         layout=np.array([n_ for _, n_ in _comp_layout]), loc=np.asarray(_to_np(locmat), np.float32)[:, 0],
+                         flat_true=np.asarray(flat_true, np.float64).ravel(), mask=np.asarray(mask).ravel())
+                logger.info("  prior dumped, stopping here (NORNE_DUMP_PRIOR)")
+            _barrier()
+            raise SystemExit(0)
         # ── Kalman update (runs on every rank deterministically) ─────────────
         kalman_fn = (Get_Kalman_Gain_EKI if alpha_fixed is None
                      else Get_Kalman_Gain_ESMDA)
         Youtt = {}
-        for key, Y in overall.items():
+        if _lu is not None:
+            Youtt = _lu.update(overall, simDatafinal, True_dataa, float(alpha), [k for k in overall if k in ("PERM", "PORO")])
+        for key, Y in ({} if _lu is not None else overall).items():
             if dist.rank == 0:
                 logger.debug(f"  Processing key: {key}")
             # upd = kalman_fn(Y, simDatafinal, CDd_t, alpha,
@@ -899,11 +995,12 @@ def run_history_matching_loop(
         )
         ensemble  = outt["PERM"]
         ensemblep = outt["PORO"]
+        from inverse.utils.ensemble_generation import FAULT_RANGE as _FR   # the prior's own range
         if "FAULT" in input_variables:
             if isinstance(ensemblef, torch.Tensor):
-                ensemblef = torch.clamp(ensemblef, min=0.0, max=1.0)
+                ensemblef = torch.clamp(ensemblef, min=_FR[0], max=_FR[1])
             else:
-                ensemblef = np.clip(ensemblef, 0, 1)
+                ensemblef = np.clip(ensemblef, *_FR)
 
         if dist.rank == 0:
             logger.info(f"  iteration time: {time.time() - _t_it:.0f} s (surrogate forward + update)")
@@ -1038,13 +1135,17 @@ def run_history_matching_loop(
                     steppi, device, steppi_indices, input_variables, cfg,
                 )
                 so = _forward(epy)
-                outs.append((np.asarray(_to_np(so["sim"]))[_mask] * _scale).T[:P])
+                _g = (np.asarray(_to_np(so["sim"]))[_mask] * _scale).T[:P]
+                if _bias_on():
+                    _g = np.maximum(_g + _bias(_d)[None, :], 0.0)
+                outs.append(_g)
             return np.vstack(outs)
 
+        from inverse.utils.ensemble_generation import FAULT_RANGE as _fr
         _lo = np.concatenate([np.full(n_, {"PERM": float(np.min(Low_K1)), "PORO": float(np.min(Low_P)),
-                                           "FAULT": 0.0}[k_]) for k_, n_ in _comp_layout])
+                                           "FAULT": _fr[0]}[k_]) for k_, n_ in _comp_layout])
         _hi = np.concatenate([np.full(n_, {"PERM": float(np.max(High_K1)), "PORO": float(np.max(High_P)),
-                                           "FAULT": 1.0}[k_]) for k_, n_ in _comp_layout])
+                                           "FAULT": _fr[1]}[k_]) for k_, n_ in _comp_layout])
         _post = np.hstack([_to_np(v_).T for k_, v_ in
                            (("PERM", ensemble), ("PORO", ensemblep), ("FAULT", ensemblef))
                            if k_ in input_variables]).astype(np.float64)
@@ -1286,6 +1387,20 @@ def run_history_matching_loop(
         if _PRIOR_SIM and _PRIOR_SIM[0][0].shape == (len(_comp_prior), _d.size) \
                 and np.allclose(_PRIOR_SIM[0][1], _d, rtol=1e-5, atol=1e-8):
             _pG = _PRIOR_SIM[0][0]
+        def _phi_full():
+            """Phi(G) = 1/2 (d - G)' (C_d + C_m)^-1 (d - G) with the covariance of aREKI's update; None without NORNE_HM_LOCAL."""
+            if not solo or os.environ.get("NORNE_HM_LOCAL", "0") != "1" or os.environ.get("NORNE_ME_ONLY") == "1":
+                return None
+            from scipy.linalg import cholesky, solve_triangular
+            if not np.allclose(np.asarray(_cd, float), 1.0, atol=1e-3):
+                raise RuntimeError("the data are not in noise units")
+            C_ = _local_setup(_d, _mask).C.cpu().numpy()
+            L_ = cholesky(C_, lower=True)
+            f_ = lambda G: 0.5 * (solve_triangular(L_, (_d[None, :] - np.atleast_2d(G)).T, lower=True) ** 2).sum(0)  # noqa: E731
+            r_ = np.random.default_rng(0).standard_normal(_d.size)
+            if not np.isclose(f_(_d - r_)[0], 0.5 * r_ @ np.linalg.solve(C_, r_), rtol=1e-6):
+                raise RuntimeError("sampler misfit check failed")
+            return f_
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
             to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth, prior_G=_pG,
@@ -1296,7 +1411,7 @@ def run_history_matching_loop(
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
-            me_pairs=_me_pairs,
+            me_pairs=_me_pairs, phi_full=_phi_full(),
         )
         # (2026-12-17) a sampler run alone (SMC, pCN, MCMC): no main-loop prior, so the prior panel of
         # Cost_Function.png takes the competition's prior forward (same members, same data)

@@ -287,7 +287,11 @@ custom:
     # model error always on (user 2026-12-17): C = C_d + C_m, C_m from the surrogate's residuals on the held-out members
     # (RESULTS/MODEL_ERROR), no bias (the bias pulled the posterior off), no extra NVRS-CUDA runs; aREKI uses 0.05 C_m
     # (areki_model_error_scale, best twin score 2026-12-17), SMC full C_m (model_error_scale)
-    competition_settings: {max_iter: 10, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim", model_error: "Yes", model_error_bias: "No", model_error_scale: 1.0, areki_model_error_scale: 0.05, model_error_runs: 0}
+#   competition_settings: {max_iter: 10, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim", model_error: "Yes", model_error_bias: "No", model_error_scale: 1.0, areki_model_error_scale: 0.05, model_error_runs: 0}
+    # Norne defaults: measurement error sd^2 = (noise_relative d)^2 + (noise_floor x phase mean)^2; the mean surrogate residual on
+    # rocks outside training is added to its rates (model_error_bias) and the rest enters C = C_d + C_m in full, correlated in time
+    # within a well and phase (local_update); each well acts on grid columns within 2 x local_half_width cells
+    competition_settings: {max_iter: 10, entrants: "aREKI", k: 30, lbfgs_iters: 25, champion_rule: "rmse+ssim", model_error: "Yes", model_error_bias: "Yes", model_error_scale: 1.0, areki_model_error_scale: 1.0, model_error_runs: 0, noise_relative: 0.10, noise_floor: 0.05, local_update: "Yes", local_half_width: 10}
 
     # ── Generative-model & training options ──────────────────────────────────
     Pretrained_Model: "Yes"                    # load a pretrained generative model

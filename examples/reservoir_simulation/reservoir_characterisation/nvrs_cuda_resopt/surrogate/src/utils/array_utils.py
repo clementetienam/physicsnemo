@@ -709,6 +709,12 @@ def norne_report_steps(steppi, n_report=None, seed=None):
     n = int(n_report or os.environ.get("NORNE_N_REPORT", "247"))
     if steppi < 2 or steppi > n:
         raise ValueError(f"steppi = {steppi} must be between 2 and the {n} report steps")
+    # NORNE_STEP_LIST: a relabel keeps the report steps the network was trained on
+    if os.environ.get("NORNE_STEP_LIST"):
+        out = np.array([int(v) for v in os.environ["NORNE_STEP_LIST"].split(",")])
+        if len(out) != steppi or out[0] != 1 or out[-1] != n or np.any(np.diff(out) <= 0):
+            raise ValueError(f"NORNE_STEP_LIST {out.tolist()} does not fit {steppi} steps up to {n}")
+        return out
     s = os.environ.get("NORNE_STEP_SEED", "") if seed is None else seed
     rng = np.random.default_rng(None if s in ("", None) else int(s))
     mid = np.sort(rng.choice(np.arange(2, n), size=steppi - 2, replace=False))

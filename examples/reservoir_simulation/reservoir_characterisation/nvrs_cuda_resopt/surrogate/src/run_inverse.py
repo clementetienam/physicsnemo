@@ -223,9 +223,24 @@ def setup_ensemble_data(cfg: DictConfig, logger: logging.Logger) -> dict[str, An
     }
 
 
+def apply_match_settings(cfg: DictConfig) -> None:
+    """Hand the noise model and the localised update of competition_settings to the inverse modules.
+
+    The modules read them from the environment, so a value already set there (a study script) wins over the config."""
+    cs = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
+    yes = lambda v: str(v).lower() in ("yes", "true", "1")
+    if cs.get("noise_relative") is not None and cs.get("noise_floor") is not None:
+        os.environ.setdefault("NORNE_HM_NOISE_REL", str(cs["noise_relative"]))
+        os.environ.setdefault("NORNE_HM_NOISE_FLOOR", str(cs["noise_floor"]))
+    if yes(cs.get("local_update", "No")):
+        os.environ.setdefault("NORNE_HM_LOCAL", "1")
+        os.environ.setdefault("NORNE_HM_LOCAL_HALF", str(cs.get("local_half_width", 10)))
+
+
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")
 def main(cfg: DictConfig) -> None:
     """Main function for inverse problem solving."""
+    apply_match_settings(cfg)
     # Initialize environment and logging
     gpu_available, logger = initialize_environment()
     # NCCL collective timeout (2026-12-15): the default 10 min killed the two-GPU history match while

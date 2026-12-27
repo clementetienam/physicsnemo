@@ -80,230 +80,135 @@ HM, adjoint HM, well placement and the control adjoint. Start it with `bash star
 
 ## Norne at a glance: the mathematics and the numbers
 
-**State and data.** Norne is a three-phase black-oil model on a $`46\times112\times22`$ corner-point grid,
-22 producers, 247 report steps over 3,313 days. The unknown rock is
-$`m = \bigl(k/k_{\max},\ \phi,\ \mu_{\text{fault}}\bigr) \in \mathbb{R}^{n_m}`$, $`n_m = 226{,}741`$
-(permeability as a fraction of its maximum, porosity, 53 fault multipliers). The data are the producers'
-oil, water and gas rates over the first 200 report steps,
-$`d = (\text{WOPR},\text{WWPR},\text{WGPR})_{1:200} \in \mathbb{R}^{4139}`$ after zero rates are removed,
-from one NVRS-CUDA run of the true model.
+**State and data.** Norne is a three-phase black-oil model on a $`46\times112\times22`$ corner-point grid with 44,431
+active cells, 22 producers and 247 report steps over 3,312 days. The unknown rock is
+$`m = \bigl(k/k_{\max},\ \phi,\ f\bigr)`$: permeability as a fraction of its maximum, porosity and the fault
+multipliers. The observed rates are synthetic. They come from OPM Flow run on a hidden true rock, so the data
+and the forward model NVRS-CUDA are two different simulators.
 
-**Surrogate.** Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $`p`$, $`S_w`$, $`S_o`$, $`S_g`$, advance
-the state between 10 anchor steps,
-$`u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)`$, with Fourier
-encodings $`\gamma`$ of the step length and the time. Training (110 members, 10 held out; 300 epochs) always carries the
-black-oil residual,
+![Norne permeability and porosity, turning](surrogate/docs_figs/norne/norne_rock.gif)
+
+### Forward surrogate
+
+Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $`p`$, $`S_w`$, $`S_o`$ and $`S_g`$, advance the state between
+10 anchor report steps, $`u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)`$, with
+Fourier encodings $`\gamma`$ of the step length and the time. Training uses 100 NVRS-CUDA runs, 300 epochs and 60 more on the
+final runs, and always carries the black-oil residual $`R`$ and a near-well term:
 
 ```math
 \mathcal{L}(\theta) = \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|^2
-+ \lambda \sum_n \bigl\| R\bigl(\hat u_{n+1};\hat u_n\bigr)\bigr\|^2 ,
-\qquad R = \frac{\partial (\phi\, b_\alpha S_\alpha)}{\partial t} - \nabla\cdot\bigl(b_\alpha\lambda_\alpha \mathbf{K}\nabla\Phi_\alpha\bigr) - q_\alpha ,
++ \lambda_{w} \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|_{\text{wells}}^2
++ \lambda \sum_n \bigl\| R\bigl(\hat u_{n+1};\hat u_n\bigr)\bigr\|^2 .
 ```
 
-and the model kept is the one with the lowest validation loss (2.76, epoch 252). Oil can come from its own
-network or from the closure $`S_o = 1 - S_w - S_g`$, which is what NVRS-CUDA itself uses.
+Ten runs are held out. The movie shows one of them: NVRS-CUDA on top, the surrogate on its own predictions from
+day 0 in the middle, the difference below.
 
-| member 46, ten anchor steps | $`p`$ | $`S_w`$ | $`S_o`$ | $`S_g`$ |
+![Surrogate against NVRS-CUDA on a held-out run](surrogate/docs_figs/norne/surrogate.gif)
+
+| ten held-out runs | pressure | water saturation | oil saturation | gas saturation |
 |---|---:|---:|---:|---:|
-| mean $`R^2`$ against NVRS-CUDA | 0.966 | 0.996 | 0.994 | 0.996 |
+| mean $`R^2`$ over cells and steps | 0.882 | 0.990 | 0.978 | 0.981 |
+| mean $`R^2`$ at the last step, day 3,312 | 0.877 | 0.981 | 0.961 | 0.981 |
 
-| Pressure and saturations: NVRS-CUDA, surrogate, difference (member 46) | $`R^2`$ and relative $`L^2`$ error over time |
+Pressure is the weak state (mean absolute error 8.5 bar). The error grows over the first 1,300 days and then levels off:
+
+![Accuracy of the four states over time](surrogate/docs_figs/norne/surrogate_time.png)
+
+### The hybrid forward model
+
+Thirteen well models turn states, or rock and controls, into rates. Each is scored per rate on the held-out runs, inside
+the 3,312 days of history. History matching uses the best model of each rate among those that read the surrogate's states:
+
+| quantity | model | reads | $`R^2`$, held-out runs |
+|---|---|---|---:|
+| pressure | U-FNO | rock, controls, previous state, time | 0.882 |
+| water, oil, gas saturation | three U-FNOs | rock, controls, previous state, time | 0.990, 0.978, 0.981 |
+| **WOPR** | **1-D FNO** | states at the completions, controls | 0.982 |
+| **WWPR** | **CCR, XGBoost gate and experts, soft** | states at the completions, controls | 0.961 |
+| **WGPR** | **1-D FNO** | states at the completions, controls | 0.981 |
+
+| All thirteen models | Rates of the best models against NVRS-CUDA |
 |:--:|:--:|
-| ![fields](surrogate/docs_figs/dec2026/forward_fields.gif) | ![R2 L2](surrogate/docs_figs/dec2026/forward_r2l2.png) |
+| ![well models](surrogate/docs_figs/norne/well_models.png) | ![rates](surrogate/docs_figs/norne/surrogate_rates.png) |
 
-| Oil rate of every producer, NVRS-CUDA against the surrogate with the hybrid well model (member 46) |
-|:--:|
-| ![WOPR](surrogate/docs_figs/dec2026/forward_wopr.png) |
+An ensemble forecast of 200 members at all 247 steps takes 74 to 76 s on two GPUs (RTX 6000 Ada and RTX A6000), 0.4 s per
+member, against 23 to 32 s for one NVRS-CUDA run.
 
-**Well models and the out-of-time test.** Rates come from a learned well head $`g_\psi(u, m, q)`$; thirteen
-candidates (1-D FNO, LSTM, CCR mixtures of XGBoost and sparse GPs, an analytical Peaceman port and its
-learned correction) are scored per rate, and the per-rate winner forms the hybrid. Inside the history most
-candidates tie; past day 3,312 they separate, and the closure decides more than the model:
+### History matching
 
-| hybrid, pooled $`R^2`$ (10 held-out members) | WOPR | WWPR | WGPR |
-|---|---:|---:|---:|
-| inside the history, oil head | 0.97 | 0.78 | 0.96 |
-| past day 3,312, oil head | 0.48 | 0.91 | 0.86 |
-| past day 3,312, $`S_o = 1-S_w-S_g`$ | 0.71 | 0.89 | 0.84 |
-
-| Candidates ranked by $`R^2`$ past day 3,312 (member 100) | Oil rate past the history (dashed line: day 3,312) |
-|:--:|:--:|
-| ![ranking](surrogate/docs_figs/dec2026/oot_ranking.png) | ![OOT WOPR](surrogate/docs_figs/dec2026/oot_wopr.png) |
-
-**History matching.** With $`G`$ the surrogate and well head, $`C_d`$ the data noise and $`\Phi(m)=\tfrac12\|C_d^{-1/2}(G(m)-d)\|^2`$,
-aREKI (adaptive regularised ensemble Kalman inversion, Iglesias and Yang) updates 200 members,
+The surrogate has its own error, and a match that ignores it changes the rock to fit it. Ten calibration rocks, run in both
+the simulator and the surrogate, give the mean error $`\hat b`$, which is added to the surrogate, and a covariance $`C_M`$ that
+is correlated in time within each well and phase:
 
 ```math
-m_j^{(i+1)} = m_j^{(i)} + C_{mG}\bigl(C_{GG} + \alpha_i C_d\bigr)^{-1}\bigl(d + \sqrt{\alpha_i}\,\varepsilon_j - G(m_j^{(i)})\bigr) \circ \rho,
-\qquad \textstyle\sum_i \alpha_i^{-1} = 1,
+\Phi(m) = \tfrac12\bigl\|(C_D + C_M)^{-1/2}\bigl(d - \hat b - G(m)\bigr)\bigr\|^2 , \qquad
+(C_M)_{ab} = \sigma_a \sigma_b\, e^{-|t_a - t_b|/\tau} .
 ```
 
-with Gaspari-Cohn localisation $`\rho`$ around the wells and $`k \ge 1`$ mD so no completion closes. The forward
-runs only on the surrogate; NVRS-CUDA checks the best member and the ensemble mean once each. Data RMSE
-$`\|G(m)-d\|/n_d`$:
+aREKI (adaptive regularised ensemble Kalman inversion, Iglesias and Yang) updates 200 members, each grid column from the
+wells near it. The noise is 10 % of each rate plus 5 % of the mean rate. The first 200 report steps are matched and the last
+47 are held back. One update completes each match, 400 surrogate runs in about 100 s, and NVRS-CUDA then runs the average of the
+matched rocks once.
 
-| | prior, mean over members | aREKI best, surrogate | aREKI best, NVRS-CUDA | aREKI mean, NVRS-CUDA |
-|---|---:|---:|---:|---:|
-| well models chosen inside the history | 0.795 | 0.061 | 0.074 | **0.048** |
-| well models chosen out of time (AI) | 1.631 | 0.107 | 0.366 | 0.084 |
+Cases 1 to 3 are three different true rocks matched to rates. Case 4 is case 2 with a 4D seismic map added.
 
-The Inside ensemble mean is the model that goes on. The AI best member fits the surrogate well but not the
-simulator, the usual sign of a surrogate being exploited.
+| case | rock | misfit, matched | misfit, held back | held-back $`R^2`$ oil / water / gas | permeability $`R^2`$ | porosity $`R^2`$ |
+|---|---|---:|---:|---|---:|---:|
+| 1 | prior average | 4.94 | 17.34 | 0.908 / 0.914 / 0.968 | 0.582 | 0.209 |
+| 1 | **matched average** | **3.77** | **5.00** | 0.847 / 0.963 / 0.961 | **0.600** | 0.218 |
+| 2 | prior average | 9.98 | 4.14 | 0.937 / 0.978 / 0.956 | 0.566 | 0.259 |
+| 2 | **matched average** | **4.11** | **2.26** | 0.939 / 0.988 / 0.969 | **0.623** | 0.237 |
+| 3 | prior average | 13.30 | 85.13 | 0.636 / 0.795 / 0.942 | 0.529 | 0.214 |
+| 3 | **matched average** | **6.72** | **3.55** | 0.871 / 0.974 / 0.977 | **0.591** | 0.201 |
+| 4 | **matched average** | **5.13** | **2.21** | 0.947 / 0.986 / 0.973 | **0.628** | 0.235 |
 
-| Oil rate, prior ensemble (true data in red) | Oil rate, aREKI posterior ensemble |
-|:--:|:--:|
-| ![prior](surrogate/docs_figs/dec2026/hm_wopr_prior.png) | ![posterior](surrogate/docs_figs/dec2026/hm_wopr_posterior.png) |
+The misfit falls in every case and permeability improves modestly. Porosity is not recovered, because rates respond to flow
+capacity and hardly to storage, and in case 1 the held-back oil rate gets worse.
 
-| Data RMSE per member and over the iterations (surrogate) | Permeability (mD): true, champion, posterior mean, prior mean |
-|:--:|:--:|
-| ![cost](surrogate/docs_figs/dec2026/hm_cost.png) | ![perm](surrogate/docs_figs/dec2026/hm_perm.png) |
+**Prior and matched ensembles, case 2.** All 200 models before (green) and after (blue) the match, for the 22 producers.
+The data are red; the dotted line ends the matched period.
 
-**Refinement in the simulator (optional).** Levenberg-Marquardt in NVRS-CUDA on a 125-run finite-difference
-Jacobian of low-frequency 3-D DCT and fault coefficients, from the aREKI mean,
-$`\delta z = -(J^\top C_d^{-1} J + \mu I)^{-1} J^\top C_d^{-1} r`$, lowers the weighted misfit
-$`\Psi`$ from 42,149 to 14,682 (65 %) but the pooled history $`R^2`$ from 0.841 to 0.827, so the selector
-(mean of $`1-R^2`$ over the three rates) keeps the aREKI mean. In the GUI this step is a checkbox; off,
-the aREKI mean goes straight to placement.
-
-**Bayesian samplers (optional).** In the prior-ensemble subspace $`m = \bar m + \xi B`$, $`\xi \sim N(0,I)`$,
-the posterior is $`\pi(\xi) \propto N(\xi;0,I)\,e^{-\Phi(\xi)}`$. `resopt/hm/sampling.py` samples it from the
-prior with tempered SMC and pCN moves (Kantas, Beskos and Jasra; Beskos, Jasra, Law et al.),
-$`\pi_t \propto N(0,I)\,e^{-t\Phi}`$, $`t: 0 \to 1`$ with each step set by $`\text{ESS} = N/2`$, and with pCN-MCMC,
-$`\xi' = \sqrt{1-\beta^2}\,\xi + \beta\eta`$ accepted with $`\min\bigl(1, e^{\Phi(\xi)-\Phi(\xi')}\bigr)`$, or
-random-walk MCMC. About 25 surrogate forwards each; run them with `runs/norne_wf/bayes_hm.sh` or the
-History matching tab.
-
-**Model error, and which method wins (December 2026).** The surrogate is not the simulator, and a history
-match that ignores this fits the surrogate's errors: plain SMC reached a surrogate data RMSE of 0.08 whose best
-member scored 1.06 in NVRS-CUDA. Following the approximation-error approach (Kaipio and Somersalo), the
-residuals $`r_i = d^{\text{NVRS}}_i - d^{\text{sur}}_i`$ of the 10 held-out members give a model-error
-covariance
-
-```math
-C_m = \lambda\,\mathrm{diag}\bigl(\widehat{\mathrm{Var}}(r)\bigr) + (1-\lambda)\,\tfrac{1}{n-1}\textstyle\sum_i (r_i-\bar r)(r_i-\bar r)^\top ,\qquad \lambda = 0.5,
-```
-
-and the match uses $`C = C_d + s\,C_m`$ in place of $`C_d`$, at no extra simulator cost. The mean $`\bar r`$ is
-measured but not subtracted from the data: with the bias, the posterior was pulled off (NVRS-CUDA RMSE 0.74).
-In aREKI $`C`$ is no longer diagonal, so the gain uses the symmetric $`C^{-1/2}`$ from an eigendecomposition and
-the data perturbations are drawn from $`N(0, C)`$.
-
-Every run below starts from the same prior on the Inside surrogate, and each is judged on its champion (best
-member or ensemble mean, whichever is lower in NVRS-CUDA, the mean every time here). In this twin experiment the
-true rock is known, so each measure is scaled from 0 (worst run) to 1 (best run), the four rock measures are
-averaged, and the total is the mean of the data and rock scores. On a real field only the NVRS-CUDA RMSE exists.
-
-| Method (mean model) | NVRS-CUDA data RMSE | PERM $`R^2`$ | PERM SSIM | PORO $`R^2`$ | PORO SSIM | Total score |
-|---|---:|---:|---:|---:|---:|---:|
-| **aREKI, $`C_d + 0.05\,C_m`$** | 0.136 | **0.703** | **0.778** | **0.760** | **0.903** | **0.94** |
-| aREKI, $`C_d + C_m`$ | 0.161 | 0.654 | 0.740 | 0.674 | 0.881 | 0.88 |
-| SMC, $`C_d + C_m`$, 12 temperatures | 0.060 | 0.273 | 0.575 | −0.015 | 0.706 | 0.74 |
-| SMC, $`C_d + C_m`$, 25 temperatures (to $`t = 1`$) | 0.121 | 0.131 | 0.506 | −0.400 | 0.667 | 0.61 |
-| aREKI, $`C_d`$ only | **0.048** | −0.215 | 0.519 | −1.357 | 0.610 | 0.55 |
-| SMC, $`C_d`$ only | 0.317 | −0.550 | 0.467 | −0.533 | 0.649 | 0.37 |
-| SMC, $`C_d + C_m`$ with the bias | 0.736 | −0.517 | 0.524 | −0.335 | 0.694 | 0.12 |
-
-Without $`C_m`$, aREKI fits the rates best of all and recovers the worst rock; with it, porosity $`R^2`$ goes
-from −1.36 to 0.76. Taking SMC all the way to $`t = 1`$ made it worse, because the pCN step had shrunk to
-$`\beta \approx 0.04`$ and the late temperatures only resampled the same particles. The best members of both
-aREKI runs with $`C_m`$ were far off in NVRS-CUDA (0.79 and 4.15) while their means were good, which is why the
-champion is chosen in the simulator. The defaults are now model error on, no bias, aREKI at
-$`0.05\,C_m`$ (`areki_model_error_scale`), SMC at full $`C_m`$ with 12 temperatures. A 25-temperature SMC with
-five larger pCN moves per temperature kept its particles diverse but reached only $`t = 0.81`$ in 100 minutes, with a
-mean of 0.160 in NVRS-CUDA and rock no better (PERM $`R^2`$ 0.24, PORO $`R^2`$ −0.11), so 12 temperatures stays the
-default. Well placement on the winner's mean model is below.
-
-**The winner, aREKI with $`C_d + 0.05\,C_m`$.** Its posterior ensemble (blue) against the true data (red dots); the dashed
-line ends the assimilated history, and the rates after it are predicted, not fitted.
-
-| Oil rate, posterior ensemble | Water rate, posterior ensemble | Gas rate, posterior ensemble |
+| | prior ensemble | matched ensemble |
 |:--:|:--:|:--:|
-| ![WOPR](surrogate/docs_figs/dec2026/hm_cms_wopr_posterior.png) | ![WWPR](surrogate/docs_figs/dec2026/hm_cms_wwpr_posterior.png) | ![WGPR](surrogate/docs_figs/dec2026/hm_cms_wgpr_posterior.png) |
-| ![WOPR P10 P50 P90](surrogate/docs_figs/dec2026/hm_cms_wopr_p10_p50_p90.png) | ![WWPR P10 P50 P90](surrogate/docs_figs/dec2026/hm_cms_wwpr_p10_p50_p90.png) | ![WGPR P10 P50 P90](surrogate/docs_figs/dec2026/hm_cms_wgpr_p10_p50_p90.png) |
+| WOPR | ![WOPR prior](surrogate/docs_figs/norne/wopr_prior.png) | ![WOPR matched](surrogate/docs_figs/norne/wopr_matched.png) |
+| WWPR | ![WWPR prior](surrogate/docs_figs/norne/wwpr_prior.png) | ![WWPR matched](surrogate/docs_figs/norne/wwpr_matched.png) |
+| WGPR | ![WGPR prior](surrogate/docs_figs/norne/wgpr_prior.png) | ![WGPR matched](surrogate/docs_figs/norne/wgpr_matched.png) |
 
-How close the matched rock is to the truth, over the whole 3-D grid ($`R^2`$ of 1 and SSIM of 1 would be a perfect copy):
+![Field and well D-3AH, prior and matched ensembles](surrogate/docs_figs/norne/hm_ensemble.png)
 
-| Model | PERM $`R^2`$ | PERM SSIM | PORO $`R^2`$ | PORO SSIM |
-|---|---:|---:|---:|---:|
-| **Posterior mean** (goes to placement) | **0.703** | **0.778** | **0.760** | **0.903** |
-| Best member | 0.287 | 0.553 | 0.099 | 0.783 |
-| Posterior mean, aREKI without $`C_m`$ | −0.215 | 0.519 | −1.357 | 0.610 |
+![P10, P50 and P90 of the rates, prior and matched](surrogate/docs_figs/norne/hm_rates_p10_p50_p90.png)
 
-The posterior mean explains 70 % of the variance of the true permeability and 76 % of the true porosity, and its
-porosity is structurally very close (SSIM 0.90): the main channels and their connections sit where they are in the
-truth. Without $`C_m`$ the same method gives a porosity worse than a constant guess ($`R^2 < 0`$). The best member fits
-the surrogate better but the truth worse, another face of the surrogate overfit.
+**The rock, case 2.** Permeability rebuilt step by step as the data arrive, then the averages and the percentiles:
 
-| Permeability (mD): true, best member, posterior mean, prior mean | Porosity: true, best member, posterior mean, prior mean |
+![Permeability reconstruction](surrogate/docs_figs/norne/permeability_reconstruction.gif)
+
+![True rock, prior average and matched average](surrogate/docs_figs/norne/hm_rock.png)
+
+| Permeability, P10, P50 and P90 of 200 rocks | Porosity, P10, P50 and P90 of 200 rocks |
 |:--:|:--:|
-| ![perm](surrogate/docs_figs/dec2026/hm_cms_perm.png) | ![poro](surrogate/docs_figs/dec2026/hm_cms_poro.png) |
+| ![permeability percentiles](surrogate/docs_figs/norne/hm_perm_p10_p50_p90.png) | ![porosity percentiles](surrogate/docs_figs/norne/hm_poro_p10_p50_p90.png) |
 
-**Layer by layer** (`runs/norne_wf/rock_layers.py`: 2-D SSIM and $`R^2`$ of each layer's active cells against the
-truth):
+**Pressure and saturations** in NVRS-CUDA on the true rock, the prior average and the matched average:
 
-| Ensemble mean | PERM SSIM per layer (min / median / max) | PERM $`R^2`$, median layer | PORO SSIM per layer (min / median / max) | PORO $`R^2`$, median layer |
-|---|---:|---:|---:|---:|
-| **aREKI, $`C_d + 0.05\,C_m`$** | **0.59 / 0.77 / 0.93** | **0.47** | **0.80 / 0.85 / 0.88** | **0.68** |
-| aREKI, $`C_d`$ only | 0.22 / 0.45 / 0.80 | −1.04 | 0.24 / 0.39 / 0.45 | −2.29 |
+![Matched states](surrogate/docs_figs/norne/matched_states.gif)
 
-With $`C_m`$ every one of the 21 active layers is closer to the truth, in both fields: porosity sits between 0.80 and
-0.88 SSIM in all of them, where without $`C_m`$ no layer passes 0.45 (layer 4 has no active cells).
+**4D seismic, case 4.** The change of the depth-averaged P-wave velocity between days 316 and 2,491, in a cosine basis:
 
-![rock layer by layer](surrogate/docs_figs/dec2026/hm_cms_rock_layers.png)
+![Seismic map](surrogate/docs_figs/norne/hm_seismic.png)
 
-The three mean models beside the prior mean and the truth. With $`C_m`$ the high-permeability bodies and the
-high-porosity band of the true field come back; without it the mean grows stripes the truth does not have, and the
-SMC mean stays close to the smooth prior.
+The seismic map adds little here: permeability $`R^2`$ 0.628 against 0.623, porosity 0.235 against 0.237. The surrogate's error on
+the map is almost two thirds of its signal.
 
-![permeability means](surrogate/docs_figs/dec2026/hm_mean_fields_perm.png)
+The mean-error correction, the time-correlated $`C_M`$ and the per-column update are the defaults of
+`competition_settings` in `surrogate/src/conf/DECK_CONFIG.yaml` (`inverse/local_update.py`). The rock-physics step of case 4 is not part of this repository.
 
-![porosity means](surrogate/docs_figs/dec2026/hm_mean_fields_poro.png)
+### Well placement
 
-The same permeability as ln k, layer by layer, in the five layers where the true field has most of its high values
-(each map tilted back 45 degrees, one colour scale): the truth on top, then the three matched means. The $`C_m`$ mean puts the high-permeability bodies where the truth has them, with lower
-peaks as an ensemble mean should.
+Four producers and two injectors are placed, and their rates set, with every plan run in NVRS-CUDA: a genetic search on
+the locations, then SLSQP on the rates, within the water limits. The objective is the field's NPV gain over the history wells alone.
 
-![permeability by layer](surrogate/docs_figs/dec2026/hm_layers_tilt_perm.png)
-
-The rates of the three mean models, each run in NVRS-CUDA, against the true data: field total and the three largest
-producers. Pooled $`R^2`$ over all 22 producers and 247 steps:
-
-| mean model | WOPR | WWPR | WGPR |
-|---|---|---|---|
-| **aREKI + 0.05 $`C_m`$** | **0.958** | 0.813 | **0.963** |
-| aREKI, no $`C_m`$ | 0.934 | 0.804 | 0.952 |
-| SMC + $`C_m`$ | 0.952 | **0.840** | 0.960 |
-
-![rates of the three means](surrogate/docs_figs/dec2026/hm_mean_rates.png)
-
-**Well placement.** Four producers and two injectors are placed and their rates set on the matched model,
-GA on the locations then SLSQP on the rates, every plan run in NVRS-CUDA, the objective the field's NPV
-gain over the history wells alone,
-
-```math
-\Delta\text{NPV} = \sum_n \frac{\Delta t_n}{(1+r)^{t_n/365}}\Bigl(p_o \Delta Q_o - c_w \Delta Q_w - c_{wi} \Delta Q_{wi}\Bigr) - C_{\text{capex}} .
-```
-
-<!-- (2026-12-17) on the mean without C_m:
-89 runs (45 min, 82 s each) found no plan that pays: the best loses 295 M\$, because the new wells' oil
-(their own NPV 454 M\$ before 170 M\$ of capex) is mostly oil the field would have produced anyway.
--->
-On the mean of aREKI with $`C_D + 0.05\,C_m`$, 104 runs (36.5 min, 53 s each on two GPUs) found a plan that **adds
-156.2 M\$** to the field (17,444.0 to 17,600.2 M\$), within the water limits (peak 9,491 of 9,500 sm³/day produced).
-On the mean without $`C_m`$ the same search found no plan that pays: the best lost 295.4 M\$, because on that rock the
-new wells mostly took oil the field would have produced anyway. Same economics, bounds and search; only the rock
-differs, so the development decision depends on the history match.
-
-| well | type | i | j | layers | control |
-|---|---|---|---|---|---|
-| P1 | producer | 29 | 30 | 1 | oil 1,479 sm³/day, BHP 150 bar |
-| P2 | producer | 39 | 102 | 14-15 | oil 2,165 sm³/day |
-| P3 | producer | 30 | 94 | 1-16 | oil 787 sm³/day |
-| P4 | producer | 29 | 11 | 5-16 | oil 5,314 sm³/day |
-| I1 | injector | 40 | 65 | 7-8 | 1,633 sm³/day |
-| I2 | injector | 6 | 14 | 14-15 | 8,000 sm³/day |
-
-![placement on the C_m mean](surrogate/docs_figs/dec2026/place_cms.png)
+The plans are being scored again on the true rock on one GPU with several time-step limits; the gains follow here.
 
 **Status of the adjoints.** The NVRS-CUDA control adjoint and rock adjoint run (one backward pass after the
 forward) but do not yet pass their finite-difference gradient checks; until they do, placement and the

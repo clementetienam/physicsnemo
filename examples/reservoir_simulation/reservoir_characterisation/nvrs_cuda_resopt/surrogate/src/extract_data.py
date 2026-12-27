@@ -847,6 +847,17 @@ def main(cfg: DictConfig) -> None:
         minQw, maxQw, Qwx = scale_command(Qwa, target_min, target_max)  # Qw
         minQg, maxQg, Qgx = scale_command(Qga, target_min, target_max)  # Qg
         minQ, maxQ, Qx = scale_command(Qa, target_min, target_max)  # Q
+        # NORNE_SCALE_FROM=<conversions.mat>: a relabel keeps the well-control scales the network was trained with
+        if os.environ.get("NORNE_SCALE_FROM"):
+            _old = sio.loadmat(os.environ["NORNE_SCALE_FROM"])
+            def _keep(name, new, raw):
+                old = np.asarray(_old[name]).ravel()[0].astype(np.float32)
+                assert 1.05 * old >= float(np.max(new)), f"{name}: old scale {old} more than 5 % below the new maximum {new}"
+                return old, (raw / old).astype(np.float32)
+            maxQw, Qwx = _keep("maxQW", maxQw, Qwa)
+            maxQg, Qgx = _keep("maxQg", maxQg, Qga)
+            maxQ, Qx = _keep("maxQ", maxQ, Qa)
+            logger.info(f"well-control scales kept: water {maxQw}, gas {maxQg}, total {maxQ}")
 
         if "PERM" in input_variables:
             permeabilityx[np.isnan(permeabilityx)] = 0.0

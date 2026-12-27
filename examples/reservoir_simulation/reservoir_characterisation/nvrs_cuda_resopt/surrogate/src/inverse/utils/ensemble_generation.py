@@ -88,6 +88,15 @@ from inverse.utils.inverse_config import (
 )
 
 
+
+FAULT_RANGE = [0.0, 1.0]   # limits of the fault multipliers: the range of the prior ensemble, set when it is read
+
+
+def set_fault_range(prior):
+    FAULT_RANGE[:] = [float(np.min(prior)), float(np.max(prior))]
+    print(f"  fault multipliers limited to the prior's range: {FAULT_RANGE[0]:.3g} to {FAULT_RANGE[1]:.3g}")
+
+
 def _is_dist_active():
     """Return True if torch.distributed has been initialised."""
     return torchdist.is_available() and torchdist.is_initialized()
@@ -982,7 +991,46 @@ def NorneGeostat(nx, ny, nz):
     norne["multfltUB"] = 2
     return norne
 
+_NOISE_SCALE = {}  # masked data vector -> 1 / sd, set once by set_noise_scaling
+
+
+def noise_model():
+    """(relative error, floor as a fraction of the phase's mean rate) of the measured rates, or None for the
+    decade scaling.  NORNE_HM_NOISE_REL and NORNE_HM_NOISE_FLOOR, both or neither."""
+    r, f = os.environ.get("NORNE_HM_NOISE_REL"), os.environ.get("NORNE_HM_NOISE_FLOOR")
+    if (r is None) != (f is None):
+        raise RuntimeError("set both NORNE_HM_NOISE_REL and NORNE_HM_NOISE_FLOOR, or neither")
+    return None if r is None else (float(r), float(f))
+
+
+def set_noise_scaling(flat, mask):
+    """flat: all rates, (steps, 3 x producers) in F order, so each third is one phase; mask: the kept data."""
+    rel, flo = noise_model()
+    flat = np.asarray(flat, np.float64).ravel()
+    mask = np.asarray(mask).ravel()
+    phase = np.arange(flat.size) // (flat.size // 3)
+    d, p = flat[mask], phase[mask]
+    mean = np.array([d[p == k].mean() for k in range(3)])
+    sd = np.sqrt((rel * d) ** 2 + (flo * mean[p]) ** 2)
+    _NOISE_SCALE["d"], _NOISE_SCALE["scale"] = d, 1.0 / sd
+    return mean
+
+
+def noise_scaling(True_data):
+    d = np.asarray(True_data, np.float64).ravel()
+    k = _NOISE_SCALE.get("d")
+    if k is None or k.shape != d.shape or not np.allclose(k, d, rtol=1e-6, atol=0):
+        raise RuntimeError("the measurement-error weights were not set for this data vector")
+    return _NOISE_SCALE["scale"].reshape(-1, 1).copy()
+
+
 def compute_rowwise_scaling(True_data: np.ndarray) -> np.ndarray:
+    if noise_model() is not None:
+        return noise_scaling(True_data)
+    return decade_scaling(True_data)
+
+
+def decade_scaling(True_data: np.ndarray) -> np.ndarray:
     """
     Build a (Nop, 1) scaling vector that brings each value into roughly 1-digit range
     (i.e. magnitude in [1, 10)). Works in both directions:
@@ -1208,6 +1256,13 @@ def generate_ensemble(
         os.chdir(oldfolder)
         dt = Time_unie
 
+    if os.environ.get("NORNE_PRIOR_NPZ"):   # a prior ensemble kept in one file (prior_PERM, prior_PORO, prior_FAULT)
+        with np.load(os.environ["NORNE_PRIOR_NPZ"]) as _pz:
+            if _pz["prior_PERM"].shape[1] < Ne:
+                raise RuntimeError(f"NORNE_PRIOR_NPZ holds {_pz['prior_PERM'].shape[1]} members, the match needs {Ne}")
+            ini_ensemble, ini_ensemblep, ini_ensemblefault = (np.array(_pz["prior_" + k_][:, :Ne], dtype=float) for k_ in ("PERM", "PORO", "FAULT"))
+        logger.info("  prior read from file: %d members, permeability mean %.4f mD", Ne, ini_ensemble[ini_ensemble > 0].mean())
+    set_fault_range(ini_ensemblefault)
     TEMPLATEFILE["Ensemble size"] = Ne
     if dist.rank == 0:
         # logger.info("-" * 78)
@@ -1245,10 +1300,17 @@ def generate_ensemble(
     Nop = True_data.shape[0]
     ax = np.zeros((Nop, 1))
     
+    if noise_model() is not None:
+        _m = set_noise_scaling(np.reshape(_True_data1, (-1, 1), "F"), mask)
+        if dist.rank == 0:
+            logger.info("  measurement error: sd^2 = (%g d)^2 + (%g x phase mean)^2; phase means, oil, water, gas: %s"
+                        % (*noise_model(), ", ".join(f"{v:.4g}" for v in _m)))
     scale_mat    = compute_rowwise_scaling(np.reshape(True_data, (-1, 1), "F"))
     True_data_temp    = np.reshape(True_data, (-1, 1), "F") * scale_mat
     for iq in range(Nop):
-        if (True_data_temp[iq, :] > 0) and (True_data_temp[iq, :] <= 1e10):
+        if noise_model() is not None:
+            ax[iq, :] = 1.0  # the data are in units of their standard deviation
+        elif (True_data_temp[iq, :] > 0) and (True_data_temp[iq, :] <= 1e10):
             ax[iq, :] = np.sqrt(noise_level * True_data_temp[iq, :])
         else:
             ax[iq, :] = 1

@@ -754,7 +754,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
             pickle.dump(Time, f1)
 
     active_mask_5d = np.zeros((1, 1, nx, ny, nz), dtype=np.float32)
-    active_mask_5d[0, 0, :, :, :] = active_mask_3d
+    active_mask_5d[0, 0, :, :, :] = active_mask_3d[:, :, ::-1]   # actnum lists the layers from the top, the fields from the bottom
     Soil_true = (np.ones_like(pressure_true) * active_mask_5d) - (
         (Sgas_true * active_mask_5d) + (Swater_true * active_mask_5d)
     )

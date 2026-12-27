@@ -1327,7 +1327,8 @@ def Forward_model_ensemble(
     )
     perm = Make_correct(perm)
 
-    active_mask_3d = active_mask_3d[None, None, :, :, :]
+    # actnum lists the layers from the top, the fields from the bottom
+    active_mask_3d = np.asarray(active_mask_3d)[None, None, :, :, ::-1]
     resultss = {}
 
     if "PRESSURE" in output_variables:

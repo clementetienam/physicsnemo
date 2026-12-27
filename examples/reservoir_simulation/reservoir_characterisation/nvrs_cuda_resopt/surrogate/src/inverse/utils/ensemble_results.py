@@ -90,6 +90,11 @@ from inverse.utils.inverse_config import (
 )
 
 
+
+def _fault_range():
+    from inverse.utils.ensemble_generation import FAULT_RANGE
+    return FAULT_RANGE
+
 def _plot_kk(steppi, steppi_indices):
     """Report steps whose pressure / saturation maps the HM draws (user 2026-12-12): only the 10 trained
     steps, not all 247 of the all-steps HM.  NORNE_HM_PLOT_STEPS: 1-based steps ("all" = every step)."""
@@ -407,7 +412,7 @@ def process_final_results(
         yes_best["FAULT"] = ensemble_bestf[:, chm].reshape(-1, 1)
         ensemble_mean["FAULT"] = np.hstack(ensemble_meanf)
         yes_mean["FAULT"] = ensemble_meanf[:, chm].reshape(-1, 1)
-        use_f = np.clip(use_f, 0, 1)
+        use_f = np.clip(use_f, *_fault_range())
         all_ensemble["FAULT"] = use_f
         ensemble_dict["FAULT"] = ensemblef
 
@@ -421,8 +426,15 @@ def process_final_results(
         all_ensemble = clip_ensemble_params(
             all_ensemble, nx, ny, nz, N_ens, High_K1, Low_K1, High_P, Low_P, effec
         )
+    # the posterior the method selection saved: after a match of one update the loop's own lists hold the prior only
+    _pf = to_absolute_path("../RESULTS/HM_RESULTS/POSTERIOR_ENSEMBLE/posterior_ensemble.npz")
+    if os.path.exists(_pf):
+        with np.load(_pf) as _pz:
+            for _k in list(all_ensemble):
+                if _k in _pz.files and _pz[_k].shape == np.asarray(all_ensemble[_k]).shape:
+                    all_ensemble[_k] = np.asarray(_pz[_k], np.asarray(all_ensemble[_k]).dtype)
     if "FAULT" in input_variables:
-        all_ensemble["FAULT"] = np.clip(all_ensemble["FAULT"], 0, 1)
+        all_ensemble["FAULT"] = np.clip(all_ensemble["FAULT"], *_fault_range())
 
     meann = {}
     if "PERM" in input_variables:
@@ -492,6 +504,9 @@ def process_final_results(
     )
     simDatafinala = simout["sim"][rows_to_remove]
     predMatrixa = simout["ouut_p"]
+    if dist.rank == 0:   # the matched members' rates from the surrogate, uncorrected: (steps x 3 wells, members), for P10, P50 and P90
+        os.makedirs(to_absolute_path("../RESULTS/HM_RESULTS/POSTERIOR_ENSEMBLE"), exist_ok=True)
+        np.savez(to_absolute_path("../RESULTS/HM_RESULTS/POSTERIOR_ENSEMBLE/posterior_rates.npz"), sim=np.asarray(simout["sim"], np.float32))
     if "PRESSURE" in output_variables:
         pressure_ensemblea = simout["PRESSURE"]
     if "SWAT" in output_variables:
@@ -648,7 +663,7 @@ def process_final_results(
                 to_absolute_path(folderrin), oldfolder,
             )
             # for kk in range(steppi)
-            for kk in _plot_kk(steppi, steppi_indices)
+            for kk in (_plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else [])
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
@@ -798,7 +813,7 @@ def process_final_results(
                 to_absolute_path(folderrin), oldfolder,
             )
             # for kk in range(steppi)
-            for kk in _plot_kk(steppi, steppi_indices)
+            for kk in (_plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else [])
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
@@ -935,7 +950,7 @@ def process_final_results(
                 to_absolute_path(folderrin), oldfolder,
             )
             # for kk in range(steppi)
-            for kk in _plot_kk(steppi, steppi_indices)
+            for kk in (_plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else [])
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
