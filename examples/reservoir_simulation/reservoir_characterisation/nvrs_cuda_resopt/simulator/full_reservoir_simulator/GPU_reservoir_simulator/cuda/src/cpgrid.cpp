@@ -136,6 +136,22 @@ struct Tokenizer {
 
   void eat_slash() { if (at_slash()) consume_slash(); }
 
+  // The next token where a keyword may start, raised to upper case when it is
+  // unquoted and begins a line: keywords are not case sensitive.  Norne decks
+  // in circulation write `multnum`; read literally, the array was dropped and
+  // every MULTREGT record that refers to it scaled nothing.
+  std::string next_keyword() {
+    skip();
+    size_t b = p;
+    while (b > 0 && (buf[b - 1] == ' ' || buf[b - 1] == '\t')) --b;
+    const bool raise = p < buf.size() && buf[p] != '\'' &&
+                       (b == 0 || buf[b - 1] == '\n' || buf[b - 1] == '\r');
+    std::string t = next();
+    if (raise)
+      for (auto& c : t) c = (char)std::toupper((unsigned char)c);
+    return t;
+  }
+
   // One whitespace-delimited token.  Quoted strings come back without quotes.
   std::string next() {
     skip();
@@ -398,7 +414,7 @@ void CornerPointGrid::read_grdecl(const std::string& path) {
   };
 
   while (!tk.eof()) {
-    std::string kw = tk.next();
+    std::string kw = tk.next_keyword();
     if (kw.empty()) break;
     if (!is_keyword(kw)) continue;
     if (is_terminating_section(kw)) {

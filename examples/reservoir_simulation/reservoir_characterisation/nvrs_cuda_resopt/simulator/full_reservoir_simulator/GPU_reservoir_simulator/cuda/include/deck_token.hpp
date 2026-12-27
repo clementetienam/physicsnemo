@@ -106,6 +106,22 @@ class DeckTokenizer {
     return buf_.substr(s, p_ - s);
   }
 
+  // The next token where a keyword may start.  Keywords are not case sensitive:
+  // a deck may write `multnum`, and matching it literally drops the array in
+  // silence, with every multiplier that refers to it.  Only an unquoted token
+  // that begins a line is raised, so free text and names keep their case.
+  std::string next_keyword() {
+    skip();
+    size_t b = p_;
+    while (b > 0 && (buf_[b - 1] == ' ' || buf_[b - 1] == '\t')) --b;
+    const bool raise = p_ < buf_.size() && buf_[p_] != '\'' &&
+                       (b == 0 || buf_[b - 1] == '\n' || buf_[b - 1] == '\r');
+    std::string t = next();
+    if (raise)
+      for (auto& c : t) c = (char)std::toupper((unsigned char)c);
+    return t;
+  }
+
   std::string peek() {
     const size_t save = p_;
     std::string t = next();

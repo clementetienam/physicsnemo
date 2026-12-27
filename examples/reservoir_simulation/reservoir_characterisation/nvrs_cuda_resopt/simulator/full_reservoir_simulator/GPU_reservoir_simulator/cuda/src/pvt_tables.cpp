@@ -83,7 +83,7 @@ void PvtTables::read(const std::string& path) {
   }();
 
   while (!tk.eof()) {
-    std::string kw = tk.next();
+    std::string kw = tk.next_keyword();
     if (kw.empty()) break;
     if (!DeckTokenizer::is_keyword(kw)) continue;
     if (kw == "SCHEDULE" || kw == "END") break;

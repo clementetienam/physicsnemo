@@ -412,7 +412,7 @@ void Schedule::read(const std::string& path) {
   std::string now_date = start_date_;
 
   while (!tk.eof()) {
-    std::string kw = tk.next();
+    std::string kw = tk.next_keyword();
     if (kw.empty()) break;
     if (!DeckTokenizer::is_keyword(kw)) continue;
 
