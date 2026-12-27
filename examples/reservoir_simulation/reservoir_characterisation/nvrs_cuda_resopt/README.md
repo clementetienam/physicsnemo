@@ -691,8 +691,14 @@ The method, the benchmark harness (`benchmark/nvrs.sh`) and the GB200/VR72 resul
   - a prediction is accepted only when it lowers the starting residual;
   - after a rejection it waits 3 substeps before trying again.
 
-  Paired with inexact-Newton forcing, this took Norne on one RTX 6000 Ada from 49.9 s to 43.0 s.
-  `ONLINEPRIOR 0` turns it off.
+  `ONLINEPRIOR 0` turns it off, and `ONLINEDT 0` turns off the learned step length.
+* **What they are worth on Norne** (one RTX 6000 Ada, three interleaved rounds per setting). Letting
+  the linear tolerance follow Newton (`LINFORCINGMAX 1e-2`) takes the run from 31.5 s to
+  23.1 s. The learned Newton start makes it about 16 % slower and the learned step length does not
+  shorten it: Newton already needs only 1.3 iterations per substep. For a deck that behaves like
+  Norne, set `ONLINEPRIOR 0`, `ONLINEDT 0` and `LINFORCINGMAX 1e-2`; give the last one explicitly,
+  because the simulator otherwise sets it only together with the learned start. FP32 multigrid, the FP32-pair operator and the Tensor
+  Core Jacobian leave the time unchanged at this size (44,431 active cells).
 
 **ML timesteps and priors from earlier runs.** `train-dt` learns the largest safe substep from the
 runs' `dt_sequence.txt`. `train-prior` learns the Newton start. `simulation.ml_timestep: Yes` uses
