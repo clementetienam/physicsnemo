@@ -95,7 +95,7 @@ fi
 # test_solver_keywords parses the NVRS keyword deck (LINSOLVER and the
 # per-library knobs); it needs deck.cpp and nothing else.
 printf '   %-14s ' test_solver_keywords
-if $CXX $CXXFLAGS -I"$CUDA_DIR/include" "$CUDA_DIR/tests/test_solver_keywords.cpp" \
+if $CXX $CXXFLAGS -I"$CUDA_DIR/include" -I"${CUDA_HOME:-/usr/local/cuda}/include" "$CUDA_DIR/tests/test_solver_keywords.cpp" \
      "$CUDA_DIR/src/deck.cpp" \
      -o "$BUILD/test_solver_keywords" 2> "$BUILD/test_solver_keywords.log"; then
   echo "ok"

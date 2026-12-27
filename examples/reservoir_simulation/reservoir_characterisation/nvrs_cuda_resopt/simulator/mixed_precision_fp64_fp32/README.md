@@ -635,7 +635,7 @@ python src/plot_cpr_compare.py runs_hypre_cusolver/hypre_cusolver_cpr_compare_<t
 ## Relationship to the Norne parity release
 
 This study defines the native-FP64-operator/FP32-preconditioner accuracy
-baseline. The full 247-step Norne validation retains that boundary. In version 2 on one GB200, AmgX, Ginkgo FP16 and HYPRE produce coincident physical curves while running in 43.54 s, 77.00 s and 69.76 s respectively, versus 463.59 s for OPM Flow, and 19 of the 22 producers match Flow at R² >= 0.70 on all four rate quantities. See the
+baseline. The full 247-step Norne validation retains that boundary. In version 1.2 on one GB200, AmgX, Ginkgo FP16 and HYPRE produce coincident physical curves while running in 43.54 s, 77.00 s and 69.76 s respectively, versus 463.59 s for OPM Flow, and 19 of the 22 producers match Flow at R² >= 0.70 on all four rate quantities. See the
 [`full simulator manual`](../docs/manual.pdf),
 Chapter 10.
 

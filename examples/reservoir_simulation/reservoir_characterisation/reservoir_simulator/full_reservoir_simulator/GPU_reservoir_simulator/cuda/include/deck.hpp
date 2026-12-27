@@ -1,4 +1,21 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: Clement Etienam
+
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -107,6 +124,7 @@ struct Deck {
   // only way to attribute a change in the comparison to this and not to
   // something else.  See include/well_control.hpp.
   int well_crossflow = 0;
+  int well_resv_region = 1;  // WELLRESV: 1 = a history RESV producer's volume is taken at region-average conditions, as its target is; 0 = at the completion cells
   // Pressure ceiling for an injector whose deck record defaults one.
   //
   // Without a ceiling the injector is a constant source: the kernel's

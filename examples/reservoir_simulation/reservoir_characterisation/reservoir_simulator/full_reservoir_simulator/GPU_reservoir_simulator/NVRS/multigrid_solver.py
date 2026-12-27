@@ -1,3 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """
 GPU-Optimised Algebraic Multigrid (AMG) V-Cycle Solver
 =======================================================
@@ -127,7 +145,7 @@ def jacobi(A, b, x, omega=0.6667, tol=1e-6, max_iters=100):
     D_inv = cp.reciprocal(D)               # 1/D_i
 
     # Off-diagonal part as a sparse matrix:  R = A - diag(D)
-    R = A - sparse.diags(D, format="csr")  # ✓ stays sparse
+    R = A - sparse.diags(D, format="csr")  # [OK] stays sparse
 
     iters = 0
     for iters in range(1, max_iters + 1):
@@ -288,7 +306,7 @@ def v_cycle(A, b, x, smoother="jacobi", levels=3, tol=1e-6, smoothing_steps=2):
 
     # --- Prolongate correction and update fine-grid solution --------------
     # Use P (the same operator built in restriction) for consistency.
-    x = x + P @ e_coarse          # ✓ sparse SpMV, no repeat/trim needed
+    x = x + P @ e_coarse          # [OK] sparse SpMV, no repeat/trim needed
 
     # --- Post-smoothing ---------------------------------------------------
     x = _smooth(A, b, x, smoothing_steps)

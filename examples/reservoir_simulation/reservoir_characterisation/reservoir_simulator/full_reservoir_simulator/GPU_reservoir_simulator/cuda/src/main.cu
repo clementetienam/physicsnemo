@@ -1,4 +1,21 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: Clement Etienam
+
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -819,6 +836,21 @@ int main(int argc, char** argv) {
     // fluid and solver settings.  Loading it up front means the rest of the
     // run is identical either way: the same Reservoir, the same linear system,
     // the same Newton loop.
+    // A well's targets scaled by f, in every unit its controls are given in (2026-12-16): the
+    // adjoint's control derivative (NVRS_ADJ_CTRL) and its finite-difference check
+    // (NVRS_CTRL_SCALE) scale the same numbers.
+    auto scale_well_targets = [](WellState& st, double f) {
+      if (st.type == WellType::Injector) {
+        st.surface_rate *= (Real)f;
+        st.resv_rate *= (Real)f;
+      } else {
+        st.orat *= (Real)f; st.wrat *= (Real)f; st.grat *= (Real)f;
+        st.lrat *= (Real)f; st.resv *= (Real)f;
+      }
+      if (st.historical) {
+        st.hist_orat *= (Real)f; st.hist_wrat *= (Real)f; st.hist_grat *= (Real)f;
+      }
+    };
     std::unique_ptr<FieldModel> field;
     if (!deck.field_deck.empty()) {
       const Real grad[3] = {deck.grad_oil, deck.grad_water, deck.grad_gas};
@@ -829,6 +861,28 @@ int main(int argc, char** argv) {
                                deck.have_gradients ? grad : nullptr,
                                deck.connate_water, rank, nranks,
                                deck.props_arrays, deck.trans_drop_rel);
+      // NVRS_CTRL_SCALE="WELL,f[;WELL2,f2]": every schedule record's targets of those wells
+      // scaled by f, for checking the control adjoint by finite differences (2026-12-16).
+      if (const char* cs = std::getenv("NVRS_CTRL_SCALE"); cs && *cs) {
+        std::string t(cs);
+        std::replace(t.begin(), t.end(), ';', ' ');
+        std::istringstream is(t);
+        for (std::string item; is >> item;) {
+          const size_t k = item.find(',');
+          if (k == std::string::npos) continue;
+          const std::string wn = item.substr(0, k);
+          const double f = std::atof(item.c_str() + k + 1);
+          int hit = 0;
+          for (int n = 0; n < field->schedule.n_steps(); ++n) {
+            ScheduleStep& sc = const_cast<ScheduleStep&>(field->schedule.step(n));
+            for (auto& w : sc.wells)
+              if (w.name == wn) { scale_well_targets(w.state, f); ++hit; }
+          }
+          if (rank == 0)
+            std::printf("  [note] NVRS_CTRL_SCALE: %s targets x %.9g in %d schedule records\n",
+                        wn.c_str(), f, hit);
+        }
+      }
       if (rank == 0) {
         // A rule between sections: the grid, the schedule and the solver input
         // are three separate reports and run together without one.
@@ -2110,8 +2164,12 @@ int main(int argc, char** argv) {
           if (online.enabled)
             online.learn(res.u, res.u_old, res.gas_primary, (double)res.dt,
                          nsubs_done, static_cast<const WellCell*>(res.wellcells));
-          if (adj.enabled)
+          // if (adj.enabled)
+          //   adj.record(res, (double)t_days + (double)t_done, (double)res.dt);
+          if (adj.enabled) {
+            adj.cur_sched = sched_step_now;  // the controls this substep ran under (2026-12-16)
             adj.record(res, (double)t_days + (double)t_done, (double)res.dt);
+          }
           if (!dtseq_ends.empty()) {
             if (dtseq_fallback_left > 0) { --dtseq_fallback_left; ++dtseq_subs_adaptive; }
             else ++dtseq_subs_imposed;
@@ -3502,6 +3560,63 @@ int main(int argc, char** argv) {
     prior.release();
     online.report(rank);
     odt.report(rank);
+    // Well-control gradients (NVRS_ADJ_CTRL): the backward pass re-runs this run's own well
+    // update at a recorded state with one well's targets scaled (2026-12-16).  Same order as
+    // the top of a Newton iteration: injectors, then producers.
+    if (adj.enabled && field && deck.use_schedule) {
+      adj.well_update = [&](int sched, const std::string& wn, double f) -> int {
+        if (sched < 0 || sched >= field->schedule.n_steps()) return 0;
+        ScheduleStep& sc = const_cast<ScheduleStep&>(field->schedule.step(sched));
+        Well* w = nullptr;
+        for (auto& x : sc.wells)
+          if (x.name == wn) { w = &x; break; }
+        if (!w || !w->state.open || w->state.mode == CtrlMode::Shut) return 0;
+        const WellState keep = w->state;
+        const bool inj = w->state.type == WellType::Injector;
+        scale_well_targets(w->state, f);
+        apply_injector_rate_targets(res, *field, sched, deck, &pvt_host, true);
+        apply_producer_rate_targets(res, *field, sched, deck, &pvt_host);
+        w->state = keep;
+        return inj ? 1 : 2;
+      };
+      adj.well_cells = [&](int sched, const std::string& wn) -> std::vector<int> {
+        std::vector<int> out;
+        if (sched < 0 || sched >= field->schedule.n_steps()) return out;
+        for (const auto& x : field->schedule.step(sched).wells)
+          if (x.name == wn)
+            for (const auto& cp : x.completions)
+              if (cp.cell >= 0) out.push_back(cp.cell);
+        return out;
+      };
+      adj.resv_target = [&](int sched, int iw) -> double {
+        if (sched < 0 || sched >= field->schedule.n_steps()) return -1;
+        const auto& ws = field->schedule.step(sched).wells;
+        if (iw < 0 || iw >= (int)ws.size()) return -1;
+        ++res.accepted_state_id;   // the region average is cached per accepted state: recompute it
+        apply_producer_rate_targets(res, *field, sched, deck, &pvt_host);
+        const auto t = imposed_target(ws[iw].name);
+        return t.first == 5 ? t.second : -1;
+      };
+      adj.resv_targets = [&](int sched) -> std::vector<double> {
+        std::vector<double> out;
+        if (sched < 0 || sched >= field->schedule.n_steps()) return out;
+        const auto& ws = field->schedule.step(sched).wells;
+        ++res.accepted_state_id;
+        apply_producer_rate_targets(res, *field, sched, deck, &pvt_host);
+        out.assign(ws.size(), -1.0);
+        for (size_t iw = 0; iw < ws.size(); ++iw) {
+          const auto t = imposed_target(ws[iw].name);
+          if (t.first == 5) out[iw] = t.second;
+        }
+        return out;
+      };
+      adj.well_bhp_limit = [&](int sched, const std::string& wn) -> double {
+        if (sched < 0 || sched >= field->schedule.n_steps()) return 0;
+        for (const auto& x : field->schedule.step(sched).wells)
+          if (x.name == wn) return (double)x.state.bhp_limit;
+        return 0;
+      };
+    }
     if (adj.enabled) adj.backward(res, sys, solver, deck.out_dir, rank);
     if (adj.enabled) adj.tangent(res, sys, solver, deck.out_dir, rank);
     online.release();

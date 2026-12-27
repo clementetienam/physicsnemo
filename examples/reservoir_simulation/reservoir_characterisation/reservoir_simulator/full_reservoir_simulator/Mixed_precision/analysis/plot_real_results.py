@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Clement Etienam
+
 """
 plot_real_results.py
 ====================
@@ -146,7 +164,7 @@ def plot_solvetime(by, out):
         rect = bar_handles[fastest][i]
         rect.set_edgecolor(RED); rect.set_linewidth(2.6); rect.set_zorder(5)
         ax.text(rect.get_x() + rect.get_width() / 2, times[fastest] * 0.5,
-                "★", ha="center", va="center", fontsize=15, color=RED, zorder=6)
+                "*", ha="center", va="center", fontsize=15, color=RED, zorder=6)
         # speedup annotations vs FP64
         lines = [f"vs FP64:"]
         for v in ("mixed", "mixed-emu"):
@@ -160,10 +178,10 @@ def plot_solvetime(by, out):
     ax.set_xlabel("grid size")
     ax.set_ylabel("solve-stage time [ms]  (setup excluded)")
     ax.set_title("Solve time: FP64 vs mixed vs mixed-emu  "
-                 "(★ red = fastest per grid)")
+                 "(* red = fastest per grid)")
     ax.grid(True, axis="y", alpha=0.25, zorder=0)
     handles = [bar_handles[v] for v in VARIANTS] + [
-        Patch(facecolor="none", edgecolor=RED, linewidth=2.4, label="fastest (★)")]
+        Patch(facecolor="none", edgecolor=RED, linewidth=2.4, label="fastest (*)")]
     ax.legend(handles=handles, loc="upper left", ncol=4, fontsize=9)
     fig.tight_layout()
     fig.savefig(out); plt.close(fig)

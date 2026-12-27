@@ -4,7 +4,7 @@
 >
 > How NVRS-CUDA produces the training labels, the observed data and every check of the Norne surrogate,
 > history match and well placement, with the December 2026 numbers, is in
-> [the simulator README](../README.md#nvrs-cuda-inside-the-surrogate-and-optimisation-workflow-december-2026)
+> [the simulator README](../README.md#nvrs-cuda-inside-the-surrogate-and-optimisation-workflow)
 > and [the surrogate README](../../surrogate/README.md#81-current-norne-results-december-2026).
 
 ### From rock physics to Bayesian inversion, with a mixed-precision CPR solver
@@ -1351,7 +1351,7 @@ belong next to any number taken from this code.
 
 ---
 
-## Norne/OPM parity release (version 2 results)
+## Norne/OPM parity release (version 1.2 results)
 
 The CUDA C++ simulator now carries an explicit OPM-parity path for the metric
 Norne history case. The release preserves the central mixed-precision design:
@@ -1448,7 +1448,7 @@ hydrostatic offsets are likewise converted exactly once at the parser boundary.
 
 The physical curves of the solver arms are essentially coincident, so the
 differences between them are the multigrid alone. At 3260 days the implied water
-injection is 664.8 M STB in Flow and 656.7 M STB in NVRS; cumulative oil is 425.07 M STB against Flow's 422.78 (0.54 %), and the field pressure RMS difference is 327 psi at 3260 days. 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities, 21 on water cut and all 22 on gas rate; the
+injection is 664.8 M STB in Flow and 656.7 M STB in NVRS; cumulative oil is 425.07 M STB against Flow's 422.78 (0.54 %), and the field pressure RMS difference is 327 psi at 3260 days. In version 1.2, 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities, 21 on water cut and all 22 on gas rate; the
 per-producer table is at the top of this page.
 
 Per-well R² is retained but is not interpreted as a percentage. A nearly

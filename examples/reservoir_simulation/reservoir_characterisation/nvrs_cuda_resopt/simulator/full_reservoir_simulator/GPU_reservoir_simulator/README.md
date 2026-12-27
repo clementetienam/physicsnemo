@@ -147,7 +147,7 @@ cd GPU_reservoir_simulator/cuda
 NGPU=1 ./scripts/run.sh decks/NORNE.DATA
 ```
 
-In version 2 on one GB200, the 247 report steps take **44.95 s** with AmgX, **80.55 s** with Ginkgo FP16 or **71.51 s** with HYPRE, against OPM Flow's **488.51 s** (on one VR72: 35.73 s, 50.02 s, 73.54 s and 243.88 s), and 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. The current code agrees more closely: on an RTX 6000 Ada all 22 producers match Flow 2024.10 at R^2 >= 0.70 on the oil, water and gas rates (medians 0.999, 0.998 and 1.000) and 20 on bottom-hole pressure, and after 3,312 days cumulative oil, water and gas differ by +0.4 %, +1.5 % and -0.6 %. The GB200 and VR72 timings above are from version 2 and have not been repeated with it. The
+In version 1.2 on one GB200, the 247 report steps take **44.95 s** with AmgX, **80.55 s** with Ginkgo FP16 or **71.51 s** with HYPRE, against OPM Flow's **488.51 s** (on one VR72: 35.73 s, 50.02 s, 73.54 s and 243.88 s), and in that version 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. The current code agrees more closely: on an RTX 6000 Ada all 22 producers match Flow 2024.10 at R^2 >= 0.70 on the oil, water and gas rates (medians 0.999, 0.998 and 1.000) and 20 on bottom-hole pressure, and after 3,312 days cumulative oil, water and gas differ by +0.4 %, +1.5 % and -0.6 %. The GB200 and VR72 timings above are from version 1.2 and have not been repeated with it. The
 field deck's own saturation tables are used, not the run deck's placeholder
 (`FIELDSATFUNC`, on by default); `PROPSARRAYS` and `USEENDSCALE` additionally
 take the deck's per-cell arrays and endpoint scaling, and both default off

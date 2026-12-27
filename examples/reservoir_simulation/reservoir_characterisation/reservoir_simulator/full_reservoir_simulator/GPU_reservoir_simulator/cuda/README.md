@@ -104,7 +104,7 @@ NGPU=1 ./scripts/run.sh decks/NORNE.DATA
 
 That gives corner-point geometry, 61 faults with the non-neighbour connections
 their throws create, region arrays, equilibration from each region's datum, and
-36 wells whose controls change across 247 dated report steps. In version 2 on one GB200, OPM Flow took **488.51 s**, NVRS-AmgX **44.95 s** (10.87× faster; 46.75 s and 10.45× as the median of three runs in a second session), NVRS-Ginkgo FP16 **80.55 s** (6.06×) and NVRS-HYPRE **71.51 s** (6.83× faster); on one VR72, 243.88 s, 35.73 s, 50.02 s and 73.54 s. Every producer's R^2 against Flow is in
+36 wells whose controls change across 247 dated report steps. In version 1.2 on one GB200, OPM Flow took **488.51 s**, NVRS-AmgX **44.95 s** (10.87× faster; 46.75 s and 10.45× as the median of three runs in a second session), NVRS-Ginkgo FP16 **80.55 s** (6.06×) and NVRS-HYPRE **71.51 s** (6.83× faster); on one VR72, 243.88 s, 35.73 s, 50.02 s and 73.54 s. Every producer's R^2 against Flow is in
 the table at the top of this page and in the manual.
 
 **The field deck's saturation functions are used, not the run deck's.**
@@ -313,7 +313,7 @@ force the weaker aggregation hierarchy.
 Built and run on NVIDIA GB200 (`sm_100`) with both backends, at 1, 2 and 4
 GPUs, on grids from 4,800 to 5M cells, plus SPE10 model 2 at 1.12M cells, and
 on one VR72 GPU. Against OPM Flow 2024.10 using its own GPU linear solver on the
-same device and the same schedule, NVRS is **10.45× faster** on the Norne field deck (46.75 s, median of three runs, against 488.51 s), cumulative oil agrees to 0.54 %, and 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. On SPE10 model 2 one VR72 is 18.5× faster than Flow on its host CPU, at a mean per-well
+same device and the same schedule, NVRS is **10.45× faster** on the Norne field deck (46.75 s, median of three runs, against 488.51 s), cumulative oil agrees to 0.54 %, and in that version 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. On SPE10 model 2 one VR72 is 18.5× faster than Flow on its host CPU, at a mean per-well
 R^2 of 0.999.
 
 Still open:

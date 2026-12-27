@@ -1,4 +1,21 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: Clement Etienam
+
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -251,6 +268,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "PRODBHP") S(d.prod_bhp);
     else if (k == "PRODDRAW") S(d.prod_draw_max);
     else if (k == "WELLXFLOW") I(d.well_crossflow);
+    else if (k == "WELLRESV") I(d.well_resv_region);
     else if (k == "INJBHP") S(d.inj_bhp);
     else if (k == "WELLITER") I(d.well_iter);
     else if (k == "WELLFREEZE") I(d.well_freeze);

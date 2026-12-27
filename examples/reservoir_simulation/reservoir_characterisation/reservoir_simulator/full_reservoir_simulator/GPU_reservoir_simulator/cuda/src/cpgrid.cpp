@@ -1,4 +1,21 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: Clement Etienam
+
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -118,6 +135,22 @@ struct Tokenizer {
   }
 
   void eat_slash() { if (at_slash()) consume_slash(); }
+
+  // The next token where a keyword may start, raised to upper case when it is
+  // unquoted and begins a line: keywords are not case sensitive.  Norne decks
+  // in circulation write `multnum`; read literally, the array was dropped and
+  // every MULTREGT record that refers to it scaled nothing.
+  std::string next_keyword() {
+    skip();
+    size_t b = p;
+    while (b > 0 && (buf[b - 1] == ' ' || buf[b - 1] == '\t')) --b;
+    const bool raise = p < buf.size() && buf[p] != '\'' &&
+                       (b == 0 || buf[b - 1] == '\n' || buf[b - 1] == '\r');
+    std::string t = next();
+    if (raise)
+      for (auto& c : t) c = (char)std::toupper((unsigned char)c);
+    return t;
+  }
 
   // One whitespace-delimited token.  Quoted strings come back without quotes.
   std::string next() {
@@ -381,7 +414,7 @@ void CornerPointGrid::read_grdecl(const std::string& path) {
   };
 
   while (!tk.eof()) {
-    std::string kw = tk.next();
+    std::string kw = tk.next_keyword();
     if (kw.empty()) break;
     if (!is_keyword(kw)) continue;
     if (is_terminating_section(kw)) {

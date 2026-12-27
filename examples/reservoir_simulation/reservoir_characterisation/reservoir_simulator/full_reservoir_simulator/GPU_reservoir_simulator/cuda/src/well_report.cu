@@ -1,4 +1,21 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: Clement Etienam
+
 // Authors: Clement Etienam, Tsubasa Onishi, Oleg Ovcharenko,
 //          Nick Luiken, Issam Said
 //
@@ -131,6 +148,17 @@ void host_endscale(const FieldModel& fm, SatTables& T, int enabled) {
     for (int i = 0; i < 22; ++i)
       if (fm.grid.has_array(nm[i])) {
         a[i] = fm.grid.active_array(nm[i]);
+        // An I-prefixed array may cover part of the grid.  Mark the cells the
+        // deck left out as missing, as field_model.cu does for the kernels,
+        // so imb_cell_end() takes the table's endpoint.  Read as zero they
+        // removed the gas mobility of a well on every saturation reversal
+        // (Norne layers 1-4).
+        if (nm[i][0] == 'I') {
+          const std::vector<char> given = fm.grid.active_array_defined(nm[i]);
+          if (given.size() == a[i].size())
+            for (size_t q = 0; q < given.size(); ++q)
+              if (!given[q]) a[i][q] = std::numeric_limits<Real>::quiet_NaN();
+        }
         if ((int)a[i].size() == fm.grid.n_active()) ++nfound;
         else a[i].clear();
       }
@@ -669,6 +697,22 @@ std::map<std::string, std::pair<int, double>>& applied_rate() {
 }
 }  // namespace
 
+// (2026-12-16) the target the last control update gave a well, for the adjoint: (kind, value);
+// kind -1 when none was recorded
+double* region_average_override() {
+  static double v[4] = {0, 0, 0, 0};   // on, p, rs, rv
+  return v;
+}
+// the region averages the last producer update used: p, rs, rv
+double* region_average_last() {
+  static double v[3] = {0, 0, 0};
+  return v;
+}
+std::pair<int, double> imposed_target(const std::string& well) {
+  auto it = last_target().find(well);
+  return it == last_target().end() ? std::make_pair(-1, 0.0) : it->second;
+}
+
 
 std::vector<WellRateRow> field_well_rates(const Deck& d, const FieldModel& fm,
                                           const Reservoir& r, int step,
@@ -867,11 +911,19 @@ std::vector<WellRateRow> field_well_rates(const Deck& d, const FieldModel& fm,
         const Real lam = m.Mo + m.Mw + m.Mg;
         const Real q_res = k.wi * lam * draw;
         qres_k = q_res;
-        const Real q_res_o = k.mix_o * q_res, q_res_w = k.mix_w * q_res,
-                  q_res_g = k.mix_g * q_res;
-        qo_k = F.bo * q_res_o + F.rv * F.bg * q_res_g;
-        qw_k = F.bw * q_res_w;
-        qg_k = F.bg * q_res_g + F.rs * F.bo * q_res_o;
+        // mix_* are SURFACE fractions (wellcell.hpp), so they divide by this
+        // cell's volume ratio, as in the assembly.  Reading them as reservoir
+        // fractions overstated the gas a completion takes back.
+        const Real kvol = (Real)units::kFt3PerBbl;
+        const Real bgc = F.bg / kvol, rsc = F.rs / kvol, rvc = F.rv * kvol;
+        const Real dis = std::max((Real)1e-12, (Real)1 - F.rs * F.rv);
+        const Real vr = std::max((Real)1e-20,
+            k.mix_w / F.bw + (k.mix_o - rvc * k.mix_g) / (F.bo * dis) +
+            (k.mix_g - rsc * k.mix_o) / (bgc * dis));
+        const Real q_s = q_res / vr;
+        qo_k = k.mix_o * q_s;
+        qw_k = k.mix_w * q_s;
+        qg_k = kvol * k.mix_g * q_s;
       } else {
         qres_k = k.wi * (m.Mo + m.Mw + m.Mg) * draw;
         qo_k = (F.bo * k.wi * m.Mo + F.rv * F.bg * k.wi * m.Mg) * draw;
@@ -1394,6 +1446,18 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
         }
       }
       const double xbhp = limited_x ? ceiling : 0.5 * (lo + hi);
+      // At the pressure limit the surface rate is the unknown, not the BHP.
+      // Mixing the full request into the wellbore stream would inject a
+      // composition the well never received, so find the rate it can take.
+      if (limited_x) {
+        double tlo = 0.0, thi = target_total;
+        for (int it = 0; it < 40; ++it) {
+          target_total = 0.5 * (tlo + thi);
+          target_common[target_eq] = target_total;
+          if (evaluate_crossflow(xbhp, mix, false) < 0.0) thi = target_total;
+          else tlo = target_total;
+        }
+      }
       evaluate_crossflow(xbhp, mix, true);
 
       double well_D[9] = {};
@@ -1501,7 +1565,11 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
         net_component[1] += (double)k.qw_inj;
         net_component[2] += (double)k.qg_inj;
         k.mix_o = mix[0]; k.mix_w = mix[1]; k.mix_g = mix[2];
-        if (!limited_x) {
+        // A well at its pressure limit has a fixed BHP, so it adds no well
+        // equation, but its rate still falls as the cell pressure rises.
+        // Leaving that derivative out made the rate explicit, and a strong
+        // injector swung between over-injection and back-flow.
+        {
           double dq_dg[3][3] = {};
           const double gh[3] = {
               std::max(1.0e-5, 1.0e-6 * std::fabs(g0[0])),
@@ -1540,7 +1608,7 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
             const double rhs[3] =
                 {-dq_du[0][v], -dq_du[1][v], -dq_du[2][v]};
             double dg[3] = {};
-            solve_D(rhs, dg);
+            if (!limited_x) solve_D(rhs, dg);
             for (int mode = 0; mode < well_modes; ++mode)
               k.inj_dgdu[3 * mode + v] = (Real)dg[mode];
           }
@@ -1551,7 +1619,7 @@ void apply_injector_rate_targets(Reservoir& r, const FieldModel& fm, int step,
                   (Real)(scale * dq_du[eq][v]);
             for (int mode = 0; mode < well_modes; ++mode)
               k.inj_drdg[3 * eq + mode] =
-                  (Real)(-scale * dq_dg[eq][mode]);
+                  limited_x ? (Real)0 : (Real)(-scale * dq_dg[eq][mode]);
           }
           k.inj_xflow_coupled = 1;
         }
@@ -1779,9 +1847,14 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
     region_average.rs = rweight > 0 ? ravg[roff + 2] / rweight : 0.0;
     region_average.rv = rweight > 0 ? ravg[roff + 3] / rweight : 0.0;
   }
-  const double region_p = region_average.p;
-  const double region_rs = region_average.rs;
-  const double region_rv = region_average.rv;
+  // (2026-12-16) region_average_override()[0] != 0 replaces the averages (adjoint partials only)
+  const double* rov = region_average_override();
+  const double region_p = rov[0] != 0 ? rov[1] : region_average.p;
+  const double region_rs = rov[0] != 0 ? rov[2] : region_average.rs;
+  const double region_rv = rov[0] != 0 ? rov[3] : region_average.rv;
+  region_average_last()[0] = region_p;
+  region_average_last()[1] = region_rs;
+  region_average_last()[2] = region_rv;
 
   // Two sums per well: SUM A_k and SUM A_k (p_k - dp_k), with A_k the phase
   // mobility the target is written in and dp_k the hydrostatic pressure from
@@ -2470,7 +2543,84 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
     const double q = co * (double)w.state.hist_orat +
                      cw * (double)w.state.hist_wrat +
                      cg * (double)w.state.hist_grat;
-    target[iw] = (Real)std::max(0.0, q);
+    // The control equation compares like with like: Flow converts the well's
+    // own surface rates with the same region-average algebra as the target
+    // (WellAssemble::assembleControlEqProd).  The pressure solve further down
+    // works in completion-cell volumes, SUM A_k (theta_k - pwf), and gas takes
+    // up more room in drawn-down cells, so equating that sum to the target
+    // under-delivers.  Solve Flow's equation for pwf at the current state here
+    // and hand on the completion-cell volume that goes with it.
+    double t = std::max(0.0, q);
+    if (d.well_resv_region && q > 0 && well_pvt.valid && region_p > 0) {
+      const double ft3 = (double)units::kFt3PerBbl;
+      double top = -1.0e300;
+      for (size_t ci = conn_off[iw]; ci < conn_off[iw + 1]; ++ci)
+        if (conn_acc[2 * ci] > 0)
+          top = std::max(top, conn_acc[2 * ci + 1] / conn_acc[2 * ci]);
+      // Region-average volume of the well's net surface rates at pwf; `cells`
+      // receives the same flow in completion-cell volumes.  A completion above
+      // the wellbore pressure takes back the mixture of the producing ones.
+      auto region_volume = [&](double pw, double& vcell) {
+        double z[3] = {0, 0, 0}, mix[3];
+        vcell = 0.0;
+        for (int pass = 0; pass < 2; ++pass) {
+          if (pass) {
+            const double sum = z[0] + z[1] + z[2] / ft3;
+            if (!(sum > 0)) return 0.0;
+            for (int m = 0; m < 3; ++m) mix[m] = z[m] / sum;
+          }
+          for (size_t ci = conn_off[iw]; ci < conn_off[iw + 1]; ++ci) {
+            const double A = conn_acc[2 * ci];
+            if (!(A > 0)) continue;
+            const double dd = conn_acc[2 * ci + 1] / A - pw;
+            if (!pass && dd > 0) {
+              z[0] += dd * (double)conn_scoef[3 * ci + 0];
+              z[1] += dd * (double)conn_scoef[3 * ci + 1];
+              z[2] += dd * (double)conn_scoef[3 * ci + 2] * ft3;
+              vcell += A * dd;
+            } else if (pass && dd < 0) {
+              const double bo = conn_rev[6 * ci + 1], bw = conn_rev[6 * ci + 2],
+                           bg = conn_rev[6 * ci + 3], rs = conn_rev[6 * ci + 4],
+                           rv = conn_rev[6 * ci + 5];
+              vcell += A * dd;
+              if (!(bo > 0 && bw > 0 && bg > 0)) continue;
+              const double dis = std::max(1.0e-12, 1.0 - rs * rv);
+              const double vr = mix[1] / bw + (mix[0] - rv * mix[2]) / (bo * dis) +
+                                (mix[2] - rs * mix[0]) / (bg * dis);
+              if (vr > 0)
+                for (int m = 0; m < 3; ++m) z[m] += mix[m] * A * dd / vr;
+            }
+          }
+        }
+        for (double& x : z) x = std::max(0.0, x);
+        const double rsa = z[0] > 0 ? std::min(region_rs, z[2] / z[0]) : 0.0;
+        const double rva = z[2] > 0 ? std::min(region_rv, z[0] / z[2]) : 0.0;
+        Real bo = 1, bw = 1, bg = 1, mu = 1;
+        dev_oil(well_pvt, (Real)region_p, (Real)rsa, bo, mu);
+        dev_water(well_pvt, (Real)region_p, bw, mu);
+        dev_gas(well_pvt, (Real)region_p, (Real)rva, bg, mu);
+        const double da = std::max(1.0e-12, 1.0 - rsa * rva);
+        return (double)bw * z[1] + ((double)bo - rsa * (double)bg) / da * z[0] +
+               ((double)bg - rva * (double)bo) / da * z[2];
+      };
+      double vcell = 0.0, span = 50.0;
+      while (top > -1.0e299 && span < 1.0e9 &&
+             region_volume(top - span, vcell) < q)
+        span *= 2.0;
+      if (top > -1.0e299 && span < 1.0e9) {
+        double hi = top, lo = top - span;
+        for (int it = 0; it < 60 && hi - lo > 1.0e-7 * (1.0 + std::fabs(lo)); ++it) {
+          const double mid = 0.5 * (lo + hi);
+          (region_volume(mid, vcell) < q ? hi : lo) = mid;
+        }
+        region_volume(0.5 * (lo + hi), vcell);
+        t = std::max(0.0, vcell);
+      }
+      if (fm.part.rank == 0 && debug_well() && w.name == debug_well())
+        std::printf("  [resv %s] step %d region p=%.1f restate=%.4f\n",
+                    w.name.c_str(), step, region_p, t / q);
+    }
+    target[iw] = (Real)t;
     last_target()[w.name] = std::make_pair(5, (double)target[iw]);
   }
 
@@ -3224,6 +3374,7 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
         WellSchurEntry e;
         e.cell = loc;
         e.group = (int)iw;
+        e.kind = (int)wants[iw];
         if (r.well_schur_enabled == 1) {
           e.dg_du[0] = (!constrained || forward)
                            ? (Real)(a / schur_sumA) : (Real)0;

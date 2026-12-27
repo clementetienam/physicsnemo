@@ -372,7 +372,7 @@ time so the ratio is never quoted without its context.
 ### The measured result
 
 The backend study's `BENCH3P`, 40×40×3 = 4,800 cells, 20 report steps over
-2000 days, **one GB200 each** (version 2). Flow's `gpuistl` path is
+2000 days, **one GB200 each** (version 1.2). Flow's `gpuistl` path is
 single-rank only, so one GPU against one GPU is the honest framing here rather
 than a concession.
 
@@ -787,7 +787,7 @@ python compare.py --case NORNE       # rebuild compare_NORNE.html alone
 | NVRS-CUDA, Ginkgo FP16 + adaptive bJ | **76.61 s**: 6.38× | **57.27 s**: 4.26× |
 | NVRS-CUDA, HYPRE | **71.51 s**: 6.83× faster than Flow | **73.54 s**: 3.32× |
 
-Version 2, from `compare_NORNE.html` in each machine's archive. The six NVRS arms overlay almost exactly in the physical plots, so
+Version 1.2, from `compare_NORNE.html` in each machine's archive. The six NVRS arms overlay almost exactly in the physical plots, so
 the differences between them are the multigrid and nothing else.
 
 `compare_NORNE.html` puts the two side by side: per-well WOPR, WWCT, WGOR and
@@ -826,7 +826,7 @@ default off so that a result is never quietly a different experiment:
 
 ### What the comparison currently says
 
-Cumulative oil over the history is 425.07 M STB against Flow's 422.78 (0.54 %), the recovery factor 41.5 % against 41.8 %, and the oil balance closes
+In version 1.2 cumulative oil over the history is 425.07 M STB against Flow's 422.78 (0.54 %), the recovery factor 41.5 % against 41.8 %, and the oil balance closes
 at 100 % of what the rates report. At 3260 days, the report's stock-tank water
 ledger is:
 
@@ -871,7 +871,7 @@ against 5 % of its level, so shut-in periods no longer give negative values):
 | K-3H | **0.64** | **0.65** | 0.93 | 0.97 | **0.67** | 0.95 |
 | **wells >= 0.70** | **20/22** | **19/22** | **21/22** | **22/22** | **19/22** | **20/22** |
 
-20 of the 22 producers match Flow at R^2 >= 0.70 on oil rate and 19 on all four rate quantities at once; the mean over producers and quantities is 0.901.
+In version 1.2, 20 of the 22 producers match Flow at R^2 >= 0.70 on oil rate and 19 on all four rate quantities at once; the mean over producers and quantities is 0.901.
 
 The raw R² labels in the HTML are not percentages. For a shut, nearly constant
 or near-zero OPM series, the reference variance is tiny and R² can become very
@@ -1041,7 +1041,7 @@ group allocation; and phase-specific `GCONINJE RATE` ceilings.
 
 Still parsed but not enforced: `DRVDT` and `GCONINJE RESV/REIN/VREP`.
 `RSVD` and `DRSDT` are now read and applied (see below).
-Still outside scope: VFP/THP control, `PINCH`, multi-segment wells and surface
+Still outside scope: VFP/THP control, multi-segment wells and surface
 network balancing. Other hysteresis models and oil/water scanning curves are
 also not implemented. `run_norne.sh` lists every keyword each reader did not
 understand at startup, which is the fastest way to separate a deck limitation

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2023 - 2024 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: Copyright (c) 2024 - 2027 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -13,6 +13,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# Author: Clement Etienam
+
 """
 @Author : Clement Etienam
 """
@@ -1602,11 +1605,11 @@ def calc_bo(p_bub, p_atm, CFO, p):
     Below bubble point (p < p_bub):
         BO = 1 / exp(-8×10⁻⁵ · (p_atm - p))
            = exp(8×10⁻⁵ · (p_atm - p))
-        BO > 1 at reservoir pressure (p > p_atm) ✓
+        BO > 1 at reservoir pressure (p > p_atm) [OK]
 
     Above bubble point (p ≥ p_bub):
         BO = 1 / (exp(-8×10⁻⁵·(p_atm-p_bub)) · exp(-CFO·(p-p_bub)))
-        BO decreases with increasing pressure above Pb ✓
+        BO decreases with increasing pressure above Pb [OK]
 
     Parameters
     ----------

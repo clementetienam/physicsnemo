@@ -369,9 +369,17 @@ Norne, AmgX, mixed precision, one RTX 6000 Ada, first run of the deck:
 | `ONLINEPRIOR 0` (previous default) | 49.9 s | 2.704 | 3 | |
 | default (learned start + forcing) | 43.0 s | 3.162 | 9 | +0.03 % / -0.40 % |
 
+These times are from the build that introduced the learned start. With the current code (version 1.3) Newton
+needs only 1.3 iterations per substep on Norne: `LINFORCINGMAX 1e-2` alone takes the run from 31.5 s to
+23.1 s, the learned start makes it about 16 % slower and the learned step does not shorten it. For a deck
+that behaves like Norne, set `ONLINEPRIOR 0`, `ONLINEDT 0` and `LINFORCINGMAX 1e-2`.
+
+`WELLRESV 1` (the default) measures the reservoir volume of a history producer at the average conditions of
+the field, as OPM Flow does; `0` uses the completion cells.
+
 A prior learned beforehand from a run of the same deck (`PRESSUREPRIOR` with
-`PRIORMODE DELTA`, plus a `DTSEQFILE` timestep sequence, `DTSEQFALLBACK`) reaches
-33.2 s on a re-run; the difference is the first substep after each control change.
+`PRIORMODE DELTA`, plus a `DTSEQFILE` timestep sequence, `DTSEQFALLBACK`) reached
+33.2 s on a re-run with that same build; the difference is the first substep after each control change.
 
 ---
 
@@ -381,13 +389,36 @@ A prior learned beforehand from a run of the same deck (`PRESSUREPRIOR` with
 
 ---
 
+## Version 1.3 on Norne
+
+Version 1.3 corrects how wells and field decks are read: history producers are measured at the average
+conditions of the field (`WELLRESV 1`), injectors at their pressure limit stay coupled to the reservoir,
+hysteresis uses the end points of each cell, backflow is counted in surface volumes, and fault-block
+barriers (`MULTREGT`) are read in lower case too. Against OPM Flow, with both runs on the same workstation:
+
+| Quantity | Producers with R^2 >= 0.70, of 22 | Median R^2 |
+|---|---|---|
+| oil rate | 22 | 0.999 |
+| water rate | 22 | 0.998 |
+| gas rate | 22 | 1.000 |
+| bottom-hole pressure | 20 | 0.986 |
+| water cut | 21 | |
+| gas-oil ratio | 19 | |
+
+The two pressures below 0.70 are B-1BH (0.42) and K-3H (-10.6). On one RTX 6000 Ada the run takes 24.6 s; OPM
+Flow takes 62.3 s at its best rank and thread count on the CPU of the same machine. The deck asks for looser
+nonlinear tolerances than Flow's defaults, so this compares the two set-ups and not two runs of equal accuracy.
+A linear tolerance of `1e-2` gives most of the speed: the time without output falls from 29.5 s at `1e-4` to 20.7 s, and
+an adaptive tolerance does no better (20.9 s). The per-well tables further down and all GB200 and VR72 times are
+from version 1.2.
+
 ## Headline
 
 The published **Norne field deck**, 44,431 active cells over 3312 days and 247
 report steps, one GPU and one rank, with six solver arms run back to back on each
-machine. All numbers are **version 2** of the code: the coupled operator stored
+machine. All numbers are **version 1.2** of the code: the coupled operator stored
 as 3x3 blocks with one index per block (`BLOCKSPMV 1`) and the Krylov tail
-replayed from CUDA graphs (`CUDAGRAPH 1`). Version 1 is the same code with scalar
+replayed from CUDA graphs (`CUDAGRAPH 1`). Version 1.1 is the same code with scalar
 CSR and direct launches.
 
 | Run | GB200 | VR72 | Over Flow, GB200 | Over Flow, VR72 |
@@ -443,7 +474,7 @@ unless marked as a single run; Newton and Krylov counts are GB200.
 | **Default** | | | | | |
 | Default configuration | block CSR, captured Krylov tail, df64 operator, quasi-IMPES, block-Jacobi stage 2, AMG reused up to 10 Newton | 46.75 [46.45, 46.99] | 1,497 / 41,114 | 35.76 [35.64, 36.62] | reference point; 11.6 s of it is output |
 | **Storage and launch (2x2)** | | | | | |
-| Scalar CSR, direct launches | version 1 operator | 51.24 [51.22, 51.55] | 2,004 / 45,125 | 40.08 | operator 64.1 us per Krylov |
+| Scalar CSR, direct launches | version 1.1 operator | 51.24 [51.22, 51.55] | 2,004 / 45,125 | 40.08 | operator 64.1 us per Krylov |
 | Block CSR, direct launches | no graph capture | 45.25 [44.74, 45.47] | 1,497 / 41,114 | 34.89 | 52.0 us: storage alone 1.23x (model 1.31x); fastest |
 | Scalar CSR, captured tail | no block storage | 52.55 [52.44, 52.56] | 2,004 / 45,125 | 40.86 | capture costs 2.9 s; not repaid |
 | Block CSR, captured, reuse guard | CUDAGRAPHMINREUSE 2 | 45.21 [44.91, 45.33] | 1,497 / 41,114 | 34.91 | guard stops after 192 captures (0.22 reuses each) |
@@ -473,9 +504,9 @@ unless marked as a single run; Newton and Krylov counts are GB200.
 | Pressure-matrix conditioning | cond2(A_p) = 5.2e3 | u32: 3e-4, u16: 2.5 |  | same | FP32 hierarchy safe; FP16 outside Proposition 1 |
 | Exact discrete water ledger | NVRS_SUBSTEP_BALANCE=1 | -0.68% (trapezoid 1.75%) |  | -0.70% (1.15%) | bias due to the MB tolerance; the remainder is integration error in the balance |
 
-### Version 2: block storage and CUDA graphs
+### Version 1.2: block storage and CUDA graphs
 
-| Norne, GB200, AmgX | Version 1 | Version 2 |
+| Norne, GB200, AmgX | Version 1.1 | Version 1.2 |
 |---|---|---|
 | Operator apply, per Krylov iteration | 64.0 us | **24.1 us** |
 | Orthogonalisation (CGS2), per Krylov iteration | 91.0 us | **44.8 us** |
@@ -583,7 +614,7 @@ level, so shut-in periods do not give negative scores.
 | K-3H | 🔴 **0.64** | 🔴 **0.65** | 🟢 0.93 | 🟢 0.97 | 🔴 **0.67** | 🟢 0.95 |
 | **wells >= 0.70** | **20/22** | **19/22** | **21/22** | **22/22** | **19/22** | **20/22** |
 
-**20 of the 22 producers match Flow at R^2 >= 0.70 on oil rate, 21 on water cut,
+**In version 1.2, 20 of the 22 producers match Flow at R^2 >= 0.70 on oil rate, 21 on water cut,
 all 22 on gas rate, and 19 on all four rate quantities at once** (all but D-4AH,
 E-3AH and K-3H). The mean over producers and quantities is 0.901. The VR72 run
 gives 20 of 22 on all four rates and a mean of 0.910.
@@ -804,7 +835,7 @@ the user reference manual**: every deck keyword with its admissible values and d
 the numerical formulation, adaptive implicit, parallel execution, output formats, verification,
 a tuning guide and troubleshooting, with a clickable keyword index.  It carries a complete
 Norne/OPM parity chapter: schedule semantics, metric-unit conversions, well-rate and history-RESV
-mathematics, group controls, water accounting, the per-producer R² table of the version 2 results, regression gates and a reproducible Git-LFS installation/runbook.
+mathematics, group controls, water accounting, the per-producer R² table of the version 1.2 results, regression gates and a reproducible Git-LFS installation/runbook.
 
 ### Aligned Norne run on a development workstation
 
