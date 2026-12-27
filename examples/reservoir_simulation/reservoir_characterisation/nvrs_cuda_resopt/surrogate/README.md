@@ -259,7 +259,7 @@ schedule
 
 A representative training run (Norne deck, single GB200 GPU, 4 ranks,
 `ntrain=100`, `grid_fno=16`) is recorded in
-[`src/simulation_logs/20260429_141941/02_train_FNO.log`](src/simulation_logs/20260429_141941/02_train_FNO.log):
+`src/simulation_logs/20260429_141941/02_train_FNO.log`:
 
 | Epoch | Validation loss $`\mathcal{L}_\text{val}`$ | Notes |
 |------:|-----------------------------------------:|-------|
@@ -305,7 +305,7 @@ g_{\theta_k}(\mathbf{x}).
 ```
 
 A reproduced run (run-id `20260429_141941`,
-[`04_moe_ccr.log`](src/simulation_logs/20260429_141941/04_moe_ccr.log))
+`04_moe_ccr.log`)
 gives the held-out scores
 
 | Metric | $`R^2`$ | $`L^2`$ |
@@ -397,7 +397,7 @@ with $`\rho<1`$ a damping factor. The iteration stops when the
 is met, exactly the line printed as `[OK] Converged (Σ1/α ≥ 1)` in the
 log. With `Recommend_alpha: "Yes"` and a maximum of 20 outer iterations
 (`iteration_count: 20`), the run
-[`06_inverse_FNO.log`](src/simulation_logs/20260429_141941/06_inverse_FNO.log)
+`06_inverse_FNO.log`
 converged after 9 iterations:
 
 | Iter $`i`$ | $`\alpha_i`$ | $`\Sigma_{j\le i} 1/\alpha_j`$ | Mean RMSE | Best RMSE |
@@ -605,7 +605,7 @@ end-to-end driver:
 
 †Wall-times are from the run-id `20260429_141941` on a 4-rank
 NVIDIA GB200 node, see
-[`src/simulation_logs/20260429_141941/`](src/simulation_logs/20260429_141941/).
+`src/simulation_logs/20260429_141941/`.
 
 ### Useful flags
 
@@ -938,7 +938,7 @@ Outputs in `RESULTS/FORWARD_RESULTS/` of the April 2026 run on a GB200 node, kep
 | `True_Flow/` | reference simulator `.UNRST` / `.SMSPEC` summaries used as ground truth |
 
 Headline numbers from
-[`05_inference.log`](src/simulation_logs/20260429_141941/05_inference.log):
+`05_inference.log`:
 
 ```
 WGPR Mean R²   PINO–CCR =  -31.0 %    PINO–FNO =  65.6 %    PINO–FNO+CCR = 92.5 %
@@ -1021,7 +1021,7 @@ Outputs in `RESULTS/HM_RESULTS/` of the same run.
 | `WGPR_WATER_PRIOR_ENSEMBLE_WGPR.png`, `..._POSTERIOR_..._.png` | prior vs. posterior ensemble fans for WGPR |
 
 End-of-run reservoir-RMSE numbers from
-[`06_inverse_FNO.log`](src/simulation_logs/20260429_141941/06_inverse_FNO.log):
+`06_inverse_FNO.log`:
 
 ```
 RMSE OF MLE_RESERVOIR_MODEL    = 14243.08

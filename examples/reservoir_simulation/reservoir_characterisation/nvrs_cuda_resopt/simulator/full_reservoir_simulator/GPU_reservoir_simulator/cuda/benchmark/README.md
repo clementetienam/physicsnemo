@@ -391,7 +391,7 @@ nonlinear problem (239 Newton iterations against 264) so most of the 3.6×
 between them is the multigrid: AmgX's aggregation V-cycle resolves each linear system in a
 fifth of the Krylov iterations that BoomerAMG's classical hierarchy needs on
 this operator. These are the numbers behind
-[`backend_study/index.html`](../../../../results/GB200/backend_study/index.html), measured in one session
+[`backend_study/index.html`](../../../../../../reservoir_simulator/results/GB200/backend_study/index.html), measured in one session
 by `../scripts/backend_study.sh`; Flow's phase split is from
 `backend_study/bench3p/opm/flow.log`.
 
@@ -608,7 +608,7 @@ GPU, which is the point of the section above: reuse removes most of the *cost*
 of the parallel coarsening but cannot create work that is not there. (The
 numbers in this table are the reuse A/B as it was measured, on the HYPRE
 backend before AmgX existed; the current headline against Flow is the 10.45× (median of three runs; 3.5× against Flow on the full node) on the Norne field deck at the top of this page, and the multi-GPU picture with AmgX is in
-[`backend_study/index.html`](../../../../results/GB200/backend_study/index.html).)
+[`backend_study/index.html`](../../../../../../reservoir_simulator/results/GB200/backend_study/index.html).)
 
 HYPRE has no option for this; there is no "reuse setup" flag in the BoomerAMG
 API. Reuse is entirely a caller-side decision: you simply do not call

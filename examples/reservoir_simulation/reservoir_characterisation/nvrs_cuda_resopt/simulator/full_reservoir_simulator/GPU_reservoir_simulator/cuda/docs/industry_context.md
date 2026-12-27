@@ -60,7 +60,7 @@ reduced and where FP64-quality arithmetic must be retained*.
 
 The current report was generated on 15 September 2026 from OPM Flow 2025.10
 and NVRS-CUDA outputs using the same ECLIPSE reader and matched rock properties.
-The complete evidence is in [the Norne comparison report](../../../../results/GB200/compare_NORNE.html).
+The complete evidence is in [the Norne comparison report](../../../../../../reservoir_simulator/results/GB200/compare_NORNE.html).
 
 ### Field and recovery agreement
 
@@ -167,5 +167,5 @@ precision reduction in the isolated linear solve.
 
 Local evidence:
 
-- [Current Norne comparison](../../../../results/GB200/compare_NORNE.html)
+- [Current Norne comparison](../../../../../../reservoir_simulator/results/GB200/compare_NORNE.html)
 - [NVRS-CUDA user manual](../../../../docs/manual.pdf)

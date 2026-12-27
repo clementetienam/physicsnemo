@@ -338,7 +338,7 @@ accuracy from FP32-only arithmetic.
 
 ## 5. Results
 
-All raw numbers: [`document/emu_results.json`](document/emu_results.json) (E1–E6) and
+All raw numbers: [`document/emu_results.json`](../../../reservoir_simulator/mixed_precision_emmulation/document/emu_results.json) (E1–E6) and
 [`runs_hypre_cusolver/hypre_cusolver_cpr_compare_20260724_042427.json`](runs_hypre_cusolver/)
 (GB200 runs).
 

@@ -206,13 +206,13 @@ The repository browser does not render HTML files of this size.
 
 | Case | GB200 | VR72 |
 |---|---|---|
-| Norne | [report](results/GB200/compare_NORNE.html) | [report](results/VR72/compare_NORNE.html) |
-| SPE10 model 2 | [report](results/GB200/compare_SPE10.html) | [report](results/VR72/compare_SPE10.html) |
-| BENCH3P | [report](results/GB200/compare_BENCH3P.html) | [report](results/VR72/compare_BENCH3P.html) |
-| Size ladder, 1 to 4 GPUs | [study](results/GB200/backend_study/index.html) | [study](results/VR72/backend_study/index.html) |
+| Norne | [report](../../reservoir_simulator/results/GB200/compare_NORNE.html) | [report](../../reservoir_simulator/results/VR72/compare_NORNE.html) |
+| SPE10 model 2 | [report](../../reservoir_simulator/results/GB200/compare_SPE10.html) | [report](../../reservoir_simulator/results/VR72/compare_SPE10.html) |
+| BENCH3P | [report](../../reservoir_simulator/results/GB200/compare_BENCH3P.html) | [report](../../reservoir_simulator/results/VR72/compare_BENCH3P.html) |
+| Size ladder, 1 to 4 GPUs | [study](../../reservoir_simulator/results/GB200/backend_study/index.html) | [study](../../reservoir_simulator/results/VR72/backend_study/index.html) |
 
 The timing, scaling and profile data behind them are beside each report, in
-[`results/`](results).
+[`results/`](../../reservoir_simulator/results).
 
 ![SPE10 flood, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/spe10_movie.gif)
 
@@ -872,7 +872,7 @@ The first writes `benchmark/backend_study/index.html` (performance, all cases) a
 twenty report steps, well responses, timings and the run log) plus `benchmark/spe10/spe10_run.log`.
 
 The study's own report, as it renders in a browser (the interactive page is
-[`results/GB200/backend_study/index.html`](results/GB200/backend_study/index.html)):
+[`results/GB200/backend_study/index.html`](../../reservoir_simulator/results/GB200/backend_study/index.html)):
 
 ![The backend study report](full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/docs/backend_report.png)
 
