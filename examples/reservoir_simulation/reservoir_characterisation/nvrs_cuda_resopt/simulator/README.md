@@ -418,6 +418,21 @@ A linear tolerance of `1e-2` gives most of the speed: the time without output fa
 an adaptive tolerance does no better (20.9 s). The per-well tables further down and all GB200 and VR72 times are
 from version 1.2.
 
+![R^2 of every Norne producer against OPM Flow, version 1.3](docs/norne_well_r2_v13.png)
+
+![Run time with the same convergence rule in both simulators](docs/equal_tolerance.png)
+
+What each option is worth, version 1.3 on one RTX 6000 Ada, medians of three interleaved rounds:
+
+| Option | Norne (44,431 cells) | SPE10 (1.12 million cells) |
+|---|---|---|
+| looser linear tolerance | 1.4x faster (`1e-2` against `1e-4`) | 2.2x faster (`3e-2` against `1e-4`, 172.6 s to 79.7 s) |
+| FP32 multigrid | no gain | about 10 % faster (88.5 s to 79.7 s) |
+| learned Newton start | 16 % slower | 17 % faster at `3e-2` (79.7 s to 66.0 s), 5 % at `1e-2` |
+| learned time step | no better than doubling the step | no gain |
+
+![SPE10 run time for each setting](docs/spe10_settings.png)
+
 ## Headline
 
 The published **Norne field deck**, 44,431 active cells over 3312 days and 247

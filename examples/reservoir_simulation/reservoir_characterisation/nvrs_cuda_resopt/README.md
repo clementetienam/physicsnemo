@@ -146,6 +146,18 @@ steps the hybrid's rates reach 0.893, 0.892 and 0.920 for oil, water and gas.
 
 ![Ten independent test rocks](surrogate/docs_figs/norne/test_rocks.png)
 
+**Against forecasts that need no network.** Every run follows one well schedule, so the rates look alike from rock to rock and a
+simple average of other simulated rocks is hard to beat. Mean $`R^2`$ of the rates on the same ten rocks, all 247 steps:
+
+| forecast | WOPR | WWPR | WGPR |
+|---|---:|---:|---:|
+| average of nine other simulated rocks | 0.970 | 0.916 | 0.971 |
+| average of the 200 prior rocks | 0.973 | 0.920 | 0.973 |
+| surrogate | 0.893 | 0.892 | 0.920 |
+| **surrogate, mean error removed** (used in the match) | **0.967** | **0.937** | **0.976** |
+
+![The surrogate against forecasts that need no network](surrogate/docs_figs/norne/baselines.png)
+
 **Past the history.** Five held-out runs were continued from day 3,312 to day 3,650 with the last controls held:
 
 | hybrid, pooled $`R^2`$ | WOPR | WWPR | WGPR |
@@ -198,6 +210,8 @@ repeated with NVRS-CUDA in place of the surrogate (200 prior runs, 101 min on on
 | prior | 11.45 | 8.38 | 0.728 / 0.934 / 0.936 | 0.66 | 0.28 |
 | matched with the surrogate | 8.54 | 7.21 | 0.799 / 0.956 / 0.943 | 0.69 | 0.28 |
 | matched with NVRS-CUDA | 2.59 | 4.05 | 0.874 / 0.974 / 0.973 | 0.72 | 0.27 |
+
+![The match with the surrogate and with NVRS-CUDA](surrogate/docs_figs/norne/with_without_surrogate.png)
 
 The simulator gives the better match. For one study, or several that share a prior and a schedule, use NVRS-CUDA directly. The
 surrogate repays its 25 min of simulation and 16 h of training after 2,000 to 4,500 new forecasts, for example in long sampler runs.
@@ -266,6 +280,25 @@ Leaving the error out damages the rock although the held-back forecast still imp
 particles descend from only 6 prior rocks with $`s=1`$ and from one with $`s=0.05`$, so its average is close to a single rock. That
 holds for this budget; SMC needs many more particles on a field of this size.
 
+**Which part of the method matters.** Cases 1 to 3 were matched again with one part removed. Each cell gives cases 1 / 2 / 3 for
+the average rock, run in NVRS-CUDA:
+
+| setting | misfit, matched | misfit, held back | $`R^2`$ of $`\ln k`$ |
+|---|---|---|---|
+| prior average | 4.94 / 9.98 / 13.30 | 17.34 / 4.14 / 85.13 | 0.68 / 0.78 / 0.65 |
+| **method as used** | 3.77 / 4.11 / 6.72 | 5.00 / 2.26 / 3.55 | **0.74 / 0.78 / 0.77** |
+| mean error not removed | 4.88 / 10.04 / 33.23 | 18.38 / 4.15 / 32.47 | 0.68 / 0.78 / 0.61 |
+| error independent in time | 5.14 / 3.22 / 15.48 | 5.05 / 3.21 / 6.73 | 0.69 / 0.72 / 0.68 |
+| no $`C_M`$ | 5.42 / 13.21 / 46.04 | 4.20 / 9.71 / 6.65 | 0.54 / 0.50 / 0.39 |
+| no $`C_M`$, mean error not removed | 25.53 / 11.54 / 43.01 | 25.36 / 9.38 / 18.85 | 0.02 / 0.15 / 0.21 |
+| no localisation | 3.43 / 6.21 / 9.61 | 3.10 / 2.36 / 4.33 | 0.70 / 0.73 / 0.72 |
+
+![Cases 1 to 3 with one part of the method removed](surrogate/docs_figs/norne/ablation.png)
+
+The method as used gives the best rock in all three cases, level with the prior in case 2. Without $`C_M`$ the rock is worse than the
+prior every time. Without the mean correction cases 1 and 2 return the prior. In case 1 some variants forecast the held-back steps
+better, but with a worse rock. Each setting was matched once, on the rocks used in development.
+
 The mean-error correction, the time-correlated $`C_M`$ and the per-column update are the defaults of
 `competition_settings` in `surrogate/src/conf/DECK_CONFIG.yaml` (`inverse/local_update.py`). The rock-physics step of case 4 is not part of this repository.
 
@@ -284,6 +317,12 @@ All three plans raise the field's value on the true rock and stay within the wat
 worth less than the plan made on the prior average at every time-step limit, by 71 to 120 M\$: in this case the match improved the
 forecast of the existing wells but not the choice of new ones. Compare plans on one GPU only; two GPU models take different
 substeps and shift a gain by about 100 M\$.
+
+**The genetic search is needed.** With only its first generation of twelve plans, SLSQP on the rates (97 and 101 runs in all) found no plan
+within the water limits on the matched or the prior average, and its final plans lose 1,118 and 1,163 M\$ on the true rock at the
+10-day step limit.
+
+![Well placement: search, wells, gains, controls and peak water](surrogate/docs_figs/norne/placement.png)
 
 **Status of the adjoints.** The NVRS-CUDA control adjoint and rock adjoint run (one backward pass after the
 forward) but do not yet pass their finite-difference gradient checks; until they do, placement and the

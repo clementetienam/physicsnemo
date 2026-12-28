@@ -408,9 +408,27 @@ barriers (`MULTREGT`) are read in lower case too. Against OPM Flow, with both ru
 The two pressures below 0.70 are B-1BH (0.42) and K-3H (-10.6). On one RTX 6000 Ada the run takes 24.6 s; OPM
 Flow takes 62.3 s at its best rank and thread count on the CPU of the same machine. The deck asks for looser
 nonlinear tolerances than Flow's defaults, so this compares the two set-ups and not two runs of equal accuracy.
+With the same convergence rule in both, the factor on Norne is 2.2 at the deck's tolerances (22.2 s against 47.9 s), but
+at Flow's defaults NVRS-CUDA is six times slower (385 s against 62.6 s), because its Newton iteration stalls. On SPE10
+model 2 (1.12 million cells) it is faster under both rules: 138.6 s against 229.5 s, and 84.8 s against 282.0 s.
 A linear tolerance of `1e-2` gives most of the speed: the time without output falls from 29.5 s at `1e-4` to 20.7 s, and
 an adaptive tolerance does no better (20.9 s). The per-well tables further down and all GB200 and VR72 times are
 from version 1.2.
+
+![R^2 of every Norne producer against OPM Flow, version 1.3](docs/norne_well_r2_v13.png)
+
+![Run time with the same convergence rule in both simulators](docs/equal_tolerance.png)
+
+What each option is worth, version 1.3 on one RTX 6000 Ada, medians of three interleaved rounds:
+
+| Option | Norne (44,431 cells) | SPE10 (1.12 million cells) |
+|---|---|---|
+| looser linear tolerance | 1.4x faster (`1e-2` against `1e-4`) | 2.2x faster (`3e-2` against `1e-4`, 172.6 s to 79.7 s) |
+| FP32 multigrid | no gain | about 10 % faster (88.5 s to 79.7 s) |
+| learned Newton start | 16 % slower | 17 % faster at `3e-2` (79.7 s to 66.0 s), 5 % at `1e-2` |
+| learned time step | no better than doubling the step | no gain |
+
+![SPE10 run time for each setting](docs/spe10_settings.png)
 
 ## Headline
 
