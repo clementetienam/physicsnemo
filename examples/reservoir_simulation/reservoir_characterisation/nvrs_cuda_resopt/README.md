@@ -189,6 +189,18 @@ Cases 1 to 3 are three different true rocks matched to rates. Case 4 is case 2 w
 The misfit falls in every case and permeability improves modestly. Porosity is not recovered, because rates respond to flow
 capacity and hardly to storage, and in case 1 the held-back oil rate gets worse.
 
+**Ten rocks not used in development, with and without the surrogate.** The same match was run unchanged on ten new rocks, then
+repeated with NVRS-CUDA in place of the surrogate (200 prior runs, 101 min on one RTX 6000 Ada). Medians for the misfit, means for $`R^2`$:
+
+| average rock | misfit, matched | misfit, held back | held-back $`R^2`$ oil / water / gas | permeability $`R^2`$ | porosity $`R^2`$ |
+|---|---|---|---|---|---|
+| prior | 11.45 | 8.38 | 0.728 / 0.934 / 0.936 | 0.49 | 0.28 |
+| matched with the surrogate | 8.54 | 7.21 | 0.799 / 0.956 / 0.943 | 0.52 | 0.28 |
+| matched with NVRS-CUDA | 2.59 | 4.05 | 0.874 / 0.974 / 0.973 | 0.60 | 0.27 |
+
+The simulator gives the better match. For one study, or several that share a prior and a schedule, use NVRS-CUDA directly. The
+surrogate repays its 25 min of simulation and 16 h of training after 2,000 to 4,500 new forecasts, for example in long sampler runs.
+
 **Prior and matched ensembles, case 2.** All 200 models before (green) and after (blue) the match, for the 22 producers.
 The data are red; the dotted line ends the matched period.
 
