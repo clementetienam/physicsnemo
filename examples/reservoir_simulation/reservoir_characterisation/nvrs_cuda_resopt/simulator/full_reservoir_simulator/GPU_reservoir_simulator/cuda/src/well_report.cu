@@ -1801,7 +1801,13 @@ void apply_producer_rate_targets(Reservoir& r, const FieldModel& fm, int step,
       region_average.accepted_state_id != r.accepted_state_id) {
     double ravg[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     const bool gpu_average = have && blackoil_region_average(r, ravg);
-    if (have && !gpu_average) {
+    // Only history RESV targets read this average.  Without one, the host
+    // fallback below would walk every cell for a number nobody uses.
+    bool average_used = false;
+    for (const Well& w : sc.wells)
+      average_used = average_used ||
+                     (w.state.historical && w.state.mode == CtrlMode::RESV);
+    if (have && !gpu_average && average_used) {
       static thread_local std::vector<Real> region_u;
       region_u.resize((size_t)bs * cells);
       NVRS_CHECK_CUDA(cudaMemcpy(region_u.data(), r.u,

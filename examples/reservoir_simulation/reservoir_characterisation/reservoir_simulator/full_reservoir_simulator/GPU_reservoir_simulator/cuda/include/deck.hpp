@@ -370,6 +370,12 @@ struct Deck {
   // Krylov iterations a fresh one needed.  See SolverConfig in
   // linear_solver.hpp for why this matters so much on multiple GPUs.
   int  amg_reuse = 4;
+  // AMGKEEP n: build the AmgX interpolation and restriction once per n setups
+  // and recompute only the coarse matrices in between, so the hierarchy always
+  // carries the current coefficients.  0 builds everything every time.  One
+  // rank, classical AmgX.  A failed step, or a solve costing AMGREUSEGROWTH
+  // times the iterations of the last full build, forces a full build.
+  int  amg_keep = 0;
   // BoomerAMG coarse-grid cutoff (AMGMAXCOARSE); 0 = rank-aware default,
   // 64 on one rank and 2000 on several.  See linear_solver.hpp.
   int  amg_max_coarse = 0;

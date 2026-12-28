@@ -224,6 +224,7 @@ struct SolverConfig {
   //                    This is what keeps reuse from quietly trading a cheap
   //                    setup for many more expensive iterations.
   int amg_reuse = 4;
+  int amg_keep = 0;   // AMGKEEP; see deck.hpp
   double amg_reuse_growth = 1.3;
 
   // --- preconditioner choice ----------------------------------------
@@ -474,6 +475,9 @@ class CprSolver {
   // --- AMG reuse bookkeeping ------------------------------------------------
   // How many more setups may be skipped before the next forced rebuild.
   int reuse_left_ = 0;
+  int keep_left_ = 0;            // AMGKEEP: setups left on this interpolation
+  bool keep_full_ = true;        // the last setup built the interpolation
+  long long iters_full_ = -1;    // Krylov count straight after a full build
   // Krylov iterations the *fresh* hierarchy needed, which is the yardstick the
   // growth guard compares against.  Negative means "no measurement yet".
   int iters_fresh_ = -1;

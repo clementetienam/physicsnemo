@@ -167,6 +167,15 @@ overrides that.
 something else in every other deck, so it is refused rather than quietly
 misapplied. Use `--fraction` or `--tend` elsewhere.
 
+To time a machine with the settings of the published timings, on one GPU:
+
+```bash
+./timings.sh NAME          # Norne and SPE10, three rounds; NAME labels the machine
+```
+
+It leaves a small folder, `benchmark/timings/NAME/`, with `summary.csv`, the machine's
+details and the logs. The first run of each case is a warm-up and is not counted.
+
 Some worked examples:
 
 ```bash
@@ -411,15 +420,48 @@ The two values below 0.70 are the gas-oil ratio of D-2H and the water cut of K-3
 from Flow by -0.4, +0.9 and +0.1 % after 3,312 days. With the looser tolerances of the supplied deck the rates agree as
 well, but the pressures of B-1BH and K-3H fall below 0.70.
 
-Run time with the same convergence rule in both simulators, NVRS-CUDA on one RTX 6000 Ada and OPM Flow on 16 cores of
-the same machine (medians; Flow on SPE10 and the last row are single runs):
+Run time with the same convergence rule in both simulators, version 1.3. NVRS-CUDA runs on one GPU, OPM Flow on 16
+cores of the workstation that holds the RTX 6000 Ada (medians of three; Flow on SPE10 is a single run):
 
-| Model | Convergence rule | OPM Flow | NVRS-CUDA | Faster by |
+| Model | Convergence rule | OPM Flow | RTX 6000 Ada | GB200 | Ada over Flow | GB200 over Ada |
+|---|---|---|---|---|---|---|
+| Norne | the deck's: `MBTOL 3.5e-5`, `CNVRELAXED 10` | 47.9 s | 18.9 s | **12.0 s** | 2.5x | 1.6x |
+| Norne | Flow's: `MBTOL 1e-7`, `MBTOLRELAXED 1e-6`, `CNVRELAXED 1` | 62.6 s | 41.0 s | **23.1 s** | 1.5x | 1.8x |
+| SPE10 | the deck's: `MBTOL 1e-6` | 229.5 s | 58.2 s | **28.9 s** | 3.9x | 2.0x |
+| SPE10 | Flow's | 282.0 s | 56.5 s | **26.2 s** | 5.0x | 2.2x |
+| SPE10 | Flow's, `AMGKEEP 8` | | 47.9 s | **21.4 s** | | 2.2x |
+| SPE10 | the deck's, `ONLINEPRIOR 1`, `LINTOL 1e-1`, `AMGKEEP 16` | | 38.2 s | **22.1 s** | | 1.7x |
+
+![Run time with the same convergence rule in both simulators, on both GPUs](docs/equal_tolerance.png)
+
+### From an RTX 6000 Ada to a GB200
+
+The same source, decks and script ran on both machines, one GPU each, three rounds after a warm-up. The GB200 is 1.6 to
+1.8 times faster on Norne and 1.7 to 2.2 times on SPE10. The work bound by memory bandwidth gains most.
+
+| Part of the run | Norne, Flow's rule: Ada, GB200 | Gain | SPE10, fastest setting: Ada, GB200 | Gain |
 |---|---|---|---|---|
-| Norne | the deck's: `MBTOL 3.5e-5`, `CNVRELAXED 10` | 47.9 s | 19.3 s | 2.5x |
-| Norne | Flow's: `MBTOL 1e-7`, `MBTOLRELAXED 1e-6`, `CNVRELAXED 1` | 62.6 s | 42.4 s | 1.5x |
-| SPE10 | the deck's: `MBTOL 1e-6` | 229.5 s | 138.6 s | 1.7x |
-| SPE10 | Flow's | 282.0 s | 84.8 s | 3.3x |
+| multigrid setup | 4.9 s, 2.8 s | 1.7x | 6.6 s, 5.3 s | 1.2x |
+| multigrid cycles | 12.8 s, 6.5 s | 2.0x | 8.8 s, 5.0 s | 1.8x |
+| block-Jacobi stage | 3.1 s, 1.5 s | 2.1x | 3.9 s, 1.0 s | **4.0x** |
+| operator and Krylov vectors | 8.4 s, 4.0 s | 2.1x | 9.2 s, 2.4 s | **3.8x** |
+| assembly | 3.8 s, 1.7 s | 2.2x | 4.7 s, 5.2 s | 0.9x |
+| properties, wells, tests, start-up | 7.2 s, 5.6 s | 1.3x | 4.6 s, 2.8 s | 1.6x |
+| output | 0.9 s, 1.0 s | 1.0x | 0.5 s, 0.5 s | 0.9x |
+| **whole run** | **41.0 s, 23.1 s** | **1.8x** | **38.2 s, 22.1 s** | **1.7x** |
+
+![Seconds per phase on both GPUs, and their ratio](docs/gb200_gain.png)
+
+![Where the time goes on the RTX 6000 Ada (top) and the GB200 (bottom)](docs/time_donuts.png)
+
+- **Accuracy.** On SPE10 every producer rate agrees with Flow at R^2 >= 0.9992 at the deck's rule. With Flow's rule the
+  run takes only about 30 long substeps, and the lowest R^2 is 0.996.
+- **`AMGKEEP n`** keeps the AmgX interpolation for `n` setups and recomputes only the coarse matrices. It saves about 20 %
+  on SPE10. Leave it off on Norne, whose deck already reuses the whole hierarchy.
+- **Where the output goes matters.** These runs write to node memory (`/dev/shm`, or `/tmp` where that is a `tmpfs`). On a
+  shared cluster file system the same files added about 15 s to Norne and 7 s to SPE10. Set the folder with `OUTDIR`.
+
+`benchmark/timings.sh NAME` repeats all of this on your machine.
 
 To run a three-phase deck such as Norne with Flow's rule, add these lines. `OSCDAMP 1` shortens an oscillating Newton
 update as Flow does (`-1`, the default, does so for two-phase models only; `0` never), and `LINESEARCH 0` switches off
@@ -435,14 +477,13 @@ LINESEARCH    0
 ```
 
 A linear tolerance of `1e-2` gives most of the speed: the time without output falls from 29.5 s at `1e-4` to 20.7 s, and
-an adaptive tolerance does no better (20.9 s). The per-well tables further down and all GB200 and VR72 times are
-from version 1.2.
+an adaptive tolerance does no better (20.9 s). The per-well tables further down and the GB200 and VR72 times from the
+headline on are from version 1.2.
 
 ![R^2 of every Norne producer against OPM Flow, version 1.3, Flow's convergence rule](docs/norne_well_r2_v13.png)
 
-![Run time with the same convergence rule in both simulators](docs/equal_tolerance.png)
-
-What each option is worth, version 1.3 on one RTX 6000 Ada, medians of three interleaved rounds:
+What each option is worth, version 1.3 on one RTX 6000 Ada, medians of three interleaved rounds. All rows but the last were
+measured before the two changes that shortened SPE10 further, so compare the ratios and not the times:
 
 | Option | Norne (44,431 cells) | SPE10 (1.12 million cells) |
 |---|---|---|
@@ -451,6 +492,7 @@ What each option is worth, version 1.3 on one RTX 6000 Ada, medians of three int
 | learned Newton start | 16 % slower | 17 % faster at `3e-2` (79.7 s to 66.0 s), 5 % at `1e-2` |
 | learned time step | no better than doubling the step | no gain |
 | Tensor Core Jacobian (`JACOBIAN TENSORCORE`) | no gain | 8 % slower (82.0 s to 88.3 s) |
+| interpolation kept between setups (`AMGKEEP 16`) | slower; leave it off | 20 % faster (48.0 s to 38.2 s) |
 
 ![SPE10 run time for each setting](docs/spe10_settings.png)
 

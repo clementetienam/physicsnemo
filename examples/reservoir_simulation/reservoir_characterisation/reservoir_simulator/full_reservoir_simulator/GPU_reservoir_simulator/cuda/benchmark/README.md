@@ -628,6 +628,13 @@ AMG setup: 232 of 995 rebuilt (763 reused, 70 cut short by the growth guard),
            30.9 ms each, 7.16 s total
 ```
 
+`AMGKEEP n` is the middle way, for the classical AmgX hierarchy on one rank: the
+interpolation and restriction are built once per `n` setups and the coarse
+matrices are recomputed every time, so the hierarchy always carries the current
+coefficients. It is off by default. It pays on SPE10, where every Newton
+iteration rebuilds the hierarchy, and it slows Norne down, where `AMGREUSE 10`
+already skips most setups. The same guard and the same rule after a chop apply.
+
 This is not a thumb on the scale against Flow, which reuses its own CPR setup by
 default (`--cpr-reuse-setup`); the technique is standard in production CPR.
 

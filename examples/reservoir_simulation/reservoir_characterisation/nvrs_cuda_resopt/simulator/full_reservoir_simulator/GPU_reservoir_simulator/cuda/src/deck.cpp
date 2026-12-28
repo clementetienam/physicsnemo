@@ -397,6 +397,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "ORTHOPASSES") I(d.ortho_passes);
     else if (k == "CPRW") I(d.use_cprw);
     else if (k == "AMGREUSE") I(d.amg_reuse);
+    else if (k == "AMGKEEP") I(d.amg_keep);
     else if (k == "AMGMAXCOARSE") I(d.amg_max_coarse);
     else if (k == "AMGPRINT") I(d.amg_print_level);
     else if (k == "AMGCOARSERELAX") I(d.amg_coarse_relax);

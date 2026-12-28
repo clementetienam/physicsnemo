@@ -27,8 +27,8 @@ how they fit together and where to start.
 In practice:
 
 - **There is one version of the simulator, 1.3, in two places.** `reservoir_simulator/` is the simulator on its own;
-  `nvrs_cuda_resopt/simulator/` is the same code inside ResOpt. The GB200 and VR72 benchmarks were measured
-  with version 1.2. One [manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) covers both folders.
+  `nvrs_cuda_resopt/simulator/` is the same code inside ResOpt. The README of each compares an RTX 6000 Ada
+  with a GB200 on version 1.3; the VR72 and multi-GPU benchmarks were measured with version 1.2. One [manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) covers both folders.
 - **`norne` is the reference surrogate workflow.** `nvrs_cuda_resopt/surrogate/` runs the same code
   with NVRS-CUDA as the labelling simulator. `nvrs_cuda_resopt/scripts/get_surrogate_data.sh` copies
   the Norne training tensors and deck from `../norne` into it, so check out both folders together.

@@ -356,6 +356,9 @@ void print_step_header(const Deck& d, int nsteps, bool from_dates) {
                 d.amg_reuse, (double)d.amg_reuse_growth);
   else
     std::printf("  AMG    : rebuilt every Newton iteration (AMGREUSE 0)\n");
+  if (d.amg_keep > 0)
+    std::printf("  AMG    : interpolation kept for up to %d setups, coarse "
+                "matrices recomputed every time (AMGKEEP)\n", d.amg_keep);
   // Only when it is on, and only where the other settings are listed, so a
   // run that used it says so and a run that did not stays unchanged.
   if (d.dt_relax > 1)
@@ -1355,6 +1358,7 @@ int main(int argc, char** argv) {
     if (const char* e = std::getenv("NVRS_CUDA_GRAPH")) cfg.cuda_graph = std::atoi(e) != 0;
     if (const char* e = std::getenv("NVRS_GRAPH_MIN_REUSE")) cfg.graph_min_reuse = std::atof(e);
     cfg.amg_reuse = std::max(0, deck.amg_reuse);
+    cfg.amg_keep = std::max(0, deck.amg_keep);
     cfg.stage2 = deck.stage2;
     cfg.amg_reuse_growth = (double)deck.amg_reuse_growth;
     cfg.amg_max_coarse = deck.amg_max_coarse;

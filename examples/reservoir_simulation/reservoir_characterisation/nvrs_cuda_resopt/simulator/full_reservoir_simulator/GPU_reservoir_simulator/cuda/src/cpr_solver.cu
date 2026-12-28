@@ -1277,6 +1277,7 @@ void CprSolver::configure_amg(void* solver_v) const {
 // ---------------------------------------------------------------------------
 void CprSolver::invalidate_amg() {
   reuse_left_ = 0;
+  keep_left_ = 0;
   iters_fresh_ = -1;
   amg_pval_ = nullptr;
 }
@@ -2729,6 +2730,13 @@ SolveStats CprSolver::solve(const DeviceLinearSystem& sys, Real* x,
   // the next setup() rebuild.  A solve that failed to converge is treated the
   // same way: the cap is the worst possible iteration count, so it is evidence
   // the preconditioner has gone stale, not evidence that it is holding up.
+  if (cfg_.amg_keep > 0) {
+    if (keep_full_)
+      iters_full_ = st.iters;
+    else if (!st.converged ||
+             (double)st.iters > cfg_.amg_reuse_growth * (double)iters_full_)
+      keep_left_ = 0;
+  }
   if (cfg_.amg_reuse > 0) {
     if (amg_fresh_) {
       iters_fresh_ = st.iters;

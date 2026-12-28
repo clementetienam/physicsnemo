@@ -240,6 +240,7 @@ const char* choose_amgx_config(int nranks, const char** name,
 struct amgx_impl {
   bool initialized = false;      // AMGX_initialize, once per process
   bool built = false;            // handles created and structure uploaded
+  bool can_keep = false;         // AMGKEEP applies: one rank, classical
   AMGX_config_handle cfg = nullptr;
   AMGX_resources_handle rsrc = nullptr;
   AMGX_matrix_handle A = nullptr;
@@ -299,6 +300,7 @@ void CprSolver::setup_amgx(const DeviceLinearSystem& sys) {
       const char *name = "", *why = "";
       const char* cfg = choose_amgx_config(grid_.nranks, &name, &why);
       NVRS_AMGX(AMGX_config_create(&X.cfg, cfg));
+      X.can_keep = grid_.nranks == 1 && std::strstr(name, "classical");
       if (grid_.rank == 0)
         std::printf("  AmgX     : %s hierarchy on %d rank%s (%s)\n", name,
                     grid_.nranks, grid_.nranks == 1 ? "" : "s", why);
@@ -377,6 +379,24 @@ void CprSolver::setup_amgx(const DeviceLinearSystem& sys) {
 
   {
     const double t = now_synced();
+    // AMGKEEP.  AmgX reads structure_reuse_levels twice: when a solver is
+    // created (nonzero keeps P and R in later setups) and at each setup (zero
+    // makes that one a full build).  A full build therefore needs a new solver.
+    if (cfg_.amg_keep > 0 && X.can_keep) {
+      static const char kKeep[] =
+          "config_version=2,main:structure_reuse_levels=100";
+      static const char kFull[] =
+          "config_version=2,main:structure_reuse_levels=0";
+      keep_full_ = keep_left_ <= 0;
+      if (keep_full_) {
+        keep_left_ = cfg_.amg_keep;
+        NVRS_AMGX(AMGX_config_add_parameters(&X.cfg, kKeep));
+        NVRS_AMGX(AMGX_solver_destroy(X.solver));
+        NVRS_AMGX(AMGX_solver_create(&X.solver, X.rsrc, kAmgxMode, X.cfg));
+      }
+      --keep_left_;
+      NVRS_AMGX(AMGX_config_add_parameters(&X.cfg, keep_full_ ? kFull : kKeep));
+    }
     NVRS_AMGX(AMGX_solver_setup(X.solver, X.A));
     timings_.amg_setup += now_synced() - t;
     ++timings_.n_amg_setup;
