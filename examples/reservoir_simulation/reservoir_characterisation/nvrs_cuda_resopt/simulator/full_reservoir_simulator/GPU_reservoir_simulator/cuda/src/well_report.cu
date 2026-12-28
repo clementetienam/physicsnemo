@@ -349,7 +349,7 @@ PvtCell pvt_cell_at(const DevicePvt& pv, Real p, Real sw, Real x,
                        : so;
   // RSVD is an oil-only charge, not a ceiling in a free-gas cell.  Preserve
   // an explicit DRSDT cap when present; otherwise select saturated Rs.
-  const Real rslim = (!r.rs_cap && sg > (Real)1e-7)
+  const Real rslim = (!r.rs_cap && (r.gas_primary || sg > (Real)1e-7))
                          ? (Real)1e30 : rs_anchor_of(fm, r, active);
   PvtCell f = rs_primary ? dev_pvt_cell_rs(pv, p, x, so, som, r.vap1)
               : rv_primary ? dev_pvt_cell_rv(pv, p, x, som, r.vap1)

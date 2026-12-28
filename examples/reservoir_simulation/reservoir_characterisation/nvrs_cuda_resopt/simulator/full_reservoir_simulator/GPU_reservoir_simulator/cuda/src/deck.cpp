@@ -295,6 +295,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "NEWTONTOL") S(d.newton_tol);
     else if (k == "LINESEARCH") I(d.line_search);
     else if (k == "LINEBEST") I(d.line_best);
+    else if (k == "OSCDAMP") I(d.osc_damp);
     else if (k == "LINFORCINGMAX") { S(d.lin_forcing_max); d.lin_forcing_set = 1; }
     else if (k == "LINFORCING") I(d.lin_forcing_mode);
     else if (k == "LINFORCINGGAMMA") S(d.lin_forcing_gamma);

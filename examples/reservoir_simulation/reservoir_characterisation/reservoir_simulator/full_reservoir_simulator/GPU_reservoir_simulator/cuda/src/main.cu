@@ -2548,7 +2548,8 @@ int main(int argc, char** argv) {
           std::vector<std::array<Real, 3>> phase_residual_history;
           const char* oscillation_env =
               std::getenv("NVRS_OSCILLATION_DAMPING");
-          const bool oscillation_damping = res.bs == 2 &&
+          const bool oscillation_damping =
+              (deck.osc_damp < 0 ? res.bs == 2 : deck.osc_damp > 0) &&
               (!oscillation_env || std::atoi(oscillation_env) != 0);
           Real update_relaxation = 1.0;
 

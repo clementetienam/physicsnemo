@@ -706,6 +706,11 @@ struct Deck {
   // When no line-search trial strictly descends, retain the least-bad trial
   // rather than blindly taking the smallest alpha. Opt-in for A/B testing.
   int  line_best       = 0;
+  // OSCDAMP: damp the Newton update by 0.1 at a time, down to 0.5, when the
+  // component errors repeat every second iteration (OPM Flow's rule).  -1: on
+  // for two-phase decks only; 0: never; 1: always.  With LINESEARCH 0 this is
+  // the whole globalisation, and the fastest one measured on Norne.
+  int osc_damp = -1;
   // Maximum adaptive inexact-Newton linear tolerance. Zero disables forcing;
   // otherwise the tolerance varies between LINTOL and this value.
   Real lin_forcing_max = 0;

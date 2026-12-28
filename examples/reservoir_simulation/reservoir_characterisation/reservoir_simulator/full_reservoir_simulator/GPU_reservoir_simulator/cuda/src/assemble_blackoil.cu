@@ -862,7 +862,11 @@ __global__ static void k_prepare_pvt_cache(const Real* u, const Real* u_old,
   const Real rsanchor = P.rs_cap        ? P.rs_cap[cell]
                         : P.rs_max_cell ? P.rs_max_cell[cell]
                                         : P.rs_max;
-  const Real rsmax = (!P.rs_cap && sg > (Real)1e-7)
+  // With primary-variable switching a cell in the Sg meaning is saturated by
+  // definition, also at Sg = 0: an undersaturated cell carries Rs itself.
+  // Falling back to the initial Rs at Sg = 0 made the gas in place jump exactly
+  // where every switching cell lands, and Newton could not cross that jump.
+  const Real rsmax = (!P.rs_cap && (P.gas_primary || sg > (Real)1e-7))
                          ? (Real)1e30 : rsanchor;
   const DevicePvt& pv = pvt_of(P, cell);
   const Real somax = P.so_max ? P.so_max[cell] : so;
@@ -1287,7 +1291,7 @@ __global__ void k_assemble_bo3_analytic_conn(
   // and the entire compressibility of the cell would cancel out of it.
   const Real x_old_i = u_old[3 * cell + 2];
   const Real rsmax_n = rs_old_i ? x_old_i
-                       : (!P.rs_cap && usn2 > (Real)1e-7)
+                       : (!P.rs_cap && (P.gas_primary || usn2 > (Real)1e-7))
                              ? (Real)1e30 : rsanchor_i;
   const PvtCell Fn = PVi.valid
                          ? (rs_old_i
@@ -1388,9 +1392,7 @@ __global__ void k_assemble_bo3_analytic_conn(
     const Real meaning_j = P.gas_primary ? P.gas_primary[nc] : (Real)0;
     const bool rs_j = meaning_j > (Real)0.5 && meaning_j < (Real)1.5;
     const bool rv_j = meaning_j > (Real)1.5;
-    const Real p_j = u[3 * nc], Sw_j = u[3 * nc + 1];
-    const Real Sg_j = rs_j ? (Real)0
-                    : (rv_j ? (Real)1 - Sw_j : u[3 * nc + 2]);
+    const Real p_j = u[3 * nc];
     // Evaluate the neighbour before forming phase potentials: gravity needs
     // reservoir phase densities, which depend on both cells' PVT state.
     const PvtCell& N = cell_props[nc].pvt;
@@ -1467,21 +1469,9 @@ __global__ void k_assemble_bo3_analytic_conn(
     // AIM: each phase's donor decides; an explicit donor contributes its old
     // saturations and no derivative for that phase's mobility.
     const bool exn = aimflag[nc] < 0.5;
-    const Real son0 = u_old[3 * nc + 1];
-    const Real meaning_old_j = P.gas_primary_old
-                                   ? P.gas_primary_old[nc] : (Real)0;
-    const bool rs_old_j = meaning_old_j > (Real)0.5 &&
-                          meaning_old_j < (Real)1.5;
-    const bool rv_old_j = meaning_old_j > (Real)1.5;
-    const Real son1 = rs_old_j ? (Real)0
-                      : (rv_old_j ? (Real)1 - son0 : u_old[3 * nc + 2]);
     const bool ex_w = wj ? exn : ex_i;
     const bool ex_o = oj ? exn : ex_i;
     const bool ex_g = gj ? exn : ex_i;
-    const Real SwU = wj ? (ex_w ? son0 : Sw_j) : (ex_w ? usn1 : Sw_i);
-    const Real SgU = gj ? (ex_g ? son1 : Sg_j) : (ex_g ? usn2 : Sg_i);
-    const Real SwO = oj ? (ex_o ? son0 : Sw_j) : (ex_o ? usn1 : Sw_i);
-    const Real SgO = oj ? (ex_o ? son1 : Sg_j) : (ex_o ? usn2 : Sg_i);
 
     // Each phase converts its flux at the cell it flowed OUT of, since that is
     // where its reservoir volume was measured.  Taking the b-factor at the
@@ -1504,19 +1494,19 @@ __global__ void k_assemble_bo3_analytic_conn(
     // which is the same approximation SwU/SgU already make.
     const int upw = wj ? nc : cell;
     const int upo = oj ? nc : cell;
-    Mob3 A, B;
-    if (wj == oj && oj == gj) {
-      // With a common phase-potential direction the saturation (current or
-      // AIM-frozen), endpoint cell and viscosities all belong to one donor.
-      // The preparation kernel evaluated this exact cell property once.
-      A = cell_props[upw].mob;
-      B = A;
-    } else {
-      A = relperm3(SwU, SgU, T, Uw.muw, Uo.muo, Ug.mug,
-                   1.0, 1.0, 1.0, P.swi, P.swr, upw);
-      B = relperm3(SwO, SgO, T, Uw.muw, Uo.muo, Ug.mug,
-                   1.0, 1.0, 1.0, P.swi, P.swr, upo);
-    }
+    // Each phase takes its mobility from its OWN donor: saturation, endpoints,
+    // hysteresis history and viscosity.  A once carried water and gas with the
+    // endpoints of the water donor; with the two phases moving in opposite
+    // directions the gas flux then jumped whenever the water flow reversed, and
+    // Newton cycled across that jump without converging.  The preparation
+    // kernel has evaluated every cell once, AIM-frozen saturations included.
+    const int upg = gj ? nc : cell;
+    Mob3 A = cell_props[upw].mob;
+    const Mob3& G = cell_props[upg].mob;
+    A.Mg = G.Mg;
+    A.dMg_dSw = G.dMg_dSw;
+    A.dMg_dSg = G.dMg_dSg;
+    Mob3 B = cell_props[upo].mob;
     // Inside the dead band the phase flux is identically zero, including its
     // pressure, capillary and mobility derivatives.  The switching surface is
     // nonsmooth by definition; away from it the derivative is unchanged.

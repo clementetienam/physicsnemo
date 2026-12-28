@@ -375,11 +375,6 @@ __device__ __forceinline__ bool tc_fill_bo3_conn(const TcView& V, long long m,
   const bool ex_w = wj ? exn : ex_i;
   const bool ex_o = oj ? exn : ex_i;
   const bool ex_g = gj ? exn : ex_i;
-  const Real SwU = wj ? (ex_w ? son0 : Sw_j) : (ex_w ? usn1 : Sw_i);
-  const Real SgU = gj ? (ex_g ? son1 : Sg_j) : (ex_g ? usn2 : Sg_i);
-  const Real SwO = oj ? (ex_o ? son0 : Sw_j) : (ex_o ? usn1 : Sw_i);
-  const Real SgO = oj ? (ex_o ? son1 : Sg_j) : (ex_o ? usn2 : Sg_i);
-
   const PvtCell& Uw = wj ? N : F;
   const PvtCell& Uo = oj ? N : F;
   const PvtCell& Ug = gj ? N : F;
@@ -387,16 +382,14 @@ __device__ __forceinline__ bool tc_fill_bo3_conn(const TcView& V, long long m,
 
   const int upw = wj ? nc : cell;
   const int upo = oj ? nc : cell;
-  Mob3 A, B;
-  if (wj == oj && oj == gj) {
-    A = cell_props[upw].mob;
-    B = A;
-  } else {
-    A = relperm3(SwU, SgU, T, Uw.muw, Uo.muo, Ug.mug,
-                 1.0, 1.0, 1.0, P.swi, P.swr, upw);
-    B = relperm3(SwO, SgO, T, Uw.muw, Uo.muo, Ug.mug,
-                 1.0, 1.0, 1.0, P.swi, P.swr, upo);
-  }
+  // Each phase from its own donor, as in the analytic kernel.
+  const int upg = gj ? nc : cell;
+  Mob3 A = cell_props[upw].mob;
+  const Mob3& G = cell_props[upg].mob;
+  A.Mg = G.Mg;
+  A.dMg_dSw = G.dMg_dSw;
+  A.dMg_dSg = G.dMg_dSg;
+  Mob3 B = cell_props[upo].mob;
   if (!flow_w) A.Mw = A.dMw_dSw = 0;
   if (Ug.mug > 0) {
     const Real dmu = A.Mg * Ug.dmug_dso / Ug.mug;
