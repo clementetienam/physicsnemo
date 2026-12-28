@@ -652,7 +652,7 @@ water balance closes to +6.2 % (GB200) and +6.6 % (VR72) against Flow's +3.8 %.
 by both simulators, CPRW, `LINTOL 3e-2`, native FP64 operator, one GPU. OPM Flow
 runs on the VR72 host (its GPU bridge needs block size 3 and SPE10 is two-phase).
 
-![SPE10 permeability, mD](full_reservoir_simulator/paper/figs/spe10_perm.png)
+![SPE10 permeability, ln k with k in mD](full_reservoir_simulator/paper/figs/spe10_perm.png)
 
 ![SPE10 porosity](full_reservoir_simulator/paper/figs/spe10_poro.png)
 

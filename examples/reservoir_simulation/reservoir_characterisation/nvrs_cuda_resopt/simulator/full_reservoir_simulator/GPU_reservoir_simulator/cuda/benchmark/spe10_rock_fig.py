@@ -18,7 +18,7 @@
 # Author: Clement Etienam
 
 """spe10_rock_fig.py -- SPE10 model 2 permeability and porosity on the native
-60 x 220 x 85 grid (no coarsening), permeability on a log10 scale.
+60 x 220 x 85 grid (no coarsening), permeability as ln k (k in mD).
 
     python3 spe10_rock_fig.py <SPE10 INIT file> [output folder]
 
@@ -33,7 +33,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LogNorm, Normalize
+from matplotlib.colors import Normalize
 
 NX, NY, NZ = 60, 220, 85
 DX, DY, DZ = 20.0, 10.0, 2.0          # ft
@@ -100,10 +100,8 @@ def draw_perm(perm, path):
     perm = as_nz_ny_nx(perm)
     kmin = max(float(np.nanmin(perm[perm > 0])), 1e-3)
     kmax = float(np.nanmax(perm))
-    dec = np.arange(np.floor(np.log10(kmin)), np.ceil(np.log10(kmax)) + 1)
-    draw(np.clip(np.nan_to_num(perm, nan=kmin), kmin, kmax), LogNorm(kmin, kmax), "jet",
-         "Permeability, mD (log$_{10}$ scale)", path,
-         ticks=10.0 ** dec, ticklabels=["$10^{%d}$" % d for d in dec])
+    draw(np.log(np.clip(np.nan_to_num(perm, nan=kmin), kmin, kmax)),
+         Normalize(np.log(kmin), np.log(kmax)), "jet", "ln $k$ ($k$ in mD)", path)
     return kmin, kmax
 
 

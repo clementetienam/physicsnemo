@@ -811,19 +811,20 @@ wells near it. The noise is 10 % of each rate plus 5 % of the mean rate. The fir
 47 are held back. One update completes each match, 400 surrogate runs in about 100 s, and NVRS-CUDA then runs the average of the
 matched rocks once.
 
-Cases 1 to 3 are three different true rocks matched to rates. Case 4 is case 2 with a 4D seismic map added.
+Cases 1 to 3 are three different true rocks matched to rates. Case 4 is case 2 with a 4D seismic map added. Permeability is
+scored on $`\ln k`$ (k in mD, floor 1 mD), which weighs every cell alike; the maps show the same quantity.
 
-| case | rock | misfit, matched | misfit, held back | held-back $`R^2`$ oil / water / gas | permeability $`R^2`$ | porosity $`R^2`$ |
+| case | rock | misfit, matched | misfit, held back | held-back $`R^2`$ oil / water / gas | $`R^2`$ of $`\ln k`$ | porosity $`R^2`$ |
 |---|---|---:|---:|---|---:|---:|
-| 1 | prior average | 4.94 | 17.34 | 0.908 / 0.914 / 0.968 | 0.582 | 0.209 |
-| 1 | **matched average** | **3.77** | **5.00** | 0.847 / 0.963 / 0.961 | **0.600** | 0.218 |
-| 2 | prior average | 9.98 | 4.14 | 0.937 / 0.978 / 0.956 | 0.566 | 0.259 |
-| 2 | **matched average** | **4.11** | **2.26** | 0.939 / 0.988 / 0.969 | **0.623** | 0.237 |
-| 3 | prior average | 13.30 | 85.13 | 0.636 / 0.795 / 0.942 | 0.529 | 0.214 |
-| 3 | **matched average** | **6.72** | **3.55** | 0.871 / 0.974 / 0.977 | **0.591** | 0.201 |
-| 4 | **matched average** | **5.13** | **2.21** | 0.947 / 0.986 / 0.973 | **0.628** | 0.235 |
+| 1 | prior average | 4.94 | 17.34 | 0.908 / 0.914 / 0.968 | 0.681 | 0.209 |
+| 1 | **matched average** | **3.77** | **5.00** | 0.847 / 0.963 / 0.961 | **0.737** | 0.218 |
+| 2 | prior average | 9.98 | 4.14 | 0.937 / 0.978 / 0.956 | 0.777 | 0.259 |
+| 2 | **matched average** | **4.11** | **2.26** | 0.939 / 0.988 / 0.969 | **0.783** | 0.237 |
+| 3 | prior average | 13.30 | 85.13 | 0.636 / 0.795 / 0.942 | 0.653 | 0.214 |
+| 3 | **matched average** | **6.72** | **3.55** | 0.871 / 0.974 / 0.977 | **0.771** | 0.201 |
+| 4 | **matched average** | **5.13** | **2.21** | 0.947 / 0.986 / 0.973 | **0.777** | 0.235 |
 
-The misfit falls in every case and permeability improves modestly. Porosity is not recovered, because rates respond to flow
+The misfit falls in every case. The rock improves in cases 1 and 3 and hardly in case 2, whose prior already scores highest. Porosity is not recovered, because rates respond to flow
 capacity and hardly to storage, and in case 1 the held-back oil rate gets worse.
 
 **Prior and matched ensembles, case 2.** All 200 models before (green) and after (blue) the match, for the 22 producers.
@@ -839,13 +840,22 @@ The data are red; the dotted line ends the matched period.
 
 ![P10, P50 and P90 of the rates, prior and matched](docs_figs/norne/hm_rates_p10_p50_p90.png)
 
-**The rock, case 2.** Permeability rebuilt step by step as the data arrive, then the averages and the percentiles:
+**The rock, case 2.** $`\ln k`$ rebuilt step by step as the data arrive, then the averages and the percentiles:
 
 ![Permeability reconstruction](docs_figs/norne/permeability_reconstruction.gif)
 
 ![True rock, prior average and matched average](docs_figs/norne/hm_rock.png)
 
-| Permeability, P10, P50 and P90 of 200 rocks | Porosity, P10, P50 and P90 of 200 rocks |
+**The best permeability rebuilt with each forward model.** The surrogate's best rock is case 2, NVRS-CUDA's best is new rock 3.
+All panels show $`\ln k`$:
+
+![Permeability matched with NVRS-CUDA, matched with the surrogate, and the true rock](docs_figs/norne/best_permeability.png)
+
+**Field water rate of the ten new rocks,** for the prior average and for the rocks matched with each forward model. The data are red:
+
+![Field water rate of ten rocks](docs_figs/norne/ten_rocks_water.png)
+
+| $`\ln k`$, P10, P50 and P90 of 200 rocks | Porosity, P10, P50 and P90 of 200 rocks |
 |:--:|:--:|
 | ![permeability percentiles](docs_figs/norne/hm_perm_p10_p50_p90.png) | ![porosity percentiles](docs_figs/norne/hm_poro_p10_p50_p90.png) |
 
@@ -857,21 +867,21 @@ The data are red; the dotted line ends the matched period.
 
 ![Seismic map](docs_figs/norne/hm_seismic.png)
 
-The seismic map adds little here: permeability $`R^2`$ 0.628 against 0.623, porosity 0.235 against 0.237. The surrogate's error on
+The seismic map does not help here: $`R^2`$ of $`\ln k`$ 0.777 against 0.783, porosity 0.235 against 0.237. The surrogate's error on
 the map is almost two thirds of its signal.
 
 **What the surrogate's error does to a match, and a sampler as a check.** Case 1 was repeated with the surrogate's error scaled
 by $`s`$, without localisation, and with tempered sequential Monte Carlo (SMC, pCN moves, 200 particles, no localisation):
 
-| case 1, average rock in NVRS-CUDA | updates | surrogate runs | misfit, matched | misfit, held back | permeability $`R^2`$ | porosity $`R^2`$ |
+| case 1, average rock in NVRS-CUDA | updates | surrogate runs | misfit, matched | misfit, held back | $`R^2`$ of $`\ln k`$ | porosity $`R^2`$ |
 |---|---:|---:|---:|---:|---:|---:|
-| prior average | | | 4.94 | 17.34 | 0.58 | 0.21 |
-| **aREKI, $`s=1`$ (used)** | 1 | 400 | **3.77** | 5.00 | **0.60** | **0.22** |
-| aREKI, $`s=0.05`$ | 1 | 400 | 5.08 | 4.51 | 0.55 | 0.19 |
-| aREKI, $`s=10^{-4}`$, error left out | 3 | 800 | 5.42 | 4.20 | 0.43 | -0.06 |
-| aREKI, $`s=1`$, not localised | 1 | 400 | 3.43 | 3.10 | 0.54 | 0.12 |
-| SMC, $`s=1`$ | 10 | 4,200 | 7.51 | 5.39 | 0.36 | -0.37 |
-| SMC, $`s=0.05`$ | 19 | 7,800 | 8.23 | 9.63 | 0.42 | -0.21 |
+| prior average | | | 4.94 | 17.34 | 0.68 | 0.21 |
+| **aREKI, $`s=1`$ (used)** | 1 | 400 | **3.77** | 5.00 | **0.74** | **0.22** |
+| aREKI, $`s=0.05`$ | 1 | 400 | 5.08 | 4.51 | 0.70 | 0.19 |
+| aREKI, $`s=10^{-4}`$, error left out | 3 | 800 | 5.42 | 4.20 | 0.54 | -0.06 |
+| aREKI, $`s=1`$, not localised | 1 | 400 | 3.43 | 3.10 | 0.70 | 0.12 |
+| SMC, $`s=1`$ | 10 | 4,200 | 7.51 | 5.39 | 0.50 | -0.37 |
+| SMC, $`s=0.05`$ | 19 | 7,800 | 8.23 | 9.63 | 0.21 | -0.21 |
 
 ![Step size alpha and the path from prior to posterior](docs_figs/norne/alpha.png)
 
