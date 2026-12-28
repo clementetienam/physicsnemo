@@ -769,9 +769,11 @@ the 3,312 days of history. History matching uses the best model of each rate amo
 | gas saturation | U-FNO | rock, controls, previous state, time | 0.981 |
 | oil saturation | 1 - water - gas | predicted water and gas saturation | 0.978 |
 | **Stage 2: well rates** | | | |
-| **WOPR** (oil) | **1-D FNO** | states at the completions, controls | 0.982 |
-| **WWPR** (water) | **CCR mixture (XGBoost), soft gate** | states at the completions, controls | 0.961 |
-| **WGPR** (gas) | **1-D FNO** | states at the completions, controls | 0.981 |
+| **WOPR** (oil) | **1-D FNO** | states and permeability at the completions, time, schedule | 0.982 |
+| **WWPR** (water) | **CCR mixture (XGBoost), soft gate** | states and permeability at the completions, time | 0.961 |
+| **WGPR** (gas) | **1-D FNO** | states and permeability at the completions, time, schedule | 0.981 |
+
+The CCR mixture does not read the controls, so its water rates hold for the historical schedule only.
 
 | All thirteen models | Rates of the best models against NVRS-CUDA |
 |:--:|:--:|
