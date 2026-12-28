@@ -394,28 +394,51 @@ A prior learned beforehand from a run of the same deck (`PRESSUREPRIOR` with
 Version 1.3 corrects how wells and field decks are read: history producers are measured at the average
 conditions of the field (`WELLRESV 1`), injectors at their pressure limit stay coupled to the reservoir,
 hysteresis uses the end points of each cell, backflow is counted in surface volumes, and fault-block
-barriers (`MULTREGT`) are read in lower case too. Against OPM Flow, with both runs on the same workstation:
+barriers (`MULTREGT`) are read in lower case too. Dissolved gas keeps its saturated value as free gas vanishes,
+and each phase takes its mobility from its own upstream cell; both terms used to jump, which stopped Newton at
+tight tolerances. Against OPM Flow, with the same convergence rule (Flow's default) in both simulators:
 
 | Quantity | Producers with R^2 >= 0.70, of 22 | Median R^2 |
 |---|---|---|
-| oil rate | 22 | 0.999 |
-| water rate | 22 | 0.998 |
+| oil rate | 22 | 1.000 |
+| water rate | 22 | 0.999 |
 | gas rate | 22 | 1.000 |
-| bottom-hole pressure | 20 | 0.986 |
-| water cut | 21 | |
-| gas-oil ratio | 19 | |
+| bottom-hole pressure | 22 | 0.999 |
+| water cut | 21 | 0.997 |
+| gas-oil ratio | 21 | 0.983 |
 
-The two pressures below 0.70 are B-1BH (0.42) and K-3H (-10.6). On one RTX 6000 Ada the run takes 24.6 s; OPM
-Flow takes 62.3 s at its best rank and thread count on the CPU of the same machine. The deck asks for looser
-nonlinear tolerances than Flow's defaults, so this compares the two set-ups and not two runs of equal accuracy.
-With the same convergence rule in both, the factor on Norne is 2.2 at the deck's tolerances (22.2 s against 47.9 s), but
-at Flow's defaults NVRS-CUDA is six times slower (385 s against 62.6 s), because its Newton iteration stalls. On SPE10
-model 2 (1.12 million cells) it is faster under both rules: 138.6 s against 229.5 s, and 84.8 s against 282.0 s.
+The two values below 0.70 are the gas-oil ratio of D-2H and the water cut of K-3H. Produced oil, water and gas differ
+from Flow by -0.4, +0.9 and +0.1 % after 3,312 days. With the looser tolerances of the supplied deck the rates agree as
+well, but the pressures of B-1BH and K-3H fall below 0.70.
+
+Run time with the same convergence rule in both simulators, NVRS-CUDA on one RTX 6000 Ada and OPM Flow on 16 cores of
+the same machine (medians; Flow on SPE10 and the last row are single runs):
+
+| Model | Convergence rule | OPM Flow | NVRS-CUDA | Faster by |
+|---|---|---|---|---|
+| Norne | the deck's: `MBTOL 3.5e-5`, `CNVRELAXED 10` | 47.9 s | 19.3 s | 2.5x |
+| Norne | Flow's: `MBTOL 1e-7`, `MBTOLRELAXED 1e-6`, `CNVRELAXED 1` | 62.6 s | 42.4 s | 1.5x |
+| SPE10 | the deck's: `MBTOL 1e-6` | 229.5 s | 138.6 s | 1.7x |
+| SPE10 | Flow's | 282.0 s | 84.8 s | 3.3x |
+
+To run a three-phase deck such as Norne with Flow's rule, add these lines. `OSCDAMP 1` shortens an oscillating Newton
+update as Flow does (`-1`, the default, does so for two-phase models only; `0` never), and `LINESEARCH 0` switches off
+the line search, which only slows the tight rule. Leave both as they are at looser tolerances.
+
+```text
+MBTOL         1e-7
+MBTOLRELAXED  1e-6
+CNVTOL        1e-2
+CNVRELAXED    1.0
+OSCDAMP       1
+LINESEARCH    0
+```
+
 A linear tolerance of `1e-2` gives most of the speed: the time without output falls from 29.5 s at `1e-4` to 20.7 s, and
 an adaptive tolerance does no better (20.9 s). The per-well tables further down and all GB200 and VR72 times are
 from version 1.2.
 
-![R^2 of every Norne producer against OPM Flow, version 1.3](docs/norne_well_r2_v13.png)
+![R^2 of every Norne producer against OPM Flow, version 1.3, Flow's convergence rule](docs/norne_well_r2_v13.png)
 
 ![Run time with the same convergence rule in both simulators](docs/equal_tolerance.png)
 
@@ -427,6 +450,7 @@ What each option is worth, version 1.3 on one RTX 6000 Ada, medians of three int
 | FP32 multigrid | no gain | about 10 % faster (88.5 s to 79.7 s) |
 | learned Newton start | 16 % slower | 17 % faster at `3e-2` (79.7 s to 66.0 s), 5 % at `1e-2` |
 | learned time step | no better than doubling the step | no gain |
+| Tensor Core Jacobian (`JACOBIAN TENSORCORE`) | no gain | 8 % slower (82.0 s to 88.3 s) |
 
 ![SPE10 run time for each setting](docs/spe10_settings.png)
 
