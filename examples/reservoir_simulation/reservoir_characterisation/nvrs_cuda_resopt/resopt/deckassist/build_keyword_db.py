@@ -178,13 +178,13 @@ def _comment_blocks(hpp: str) -> dict[str, dict]:
 def _keywords_from_cpp(cpp: str) -> dict[str, dict]:
     """Find ``k == "KEY"`` branches, the field they set and the values they accept."""
     kws: dict[str, dict] = {}
-    for m in re.finditer(r'k\s*==\s*"([A-Z0-9_]+)"', cpp):
+    for m in re.finditer(r'(?:\bk|tk\[0\])\s*==\s*"([A-Z0-9_]+)"', cpp):
         key = m.group(1)
         seg = cpp[m.end(): m.end() + 1500]
         stop = re.search(r"\n\s*else if \(k ==|\n\s*\};", seg)
         body = seg[: stop.start()] if stop else seg[:300]
         field = re.search(r"d\.(\w+)", body)
-        values = sorted(set(re.findall(r'v\s*==\s*"([^"]+)"', body)))
+        values = sorted(set(re.findall(r'v\s*==\s*"(\w[^"]*)"', body)))
         err = re.search(r'runtime_error\(\s*"([^"]+)', body)
         entry = kws.setdefault(key, {"keyword": key, "fields": [], "values": [], "errors": []})
         if field and field.group(1) not in entry["fields"]:

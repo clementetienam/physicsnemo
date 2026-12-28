@@ -470,7 +470,6 @@ std::string Equilibration::summary() const {
     for (const std::string& s : uniq) {
       if (n++) os << ", ";
       os << s;
-      if (n == 10) { os << ", ... (" << (int)uniq.size() - 10 << " more)"; break; }
     }
     os << "\n";
   }

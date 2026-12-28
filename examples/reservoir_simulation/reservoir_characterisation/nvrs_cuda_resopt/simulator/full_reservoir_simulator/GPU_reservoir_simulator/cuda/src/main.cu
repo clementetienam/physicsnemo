@@ -815,6 +815,9 @@ int main(int argc, char** argv) {
     // Jacobian must be the analytic one that applies the same rule; the
     // numerical fallback would differentiate a residual it does not compute.
     if (deck.aim && deck.jacobian != 1) {
+      if (rank == 0 && !deck.aim_explicit)
+        std::printf("  [note] running fully implicit: the default AIM 1 needs "
+                    "JACOBIAN ANALYTIC\n");
       if (rank == 0 && deck.aim_explicit)
         std::printf("  [warn] AIM needs JACOBIAN ANALYTIC (it freezes donor "
                     "mobilities inside the residual, and the numerical "
@@ -939,6 +942,25 @@ int main(int argc, char** argv) {
         satsrc.read(deck.field_deck);
       } catch (const std::exception&) {
       }
+      // Physics the field deck asks for and no reader applies.
+      {
+        std::vector<std::string> skipped = field->grid.ignored_keywords();
+        for (const auto* v : {&field->schedule.ignored_keywords(),
+                              &satsrc.ignored_keywords()})
+          skipped.insert(skipped.end(), v->begin(), v->end());
+        const std::vector<std::string> phys = unsupported_physics(skipped);
+        if (!phys.empty()) {
+          std::string m;
+          for (const std::string& k : phys) m += " " + k;
+          if (deck.strict)
+            throw std::runtime_error(
+                "the field deck uses physics that is not implemented:" + m +
+                "\n  Set STRICT 0 to run the deck without it.");
+          if (rank == 0)
+            std::printf("  [warn] STRICT 0: running without%s, which this "
+                        "simulator does not implement\n", m.c_str());
+        }
+      }
       // Refuse a table that cannot be right, rather than simulate it.
       //
       // The four corner values must each be the LARGE end of their curve.  A
@@ -963,6 +985,10 @@ int main(int argc, char** argv) {
                     "rows, SGOF %zu rows; model needs %s. Falling back to "
                     "the run deck's curves.\n", w.size(), g.size(),
                     need_gas ? "both valid curves" : "a valid SWOF");
+      if (!sane && deck.strict && !w.empty())
+        throw std::runtime_error(
+            "the field deck's SWOF/SGOF cannot be used; set STRICT 0 to run "
+            "on the run deck's curves instead");
       if (sane) {
         // Capillary pressure is a pressure and follows the deck's units.
         const Real pc_scale =

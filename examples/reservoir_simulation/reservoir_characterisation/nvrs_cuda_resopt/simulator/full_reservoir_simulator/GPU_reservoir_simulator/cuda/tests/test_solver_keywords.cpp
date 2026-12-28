@@ -113,6 +113,28 @@ int main() {
   check(throws("JACOBIAN TENSORCOREX\n"), "JACOBIAN typo is rejected");
   check(throws("TCPRECISION FP16\n"), "TCPRECISION FP16 is rejected");
 
+  // A deck that cannot be honoured stops the run unless STRICT 0 is given.
+  const std::string good =
+      "SWOF\n0.2 1.0 0.0\n0.5 0.4 0.1\n0.8 0.0 0.4\n/\n";
+  const std::string swapped =
+      "SWOF\n0.2 0.0 1.0\n0.5 0.1 0.4\n0.8 0.4 0.0\n/\n";
+  check(parse_text("").strict == 1, "STRICT is on by default");
+  check(parse_text(good).swof.size() == 3, "a valid SWOF is read");
+  check(throws(swapped), "SWOF in ECLIPSE column order is rejected");
+  check(parse_text(swapped + "STRICT 0\n").swof.size() == 3,
+        "STRICT 0 accepts it");
+  check(throws("SWOF\n0.5 1.0 0.0\n0.2 0.4 0.1\n/\n"),
+        "decreasing saturation is rejected");
+  check(throws("NEWTONTOLL 1e-3\n"), "an unknown scalar keyword is rejected");
+  check(throws("PVTX\n1 2 3\n/\n"), "an unknown list keyword is rejected");
+  check(throws("WELLS\n1 1 -1\n/\n"), "a short WELLS record is rejected");
+  check(!throws("RUNSPEC\nNX 4\nSOLVER\nLINTOL 1e-3\nCONNLIST 1\n"),
+        "section headers and CONNLIST are accepted");
+  check(!throws("NEWTONTOLL 1e-3\nSTRICT 0\n"), "STRICT 0 only warns");
+  check(unsupported_physics({"WTEST", "WELSEGS", "AQUCT", "WELSEGS"}) ==
+            std::vector<std::string>({"AQUCT", "WELSEGS"}),
+        "unsupported physics is picked out of the skipped keywords");
+
   std::remove(kPath);
   std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

@@ -235,11 +235,17 @@ struct Deck {
   //
   // Black-oil only, and it needs the analytic Jacobian, since the residual
   // it forms is the one those kernels differentiate.  Both conditions fall
-  // back to FIM in main.cu -- silently when AIM was merely the default,
-  // with a warning when the deck asked for it (aim_explicit).
+  // back to FIM in main.cu, which says so: a note when AIM was merely the
+  // default, a warning when the deck asked for it (aim_explicit).
   int  aim = 1;
   int  aim_explicit = 0;
   Real aim_cfl = 0.5;
+
+  // 1 (default): a deck the simulator cannot honour stops the run -- an
+  // unknown keyword, a saturation table that cannot be right, or field-deck
+  // physics that is not implemented.  0: the same findings are printed and
+  // the run goes on without them.  Deck keyword STRICT.
+  int  strict = 1;
   Real perm_min = 5, perm_max = 500;   // [mD] mapping range for synthetic K
   Real poro_min = 0.05, poro_max = 0.30;
 
@@ -737,6 +743,11 @@ struct Deck {
 // Parse a deck file.  Throws std::runtime_error with a helpful message on any
 // malformed keyword so the executable fails fast with a clear diagnostic.
 Deck parse_deck(const std::string& path);
+
+// Field-deck keywords that change the physics and that no reader applies.
+// Returns those of `skipped` that are on the list, sorted and once each.
+std::vector<std::string> unsupported_physics(
+    const std::vector<std::string>& skipped);
 
 // Convert a run deck written in METRIC into field units, in place.
 //

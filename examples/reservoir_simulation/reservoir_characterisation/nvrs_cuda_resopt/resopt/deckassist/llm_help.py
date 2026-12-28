@@ -43,8 +43,8 @@ its own solver keywords.
 
 Ground every answer in the keyword database below. It was generated from the simulator's \
 parser source, so its defaults, admissible values and error messages are authoritative. \
-If a keyword is not in the database, say that NVRS does not read it (the parser ignores \
-unknown scalar keywords) instead of guessing what it does. Use the units the deck declares \
+If a keyword is not in the database, say that NVRS does not read it (a run deck with \
+an unknown keyword stops the run unless STRICT is 0) instead of guessing what it does. Use the units the deck declares \
 (METRIC or FIELD).
 
 When asked to explain a keyword: one-paragraph meaning, the syntax line, the default, the \
@@ -65,7 +65,7 @@ def keyword_db() -> dict:
 def offline_answer(keyword: str) -> str:
     e = keyword_db().get(keyword.upper())
     if not e:
-        return f"{keyword}: NVRS does not read this keyword (unknown scalar keywords are ignored)."
+        return f"{keyword}: NVRS does not read this keyword (an unknown keyword in a run deck stops the run unless STRICT is 0)."
     parts = [f"{e['keyword']} ({e['kind']})", e["description"], f"Syntax: {e['syntax']}"]
     if e.get("default") is not None:
         parts.append(f"Default: {e['default']}")

@@ -1,6 +1,6 @@
 {
- "source": "..\\reservoir_simulator\\full_reservoir_simulator\\GPU_reservoir_simulator\\cuda",
- "count": 217,
+ "source": "simulator/full_reservoir_simulator/GPU_reservoir_simulator/cuda",
+ "count": 242,
  "keywords": {
   "ACTNUM": {
    "keyword": "ACTNUM",
@@ -12,6 +12,19 @@
    "fields": [],
    "errors": [],
    "type": null
+  },
+  "ADJOINT": {
+   "keyword": "ADJOINT",
+   "fields": [
+    "adjoint"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "ADJOINT 1: record the trajectory and run the discrete adjoint after the forward run (adjoint.hpp); gradient in OUTDIR/adjoint_gradient.txt.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ADJOINT <value>"
   },
   "AGGLEVELS": {
    "keyword": "AGGLEVELS",
@@ -59,7 +72,7 @@
    ],
    "values": [],
    "errors": [],
-   "description": "Implicitness (deck keyword AIM 0|1, or IMPLICIT FIM|AIM).  DEFAULT ON.  Adaptive implicit: a cell whose throughput CFL over the coming substep is below AIMCFL runs explicit in saturation (its face mobilities are frozen at t^n and contribute no saturation couplings), while wells and every cell at or near a front stay fully implicit.  The accumulation term is implicit everywhere, so each row stays well posed and the Newton loop, the residual test and the CPR solve are unchanged.  Measured on SPE10 model 2, 2000 days on one GB200: 402.6 s fully implicit against 342.1 s adaptive, at a lower Newton count (1984 -> 1789) and a lower Krylov count (203k -> 176k).  AIM 0 restores FIM.  Black-oil only, and it needs the analytic Jacobian, since the residual it forms is the one those kernels differentiate.  Both conditions fall back to FIM in main.cu -- silently when AIM was merely the default, with a warning when the deck asked for it (aim_explicit).",
+   "description": "Implicitness (deck keyword AIM 0|1, or IMPLICIT FIM|AIM).  DEFAULT ON.  Adaptive implicit: a cell whose throughput CFL over the coming substep is below AIMCFL runs explicit in saturation (its face mobilities are frozen at t^n and contribute no saturation couplings), while wells and every cell at or near a front stay fully implicit.  The accumulation term is implicit everywhere, so each row stays well posed and the Newton loop, the residual test and the CPR solve are unchanged.  Measured on SPE10 model 2, 2000 days on one GB200: 402.6 s fully implicit against 342.1 s adaptive, at a lower Newton count (1984 -> 1789) and a lower Krylov count (203k -> 176k).  AIM 0 restores FIM.  Black-oil only, and it needs the analytic Jacobian, since the residual it forms is the one those kernels differentiate.  Both conditions fall back to FIM in main.cu, which says so: a note when AIM was merely the default, a warning when the deck asked for it (aim_explicit).",
    "default": "1",
    "type": "int",
    "kind": "nvrs",
@@ -374,6 +387,19 @@
    "fields": [],
    "errors": [],
    "type": null
+  },
+  "CONNLIST": {
+   "keyword": "CONNLIST",
+   "fields": [
+    "push_back"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": null,
+   "type": null,
+   "kind": "nvrs",
+   "syntax": "CONNLIST <value>"
   },
   "COORD": {
    "keyword": "COORD",
@@ -811,6 +837,19 @@
    "kind": "nvrs",
    "syntax": "DTRESTART <value>"
   },
+  "DTSEQFALLBACK": {
+   "keyword": "DTSEQFALLBACK",
+   "fields": [
+    "dt_seq_fallback"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DTSEQFALLBACK n: when a substep of the imposed (e.g. ML-predicted) sequence fails, hand the next n accepted substeps to the adaptive controller, then return to the sequence.  0 (default) keeps the old behaviour: retry the chopped length and stay on the sequence.",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DTSEQFALLBACK <value>"
+  },
   "DTSEQFILE": {
    "keyword": "DTSEQFILE",
    "fields": [
@@ -836,6 +875,19 @@
    "type": "int",
    "kind": "nvrs",
    "syntax": "DTTARGET <value>"
+  },
+  "DUMPOP": {
+   "keyword": "DUMPOP",
+   "fields": [
+    "dump_op_step"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "DUMPOP step newton: write the Jacobian (CSR, FP64) and the CPR pressure matrix A_p at that report step and Newton iteration to OUTDIR/op_*.bin, for the kernel micro-benchmark and the condition estimate.  -1 = off.",
+   "default": "-1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "DUMPOP <value>"
   },
   "DX": {
    "keyword": "DX",
@@ -1179,7 +1231,7 @@
     "FULL"
    ],
    "errors": [],
-   "description": "Implicitness (deck keyword AIM 0|1, or IMPLICIT FIM|AIM).  DEFAULT ON.  Adaptive implicit: a cell whose throughput CFL over the coming substep is below AIMCFL runs explicit in saturation (its face mobilities are frozen at t^n and contribute no saturation couplings), while wells and every cell at or near a front stay fully implicit.  The accumulation term is implicit everywhere, so each row stays well posed and the Newton loop, the residual test and the CPR solve are unchanged.  Measured on SPE10 model 2, 2000 days on one GB200: 402.6 s fully implicit against 342.1 s adaptive, at a lower Newton count (1984 -> 1789) and a lower Krylov count (203k -> 176k).  AIM 0 restores FIM.  Black-oil only, and it needs the analytic Jacobian, since the residual it forms is the one those kernels differentiate.  Both conditions fall back to FIM in main.cu -- silently when AIM was merely the default, with a warning when the deck asked for it (aim_explicit).",
+   "description": "Implicitness (deck keyword AIM 0|1, or IMPLICIT FIM|AIM).  DEFAULT ON.  Adaptive implicit: a cell whose throughput CFL over the coming substep is below AIMCFL runs explicit in saturation (its face mobilities are frozen at t^n and contribute no saturation couplings), while wells and every cell at or near a front stay fully implicit.  The accumulation term is implicit everywhere, so each row stays well posed and the Newton loop, the residual test and the CPR solve are unchanged.  Measured on SPE10 model 2, 2000 days on one GB200: 402.6 s fully implicit against 342.1 s adaptive, at a lower Newton count (1984 -> 1789) and a lower Krylov count (203k -> 176k).  AIM 0 restores FIM.  Black-oil only, and it needs the analytic Jacobian, since the residual it forms is the one those kernels differentiate.  Both conditions fall back to FIM in main.cu, which says so: a note when AIM was merely the default, a warning when the deck asked for it (aim_explicit).",
    "default": "1",
    "type": "int",
    "kind": "nvrs",
@@ -1291,6 +1343,45 @@
    "kind": "nvrs",
    "syntax": "LINESEARCH <value>"
   },
+  "LINFORCING": {
+   "keyword": "LINFORCING",
+   "fields": [
+    "lin_forcing_mode"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "LINFORCING: 1 = 0.5 (|R|_k/|R|_k-1)^2 on the L2 residual (the original rule); 2 = Eisenstat-Walker choice 2 with safeguard and oversolve floor, measured on the convergence merit (the OPM 2026.10 GPU Newton algorithm).",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "LINFORCING <value>"
+  },
+  "LINFORCINGALPHA": {
+   "keyword": "LINFORCINGALPHA",
+   "fields": [
+    "lin_forcing_alpha"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "LINFORCINGALPHA",
+   "default": "2.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "LINFORCINGALPHA <value>"
+  },
+  "LINFORCINGGAMMA": {
+   "keyword": "LINFORCINGGAMMA",
+   "fields": [
+    "lin_forcing_gamma"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "LINFORCINGGAMMA",
+   "default": "0.9",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "LINFORCINGGAMMA <value>"
+  },
   "LINFORCINGMAX": {
    "keyword": "LINFORCINGMAX",
    "fields": [
@@ -1303,6 +1394,19 @@
    "type": "Real",
    "kind": "nvrs",
    "syntax": "LINFORCINGMAX <value>"
+  },
+  "LINFORCINGSAFETY": {
+   "keyword": "LINFORCINGSAFETY",
+   "fields": [
+    "lin_forcing_safety"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "LINFORCINGSAFETY: stop near this fraction of the Newton tolerance",
+   "default": "0.1",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "LINFORCINGSAFETY <value>"
   },
   "LINMAXIT": {
    "keyword": "LINMAXIT",
@@ -1737,6 +1841,110 @@
    "errors": [],
    "type": null
   },
+  "ONLINEDT": {
+   "keyword": "ONLINEDT",
+   "fields": [
+    "online_dt"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "ONLINEDT: learn the substep length during the run from its own accepted and failed substeps (online_dt.hpp); no file, no earlier run.  ON BY DEFAULT with the iteration-count controller; ONLINEDT 0 turns it off.  ONLINEDTFORGET is the RLS forgetting factor, ONLINEDTSTART the samples it waits for.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ONLINEDT <value>"
+  },
+  "ONLINEDTFORGET": {
+   "keyword": "ONLINEDTFORGET",
+   "fields": [
+    "online_dt_forget"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "0.95",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "ONLINEDTFORGET <value>"
+  },
+  "ONLINEDTSTART": {
+   "keyword": "ONLINEDTSTART",
+   "fields": [
+    "online_dt_start"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "6",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ONLINEDTSTART <value>"
+  },
+  "ONLINEPRIOR": {
+   "keyword": "ONLINEPRIOR",
+   "fields": [
+    "online_prior"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "ONLINEPRIOR: learn the Newton start during the run from its own accepted substeps (online_prior.hpp); no file, no earlier run.  ON BY DEFAULT for black-oil fully implicit runs on one rank; ONLINEPRIOR 0 turns it off, and a PRESSUREPRIOR file replaces it.  ONLINEPRIORFORGET is the RLS forgetting factor, ONLINEPRIORCOOLDOWN the accepted substeps the prior rests after a prediction that hurt, ONLINEPRIORMAXDP its per-cell pressure cap [psi].",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ONLINEPRIOR <value>"
+  },
+  "ONLINEPRIORCOOLDOWN": {
+   "keyword": "ONLINEPRIORCOOLDOWN",
+   "fields": [
+    "online_cooldown"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "3",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ONLINEPRIORCOOLDOWN <value>"
+  },
+  "ONLINEPRIORFORGET": {
+   "keyword": "ONLINEPRIORFORGET",
+   "fields": [
+    "online_forget"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "0.9",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "ONLINEPRIORFORGET <value>"
+  },
+  "ONLINEPRIORMAXDP": {
+   "keyword": "ONLINEPRIORMAXDP",
+   "fields": [
+    "online_max_dp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "300.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "ONLINEPRIORMAXDP <value>"
+  },
+  "ONLINEPRIORSTART": {
+   "keyword": "ONLINEPRIORSTART",
+   "fields": [
+    "online_start"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "ONLINEPRIORSTART 1: also predict report-step starts",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "ONLINEPRIORSTART <value>"
+  },
   "OPMCONV": {
    "keyword": "OPMCONV",
    "fields": [
@@ -1967,6 +2175,61 @@
    "type": "int",
    "kind": "nvrs",
    "syntax": "PRECOND 0|1|CPR|MGR"
+  },
+  "PRESSUREPRIOR": {
+   "keyword": "PRESSUREPRIOR",
+   "fields": [
+    "pressure_prior_file"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "PRESSUREPRIOR file: learned pressure snapshots used as the Newton initial iterate's pressure (see pressure_prior.hpp).  PRIORBLEND w in [0,1] mixes it with p^n; PRIORMAXDP caps |p_prior - p^n| per cell (0 = no cap).  Off by default: no published number depends on it.",
+   "default": null,
+   "type": "std::string",
+   "kind": "nvrs",
+   "syntax": "PRESSUREPRIOR <value>"
+  },
+  "PRIORBLEND": {
+   "keyword": "PRIORBLEND",
+   "fields": [
+    "prior_blend"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "1.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PRIORBLEND <value>"
+  },
+  "PRIORMAXDP": {
+   "keyword": "PRIORMAXDP",
+   "fields": [
+    "prior_max_dp"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "",
+   "default": "0.0",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "PRIORMAXDP <value>"
+  },
+  "PRIORMODE": {
+   "keyword": "PRIORMODE",
+   "fields": [
+    "prior_mode"
+   ],
+   "values": [
+    "1",
+    "DELTA"
+   ],
+   "errors": [],
+   "description": "PRIORMODE ABSOLUTE (default): the file holds pressures and the Newton start moves towards them.  DELTA: the file holds a learned trajectory and the start moves by its CHANGE over the substep, p_start = p^n + w (pp(t1) - pp(t0)), which transfers to cases whose absolute pressures differ (other geology).",
+   "default": "0",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "PRIORMODE 1|DELTA"
   },
   "PRODBHP": {
    "keyword": "PRODBHP",
@@ -2361,6 +2624,19 @@
    "errors": [],
    "type": null
   },
+  "STRICT": {
+   "keyword": "STRICT",
+   "fields": [
+    "strict"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "1 (default): a deck the simulator cannot honour stops the run -- an unknown keyword, a saturation table that cannot be right, or field-deck physics that is not implemented.  0: the same findings are printed and the run goes on without them.  Deck keyword STRICT.",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "STRICT <value>"
+  },
   "SUBSTEPS": {
    "keyword": "SUBSTEPS",
    "fields": [
@@ -2732,6 +3008,32 @@
    "errors": [],
    "type": null
   },
+  "WELLFREEZE": {
+   "keyword": "WELLFREEZE",
+   "fields": [
+    "well_freeze"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Stop re-solving the well controls after this many Newton iterations of a substep (WELLFREEZE; 0 = never).  A well sitting exactly on a limit -- a producer at its BHP floor with zero drawdown, an injector in tight rock at its pressure cap -- flips between its controls from one iteration to the next, so Newton never meets the signed mass-balance tolerance and the step is chopped to nothing (SMALL3P: 8,956 chops, then abort).  Healthy substeps converge in 3-5 iterations and never reach the freeze; the next substep re-solves the controls at its own start.",
+   "default": "8",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "WELLFREEZE <value>"
+  },
+  "WELLFREEZEREL": {
+   "keyword": "WELLFREEZEREL",
+   "fields": [
+    "well_freeze_rel"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "... and only once the relative residual is below WELLFREEZEREL x NEWTONTOL, i.e. Newton is close: early in a hard step the controls must keep moving.",
+   "default": "10",
+   "type": "Real",
+   "kind": "nvrs",
+   "syntax": "WELLFREEZEREL <value>"
+  },
   "WELLITER": {
    "keyword": "WELLITER",
    "fields": [
@@ -2744,6 +3046,32 @@
    "type": "int",
    "kind": "nvrs",
    "syntax": "WELLITER <value>"
+  },
+  "WELLPLOT": {
+   "keyword": "WELLPLOT",
+   "fields": [
+    "well_plot"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "Which well curves the report should draw (deck keyword WELLPLOT).  WELLPLOT ALL                 every quantity below WELLPLOT WOPR WWCT WGOR      only these WELLPLOT NONE                skip the section  A field with thirty-six wells produces a lot of curves and most of a report is usually not being read; asking for the two that matter is faster to render and far faster to look at.  Empty means ALL, so a deck that says nothing keeps the old behaviour.  WOPR/WWPR/WGPR are written by the well post-process; WWCT and WGOR are derived from them, so any of the five may be asked for.",
+   "default": null,
+   "type": "std::vector<std::string>",
+   "kind": "nvrs",
+   "syntax": "WELLPLOT <value>"
+  },
+  "WELLRESV": {
+   "keyword": "WELLRESV",
+   "fields": [
+    "well_resv_region"
+   ],
+   "values": [],
+   "errors": [],
+   "description": "WELLRESV: 1 = a history RESV producer's volume is taken at region-average conditions, as its target is; 0 = at the completion cells",
+   "default": "1",
+   "type": "int",
+   "kind": "nvrs",
+   "syntax": "WELLRESV <value>"
   },
   "WELLSCHUR": {
    "keyword": "WELLSCHUR",

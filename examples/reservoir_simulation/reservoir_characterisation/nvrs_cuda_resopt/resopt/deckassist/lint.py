@@ -75,7 +75,8 @@ def lint(text: str) -> list[dict]:
             continue  # numbers or quoted records belong to the previous keyword
         if head not in db:
             add(ln, col, len(tok[0]), "warning",
-                f"{tok[0]}: NVRS does not read this keyword; it will be ignored.")
+                f"{tok[0]}: NVRS-CUDA does not know this keyword. In a run deck the run stops on it unless "
+                "STRICT is 0; in a field deck it is not applied and the log lists it.")
             continue
         e = db[head]
         if len(tok) == 1:

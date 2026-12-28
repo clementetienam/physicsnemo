@@ -1579,7 +1579,6 @@ std::string CornerPointGrid::summary() const {
     for (const std::string& s : uniq) {
       if (n++) os << ", ";
       os << s;
-      if (n == 12) { os << ", ... (" << (int)uniq.size() - 12 << " more)"; break; }
     }
     os << "\n";
   }

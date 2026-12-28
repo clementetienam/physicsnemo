@@ -26,6 +26,7 @@
 #include <cctype>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 
 namespace nvrs {
@@ -73,10 +74,67 @@ std::vector<std::string> tokens(const std::string& s) {
   return t;
 }
 
+// Section headers and phase flags that may stand alone in a run deck.
+bool is_plain_header(const std::string& k) {
+  static const std::set<std::string> ok = {
+      "RUNSPEC", "GRID", "EDIT", "PROPS", "REGIONS", "SOLUTION", "SUMMARY",
+      "SCHEDULE", "SOLVER", "WELLS", "OUTPUT", "OIL", "WATER", "GAS",
+      "DISGAS", "VAPOIL", "END"};
+  return ok.count(k) != 0;
+}
+
+// One saturation table in this deck's column order: saturation, oil relative
+// permeability, displacing-phase relative permeability.  Swapping the last two
+// columns -- the order an ECLIPSE deck uses -- gives a table that is smooth,
+// plausible and wrong, so the direction of each curve is checked.
+void check_satfunc(const char* name, const std::vector<std::array<Real, 3>>& t,
+                   std::vector<std::string>& bad) {
+  if (t.empty()) return;
+  auto say = [&](const std::string& m) { bad.push_back(std::string(name) + ": " + m); };
+  if (t.size() < 2) { say("needs at least two rows"); return; }
+  bool s_up = true, kro_down = true, kr_up = true, range = true;
+  for (size_t i = 0; i < t.size(); ++i) {
+    for (Real x : t[i]) range = range && x >= 0 && x <= 1;
+    if (!i) continue;
+    s_up = s_up && t[i][0] > t[i - 1][0];
+    kro_down = kro_down && t[i][1] <= t[i - 1][1];
+    kr_up = kr_up && t[i][2] >= t[i - 1][2];
+  }
+  if (!range) say("a saturation or relative permeability lies outside 0 to 1");
+  if (!s_up) say("saturation does not increase from row to row");
+  if (!kro_down && !kr_up)
+    say("columns 2 and 3 look swapped; the order here is saturation, oil "
+        "relative permeability, displacing-phase relative permeability");
+  else if (!kro_down) say("oil relative permeability (column 2) increases");
+  else if (!kr_up) say("relative permeability in column 3 decreases");
+}
+
 Real toR(const std::string& s) { return std::stod(s); }
 int  toI(const std::string& s) { return std::stoi(s); }
 
 }  // namespace
+
+std::vector<std::string> unsupported_physics(
+    const std::vector<std::string>& skipped) {
+  static const std::set<std::string> physics = {
+      // aquifers
+      "AQUFET", "AQUFETP", "AQUCT", "AQUNUM", "AQUCON", "AQUANCON", "AQUFLUX",
+      "AQUCHWAT", "AQUCHGAS",
+      // multisegment wells
+      "WELSEGS", "COMPSEGS", "WSEGVALV", "WSEGSICD", "WSEGAICD",
+      // other fluids and transport
+      "POLYMER", "SOLVENT", "SURFACT", "FOAM", "BRINE", "THERMAL", "CO2STORE",
+      "H2STORE", "MICP",
+      // rock and grid
+      "ROCKTAB", "ROCKCOMP", "OVERBURD", "DUALPORO", "DUALPERM", "CARFIN",
+      "COARSEN",
+      // controls computed while the run goes
+      "ACTIONX", "UDQ"};
+  std::set<std::string> hit;
+  for (const std::string& s : skipped)
+    if (physics.count(s)) hit.insert(s);
+  return {hit.begin(), hit.end()};
+}
 
 Deck parse_deck(const std::string& path) {
   std::ifstream f(path);
@@ -86,6 +144,7 @@ Deck parse_deck(const std::string& path) {
   std::string raw;
   std::string kw;                 // current active keyword/section
   std::vector<std::string> recs;  // accumulated records for list keywords
+  std::vector<std::string> bad;   // what STRICT 1 refuses, in deck order
 
   auto flush_records = [&](const std::string& key,
                            std::vector<std::string>& rows) {
@@ -110,7 +169,10 @@ Deck parse_deck(const std::string& path) {
       // I  J  TYPE  RATE  RW  SKIN  PWF  PERF  NAME
       for (auto& r : rows) {
         auto tk = tokens(r);
-        if (tk.size() < 4) continue;
+        if (tk.size() < 4) {
+          bad.push_back("WELLS: a record needs at least I J TYPE RATE, got '" + r + "'");
+          continue;
+        }
         WellSpec w;
         w.i = toI(tk[0]);
         w.j = toI(tk[1]);
@@ -275,6 +337,7 @@ Deck parse_deck(const std::string& path) {
     else if (k == "WELLFREEZEREL") S(d.well_freeze_rel);
     else if (k == "WELLSCHUR") I(d.well_schur);
     else if (k == "PVSWITCH") I(d.pv_switch);
+    else if (k == "STRICT") I(d.strict);
     else if (k == "POROFILE") d.poro_path = v;
     else if (k == "PERMZFILE") d.permz_path = v;
     else if (k == "OUTDIR") d.out_dir = v;
@@ -285,7 +348,11 @@ Deck parse_deck(const std::string& path) {
         d.model = Model::Compositional;
       }
     }
-    // Unknown scalars are ignored (forward compatibility, OPM behaviour).
+    // The connection list is chosen from the grid; older decks still say so.
+    else if (k == "CONNLIST") {}
+    // An unknown keyword is a misspelling or an option this version does not
+    // have.  Either way the run would use a default the deck did not ask for.
+    else bad.push_back("unknown keyword '" + k + "'");
   };
 
   auto set_scalar = [&](const std::string& k, const std::string& v) {
@@ -428,6 +495,9 @@ Deck parse_deck(const std::string& path) {
       if (tk[0] == "METRIC") { d.metric_input = 1; kw.clear(); continue; }
       if (tk[0] == "FIELD")  { d.metric_input = 0; kw.clear(); continue; }
       kw = tk[0];
+      if (!is_plain_header(kw) &&
+          std::find(list_keys.begin(), list_keys.end(), kw) == list_keys.end())
+        bad.push_back("unknown keyword '" + kw + "'");
       // Normalise NCOMP-dependent model default after RUNSPEC read.
       continue;
     }
@@ -483,6 +553,18 @@ Deck parse_deck(const std::string& path) {
     }
   }
   flush_records(kw, recs);
+  check_satfunc("SWOF", d.swof, bad);
+  check_satfunc("SGOF", d.sgof, bad);
+  if (!bad.empty()) {
+    std::string m;
+    for (const std::string& b : bad) m += "\n    " + b;
+    if (d.strict)
+      throw std::runtime_error(path + " cannot be run as written:" + m +
+                               "\n  Correct the deck, or set STRICT 0 to run "
+                               "without these entries.");
+    std::cerr << "  [warn] STRICT 0: " << path
+              << " runs without honouring these entries:" << m << "\n";
+  }
 
   // Post-conditions / defaults.
   if (d.model == Model::Compositional && d.comp_z.empty())

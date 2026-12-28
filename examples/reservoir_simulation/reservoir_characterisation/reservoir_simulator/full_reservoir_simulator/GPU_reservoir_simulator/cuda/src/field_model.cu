@@ -740,6 +740,10 @@ Reservoir make_reservoir_field(const Deck& d, FieldModel& fm) {
                     "were discarded. Results on this deck are not comparable "
                     "with a simulator that honours SATNUM.\n",
                     nsat, slo, shi, nsat - 1);
+        if (d.strict)
+          throw std::runtime_error(
+              "several saturation regions (SATNUM) are not supported; set "
+              "STRICT 0 to run every cell on region 1's curves");
       }
 
       int ilo = 0, ihi = 0;
