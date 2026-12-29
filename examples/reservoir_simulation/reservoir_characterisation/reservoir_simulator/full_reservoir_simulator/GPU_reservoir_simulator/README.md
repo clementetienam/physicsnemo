@@ -147,7 +147,7 @@ cd GPU_reservoir_simulator/cuda
 NGPU=1 ./scripts/run.sh decks/NORNE.DATA
 ```
 
-In version 1.2 on one GB200, the 247 report steps take **44.95 s** with AmgX, **80.55 s** with Ginkgo FP16 or **71.51 s** with HYPRE, against OPM Flow's **488.51 s** (on one VR72: 35.73 s, 50.02 s, 73.54 s and 243.88 s), and in that version 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. The
+The 247 report steps take **18.9 s** on an RTX 6000 Ada, **12.0 s** on one GB200 GPU and **11.0 s** on one VR NVL72 GPU, against 47.9 s for OPM Flow on 16 cores with the same convergence rule. The
 field deck's own saturation tables are used, not the run deck's placeholder
 (`FIELDSATFUNC`, on by default); `PROPSARRAYS` and `USEENDSCALE` additionally
 take the deck's per-cell arrays and endpoint scaling, and both default off

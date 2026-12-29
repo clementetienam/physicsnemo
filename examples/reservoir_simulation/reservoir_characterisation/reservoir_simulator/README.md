@@ -205,29 +205,6 @@ prefix rather than installed. That prefix is *appended* to `LD_LIBRARY_PATH`,
 never prepended, because prepending it once shadowed the container's Open MPI and
 broke the launcher.
 
-## Results on GB200 and VR72
-
-Open these in a browser after cloning, or from the Results tab of the interface.
-The repository browser does not render HTML files of this size.
-
-| Case | GB200 | VR72 |
-|---|---|---|
-| Norne | [report](results/GB200/compare_NORNE.html) | [report](results/VR72/compare_NORNE.html) |
-| SPE10 model 2 | [report](results/GB200/compare_SPE10.html) | [report](results/VR72/compare_SPE10.html) |
-| BENCH3P | [report](results/GB200/compare_BENCH3P.html) | [report](results/VR72/compare_BENCH3P.html) |
-| Size ladder, 1 to 4 GPUs | [study](results/GB200/backend_study/index.html) | [study](results/VR72/backend_study/index.html) |
-
-The timing, scaling and profile data behind them are beside each report, in
-[`results/`](results).
-
-![SPE10 flood, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/spe10_movie.gif)
-
-![Norne, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/norne_movie.gif)
-
-![BENCH3P, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/bench3p_movie.gif)
-
----
-
 ## Tensor Core Jacobian (optional, chosen at compile time)
 
 The simulator above is unchanged by this option: the default build compiles none
@@ -421,41 +398,45 @@ from Flow by -0.4, +0.9 and +0.1 % after 3,312 days. With the looser tolerances 
 well, but the pressures of B-1BH and K-3H fall below 0.70.
 
 Run time with the same convergence rule in both simulators, version 1.3. NVRS-CUDA runs on one GPU, OPM Flow on 16
-cores of the workstation that holds the RTX 6000 Ada (medians of three; Flow on SPE10 is a single run):
+cores of the workstation that holds the RTX 6000 Ada (medians of three; Flow on SPE10 is a single run). Times are in seconds:
 
-| Model | Convergence rule | OPM Flow | RTX 6000 Ada | GB200 | Ada over Flow | GB200 over Ada |
-|---|---|---|---|---|---|---|
-| Norne | the deck's: `MBTOL 3.5e-5`, `CNVRELAXED 10` | 47.9 s | 18.9 s | **12.0 s** | 2.5x | 1.6x |
-| Norne | Flow's: `MBTOL 1e-7`, `MBTOLRELAXED 1e-6`, `CNVRELAXED 1` | 62.6 s | 41.0 s | **23.1 s** | 1.5x | 1.8x |
-| SPE10 | the deck's: `MBTOL 1e-6` | 229.5 s | 58.2 s | **28.9 s** | 3.9x | 2.0x |
-| SPE10 | Flow's | 282.0 s | 56.5 s | **26.2 s** | 5.0x | 2.2x |
-| SPE10 | Flow's, `AMGKEEP 8` | | 47.9 s | **21.4 s** | | 2.2x |
-| SPE10 | the deck's, `ONLINEPRIOR 1`, `LINTOL 1e-1`, `AMGKEEP 16` | | 38.2 s | **22.1 s** | | 1.7x |
+| Model | Convergence rule | OPM Flow | RTX 6000 Ada | GB200 | VR NVL72 | Ada over Flow | GB200 over Ada | VR NVL72 over Ada |
+|---|---|---|---|---|---|---|---|---|
+| Norne | the deck's: `MBTOL 3.5e-5`, `CNVRELAXED 10` | 47.9 | 18.9 | 12.0 | **11.0** | 2.5x | 1.6x | 1.7x |
+| Norne | Flow's: `MBTOL 1e-7`, `MBTOLRELAXED 1e-6`, `CNVRELAXED 1` | 62.6 | 41.0 | 23.1 | **20.4** | 1.5x | 1.8x | 2.0x |
+| SPE10 | the deck's: `MBTOL 1e-6` | 229.5 | 58.2 | 28.9 | **24.7** | 3.9x | 2.0x | 2.4x |
+| SPE10 | Flow's | 282.0 | 56.5 | 26.2 | **22.3** | 5.0x | 2.2x | 2.5x |
+| SPE10 | Flow's, `AMGKEEP 8` | | 47.9 | 21.4 | **18.1** | | 2.2x | 2.7x |
+| SPE10 | the deck's, `ONLINEPRIOR 1`, `LINTOL 1e-1`, `AMGKEEP 16` | | 38.2 | 22.1 | **18.7** | | 1.7x | 2.0x |
 
-![Run time with the same convergence rule in both simulators, on both GPUs](docs/equal_tolerance.png)
+![Run time of both simulators on each machine](docs/three_gpu_times.png)
 
-### From an RTX 6000 Ada to a GB200
+### From an RTX 6000 Ada to a GB200 and a VR NVL72
 
-The same source, decks and script ran on both machines, one GPU each, three rounds after a warm-up. The GB200 is 1.6 to
-1.8 times faster on Norne and 1.7 to 2.2 times on SPE10. The work bound by memory bandwidth gains most.
+The same source, decks and script ran on the three machines, one GPU each, three rounds after a warm-up. Over the RTX 6000 Ada
+the GB200 is 1.6 to 2.2 times faster and the VR NVL72 1.7 to 2.7 times. The VR NVL72 is 1.16 to 1.18 times faster than the
+GB200 on SPE10 and 1.09 to 1.13 times on Norne. Seconds on the Ada, GB200 and VR NVL72, with the gain of the VR NVL72 over the Ada:
 
-| Part of the run | Norne, Flow's rule: Ada, GB200 | Gain | SPE10, fastest setting: Ada, GB200 | Gain |
+| Part of the run | Norne, Flow's rule | Gain | SPE10, fastest setting | Gain |
 |---|---|---|---|---|
-| multigrid setup | 4.9 s, 2.8 s | 1.7x | 6.6 s, 5.3 s | 1.2x |
-| multigrid cycles | 12.8 s, 6.5 s | 2.0x | 8.8 s, 5.0 s | 1.8x |
-| block-Jacobi stage | 3.1 s, 1.5 s | 2.1x | 3.9 s, 1.0 s | **4.0x** |
-| operator and Krylov vectors | 8.4 s, 4.0 s | 2.1x | 9.2 s, 2.4 s | **3.8x** |
-| assembly | 3.8 s, 1.7 s | 2.2x | 4.7 s, 5.2 s | 0.9x |
-| properties, wells, tests, start-up | 7.2 s, 5.6 s | 1.3x | 4.6 s, 2.8 s | 1.6x |
-| output | 0.9 s, 1.0 s | 1.0x | 0.5 s, 0.5 s | 0.9x |
-| **whole run** | **41.0 s, 23.1 s** | **1.8x** | **38.2 s, 22.1 s** | **1.7x** |
+| multigrid setup | 4.9, 2.8, 2.5 | 1.9x | 6.6, 5.3, 4.8 | 1.4x |
+| multigrid cycles | 12.8, 6.5, 6.2 | 2.1x | 8.8, 5.0, 4.6 | 1.9x |
+| block-Jacobi stage | 3.1, 1.5, 1.4 | 2.1x | 3.9, 1.0, 1.0 | **3.9x** |
+| operator and Krylov vectors | 8.4, 4.0, 2.9 | **2.8x** | 9.2, 2.4, 2.0 | **4.7x** |
+| assembly | 3.8, 1.7, 1.4 | **2.8x** | 4.7, 5.2, 4.3 | 1.1x |
+| properties, wells, tests, start-up | 7.2, 5.6, 5.2 | 1.4x | 4.6, 2.8, 1.8 | 2.6x |
+| output | 0.9, 1.0, 0.7 | 1.3x | 0.5, 0.5, 0.3 | 1.3x |
+| **whole run** | **41.0, 23.1, 20.4** | **2.0x** | **38.2, 22.1, 18.7** | **2.0x** |
 
-![Seconds per phase on both GPUs, and their ratio](docs/gb200_gain.png)
+![Seconds per phase on the three GPUs, and the gain over the RTX 6000 Ada](docs/three_gpu_parts.png)
 
-![Where the time goes on the RTX 6000 Ada (top) and the GB200 (bottom)](docs/time_donuts.png)
+![Where the time goes on each GPU](docs/three_gpu_donuts.png)
+
+![Speed-up of whole runs over the RTX 6000 Ada](docs/three_gpu_speedup.png)
 
 - **Accuracy.** On SPE10 every producer rate agrees with Flow at R^2 >= 0.9992 at the deck's rule. With Flow's rule the
-  run takes only about 30 long substeps, and the lowest R^2 is 0.996.
+  run takes only about 30 long substeps, and the lowest R^2 is 0.996. The rates of the VR NVL72 agree with those of the
+  GB200 at R^2 >= 0.9999 on SPE10 and >= 0.999 on Norne with Flow's rule.
 - **`AMGKEEP n`** keeps the AmgX interpolation for `n` setups and recomputes only the coarse matrices. It saves about 20 %
   on SPE10. Leave it off on Norne, whose deck already reuses the whole hierarchy.
 - **Where the output goes matters.** These runs write to node memory (`/dev/shm`, or `/tmp` where that is a `tmpfs`). On a
@@ -477,8 +458,8 @@ LINESEARCH    0
 ```
 
 A linear tolerance of `1e-2` gives most of the speed: the time without output falls from 29.5 s at `1e-4` to 20.7 s, and
-an adaptive tolerance does no better (20.9 s). The per-well tables further down and the GB200 and VR72 times from the
-headline on are from version 1.2.
+an adaptive tolerance does no better (20.9 s). The studies further down, under
+"Earlier studies", are from version 1.2.
 
 ![R^2 of every Norne producer against OPM Flow, version 1.3, Flow's convergence rule](docs/norne_well_r2_v13.png)
 
@@ -496,53 +477,58 @@ measured before the two changes that shortened SPE10 further, so compare the rat
 
 ![SPE10 run time for each setting](docs/spe10_settings.png)
 
-## Headline
+### 100 million cells on four GPUs: FP32 against FP64 multigrid
 
-The published **Norne field deck**, 44,431 active cells over 3312 days and 247
-report steps, one GPU and one rank, with six solver arms run back to back on each
-machine. All numbers are **version 1.2** of the code: the coupled operator stored
-as 3x3 blocks with one index per block (`BLOCKSPMV 1`) and the Krylov tail
-replayed from CUDA graphs (`CUDAGRAPH 1`). Version 1.1 is the same code with scalar
-CSR and direct launches.
+`benchmark/big100m.sh NAME` runs a synthetic water flood of 1000 x 1000 x 100 cells with 256 wells for 100 days on four GPUs. Both
+precisions take the same 66 time steps. Means of two runs, which agree within 0.5 %:
 
-| Run | GB200 | VR72 | Over Flow, GB200 | Over Flow, VR72 |
-|---|---|---|---|---|
-| OPM Flow 2024.10 | 488.51 s | 243.88 s | | |
-| NVRS-CUDA (HYPRE BoomerAMG, FP32) | 71.51 s | 73.54 s | 6.83x | 3.32x |
-| NVRS-CUDA (Ginkgo, FP16) | 80.55 s | 50.02 s | 6.06x | 4.88x |
-| NVRS-CUDA (Ginkgo, FP32) | 70.42 s | 49.31 s | 6.94x | 4.95x |
-| NVRS-CUDA (Ginkgo FP16 + adaptive block-Jacobi) | 76.61 s | 57.27 s | 6.38x | 4.26x |
-| NVRS-CUDA (AmgX, FP32, native FP64 operator) | 43.19 s | 34.91 s | 11.31x | 6.99x |
-| **NVRS-CUDA (AmgX, FP32, default)** | **44.95 s** | **35.73 s** | **10.87x** | **6.83x** |
+| | GB200, FP64 | GB200, FP32 | Gain | VR NVL72, FP64 | VR NVL72, FP32 | Gain |
+|---|---|---|---|---|---|---|
+| **simulator time (s)** | 74.7 | **70.4** | 1.06x | 60.8 | **58.3** | 1.04x |
+| one multigrid cycle (ms) | 4.00 | 3.00 | 1.34x | 3.50 | 3.04 | 1.15x |
+| multigrid cycles | 2,283 | 2,268 | | 2,285 | 2,265 | |
+| peak memory of one GPU (GB) | 88.0 | 83.4 | | 86.3 | 81.7 | |
 
-That factor is against Flow on one rank with two host threads, and most of it is host work Flow does on two threads.
-Given the whole node, Flow is fastest with its CPU CPR solver on 16 ranks, and
-**the factor is 3.5x on GB200 and 2.5x on VR72** (NVRS median of three runs).
+![100 million cells: whole run, one multigrid cycle and seconds per phase](docs/big100_times.png)
 
-| Flow 2024.10 configuration | GB200 | NVRS faster by | VR72 | NVRS faster by |
-|---|---|---|---|---|
-| GPU ILU(0), 1 rank x 2 threads | 488.51 s | 10.45x | 243.88 s | 6.82x |
-| GPU ILU(0), every host thread | 348.95 s | 7.46x | 543.49 s | 15.2x |
-| **CPU CPR, 16 ranks (fastest)** | **165.62 s** | **3.54x** | **88.48 s** | **2.47x** |
+![100 million cells: where the time goes](docs/big100_donuts_wide.png)
 
-NVRS runs a looser material-balance tolerance than Flow (MB 3.5e-5 against
-1e-7); its exact discrete water balance closes to -0.68 %.
+The FP32 multigrid needs no extra iterations, and the pressures of the two runs agree within 0.18 psi. The gain is small because
+multigrid cycles are only an eighth of this run. The VR NVL72 node had no NCCL: its halo exchange went through MPI and took 10.0 s,
+against 1.6 s on the GB200. Install NCCL before building for more than one GPU; the build prints whether it was found. One GPU
+holds at most about 34 million cells, because the matrix is indexed with 32-bit integers.
 
-On GB200 the AmgX run takes 1,497 Newton iterations against Flow's 1,985, and
-each costs 30.0 ms against 246.1 ms. It rebuilds the AMG hierarchy 172 times at
-10.2 ms each and retries 3 of the 247 report steps; BoomerAMG takes 1,506 Newton
-iterations. On VR72 the AmgX run takes 1,571 Newton iterations at 22.7 ms each.
+## Earlier studies, version 1.2 (GB200 and VR72)
 
-Where the time goes on GB200, in seconds:
+These studies compare storage formats, precisions, multigrid libraries and GPU counts. They were run with version 1.2, so
+compare rows within a table and take run times from [Version 1.3 on Norne](#version-13-on-norne). VR72 is the VR NVL72.
 
-| Run | Total | Linear solve | of which AMG | Outside the solve |
-|---|---|---|---|---|
-| OPM Flow | 488.51 | 97.22 | n/a | 391.29 |
-| NVRS-CUDA (AmgX) | **44.95** | 23.60 | 14.56 | 21.36 |
-| NVRS-CUDA (HYPRE) | 71.51 | 49.91 | 34.12 | 21.61 |
-| NVRS-CUDA (Ginkgo FP16) | 80.55 | 56.30 | 41.52 | 24.24 |
+### Reports
 
-Under AmgX the run splits 38.2 % native FP32, 2.2 % emulated FP64 (the operator
+Open these in a browser after cloning, or from the Results tab of the interface.
+The repository browser does not render HTML files of this size.
+
+| Case | GB200 | VR72 |
+|---|---|---|
+| Norne | [report](results/GB200/compare_NORNE.html) | [report](results/VR72/compare_NORNE.html) |
+| SPE10 model 2 | [report](results/GB200/compare_SPE10.html) | [report](results/VR72/compare_SPE10.html) |
+| BENCH3P | [report](results/GB200/compare_BENCH3P.html) | [report](results/VR72/compare_BENCH3P.html) |
+| Size ladder, 1 to 4 GPUs | [study](results/GB200/backend_study/index.html) | [study](results/VR72/backend_study/index.html) |
+
+The timing, scaling and profile data behind them are beside each report, in
+[`results/`](results).
+
+![SPE10 flood, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/spe10_movie.gif)
+
+![Norne, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/norne_movie.gif)
+
+![BENCH3P, OPM Flow against NVRS-CUDA](full_reservoir_simulator/paper/figs/bench3p_movie.gif)
+
+---
+
+### Precision split
+
+On Norne under AmgX the run splits 38.2 % native FP32, 2.2 % emulated FP64 (the operator
 apply alone) and 59.6 % native FP64 (54.3 / 2.5 / 43.1 % under BoomerAMG).
 
 ![Precision split of the Norne run](full_reservoir_simulator/paper/figs/precision_pie.png)
@@ -573,10 +559,6 @@ unless marked as a single run; Newton and Krylov counts are GB200.
 | BoomerAMG, coarse grid 20,000 rows | AMGMAXCOARSE 20000, vs BoomerAMG 71.51 s (single run) | 87.35 | 1,723 / 136,274 | 73.39 | V-cycle 0.24 vs 0.44 ms but 1.87x Krylov |
 | **Time integration** | | | | | |
 | Flow's accepted substeps imposed | DTSEQFILE | 47.68 [47.23, 47.82] | 1,580 / 42,867 | 32.35 | Newton ratio to Flow 1.26 (1.33 unconstrained) |
-| **Reference (Flow 2024.10)** | | | | | |
-| (P) GPU ILU(0), 1 rank x 2 threads | two-thread configuration | 488.51 | 1,985 / 30,072 | 243.88 | NVRS 10.45x faster (VR72 6.82x) |
-| (G) GPU ILU(0), every host thread | 1 x 144 (VR72 1 x 352) | 348.95 | 1,985 | 543.49 | 7.46x; threads slow VR72 down |
-| (C) CPU CPR, best of 8/16/32 ranks | 16 ranks on both | 165.62 | 1,263 | 88.48 | 3.54x (VR72 2.47x) |
 | **Scaling, 1 to 4 GPUs** | | | | | |
 | 1 million cells | aggregation, NCCL, one imposed step sequence | 24.92 -> 27.22 | 683 -> 687 | 16.84 -> 25.67 | 0.92x (VR72 0.66x): too small to scale |
 | 5 million cells | as above | 104.68 -> 80.60 | 683 -> 685 | 69.16 -> 56.73 | 1.30x, 33% efficiency (VR72 1.22x) |
@@ -724,7 +706,7 @@ water balance closes to +6.2 % (GB200) and +6.6 % (VR72) against Flow's +3.8 %.
 
 ![Norne pressure and water saturation at three moments](full_reservoir_simulator/paper/figs/norne_evolution.png)
 
-### SPE10 model 2 against OPM Flow
+### SPE10 model 2: the rock and the flood
 
 1,122,000 cells, 1000 days, one Eclipse deck (`decks/SPE10_MATCHED.DATA`) read
 by both simulators, CPRW, `LINTOL 3e-2`, native FP64 operator, one GPU. OPM Flow
@@ -734,36 +716,10 @@ runs on the VR72 host (its GPU bridge needs block size 3 and SPE10 is two-phase)
 
 ![SPE10 porosity](full_reservoir_simulator/paper/figs/spe10_poro.png)
 
-| Run | GB200 | VR72 | Over Flow | Mean R^2 |
-|---|---|---|---|---|
-| OPM Flow 2024.10 (CPU) | n/r | 766.16 s | | reference |
-| NVRS-CUDA (HYPRE) | 99.22 s | 91.74 s | 8.37x | 0.999 |
-| **NVRS-CUDA (AmgX)** | **53.06 s** | **41.21 s** | **18.59x** | **0.999** |
-
-Recovery factor 21.1 % in both codes and the water balance closes exactly.
+Recovery factor 21.1 % in both codes, a mean well R^2 of 0.999, and the water balance closes exactly.
 AmgX needs 39.2 Krylov iterations per Newton step against BoomerAMG's 69.9.
 
 ![SPE10 flood, OPM Flow against NVRS-CUDA on VR72](full_reservoir_simulator/paper/figs/spe10_movie.gif)
-
-### Every model, every backend, both machines, one GPU
-
-![Wall clock by model, backend and GPU generation](full_reservoir_simulator/paper/figs/headline.png)
-
-| Model | Cells | Flow GB200 | HYPRE GB200 | Ginkgo GB200 | AmgX GB200 | Flow VR72 | HYPRE VR72 | Ginkgo VR72 | AmgX VR72 |
-|---|---|---|---|---|---|---|---|---|---|
-| Norne, field | 44,431 | 488.51 | 71.51 | 80.55 | **44.95** | 243.88 | 73.54 | 50.02 | **35.73** |
-| Bench3P | 4,800 | 9.25 | 3.00 | n/r | **0.89** | 5.32 | 3.44 | n/r | **0.95** |
-| SPE10 model 2 | 1,122,000 | n/r | 99.22 | n/r | **53.06** | 766.16 (CPU) | 91.74 | n/r | **41.21** |
-| Million | 1,000,000 | n/r | 26.23 | n/r | **21.17** | n/r | 19.94 | n/r | **14.87** |
-| Million-2M | 2,000,000 | n/r | 49.94 | n/r | **39.38** | n/r | 38.23 | n/r | **27.17** |
-| Million-4M | 4,000,000 | n/r | 81.87 | n/r | **77.67** | n/r | 60.97 | n/r | **52.33** |
-| Million-5M | 5,000,000 | n/r | 102.32 | n/r | **95.61** | n/r | 76.65 | n/r | **63.77** |
-
-Seconds, one GPU. AmgX is the fastest library on every model on both machines.
-Solid bars are GB200, hatched bars VR72; green AmgX, blue BoomerAMG, on Norne
-orange, violet and teal for the three Ginkgo arms (FP16 shown in the table), and
-dark olive for AmgX with a native FP64 operator. `n/r` marks an arm that was not
-run.
 
 ### Scaling across GPUs: AmgX against BoomerAMG, GB200 and VR72
 
@@ -797,7 +753,7 @@ it builds aggregates and the counts agree), and is still 2.1x to 2.7x cheaper pe
 Newton iteration.
 
 **VR72 against GB200.** AmgX gains 1.30x to 1.41x across the million-cell
-family, 1.29x on SPE10 and 1.26x on Norne; Bench3P, at 4,800 cells, is too small
+family; Bench3P, at 4,800 cells, is too small
 to gain. Keep the CUDA JIT cache enabled on VR72: the device reports a compute
 capability no released toolkit targets, so every kernel is compiled from PTX at
 load.
@@ -897,7 +853,7 @@ reservoir physics rather than a synthetic operator.
 The stage-1 multigrid is interchangeable: `LINSOLVER AMGX` (default) or `LINSOLVER HYPRE`. Only
 the multigrid changes; the FP64 FGMRES, the df64-emulated operator, the FP64 quasi-IMPES weights
 and the block-Jacobi second stage are identical, and both multigrids run FP32. On the Norne field
-deck AmgX is **1.60× faster** than BoomerAMG on one GB200 (44.95 s against 71.51 s) and 1.56× faster than the best Ginkgo arm (70.42 s), it is the faster backend on every model on both GB200
+deck AmgX is **1.60× faster** than BoomerAMG on one GB200 and 1.56× faster than the best Ginkgo arm, it is the faster backend on every model on both GB200
 and VR72, and it is the backend that keeps scaling past one GPU: at five million cells it reaches
 1.55× on four GB200 GPUs and 1.51× on four VR72 GPUs, where BoomerAMG sits at 1.06× and 0.81×.
 
@@ -912,7 +868,7 @@ half the Krylov count on heterogeneous rock), aggregation on several (the one th
   decomposition). The run banner states which and why.
 
 In the ablation they took SPE10 from **861 s to 342 s** on one GB200, a 2.52× speed-up
-over the out-of-the-box configuration. On the matched SPE10 deck (1000 days) SPE10 model 2 completes in **53.06 s** on one GB200 and **41.21 s** on one VR72 under AmgX, 18.5× faster than OPM Flow on the VR72 host, with a mean per-well R² of 0.999.
+over the out-of-the-box configuration. Version 1.3 completes the 1,000 days of SPE10 in **22.1 s** on one GB200 GPU and **18.7 s** on one VR NVL72 GPU.
 
 📘 **[`docs/manual.pdf`](docs/manual.pdf):
 the user reference manual**: every deck keyword with its admissible values and defaults,
@@ -1031,6 +987,31 @@ Both studies share the same problem setup and infrastructure:
 - **The mathematics in full:** [`full_reservoir_simulator/README.md`](full_reservoir_simulator/README.md).
 - **Verification against OPM Flow and profiling with Nsight:** [`benchmark/README.md`](full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/README.md).
 - **Tests:** [`tests/README.md`](full_reservoir_simulator/GPU_reservoir_simulator/cuda/tests/README.md).
+
+## Notation
+
+| Symbol | Meaning |
+|---|---|
+| α = w, o, g | phase: water, oil or gas |
+| p, Sα | pressure and saturation of phase α |
+| u | unknowns of a cell: pressure, water saturation and gas saturation or Rs |
+| ϕ, k | porosity and permeability (mD) |
+| kr, μ, ρ | relative permeability, viscosity, density |
+| λ, B | phase mobility and formation volume factor |
+| Rs, Rv | dissolved gas-oil and vaporised oil-gas ratio |
+| Tij | transmissibility between cells i and j |
+| R(u), J | discrete residual and its Jacobian |
+| δu | Newton update |
+| n, ν | index of the time step and of the Newton iteration |
+| η | linear tolerance of one Newton iteration |
+| Δt | length of a time step |
+| ν*, νmax | target and limit of Newton iterations per step |
+| θ, f | weights and inputs of the time-step model |
+| λ (learning) | forgetting factor of the online fits |
+| a, b | coefficients of the Newton prior |
+| FP64, FP32, df64 | 64-bit, 32-bit and paired 32-bit numbers |
+| MB, CNV | convergence tests: material balance and largest cell error |
+| R² | agreement with OPM Flow, one for a perfect match |
 
 ## Citation
 

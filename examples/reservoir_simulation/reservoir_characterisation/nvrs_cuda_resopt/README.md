@@ -92,17 +92,43 @@ and the forward model NVRS-CUDA are two different simulators.
 
 ![Norne permeability and porosity, turning](surrogate/docs_figs/norne/norne_rock.gif)
 
+### Notation
+
+| Symbol | Meaning |
+|---|---|
+| m | rock: permeability over its maximum, porosity, fault multipliers |
+| u | state of a cell: pressure and saturations |
+| q, y | well controls and well rates |
+| a1 ... a10 | anchors, the ten report steps the networks predict |
+| Gθ | surrogate of the states, with weights θ |
+| h | well model: from states to rates |
+| g, gθ | rock to rates: simulator and surrogate |
+| d, Nd | observed rates and their number |
+| CD | covariance of the data noise |
+| b, CM | mean and covariance of the surrogate's error |
+| C | total covariance, CD + CM |
+| τ | correlation time of the surrogate's error |
+| Ψ | half the squared misfit, weighted by C |
+| Ne | number of ensemble members (200) |
+| α | inflation of an update; one means a single full step |
+| ρcw | localisation between grid column c and well w |
+| k, ϕ | permeability (mD) and porosity |
+| R², SSIM | coefficient of determination; structural similarity of two maps |
+| misfit | mean squared error over the noise variance; near one is within the noise |
+| NPV | net present value of a well plan |
+
 ### Forward surrogate
 
 Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $`p`$, $`S_w`$, $`S_o`$ and $`S_g`$, advance the state between
 10 anchor report steps, $`u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)`$, with
 Fourier encodings $`\gamma`$ of the step length and the time. Training uses 100 NVRS-CUDA runs, 300 epochs and 60 more on the
-final runs, and always carries the black-oil residual $`R`$ and a near-well term:
+final runs, and always carries the black-oil residual $`R`$ and a near-well term. The last 60 epochs add a term $`\mathcal{L}_{\rm front}`$ on
+saturation jumps between neighbouring cells:
 
 ```math
 \mathcal{L}(\theta) = \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|^2
 + \lambda_{w} \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|_{\text{wells}}^2
-+ \lambda \sum_n \bigl\| R\bigl(\hat u_{n+1};\hat u_n\bigr)\bigr\|^2 .
++ \lambda \sum_n \bigl\| R\bigl(\hat u_{n+1};\hat u_n\bigr)\bigr\|^2 + \lambda_f \mathcal{L}_{\rm front} .
 ```
 
 Ten runs are held out. The movie shows one of them: NVRS-CUDA on top, the surrogate on its own predictions from

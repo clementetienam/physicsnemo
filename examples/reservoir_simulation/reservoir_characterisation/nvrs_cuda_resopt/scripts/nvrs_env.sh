@@ -22,6 +22,9 @@
 # RESOPT_HOME: inside this folder (gitignored), or ~/.resopt for a checkout on a Windows drive (WSL)
 _R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; case "$_R" in /mnt/*) _H="$HOME/.resopt" ;; *) _H="$_R/.resopt" ;; esac
 RESOPT_HOME="${RESOPT_HOME:-$_H}"; export RESOPT_HOME
+# A simulator already built in simulator/ (by nvrs.sh install) is used as it is, instead of a second build.
+_cu=full_reservoir_simulator/GPU_reservoir_simulator/cuda/nvrs_cuda
+if [[ -z "${RESOPT_NVRS_HOME:-}" && ! -x "$RESOPT_HOME/nvrs/$_cu" && -x "$_R/simulator/$_cu" ]]; then RESOPT_NVRS_HOME="$_R/simulator"; fi
 NVRS_HOME="${RESOPT_NVRS_HOME:-${RESOPT_NVRS_BUILD:-$RESOPT_HOME/nvrs}}"
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd: -)"; export PATH
 [[ -x /usr/local/cuda/bin/nvcc ]] && export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda

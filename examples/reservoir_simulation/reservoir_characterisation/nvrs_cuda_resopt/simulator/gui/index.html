@@ -195,15 +195,16 @@ iframe { width:100%; height:78vh; border:1px solid var(--line); border-radius:8p
 
 <section id="results">
   <h2>Results</h2>
-  <p>Measured on GB200 and VR72. Norne, 247 report steps, one GPU, against OPM Flow on one rank with two host threads.</p>
+  <p>Version 1.3, one GPU, medians of three runs. OPM Flow uses 16 processor cores and the same convergence rule.</p>
   <div class="card"><table>
-    <thead><tr><th>Run</th><th class="n">GB200</th><th class="n">VR72</th></tr></thead>
+    <thead><tr><th>Run, seconds</th><th class="n">OPM Flow</th><th class="n">RTX 6000 Ada</th><th class="n">GB200</th><th class="n">VR NVL72</th></tr></thead>
     <tbody>
-      <tr><td>OPM Flow, GPU ILU(0)</td><td class="n">488.51 s</td><td class="n">243.88 s</td></tr>
-      <tr><td>NVRS-CUDA, AmgX FP32</td><td class="n"><b>44.95 s</b></td><td class="n"><b>35.73 s</b></td></tr>
-      <tr><td>Factor</td><td class="n">10.87x</td><td class="n">6.83x</td></tr>
+      <tr><td>Norne, the deck's rule</td><td class="n">47.9</td><td class="n">18.9</td><td class="n">12.0</td><td class="n"><b>11.0</b></td></tr>
+      <tr><td>Norne, Flow's rule</td><td class="n">62.6</td><td class="n">41.0</td><td class="n">23.1</td><td class="n"><b>20.4</b></td></tr>
+      <tr><td>SPE10, Flow's rule</td><td class="n">282.0</td><td class="n">56.5</td><td class="n">26.2</td><td class="n"><b>22.3</b></td></tr>
+      <tr><td>SPE10, fastest setting</td><td class="n"></td><td class="n">38.2</td><td class="n">22.1</td><td class="n"><b>18.7</b></td></tr>
     </tbody></table>
-    <p class="sub">Given the whole node, Flow is fastest with its CPU CPR solver on 16 ranks and the factor is 3.5x on GB200 and 2.5x on VR72. The README gives every arm.</p>
+    <p class="sub">The README shows where the time goes on each GPU.</p>
   </div>
   <h2>SPE10 model 2</h2>
   <div class="media" id="spe10"></div>

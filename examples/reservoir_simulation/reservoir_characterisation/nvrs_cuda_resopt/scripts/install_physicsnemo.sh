@@ -32,9 +32,12 @@ command -v nvidia-smi >/dev/null || { echo "no NVIDIA GPU visible"; exit 1; }
 [[ -d "$VENV" ]] || python3 -m venv "$VENV"
 # shellcheck source=/dev/null
 source "$VENV/bin/activate"
-pip install -q --upgrade pip setuptools wheel "typing-extensions>=4.12.2"
+pip install -q --upgrade pip "setuptools<82" wheel "typing-extensions>=4.12.2"
 pip install -q Cython numpy
-python -c "import torch" 2>/dev/null || pip install -q --index-url "${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}" torch torchvision torchaudio
+TI="${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}"
+python -c "import torch" 2>/dev/null || pip install -q --index-url "$TI" torch torchvision
+# torchvision must come from the same index as torch: PyPI's build fails with "operator torchvision::nms does not exist"
+python -c "import torchvision" 2>/dev/null || pip install -q --force-reinstall --no-deps --index-url "$TI" torchvision
 python - <<'PY'
 import pathlib, site
 p = pathlib.Path(site.getsitepackages()[0]) / "transformer_engine" / "pytorch"

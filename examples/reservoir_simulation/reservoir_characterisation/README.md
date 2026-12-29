@@ -20,15 +20,15 @@ how they fit together and where to start.
 
 | Folder | What it is | Start here |
 |---|---|---|
-| [`reservoir_simulator/`](reservoir_simulator/) | **NVRS-CUDA**, the GPU simulator, and the two mixed-precision studies it grew from. Black-oil and compositional models on corner-point grids, a CPR preconditioner (AmgX, HYPRE or Ginkgo in FP32 inside an FP64 FGMRES), an optional Tensor Core Jacobian, an online learned timestep and Newton start, and an adaptive linear tolerance. This is version 1.3; its GB200 and VR72 benchmarks against OPM Flow on Norne and SPE10 were run with version 1.2. | [README](reservoir_simulator/README.md), [manual](reservoir_simulator/docs/manual.pdf) |
+| [`reservoir_simulator/`](reservoir_simulator/) | **NVRS-CUDA**, the GPU simulator, and the two mixed-precision studies it grew from. Black-oil and compositional models on corner-point grids, a CPR preconditioner (AmgX, HYPRE or Ginkgo in FP32 inside an FP64 FGMRES), an optional Tensor Core Jacobian, an online learned timestep and Newton start, and an adaptive linear tolerance. This is version 1.3; Norne takes 11.0 s and SPE10 18.7 s on one VR NVL72 GPU (12.0 and 22.1 s on a GB200). | [README](reservoir_simulator/README.md), [manual](reservoir_simulator/docs/manual.pdf) |
 | [`norne/`](norne/) | The **PhysicsNeMo Norne example**. A PINO/FNO surrogate of the black-oil equations with the physics loss always on, a Cluster-Classify-Regress mixture of experts for the well rates, and adaptive regularised ensemble Kalman inversion (aREKI) for permeability, porosity and fault multipliers. It holds the Norne deck and the labelled training tensors (Git LFS). | [README](norne/README.md), [theory](norne/papers/Theory_V2.pdf) |
 | [`nvrs_cuda_resopt/`](nvrs_cuda_resopt/) | **ResOpt**, one application for the whole loop, driven by a single YAML deck from the command line or a browser app. It carries version 1.3 of NVRS-CUDA under `simulator/` and a copy of the Norne surrogate under `surrogate/`, labels the surrogate with NVRS instead of OPM Flow, history matches with aREKI (ES-MDA, EnRML, IES2 and Bayesian samplers on request), and optimises well placement, completions and rates on NPV. | [README](nvrs_cuda_resopt/README.md), [ResOpt manual](nvrs_cuda_resopt/docs/NVRS_ResOpt_manual.pdf), [NVRS-CUDA manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) |
 
 In practice:
 
 - **There is one version of the simulator, 1.3, in two places.** `reservoir_simulator/` is the simulator on its own;
-  `nvrs_cuda_resopt/simulator/` is the same code inside ResOpt. The README of each compares an RTX 6000 Ada
-  with a GB200 on version 1.3; the VR72 and multi-GPU benchmarks were measured with version 1.2. One [manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) covers both folders.
+  `nvrs_cuda_resopt/simulator/` is the same code inside ResOpt. The README of each compares an RTX 6000 Ada,
+  a GB200 and a VR NVL72 on version 1.3; the multi-GPU benchmarks were measured with version 1.2. One [manual](nvrs_cuda_resopt/docs/NVRS_CUDA_manual.pdf) covers both folders.
 - **`norne` is the reference surrogate workflow.** `nvrs_cuda_resopt/surrogate/` runs the same code
   with NVRS-CUDA as the labelling simulator. `nvrs_cuda_resopt/scripts/get_surrogate_data.sh` copies
   the Norne training tensors and deck from `../norne` into it, so check out both folders together.
@@ -53,7 +53,7 @@ has to be chosen by hand.
 
 | To do this | Run |
 |---|---|
-| Build and run the simulator, or reproduce the GB200/VR72 benchmarks | `reservoir_simulator/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/nvrs.sh install` (see its README) |
+| Build and run the simulator, or reproduce the GB200 and VR NVL72 benchmarks | `reservoir_simulator/full_reservoir_simulator/GPU_reservoir_simulator/cuda/benchmark/nvrs.sh install` (see its README) |
 | Train the Norne surrogate and history match it | `norne/scripts/docker/startup.sh` |
 | Run the whole loop from one deck, or open the browser app | `nvrs_cuda_resopt/startup.sh` with `config/resopt.yaml` |
 

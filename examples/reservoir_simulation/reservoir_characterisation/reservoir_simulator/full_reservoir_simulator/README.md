@@ -594,7 +594,8 @@ path:
 A comparable nonlinear problem (264 and 239 Newton iterations) reached in a
 fifth of the Krylov iterations, so AmgX is a better preconditioner and not
 merely a cheaper one to build. On the Norne field deck the same ordering holds:
-71.51 s against 44.95 s, 1,506 against 1,497 Newton iterations, with Ginkgo's best arm between them at 70.42 s.
+AmgX is 1.6 times faster than BoomerAMG and than Ginkgo's best arm on one GB200 (version 1.2), at 1,497 against 1,506
+Newton iterations.
 
 The more consequential difference is what happens past one GPU. The full
 measured ladder, every run the deck's whole schedule, wall-clock seconds on
@@ -1210,8 +1211,7 @@ Each row below is a measured A/B against the row above it, on one GB200:
 | Classical PMIS hierarchy (§5.4) | 402.6 s | 2.14× |
 | **+ adaptive implicit (§3.4)** | **342.1 s** | **2.52×** |
 
-*That ablation was measured earlier on the 2000-day SPE10 configuration. On the matched SPE10 deck (1000 days, CPRW, one Eclipse deck read by both simulators) SPE10 model 2 completes in **53.06 s** on one GB200 and **41.21 s** on one VR72 under AmgX, 18.5x faster
-than OPM Flow on the VR72 host, with a mean per-well R^2 of 0.999.*
+*That ablation was measured earlier on the 2000-day SPE10 configuration. Version 1.3 completes the 1,000 days of SPE10 in 38.2 s on an RTX 6000 Ada, 22.1 s on one GB200 GPU and 18.7 s on one VR NVL72 GPU; with one convergence rule in both simulators the RTX 6000 Ada is 3.9 to 5.0 times faster than OPM Flow on 16 cores.*
 
 Both are now defaults, so a plain `mpirun -np 1 ./nvrs_cuda SPE10.DATA`
 produces the last row.
@@ -1434,15 +1434,13 @@ $1\ \mathrm{m^3}=6.28981077\ \mathrm{stb}$; gas rates use the standard-gas
 volume conversion rather than the liquid factor. Pressures and completion
 hydrostatic offsets are likewise converted exactly once at the parser boundary.
 
-| 247-step run, one GB200 | Wall time | Linear time | Fraction linear |
+| 247 steps, version 1.3, Flow's rule | Whole run | Linear solver | Fraction linear |
 |---|---:|---:|---:|
-| OPM Flow | 488.51 s | 97.22 s | 21% |
-| NVRS-AmgX | **44.95 s** | 23.60 s | 54% |
-| NVRS-Ginkgo FP16 | **80.55 s** | 56.30 s | 70% |
-| NVRS-HYPRE | **71.51 s** | 49.91 s | 70% |
+| RTX 6000 Ada | 41.0 s | 29.2 s | 71% |
+| GB200 | 23.1 s | 14.8 s | 64% |
+| VR NVL72 | **20.4 s** | 13.2 s | 65% |
 
-The physical curves of the solver arms are essentially coincident, so the
-differences between them are the multigrid alone. At 3260 days the implied water
+The physical curves are essentially the same for every multigrid library. At 3260 days the implied water
 injection is 664.8 M STB in Flow and 656.7 M STB in NVRS; cumulative oil is 425.07 M STB against Flow's 422.78 (0.54 %), and the field pressure RMS difference is 327 psi at 3260 days. In version 1.2, 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities, 21 on water cut and all 22 on gas rate; the
 per-producer table is at the top of this page.
 

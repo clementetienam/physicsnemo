@@ -47,10 +47,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # RESOPT_HOME: inside this folder (gitignored), or ~/.resopt for a checkout on a Windows drive (WSL)
 _R="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)"; case "$_R" in /mnt/*) _H="$HOME/.resopt" ;; *) _H="$_R/.resopt" ;; esac
 export RESOPT_HOME="${RESOPT_HOME:-$_H}"
+# A simulator already built in simulator/ (by nvrs.sh install) is used as it is, instead of a second build.
+_cu=full_reservoir_simulator/GPU_reservoir_simulator/cuda/nvrs_cuda
+if [[ -z "${RESOPT_NVRS_HOME:-}" && ! -x "$RESOPT_HOME/nvrs/$_cu" && -x "$ROOT/simulator/$_cu" ]]; then RESOPT_NVRS_HOME="$ROOT/simulator"; fi
 NVRS_HOME="${RESOPT_NVRS_HOME:-$RESOPT_HOME/nvrs}"
 CUDA_DIR="$NVRS_HOME/full_reservoir_simulator/GPU_reservoir_simulator/cuda"
 VENV="${RESOPT_VENV:-$ROOT/.venv}"
 TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}"
+# A container whose own python3 already has PyTorch and PhysicsNeMo is used as it is: no .venv is made.
+SYS=0; PYBIN="$VENV/bin/python"
+if [[ ! -e "$VENV" ]] && python3 -c "import torch, physicsnemo" >/dev/null 2>&1; then SYS=1; PYBIN="$(command -v python3)"; fi
 
 G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; C='\033[0;36m'; B='\033[1m'; N='\033[0m'
 ok()   { echo -e "${G}[OK]${N}    $*"; }
@@ -67,6 +73,7 @@ done
 part_python() {
   head_ "Python environment ($VENV)"
   command -v python3 >/dev/null || { err "python3 not found"; return 1; }
+  if [[ $SYS == 1 ]]; then ok "using this container's own Python ($PYBIN), which has PyTorch and PhysicsNeMo"; return 0; fi
   if [[ ! -f "$VENV/bin/activate" ]]; then
     python3 -m venv "$VENV" || { err "python3 -m venv failed (apt install python3-venv)"; return 1; }
   fi
@@ -74,7 +81,7 @@ part_python() {
   if "$VENV/bin/python" -c "import torch" 2>/dev/null; then
     ok "torch $("$VENV/bin/python" -c 'import torch; print(torch.__version__)') already installed"
   else
-    "$VENV/bin/pip" install -q torch --index-url "$TORCH_INDEX" || { err "torch install failed"; return 1; }
+    "$VENV/bin/pip" install -q torch torchvision --index-url "$TORCH_INDEX" || { err "torch install failed"; return 1; }
   fi
   "$VENV/bin/pip" install -q -r "$ROOT/requirements.txt" || { err "requirements install failed"; return 1; }
   ok "$("$VENV/bin/python" --version), packages from requirements.txt"
@@ -82,8 +89,22 @@ part_python() {
 
 part_surrogate() {
   head_ "PhysicsNeMo and the Norne surrogate's packages ($VENV)"
+  if [[ $SYS == 1 ]]; then
+    local miss; miss="$("$PYBIN" - <<'PY'
+import importlib.util as u
+P = {"hydra": "hydra-core", "omegaconf": "omegaconf", "gpytorch": "gpytorch", "sklearn": "scikit-learn", "xgboost": "xgboost", "mpslib": "scikit-mps",
+     "pyDOE": "pyDOE", "kneed": "kneed", "FyeldGenerator": "FyeldGenerator", "gstools": "gstools", "mlflow": "mlflow", "skimage": "scikit-image",
+     "openpyxl": "openpyxl", "joblib": "joblib", "pandas": "pandas", "scipy": "scipy", "matplotlib": "matplotlib", "PIL": "pillow", "cpuinfo": "py-cpuinfo",
+     "filelock": "filelock", "fastapi": "fastapi", "uvicorn": "uvicorn", "ruamel": "ruamel.yaml", "yaml": "pyyaml", "h5py": "h5py", "pyvista": "pyvista"}
+print(" ".join(p for m, p in P.items() if u.find_spec(m) is None))
+PY
+)"
+    if [[ -n "$miss" ]]; then "$PYBIN" -m pip install -q $miss || { err "could not add: $miss"; return 1; }; ok "added to the container's Python: $miss"
+    else ok "every package is already in the container's Python"; fi
+    return 0
+  fi
   [[ -f "$VENV/bin/activate" ]] || part_python || return 1
-  if "$VENV/bin/python" -c "import physicsnemo, hydra, gstools, mlflow" 2>/dev/null; then
+  if "$VENV/bin/python" -c "import torchvision, hydra, gstools, mlflow, mpslib; from physicsnemo.models.fno import FNO" >/dev/null 2>&1; then
     ok "physicsnemo $("$VENV/bin/python" -c 'import physicsnemo; print(physicsnemo.__version__)') already installed"
     return 0
   fi
@@ -92,6 +113,7 @@ part_surrogate() {
 
 part_nvrs() {
   head_ "NVRS-CUDA and solver stack ($NVRS_HOME)"
+  if [[ "$NVRS_HOME" == "$ROOT/simulator" && -x "$CUDA_DIR/nvrs_cuda" ]]; then ok "already built in simulator/, nothing to do"; return 0; fi
   bash "$ROOT/scripts/install_nvrs.sh"
 }
 
@@ -120,9 +142,9 @@ part_check() {
   done
   [[ -x "$CUDA_DIR/nvrs_cuda" ]] || rc=1
   [[ -s "$RESOPT_HOME/data/NORNE/NORNE_ATW2013.DATA" ]] && ok "Norne data" || { warn "Norne data missing (./install.sh data)"; rc=1; }
-  if [[ -x "$VENV/bin/python" ]]; then
-    "$VENV/bin/python" - <<'PY' || rc=1
-import importlib
+  if [[ -x "$PYBIN" ]]; then
+    "$PYBIN" - <<'PY' || rc=1
+import importlib.util
 miss = [m for m in ("torch", "numpy", "scipy", "sklearn", "fastapi", "ruamel.yaml", "physicsnemo", "hydra") if importlib.util.find_spec(m) is None]
 import torch
 print(f"\033[0;32m[OK]\033[0m    torch {torch.__version__}, CUDA {torch.cuda.is_available()}, {torch.cuda.device_count()} GPU(s)")

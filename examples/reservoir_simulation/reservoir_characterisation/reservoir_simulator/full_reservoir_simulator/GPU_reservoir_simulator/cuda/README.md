@@ -104,7 +104,7 @@ NGPU=1 ./scripts/run.sh decks/NORNE.DATA
 
 That gives corner-point geometry, 61 faults with the non-neighbour connections
 their throws create, region arrays, equilibration from each region's datum, and
-36 wells whose controls change across 247 dated report steps. In version 1.2 on one GB200, OPM Flow took **488.51 s**, NVRS-AmgX **44.95 s** (10.87× faster; 46.75 s and 10.45× as the median of three runs in a second session), NVRS-Ginkgo FP16 **80.55 s** (6.06×) and NVRS-HYPRE **71.51 s** (6.83× faster); on one VR72, 243.88 s, 35.73 s, 50.02 s and 73.54 s. Every producer's R^2 against Flow is in
+36 wells whose controls change across 247 dated report steps. With the deck's convergence rule the run takes **18.9 s** on an RTX 6000 Ada, **12.0 s** on one GB200 GPU and **11.0 s** on one VR NVL72 GPU; OPM Flow takes 47.9 s on 16 cores with the same rule. With Flow's own rule the times are 41.0, 23.1 and 20.4 s, against 62.6 s. Every producer's R^2 against Flow is in
 the table at the top of this page and in the manual.
 
 **The field deck's saturation functions are used, not the run deck's.**
@@ -212,7 +212,7 @@ configuration entirely.
 stage-1 pressure multigrid: the outer FP64 FGMRES, the df64-emulated operator,
 the FP64 quasi-IMPES weights and the `bs×bs` second stage are the same either
 way, and both multigrids run FP32, so the mixed-precision arrangement does not
-change with the backend. On the Norne field deck AmgX is **1.60× faster than BoomerAMG on one GB200** (44.95 s against 71.51 s), and on the controlled
+change with the backend. On the Norne field deck AmgX is **1.60× faster than BoomerAMG on one GB200** (version 1.2), and on the controlled
 4,800-cell `BENCH3P` it needs **1,279 Krylov iterations against 6,829** over a
 comparable nonlinear path (239 and 264 Newton iterations), so it is a better
 preconditioner and not merely a faster one. See
@@ -296,8 +296,7 @@ Measured on one GB200, each step an A/B against the one before it:
 | Classical PMIS hierarchy | 402.6 s | 2.14× |
 | **Classical + adaptive implicit** | **342.1 s** | **2.52×** |
 
-*That ablation was measured earlier on the 2000-day SPE10 configuration. On the matched SPE10 deck (1000 days, CPRW, one Eclipse deck read by both simulators) SPE10 model 2 completes in **53.06 s** on one GB200 and **41.21 s** on one VR72 under AmgX, 18.5x faster
-than OPM Flow on the VR72 host, with a mean per-well R^2 of 0.999.*
+*That ablation was measured earlier on the 2000-day SPE10 configuration. Version 1.3 completes the 1,000 days of SPE10 in 38.2 s on an RTX 6000 Ada, 22.1 s on one GB200 GPU and 18.7 s on one VR NVL72 GPU; with one convergence rule in both simulators the RTX 6000 Ada is 3.9 to 5.0 times faster than OPM Flow on 16 cores.*
 
 Both improvements are now defaults, so a plain single-GPU run gets the last
 row. The A/B tables behind them: including the candidates that *lost*
@@ -312,9 +311,9 @@ force the weaker aggregation hierarchy.
 
 Built and run on NVIDIA GB200 (`sm_100`) with both backends, at 1, 2 and 4
 GPUs, on grids from 4,800 to 5M cells, plus SPE10 model 2 at 1.12M cells, and
-on one VR72 GPU. Against OPM Flow 2024.10 using its own GPU linear solver on the
-same device and the same schedule, NVRS is **10.45× faster** on the Norne field deck (46.75 s, median of three runs, against 488.51 s), cumulative oil agrees to 0.54 %, and in that version 19 of the 22 producers match Flow at R^2 >= 0.70 on all four rate quantities. On SPE10 model 2 one VR72 is 18.5× faster than Flow on its host CPU, at a mean per-well
-R^2 of 0.999.
+on one VR72 GPU. Against OPM Flow 2024.10 on 16
+processor cores, with one convergence rule in both simulators, version 1.3 on an RTX 6000 Ada is 1.5 to 2.5 times faster on
+Norne and 3.9 to 5.0 times on SPE10. All 22 Norne producers match Flow at R^2 >= 0.70 on the oil, water and gas rates.
 
 Still open:
 

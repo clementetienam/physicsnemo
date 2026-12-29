@@ -607,7 +607,7 @@ The 4-GPU run improves the most in relative terms and is still slower than one
 GPU, which is the point of the section above: reuse removes most of the *cost*
 of the parallel coarsening but cannot create work that is not there. (The
 numbers in this table are the reuse A/B as it was measured, on the HYPRE
-backend before AmgX existed; the current headline against Flow is the 10.45× (median of three runs; 3.5× against Flow on the full node) on the Norne field deck at the top of this page, and the multi-GPU picture with AmgX is in
+backend before AmgX existed; the current times against Flow are at the top of this page, and the multi-GPU picture with AmgX is in
 [`backend_study/index.html`](../../../../../../reservoir_simulator/results/GB200/backend_study/index.html).)
 
 HYPRE has no option for this; there is no "reuse setup" flag in the BoomerAMG
@@ -757,8 +757,7 @@ Measured on one GB200, each row an A/B against the one above:
 | Classical PMIS hierarchy | 402.6 s | 2.14× |
 | **+ adaptive implicit** | **342.1 s** | **2.52×** |
 
-*That ablation was measured earlier on the 2000-day SPE10 configuration. On the matched SPE10 deck (1000 days, CPRW, one Eclipse deck read by both simulators) SPE10 model 2 completes in **53.06 s** on one GB200 and **41.21 s** on one VR72 under AmgX, 18.5x faster
-than OPM Flow on the VR72 host, with a mean per-well R^2 of 0.999.*
+*That ablation was measured earlier on the 2000-day SPE10 configuration. Version 1.3 completes the 1,000 days of SPE10 in 38.2 s on an RTX 6000 Ada, 22.1 s on one GB200 GPU and 18.7 s on one VR NVL72 GPU; with one convergence rule in both simulators the RTX 6000 Ada is 3.9 to 5.0 times faster than OPM Flow on 16 cores.*
 
 Both improvements are simulator defaults now, classical is selected
 automatically on one rank, and `AIM` is on, so a plain single-GPU run gets the
@@ -784,18 +783,13 @@ SKIP_OPM=1 ./run_norne.sh            # NVRS only, reusing existing Flow output
 python compare.py --case NORNE       # rebuild compare_NORNE.html alone
 ```
 
-| 247 report steps, one GPU | GB200 | VR72 |
-|---|---:|---:|
-| OPM Flow (`gpuistl`) | 488.51 s | 243.88 s |
-| NVRS-CUDA, AmgX | **44.95 s**: 10.87× faster than Flow | **35.73 s**: 6.83× |
-| NVRS-CUDA, AmgX, native FP64 operator | **43.19 s**: 11.31× | **34.91 s**: 6.99× |
-| NVRS-CUDA, Ginkgo FP16 | **80.55 s**: 6.06× faster than Flow | **50.02 s**: 4.88× |
-| NVRS-CUDA, Ginkgo FP32 | **70.42 s**: 6.94× | **49.31 s**: 4.95× |
-| NVRS-CUDA, Ginkgo FP16 + adaptive bJ | **76.61 s**: 6.38× | **57.27 s**: 4.26× |
-| NVRS-CUDA, HYPRE | **71.51 s**: 6.83× faster than Flow | **73.54 s**: 3.32× |
+| 247 report steps, AmgX, seconds | OPM Flow, 16 cores | RTX 6000 Ada | GB200 | VR NVL72 |
+|---|---:|---:|---:|---:|
+| the deck's convergence rule | 47.9 | 18.9 | 12.0 | **11.0** |
+| Flow's convergence rule | 62.6 | 41.0 | 23.1 | **20.4** |
 
-Version 1.2, from `compare_NORNE.html` in each machine's archive. The six NVRS arms overlay almost exactly in the physical plots, so
-the differences between them are the multigrid and nothing else.
+Version 1.3, medians of three runs (`timings.sh`). In version 1.2 AmgX was the fastest of the three multigrid libraries on
+Norne: 1.6 times faster than HYPRE and than Ginkgo on one GB200. The library changes the time and not the physical curves.
 
 `compare_NORNE.html` puts the two side by side: per-well WOPR, WWCT, WGOR and
 BHP on a 5×5 grid, one panel per producer, with OPM in red and every NVRS
