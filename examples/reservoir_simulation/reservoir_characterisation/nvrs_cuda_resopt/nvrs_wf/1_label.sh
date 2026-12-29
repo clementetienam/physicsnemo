@@ -26,6 +26,16 @@ banner "$NTRAIN NVRS-CUDA runs -> surrogate/data" "Norne: ~25 min for 110 on one
 SLOTS=""; for g in ${CUDA_VISIBLE_DEVICES//,/ }; do SLOTS="$SLOTS $g:$NVRS_PER_GPU"; done
 section "label"
 cd "$SRC"
+# a progress line every minute: the Python side prints only now and then while the simulations run
+MARK="$H/logs/.label_start"; touch "$MARK"
+( while sleep "${LABEL_PROGRESS_S:-60}"; do
+    logs=$(find "$R/surrogate/RUNS" -maxdepth 2 -name nvrs.log -newer "$MARK" 2>/dev/null || true)
+    [[ -n "$logs" ]] || continue
+    n=$(printf '%s\n' "$logs" | tr '\n' '\0' | xargs -0 grep -al 'simulation finished in' 2>/dev/null | wc -l || true)
+    say "  $(date +%T)  simulations finished: $n of $NTRAIN   running now: $(pgrep -xc nvrs_cuda || true)"
+    [[ "$n" -lt "$NTRAIN" ]] || break
+  done ) &
+PROG=$!; trap 'kill $PROG 2>/dev/null || true' EXIT
 unset NVRS_GPU                                                       # labelling spreads runs over NVRS_SLOTS instead
 run env NVRS_SLOTS="${SLOTS# }" NVRS_JOBS=$((NGPU * NVRS_PER_GPU)) NORNE_KEEP_RUNS=val \
     MASTER_ADDR=127.0.0.1 MASTER_PORT=${MASTER_PORT:-12355} TRITON_JIT=0 \
