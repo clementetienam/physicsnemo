@@ -35,6 +35,9 @@ if ! command -v python > /dev/null && command -v python3 > /dev/null; then   # i
   mkdir -p "$R/.resopt/bin" && ln -sf "$(command -v python3)" "$R/.resopt/bin/python" && export PATH="$R/.resopt/bin:$PATH"
 fi
 source "$R/scripts/nvrs_env.sh" > /dev/null 2>&1 || true            # NVRS_CUDA_DIR, MPI, solver libraries
+# On a Slurm node PhysicsNeMo would read SLURM_PROCID and wait for the other tasks of the job, which
+# never come: these stages are one process, or start their own processes with torchrun.
+unset SLURM_PROCID
 export CUDA_DEVICE_ORDER=PCI_BUS_ID MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1 MPLBACKEND=Agg
 export PYTHONPATH="$R:${PYTHONPATH:-}"                            # the resopt package, as startup.sh does
 NODE_GPUS=$(nvidia-smi -L | wc -l)
