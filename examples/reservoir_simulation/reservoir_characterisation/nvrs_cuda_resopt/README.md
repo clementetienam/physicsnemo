@@ -375,6 +375,24 @@ worth less than the plan made on the prior average at every time-step limit, by 
 forecast of the existing wells but not the choice of new ones. Compare plans on one GPU only; two GPU models take different
 substeps and shift a gain by about 100 M\$.
 
+**Searching over several rocks.** The search was repeated with the mean gain over four members of an ensemble as its objective, from three
+starting points each, and every plan was then run on ten other members of its ensemble and on the true rock (one time-step limit, one GPU).
+
+| plan made on | mean gain in the search (M\$) | mean on ten other members (M\$) | true rock (M\$) | members within the water limits |
+|---|---:|---:|---:|---:|
+| prior, 4 members, start 1 | 1,179 | 1,033 | 986 | 10 of 10 |
+| prior, 4 members, start 2 | -59 | -128 | -134 | 6 of 10 |
+| prior, 4 members, start 3 | 281 | 231 | 179 | 5 of 10 |
+| prior, average rock | 607 (that rock) | 518 | 518 | 9 of 10 |
+| matched, 4 members, start 1 | 1,283 | 943 | 902 | 9 of 10 |
+| matched, 4 members, start 2 | 789 | 728 | 354, breaks a limit | 8 of 10 |
+| matched, 4 members, start 3 | 523 | 280 | 258 | 4 of 10 |
+| matched, average rock | 495 (that rock) | 343 | 407 | 9 of 10 |
+
+The starting point of the search matters more than the match. Use several starts, and test the plan on members the search did not use.
+
+![Plans tested on ten other members and on the true rock](surrogate/docs_figs/norne/placement_robust.png)
+
 **The genetic search is needed.** With only its first generation of twelve plans, SLSQP on the rates (97 and 101 runs in all) found no plan
 within the water limits on the matched or the prior average, and its final plans lose 1,118 and 1,163 M\$ on the true rock at the
 10-day step limit.
