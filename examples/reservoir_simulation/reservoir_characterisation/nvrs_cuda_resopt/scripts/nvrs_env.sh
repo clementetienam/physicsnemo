@@ -34,5 +34,6 @@ for e in full_reservoir_simulator/Mixed_precision/hypre_env.sh full_reservoir_si
   [[ -f "$NVRS_HOME/$e" ]] && source "$NVRS_HOME/$e" >/dev/null 2>&1
 done
 [[ -x /usr/bin/mpicxx ]] && export MPICXX=/usr/bin/mpicxx
+unset SLURM_PROCID   # else PhysicsNeMo waits for other tasks of the Slurm job (torchrun sets its own ranks)
 export OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
 export NVRS_CUDA_DIR="$NVRS_HOME/full_reservoir_simulator/GPU_reservoir_simulator/cuda"

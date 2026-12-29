@@ -82,11 +82,12 @@ sed -e 's/\r$//' \
     "$RESOPT/decks/NORNE.DATA" > "$RUN/NVRS_$STEM.DATA"
 printf '\n%s\n' "${NVRS_EXTRA:-}" >> "$RUN/NVRS_$STEM.DATA"
 
+# --bind-to none: Open MPI ties a one-rank run to the first CPU core, so runs side by side would all share it
 export NVRS_AUTOPLOT=0
 # NVRS_PROGRESS=<seconds>: while the run goes, print its latest report step to stdout every that
 # many seconds (the HM sets 30, so its log shows the NVRS-CUDA check moving); 0 or unset: quiet as before
 if [[ "${NVRS_PROGRESS:-0}" =~ ^[0-9]+$ && "${NVRS_PROGRESS:-0}" -gt 0 ]]; then
-  CUDA_VISIBLE_DEVICES="$GPU" mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$OUT/nvrs.log" 2>&1 &
+  CUDA_VISIBLE_DEVICES="$GPU" mpirun --bind-to none -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$OUT/nvrs.log" 2>&1 &
   npid=$!
   while kill -0 "$npid" 2>/dev/null; do
     sleep "$NVRS_PROGRESS"
@@ -96,7 +97,7 @@ if [[ "${NVRS_PROGRESS:-0}" =~ ^[0-9]+$ && "${NVRS_PROGRESS:-0}" -gt 0 ]]; then
   done
   wait "$npid"; rc=$?
 else
-  CUDA_VISIBLE_DEVICES="$GPU" mpirun -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$OUT/nvrs.log" 2>&1
+  CUDA_VISIBLE_DEVICES="$GPU" mpirun --bind-to none -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$OUT/nvrs.log" 2>&1
   rc=$?
 fi
 [[ -n "$SLOT_FD" ]] && exec {SLOT_FD}>&-
