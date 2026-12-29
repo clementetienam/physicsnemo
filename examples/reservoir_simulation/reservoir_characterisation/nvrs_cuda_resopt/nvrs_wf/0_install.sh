@@ -26,6 +26,6 @@
 set -eo pipefail
 cd "$(dirname "$0")/.."
 echo "== install $(date)"
-echo "  \$ ./install.sh";       ./install.sh
+echo "  \$ ./install.sh"; bash ./install.sh
 echo "  \$ bash scripts/get_surrogate_data.sh"; bash scripts/get_surrogate_data.sh   # Norne deck + tensors from ../norne (Git LFS)
-echo "  \$ ./install.sh check"; ./install.sh check
+echo "  \$ ./install.sh check"; bash ./install.sh check

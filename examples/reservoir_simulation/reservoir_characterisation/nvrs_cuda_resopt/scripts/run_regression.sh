@@ -26,7 +26,7 @@ source "$HERE/nvrs_env.sh"
 DECK="${1:-NORNE}"; REPEATS="${2:-1}"; GPU="${3:-0}"
 OUT="$HERE/../runs/regression"; mkdir -p "$OUT"
 cd "$NVRS_BUILD_DIR"
-CUDA_VISIBLE_DEVICES="$GPU" NVRS_IN_CONTAINER=1 REPEATS="$REPEATS" ./run_compar_tensor_core.sh "$DECK"
+CUDA_VISIBLE_DEVICES="$GPU" NVRS_IN_CONTAINER=1 REPEATS="$REPEATS" bash ./run_compar_tensor_core.sh "$DECK"
 rc=$?
 cp -f "$NVRS_CUDA_DIR/benchmark/runs/amgx_compare/summary_${DECK}.txt" "$OUT/" 2>/dev/null
 cp -f "$NVRS_CUDA_DIR/benchmark/runs/amgx_compare/${DECK}"_*.log "$OUT/" 2>/dev/null

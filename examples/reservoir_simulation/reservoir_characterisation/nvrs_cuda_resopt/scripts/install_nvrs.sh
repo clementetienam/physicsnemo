@@ -86,7 +86,7 @@ if [[ $missing == 0 && -z "${SYNCED:-}" && -z "${FORCE:-}" ]]; then
   say "all binaries present in $CUDA_DIR"
 else
   say "benchmark/nvrs.sh install  (TENSORCORE=$TENSORCORE; resumes after a failure)"
-  ( cd "$CUDA_DIR/benchmark" && NVRS_IN_CONTAINER=1 TENSORCORE="$TENSORCORE" ./nvrs.sh install )
+  ( cd "$CUDA_DIR/benchmark" && NVRS_IN_CONTAINER=1 TENSORCORE="$TENSORCORE" bash ./nvrs.sh install )
 fi
 
 rc=0
