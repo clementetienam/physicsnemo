@@ -38,6 +38,9 @@ source "$R/scripts/nvrs_env.sh" > /dev/null 2>&1 || true            # NVRS_CUDA_
 # On a Slurm node PhysicsNeMo would read SLURM_PROCID and wait for the other tasks of the job, which
 # never come: these stages are one process, or start their own processes with torchrun.
 unset SLURM_PROCID
+# torch.compile builds a small helper with $CC; the HPC SDK's nvc refuses its flags, and the physics loss
+# would then run uncompiled (same numbers, slower)
+if command -v gcc > /dev/null; then export CC=gcc; command -v g++ > /dev/null && export CXX=g++; fi
 export CUDA_DEVICE_ORDER=PCI_BUS_ID MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1 MPLBACKEND=Agg
 export PYTHONPATH="$R:${PYTHONPATH:-}"                            # the resopt package, as startup.sh does
 NODE_GPUS=$(nvidia-smi -L | wc -l)
