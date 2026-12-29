@@ -244,6 +244,35 @@ repeated with NVRS-CUDA in place of the surrogate (200 prior runs, 101 min on on
 The simulator gives the better match. For one study, or several that share a prior and a schedule, use NVRS-CUDA directly. The
 surrogate repays its 25 min of simulation and 16 h of training after 2,000 to 4,500 new forecasts, for example in long sampler runs.
 
+**Training time on several GPUs.** The same training on a node of four GPUs (`--gpus 4`):
+
+| GPUs | 300 epochs | against one Ada |
+|---|---|---|
+| one RTX 6000 Ada | 14.5 h (about 16 h for the 360 epochs of the study) | 1.0 |
+| four VR NVL72 | 3 h 45 min | 3.9 times faster |
+| four GB200 | 3 h 10 min | 4.6 times faster |
+
+![Training time and break-even](surrogate/docs_figs/norne/training_time_gpus.png)
+
+The four-GPU times are projected from the speed of the running trainings. On VR NVL72 the physics loss ran uncompiled, because
+the PyTorch compiler does not support that GPU yet. Trained once on such a node and then used on the workstation, the surrogate
+repays after about 500 to 1,200 forecasts with four GB200 GPUs and 600 to 1,300 with four VR NVL72. This saves waiting time; it does not change the accuracy of the match.
+
+**When to use which.** Times are for the workstation. "After training" means 25 min of training runs and about 16 h of training
+on one Ada, or about 4 h on a four-GPU node.
+
+| Task | With NVRS-CUDA | With the surrogate | Better choice |
+|---|---|---|---|
+| One history match, 200 new runs | 101 min | 2 min, after training | **NVRS-CUDA** |
+| Several matches, same prior and schedule | 101 min once, runs shared | 2 min each, after training | **NVRS-CUDA** |
+| Many matches, each with 200 new runs | 45 to 101 min each | 2 min each, after training | **surrogate** from 10 to 22 matches; 3 to 7 if trained on four GPUs |
+| Long sampler, 28,000 runs | 4 to 10 days | 2.9 h, after training | **surrogate** |
+| Well placement, about 130 runs | 66 min | not used: a plan must be exact | **NVRS-CUDA** |
+| Final check of a model or a plan | 23 to 32 s per run | not exact enough | **NVRS-CUDA** |
+| Slower simulator, 1 h per run (estimate) | 1 h per run | 0.4 s, after 110 training runs | **surrogate** from about 130 runs |
+
+The sampler's simulator time is 28,000 runs of 13.6 to 31 s. The last row assumes the same training time and accuracy.
+
 **Prior and matched ensembles, case 2.** All 200 models before (green) and after (blue) the match, for the 22 producers.
 The data are red; the dotted line ends the matched period.
 
@@ -497,7 +526,7 @@ same as `bash nvrs_wf.sh train`.
 | Step | GPUs | Time for Norne on one RTX 6000 Ada |
 |---|---|---|
 | label | all, 3 NVRS runs per GPU | ~25 min |
-| train | all (torchrun) | ~175 s per epoch, up to 300 epochs |
+| train | all (torchrun) | ~175 s per epoch, up to 300 epochs (14.5 h); about 3 h 10 min on four GB200 |
 | metrics, compare, truedata | 1 | minutes |
 | wells | 1 | 1-2 h |
 | allsteps | 1 | ~15 min |

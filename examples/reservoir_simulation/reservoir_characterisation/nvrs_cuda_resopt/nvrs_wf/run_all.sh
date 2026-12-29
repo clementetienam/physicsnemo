@@ -39,7 +39,7 @@ for s in "${STAGES[@]}"; do
 done
 echo "   start at    : stage ${START:-1}"
 echo "   wall limit  : ${NORNE_WALL_H:-none} h (training)"
-echo "   budget      : Norne ~6-8 h on one Ada end to end (training ~4-5 h of it); less on 4 GPUs"
+echo "   budget      : Norne training up to ~15 h on one Ada, ~3-4 h on 4 GB200 or VR NVL72; the other steps a few hours"
 echo "   started     : $(date)"
 echo "=============================================================================="
 # training data on a /tmp that was emptied: simulate again rather than fail in training
