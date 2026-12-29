@@ -74,6 +74,8 @@ if [[ -z "${NORNE_WELL_HEAD_LAYOUT:-}" && -f "$WH" ]]; then
   export NORNE_WELL_HEAD_LAYOUT=$(python -c "import torch,sys; sd=torch.load(sys.argv[1], map_location='cuda'); print('perwell' if any(k.split('module.')[-1].startswith('inner.') for k in sd) else 'fixed')" "$WH" | tail -1)
 fi
 
+source "$R/nvrs_wf/storage.sh"                                       # where the large files go, and the check for room
+
 page() {     # page NAME: build runs/norne_wf/reports/NAME.html and say where it is
   ( cd "$H" && python section_reports.py "$1" >> "$LOG" 2>&1 ) || { say "  (page $1 not built: see $LOG)"; return 0; }
   say ""

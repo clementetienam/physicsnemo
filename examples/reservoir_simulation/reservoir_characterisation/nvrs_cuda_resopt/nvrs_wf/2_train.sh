@@ -33,6 +33,14 @@ export NORNE_MAX_STEPS=${NORNE_MAX_STEPS:-300} NORNE_PATIENCE=50 NORNE_MIN_DELTA
 export NORNE_CKPT_EVERY=5 NORNE_LOG_EVERY=1 NORNE_WALL_H=${NORNE_WALL_H:-0}
 banner "surrogate training on $NGPU GPU(s) ($([[ $NGPU -gt 1 ]] && echo torchrun DDP || echo single GPU)), up to $NORNE_MAX_STEPS epochs, wall limit ${NORNE_WALL_H} h (0 = none)" \
        "Norne: ~175 s per epoch on one Ada; divide by the GPU count"
+section "storage"
+storage_setup
+[[ -s "$R/surrogate/data/data_train.pkl.gz" && -s "$R/surrogate/data/conversions.mat" ]] || {
+  say "STOPPED: no training data in surrogate/data (never made, or on a /tmp that was emptied)."
+  say "  Make them first:  bash nvrs_wf.sh label train"; exit 1; }
+mkdir -p "$R/surrogate/MODELS/PINO"
+_gb=12; ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1 && _gb=3   # the networks: ~10 GB
+need_gb "$(cd "$R/surrogate/MODELS/PINO" && pwd -P)" $_gb "the trained networks"
 section "train"
 if ! ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1; then
   say "  no checkpoint: a fresh start (learned loss weights reset)"

@@ -348,6 +348,15 @@ if [[ -z "$MPI_PREFIX" ]]; then
   done
 fi
 
+# The repository's own hypre_env.sh finds this install by itself.  Writing over it would leave a local
+# change that makes a later "git pull" refuse, so it is kept.
+if [[ "$HYPRE_PREFIX" == "$PWD/hypre-install" ]] && grep -q '_hy_find' "$ENV_FILE" 2>/dev/null; then
+  echo "==> $ENV_FILE finds this install by itself: kept"
+  echo "==> next:"
+  echo "    source $ENV_FILE"
+  exit 0
+fi
+
 cat > "$ENV_FILE" <<EOF
 # source this before running HYPRE benchmarks
 export HYPRE_FP64_DIR="$HYPRE_PREFIX/fp64"

@@ -569,6 +569,9 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | Variable | Default | What it does |
 |---|---|---|
 | `NORNE_WALL_H` | off | stop training cleanly before this many hours; rerun to resume |
+| `NVRS_RUNS_DIR` | `auto` | where the simulations of `label` write (Norne: about 88 GB, deleted afterwards): the node's own `/tmp` when it has room, else the project folder; `project` or a folder to choose |
+| `NVRS_WORK` | off | a folder on another disk for the simulations, training data, held-out runs and trained networks (about 20 GB kept), when the project folder has a small quota. Under `/tmp` they are lost when the session ends |
+| `NVRS_SPACE_CHECK` | 1 | `label` and `train` stop at the start, with the fix, if their files would not fit; 0 skips the check |
 | `--gpus N` (or `NGPU`), `CUDA_VISIBLE_DEVICES` | every GPU | how many and which GPUs |
 | `NTRAIN`, `NVAL` | 110, 10 | members simulated for training; how many of them are held out |
 | `NORNE_MAX_STEPS` | 300 | maximum training epochs |

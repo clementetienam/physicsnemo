@@ -42,6 +42,10 @@ echo "   wall limit  : ${NORNE_WALL_H:-none} h (training)"
 echo "   budget      : Norne ~6-8 h on one Ada end to end (training ~4-5 h of it); less on 4 GPUs"
 echo "   started     : $(date)"
 echo "=============================================================================="
+# training data on a /tmp that was emptied: simulate again rather than fail in training
+if [[ -f "$D/.done/1_label" && ! -f "$D/.done/2_train" && ! -s "$D/../surrogate/data/conversions.mat" ]]; then
+  echo "== the training data are gone: stage 1 runs again"; rm -f "$D/.done/1_label"
+fi
 for s in "${STAGES[@]}"; do
   [[ ${s%%_*} -lt ${START:-1} || -f "$D/.done/$s" ]] && continue
   bash "$D/$s.sh"; rc=$?

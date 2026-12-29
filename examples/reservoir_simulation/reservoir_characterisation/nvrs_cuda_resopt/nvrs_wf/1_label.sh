@@ -24,6 +24,8 @@
 STAGE=label; source "$(dirname "$0")/env.sh"
 banner "$NTRAIN NVRS-CUDA runs -> surrogate/data" "Norne: ~25 min for 110 on one Ada, faster with more GPUs"
 SLOTS=""; for g in ${CUDA_VISIBLE_DEVICES//,/ }; do SLOTS="$SLOTS $g:$NVRS_PER_GPU"; done
+section "storage"
+storage_setup; runs_setup
 section "label"
 cd "$SRC"
 # a progress line every minute: the Python side prints only now and then while the simulations run
