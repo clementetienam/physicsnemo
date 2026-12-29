@@ -46,6 +46,8 @@ if ! ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1; then
   say "  no checkpoint: a fresh start (learned loss weights reset)"
   rm -f "$R/surrogate/MODELS/learned_loss_weights.pt"
 fi
+# enter=Yes loads the saved checkpoints (networks, optimisers, learning rate, epoch); with none it starts at epoch 1
+ARGS=${ARGS/custom.enter=No/custom.enter=Yes}
 cd "$SRC"
 if [[ $NGPU -gt 1 ]]; then
   run torchrun --standalone --nproc_per_node=$NGPU \
