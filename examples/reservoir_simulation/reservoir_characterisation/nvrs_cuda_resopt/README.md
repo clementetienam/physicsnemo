@@ -145,6 +145,21 @@ Pressure is the weak state (mean absolute error 8.5 bar). The error grows over t
 
 ![Accuracy of the four states over time](surrogate/docs_figs/norne/surrogate_time.png)
 
+#### With and without the physics loss
+
+Two trainings from the same random start, on the same 100 runs, for 100 epochs. The only difference is the black-oil residual in the
+loss. Mean R² on ten rocks that neither training saw:
+
+| | Pressure | Water sat. | Oil sat. | Gas sat. | Oil rate | Water rate | Gas rate |
+|---|---|---|---|---|---|---|---|
+| With the residual | 0.840 | 0.993 | 0.984 | 0.985 | 0.904 | 0.895 | 0.916 |
+| Without it | 0.842 | 0.994 | 0.985 | 0.985 | 0.902 | 0.894 | 0.916 |
+
+No value changes by more than 0.009 on any rock. With 100 simulated runs to learn from, the residual does not raise the accuracy. It is
+held to a small share of the loss (1.6 % at the end). This is one random start per setting.
+
+![Accuracy with and without the physics loss](surrogate/docs_figs/norne/physics_on_off.png)
+
 ### The hybrid forward model
 
 Thirteen well models turn states, or rock and controls, into rates. Each is scored per rate on the held-out runs, inside
