@@ -986,8 +986,10 @@ void Schedule::resolve(const CornerPointGrid& grid) {
           c.wi = c.cf;
         } else {
           const Real rw = (c.diameter > 0) ? 0.5 * c.diameter : 0.1;
+          // The well is open to the net thickness: NTG scales the vertical extent.
           c.wi = peaceman_wi(c.dir, grid.permx[a], grid.permy[a], grid.permz[a],
-                             grid.dx[a], grid.dy[a], grid.dz[a], rw, c.skin,
+                             grid.dx[a], grid.dy[a], grid.dz[a] * grid.ntg[a],
+                             rw, c.skin,
                              grid.units());
         }
         // NVRS_PRINT_WI=1: one line per distinct connection, for checking the

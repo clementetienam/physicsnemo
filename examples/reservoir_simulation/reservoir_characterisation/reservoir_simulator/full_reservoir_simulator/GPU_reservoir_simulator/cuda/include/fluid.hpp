@@ -400,11 +400,40 @@ __host__ __device__ inline Real inv_map_sat3(Real y, Real x1, Real x2,
                : inv_map_sat(y, x2, x3, t2, t3);
 }
 
+// Table coordinate at which the imbibition curve, of height `himb`, has the
+// value that the drainage curve, of height `hdrain`, has at coordinate y.  A
+// negative height means the table's own maximum.  `kr` is monotone in `x`,
+// rising for krg(Sg) and falling for krow(Sw).
+__host__ __device__ inline Real carlson_match(const Real* x, const Real* kr,
+                                              int n, Real y, Real hdrain,
+                                              Real himb, Real hmax) {
+  if (!x || !kr || n < 2 || !(hmax > (Real)1e-12)) return y;
+  const Real fd = hdrain >= 0 ? hdrain : hmax;
+  const Real fi = himb >= 0 ? himb : hmax;
+  if (fd == fi || !(fi > (Real)1e-12)) return y;
+  Real v, dv;
+  interp1(x, kr, n, y, v, dv);
+  v *= fd / fi;
+  const bool rising = kr[n - 1] >= kr[0];
+  int lo = 0, hi = n - 1;
+  if (rising ? v >= kr[hi] : v <= kr[hi]) return x[hi];
+  if (rising ? v <= kr[lo] : v >= kr[lo]) return x[lo];
+  while (hi - lo > 1) {
+    const int m = (lo + hi) / 2;
+    if (rising ? kr[m] <= v : kr[m] >= v) lo = m; else hi = m;
+  }
+  const Real d = kr[hi] - kr[lo];
+  return fabs(d) > (Real)1e-14 ? x[lo] + (v - kr[lo]) * (x[hi] - x[lo]) / d
+                               : x[lo];
+}
+
 // Carlson HYSTMOD=0 for the gas/oil non-wetting curve, matching OPM 2024.10:
 // use drainage until Sg reaches its historical maximum, then evaluate the
 // imbibition curve at a constant horizontal shift chosen to make krg
-// continuous at that reversal.  Because Norne's two SGOF value tables are
-// identical, matching krg is equivalent to matching their table coordinate.
+// continuous at that reversal.  Matching krg is matching the table coordinate
+// only when both curves have the same height.  A deck that sets KRG per cell
+// and leaves IKRG out does not have that: the imbibition curve keeps its
+// table's maximum, so the coordinate is found by value (carlson_match).
 // The shift is frozen with sg_hy during Newton, hence d(Sg_shifted)/dSg = 1.
 __host__ __device__ inline Real carlson_sg(Real Sg, Real sg_hy,
                                            const CellEnd& d,
@@ -422,6 +451,8 @@ __host__ __device__ inline Real carlson_sg(Real Sg, Real sg_hy,
     table_at_reversal =
         map_sat(sg_hy, d.sgcr, d.sgu, T.sg_cr, T.sg_up, &jd);
   }
+  table_at_reversal = carlson_match(T.sg, T.krg, T.nsg, table_at_reversal,
+                                    d.krg, i.krg, T.krg_max);
 
   Real imb_at_reversal;
   if (T.es.three_point) {
@@ -458,6 +489,8 @@ __host__ __device__ inline Real carlson_sw_ow(Real Sw_ow, Real sw_ow_hy,
         map_sat(sw_ow_hy, d.swl + d.sgl, (Real)1 - d.sowcr,
                 T.sw_lo + T.sg_lo, (Real)1 - T.so_wcr, &jd);
   }
+  table_at_reversal = carlson_match(T.sw, T.krow, T.nsw, table_at_reversal,
+                                    d.kro, i.kro, T.kro_max);
 
   Real imb_at_reversal;
   if (T.es.three_point) {
