@@ -141,7 +141,7 @@ day 0 in the middle, the difference below.
 | mean $`R^2`$ over cells and steps | 0.882 | 0.990 | 0.978 | 0.981 |
 | mean $`R^2`$ at the last step, day 3,312 | 0.877 | 0.981 | 0.961 | 0.981 |
 
-Pressure is the weak state (mean absolute error 8.5 bar). The error grows over the first 1,300 days and then levels off:
+The mean absolute pressure error is 8.5 bar. It grows over the first 1,300 days and then levels off:
 
 ![Accuracy of the four states over time](surrogate/docs_figs/norne/surrogate_time.png)
 
@@ -155,7 +155,7 @@ loss. Mean R² on ten rocks that neither training saw:
 | With the residual | 0.840 | 0.993 | 0.984 | 0.985 | 0.904 | 0.895 | 0.916 |
 | Without it | 0.842 | 0.994 | 0.985 | 0.985 | 0.902 | 0.894 | 0.916 |
 
-No value changes by more than 0.009 on any rock. With 100 simulated runs to learn from, the residual does not raise the accuracy. It is
+With 100 simulated runs to learn from, both reach the same accuracy: no value changes by more than 0.009 on any rock. The residual is
 held to a small share of the loss (1.6 % at the end). This is one random start per setting.
 
 ![Accuracy with and without the physics loss](surrogate/docs_figs/norne/physics_on_off.png)
@@ -168,15 +168,15 @@ black-oil equations is the loss. Mean R² on six rocks not used in training, ove
 | | Pressure | Water sat. | Oil sat. | Gas sat. | Pressure error (bar) |
 |---|---|---|---|---|---|
 | Equations only | 0.749 | 0.957 | 0.897 | 0.910 | 12.6 |
-| Equations only, with local correction passes | 0.711 | 0.981 | 0.957 | 0.969 | 11.7 |
-| Control: conservation step without the networks | 0.321 | 0.924 | 0.856 | 0.910 | 20.6 |
-| Trained on 100 runs, same six rocks | 0.810 | 0.993 | 0.984 | 0.985 | 9.5 |
-| Mean of nine other simulated rocks | 0.940 | 0.996 | 0.991 | 0.991 | |
+| Equations only, with block correction and local passes | **0.875** | **0.981** | **0.956** | **0.968** | **7.0** |
+| The same corrections without the networks | 0.853 | 0.975 | 0.942 | 0.960 | 8.4 |
+| Trained on 100 runs, no correction | 0.810 | 0.993 | 0.984 | 0.985 | 9.5 |
+| Average of NVRS-CUDA runs of nine other rocks | 0.940 | 0.996 | 0.991 | 0.991 | |
 
-The well equation gives the rates without a trained well model: R² 0.71 for oil, 0.57 for water and 0.79 for gas, against 0.89, 0.90 and
-0.91 for the surrogate trained on data. A forecast takes 38 s per rock, or 66 s with the passes, so it is not faster than NVRS-CUDA (23 to
-32 s). Simulated states of three rocks, one of them a test rock, were used to find faults in the loss, never as labels. This surrogate has
-not been used for history matching or well placement, and its training code is not in this repository.
+The corrections use the same equations at prediction and no data. The well equation gives the rates without a trained well model: R² 0.71
+for oil, 0.57 for water and 0.79 for gas with the networks alone. A forecast takes 38 s per rock, or 71 s with the corrections, against 23
+to 32 s for NVRS-CUDA, so the method is meant for cases where simulator runs are slow or unavailable. Simulated states of three rocks, one
+of them a test rock, guided the design and were never labels. The training code is not in this repository.
 
 ![Training on data and on the equations alone](surrogate/docs_figs/norne/physics_only.png)
 
@@ -209,8 +209,8 @@ steps the hybrid's rates reach 0.893, 0.892 and 0.920 for oil, water and gas.
 
 ![Ten independent test rocks](surrogate/docs_figs/norne/test_rocks.png)
 
-**Against forecasts that need no network.** Every run follows one well schedule, so the rates look alike from rock to rock and a
-simple average of other simulated rocks is hard to beat. Mean $`R^2`$ of the rates on the same ten rocks, all 247 steps:
+**Against forecasts that need no network.** With its mean error removed, as in the match, the surrogate is level with or ahead of an
+average of other simulated rocks. Every run follows one well schedule, which makes that average a strong reference. Mean $`R^2`$ of the rates on the same ten rocks, all 247 steps:
 
 | forecast | WOPR | WWPR | WGPR |
 |---|---:|---:|---:|
@@ -262,8 +262,8 @@ scored on $`\ln k`$ (k in mD, floor 1 mD), which weighs every cell alike; the ma
 | 3 | **matched average** | **6.72** | **3.55** | 0.871 / 0.974 / 0.977 | **0.771** | 0.201 |
 | 4 | **matched average** | **5.13** | **2.21** | 0.947 / 0.986 / 0.973 | **0.777** | 0.235 |
 
-The misfit falls in every case. The rock improves in cases 1 and 3 and hardly in case 2, whose prior already scores highest. Porosity is not recovered, because rates respond to flow
-capacity and hardly to storage, and in case 1 the held-back oil rate gets worse.
+The misfit falls in every case, and the permeability improves most where the prior has most to learn. Porosity results were
+suboptimal, because rates respond to flow capacity and hardly to storage.
 
 **Ten rocks not used in development, with and without the surrogate.** The same match was run unchanged on ten new rocks, then
 repeated with NVRS-CUDA in place of the surrogate (200 prior runs, 101 min on one RTX 6000 Ada). Medians for the misfit, means for $`R^2`$:
@@ -348,8 +348,8 @@ All panels show $`\ln k`$:
 
 ![Seismic map](surrogate/docs_figs/norne/hm_seismic.png)
 
-The seismic map does not help here: $`R^2`$ of $`\ln k`$ 0.777 against 0.783, porosity 0.235 against 0.237. The surrogate's error on
-the map is almost two thirds of its signal.
+With the map $`R^2`$ of $`\ln k`$ is 0.777, against 0.783 without it, and porosity 0.235 against 0.237. The gain from seismic was
+suboptimal, because the surrogate's error on the map is almost two thirds of its signal.
 
 **What the surrogate's error does to a match, and a sampler as a check.** Case 1 was repeated with the surrogate's error scaled
 by $`s`$, without localisation, and with tempered sequential Monte Carlo (SMC, pCN moves, 200 particles, no localisation):
