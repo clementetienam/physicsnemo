@@ -63,14 +63,13 @@ def ev(R,p,sw,sg,rs,h0,h1,h2,ut):
     f2=flow(R,p,qg,ut)[2]
     cw=torch.where(dw>=0,f1-fw,fw-f1).clamp(min=0)/e
     cg=torch.where(dg>=0,f2-ff,ff-f2).clamp(min=0)/e
-    u=((sw-F.a.swl)/(1-F.a.swl)).clamp(0,.9999)
+    u=((sw-F.a.swl)/F.a.span).clamp(0,.9999)
     j=torch.clamp(torch.searchsorted(F.pcx,u.contiguous(),right=True)-1,0,len(F.pcx)-2)
-    s=((F.pcy[j+1]-F.pcy[j])/(F.pcx[j+1]-F.pcx[j])).abs()/(1-F.a.swl)
+    s=((F.pcy[j+1]-F.pcy[j])/(F.pcx[j+1]-F.pcx[j])).abs()/F.a.span
     kc=R.T*l3[0]*(l3[1]+l3[2])/sum(l3).clamp(min=1e-6)*q['bw'][R.a]
     w=(1-sw).clamp(0,1)*R.pv
-    z=torch.zeros(R.n,dtype=p.dtype,device=p.device)
-    den=z.index_add(0,R.rid,w)
-    return A,(div(fw),div(fo),div(ff+fd)),cw,cg,dw>=0,dg>=0,kc,s,q,qw,qg,torch.stack([z.index_add(0,R.rid,w*v)/den for v in (p,q['rs'],q['rv'])]),fd
+    den=per_rock(R,w)
+    return A,(div(fw),div(fo),div(ff+fd)),cw,cg,dw>=0,dg>=0,kc,s,q,qw,qg,torch.stack([per_rock(R,w*v)/den for v in (p,q['rs'],q['rv'])]),fd
 
 evc=torch.compile(ev)
 

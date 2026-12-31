@@ -34,6 +34,8 @@ INNER=int(os.environ.get('INNER',1))
 
 
 def mk(m):
+    # a small grid holds fewer Fourier modes
+    m=[min(v,(n+kw['padding'])//2+k) for v,n,k in zip(m,(NZ,NX,NY),(0,0,1))]
     u=UFNOModel(NIN,dev,**{**kw,'modes':m}).to(dev)
     q=[q for q in u.modules() if isinstance(q,(torch.nn.Linear,torch.nn.Conv1d,torch.nn.Conv3d))][-1]
     torch.nn.init.zeros_(q.weight)
@@ -65,7 +67,7 @@ def fl(R,p,y):
     A hundredth of a bar of noise between neighbours is nothing for the pressure and a great deal for the flow"""
     if not (CLEAN and WF):
         return p,y[1],y[2],R.rsd
-    q=(p-R.EF).clamp(20,590)
+    q=(p-R.EF).clamp(PLO,PHI)
     return q,y[1],y[2],torch.where(y[2].detach()>1e-6,F.rssat(q),torch.minimum(R.rsd,F.rssat(q)))
 
 
@@ -113,7 +115,7 @@ def step(R,x,n,yk=None,k=0):
     rm=[e.pow(2).mean(1).sqrt().clamp(min=1e-7) for e in ef]
     ge=torch.zeros(3*NLV,R.n*NX*NY*NZ,device=dev)
     ge[:,R.idx]=torch.cat([e/v[:,None] for e,v in zip(ef,rm)] if k else [ef[0],ef[1]/.01,ef[2]/.01]).float().clamp(-10,10)
-    I=torch.cat([R.g0,ge.reshape(3*NLV,R.n,NZ,NX,NY).transpose(0,1),g.reshape(6,R.n,NZ,NX,NY).transpose(0,1),R.grid((x[0]-270)/60),R.grid(x[1]),R.grid(x[2]),R.grid(x[3]/120),one*dt/30,one*days[n+1]/days[-1]],1)
+    I=torch.cat([R.g0,ge.reshape(3*NLV,R.n,NZ,NX,NY).transpose(0,1),g.reshape(6,R.n,NZ,NX,NY).transpose(0,1),R.grid((x[0]-M.p_scale[0])/M.p_scale[1]),R.grid(x[1]),R.grid(x[2]),R.grid(x[3]/M.rs_scale),one*dt/30,one*days[n+1]/days[-1]],1)
     s=dt/30
     if NIT>1:
         I=torch.cat([R.grid((b[0]-x[0])/10),R.grid((b[1]-x[1])/.05),R.grid((b[2]-x[2])/.05),one*k/NIT,I],1)
@@ -121,7 +123,7 @@ def step(R,x,n,yk=None,k=0):
     o=[2*torch.tanh(R.cells(m(I).reshape(R.n,1,NZ,NX,NY)).double()/2) for m in NET]
     sk=[(q.skip[min(k,1)].double()[:,None]*e).sum(0) for q,e in zip(NET,ef)]
     P,W_=b[0]+ap*o[0]+sk[0],b[1]+aw*wide(o[1])+sk[1]
-    p=P.clamp(20,590)
+    p=P.clamp(PLO,PHI)
     X=flash(b,p,x[4])+ag*wide(o[2])+sk[2]
     sw=torch.minimum(torch.maximum(W_,F.a.swl*.999),torch.ones_like(W_))
     sg=torch.minimum(X.clamp(min=0),1-sw)
@@ -156,7 +158,7 @@ def conserve(R,x,y,n):
     if 1<FIX<4:
         equation_loss(R,x,ps(x,(p,)),n,'')
         r_,q_,qd,D=R.last[:4]
-        p=(p-(summed(R,r_,qd,m,nc)[0]/S(D)).clamp(-20,20)[m]).clamp(20,590)
+        p=(p-(summed(R,r_,qd,m,nc)[0]/S(D)).clamp(-20,20)[m]).clamp(PLO,PHI)
     X=torch.where(g>1e-6,g,((rs-F.rssat(y[0].detach()))/CX).clamp(max=0))
     st=lambda: (torch.minimum(X.clamp(min=0),1-w),(F.rssat(p)+CX*X.clamp(max=0)).clamp(min=0))
     for _ in range(FIT):
@@ -165,7 +167,7 @@ def conserve(R,x,y,n):
             g,rs=st()
             equation_loss(R,x,(p,w,g,rs),n,'')
             r_,q_,qd,D=R.last[:4]
-            p=(p-((held(R,r_,qd,m,nc)[1] if FIX>3 else summed(R,r_,qd,m,nc)[0])/S(D)).clamp(-20,20)[m]).clamp(20,590)
+            p=(p-((held(R,r_,qd,m,nc)[1] if FIX>3 else summed(R,r_,qd,m,nc)[0])/S(D)).clamp(-20,20)[m]).clamp(PLO,PHI)
         g,rs=st()
         equation_loss(R,x,(p,w,g,rs),n,'s')
         r_,q_,qd,D,_g,_a,dt=R.last
@@ -228,7 +230,7 @@ def main():
     names=names.split(',') if names else [f't{i:03d}' for i in range(NTR)]
     tr=[RockData(f'{H}/rocks/{n}') for n in names]
     nb=math.ceil(len(tr)/BS)
-    LAST=int(os.environ.get('HZ',247))
+    LAST=int(os.environ.get('HZ',M.steps))
     G0=int(os.environ.get('G0',24))
     GROW=float(os.environ.get('GROW',.4))
     hz=lambda e:min(LAST,int(G0+(LAST-G0)*min(1,e/max(1,GROW*EP))))
@@ -256,7 +258,7 @@ def main():
     for e in range(e0,EP):
         NET.train()
         te=time.time()
-        M=[]
+        epoch_means=[]
         PL=[]
         bad=0
         order=rng.permutation(len(tr))
@@ -289,13 +291,13 @@ def main():
                     sch.step()
                 cn=R.cnew if CAR else None
                 x=nxt(x,conserve(R,x,y,n) if FIX else y)
-                M.append([float(l.detach()),*m])
+                epoch_means.append([float(l.detach()),*m])
                 R.carry=cn
                 if m[NLV-1]>15:
                     print(f'RUNAWAY at epoch {e+1} step {n+1}: compartment out by {m[NLV-1]:.0f} bar, stopping',flush=True)
                     sys.exit(3)
-        M=np.mean(M,0)
-        print(f'epoch {e+1}/{EP} steps 1 to {h} (day {days[h]:.0f}) equation error {M[0]:.3f} (pressure {np.mean(PL,0)[0]:.2f}, water+gas {np.mean(PL,0)[1]:.2f}) | pressure form, cell to field (bar) '+' '.join(f'{v:.3f}' for v in M[1:1+NLV])+' | water '+' '.join(f'{v:.4f}' for v in M[1+NLV:1+2*NLV])+' | gas '+' '.join(f'{v:.4f}' for v in M[1+2*NLV:1+3*NLV])+f' | skipped {bad} | {time.time()-te:.1f} s, peak {torch.cuda.max_memory_allocated()/1e9:.1f} GB',flush=True)
+        epoch_means=np.mean(epoch_means,0)
+        print(f'epoch {e+1}/{EP} steps 1 to {h} (day {days[h]:.0f}) equation error {epoch_means[0]:.3f} (pressure {np.mean(PL,0)[0]:.2f}, water+gas {np.mean(PL,0)[1]:.2f}) | pressure form, cell to field (bar) '+' '.join(f'{v:.3f}' for v in epoch_means[1:1+NLV])+' | water '+' '.join(f'{v:.4f}' for v in epoch_means[1+NLV:1+2*NLV])+' | gas '+' '.join(f'{v:.4f}' for v in epoch_means[1+2*NLV:1+3*NLV])+f' | skipped {bad} | {time.time()-te:.1f} s, peak {torch.cuda.max_memory_allocated()/1e9:.1f} GB',flush=True)
         last=e+1>=min(EP,int(os.environ.get('STOP',EP))) or time.time()-t0>LIM
         if (e+1)%EV==0 or last:
             NET.eval()

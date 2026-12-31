@@ -18,7 +18,7 @@
 """The balance of a forecast step, with its arithmetic compiled into a few fused kernels."""
 import torch
 from fast_loss import *
-from balance import fluxes,accum,bal
+from balance import fluxes,accum,bal,per_rock
 import balance as eq3
 
 
@@ -28,9 +28,8 @@ def _core(R,p,sw,sg,rs,h0,h1,h2):
     A=accum(R,p,sw,sg,q)
     d,u,dph=fluxes(R,p,q)
     w=(1-sw).clamp(0,1)*R.pv
-    z=torch.zeros(R.n,dtype=p.dtype,device=p.device)
-    den=z.index_add(0,R.rid,w)
-    return q,A,d,u,dph,torch.stack([z.index_add(0,R.rid,w*v)/den for v in (p,q['rs'],q['rv'])])
+    den=per_rock(R,w)
+    return q,A,d,u,dph,torch.stack([per_rock(R,w*v)/den for v in (p,q['rs'],q['rv'])])
 
 
 def _deriv(R,p,sw,sg,rs,h0,h1,h2,q,A,dph):

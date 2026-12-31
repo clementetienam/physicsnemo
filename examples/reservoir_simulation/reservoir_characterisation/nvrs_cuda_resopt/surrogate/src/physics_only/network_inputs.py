@@ -44,8 +44,8 @@ def prep(R):
     R.wq=torch.cat([torch.log1p(10*Q.clamp(min=0)),torch.log1p((Q*d).cumsum(0)/100)],1).float()
     R.U=U
     x=start(R)
-    R.g0=torch.cat([R.stat,R.grid((x[0]-270)/60),R.grid(x[1]),R.grid(x[2]),R.grid(x[3]/120)],1)
+    R.g0=torch.cat([R.stat,R.grid((x[0]-M.p_scale[0])/M.p_scale[1]),R.grid(x[1]),R.grid(x[2]),R.grid(x[3]/M.rs_scale)],1)
     R.s0=x
     R.X0=torch.where(x[2]>1e-6,x[2],((x[3]-F.rssat(x[0]))/CX).clamp(max=0))
-    R.hg=x[2][None].repeat(10,1).float()
-    R.hw=(x[1]+x[2])[None].repeat(10,1).float()
+    R.hg=x[2][None].repeat(len(L)-1,1).float()
+    R.hw=(x[1]+x[2])[None].repeat(len(L)-1,1).float()

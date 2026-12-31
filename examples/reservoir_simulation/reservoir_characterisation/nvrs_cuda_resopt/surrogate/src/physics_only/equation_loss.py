@@ -33,7 +33,7 @@ CX=200.
 LEV=[(3,4,1),(6,7,3),(12,14,6),(99,199,99)]
 WL=[float(v) for v in os.environ.get('WLEV','1,1,1,1,1').split(',')]
 ZONE=int(os.environ.get('ZONE',1))
-ZLAY=int(os.environ.get('ZLAY',20))
+ZLAY=int(os.environ.get('ZLAY',M.weak_layer))
 NLV=5+ZONE
 assert len(SP_)==len(SSL)==len(WL)==NLV,'one tolerance and weight per level'
 JB=[int(v) for v in os.environ.get('JB','').split(',') if v]
@@ -70,7 +70,7 @@ def levels(R):
     i,j,rk=gi%NX,gi//NX%NY,R.rid.cpu().numpy()
     R.lev=[]
     for a,b,c in LEV:
-        u,v=np.unique((((rk*100+sg[kk_])*100+(kk_-s1[kk_])//c)*100+i//a)*200+j//b,return_inverse=True)
+        u,v=np.unique((((rk*NZ+sg[kk_])*NZ+(kk_-s1[kk_])//c)*NX+i//a)*NY+j//b,return_inverse=True)
         v=torch.as_tensor(v,device=dev)
         R.lev.append((v,len(u),(v[R.a]!=v[R.b])))
     if os.environ.get('COMP','1')=='1':
@@ -86,9 +86,9 @@ def layered(R,small=200):
         return R.lay
     c=R.lev[-1][0].cpu().numpy() if hasattr(R,'lev') else levels(R)[-1][0].cpu().numpy()
     g=seals(R)[0][np.asarray(R.K)]
-    z=c*100+g
+    z=c*NZ+g
     n=np.bincount(z)
-    last=np.array([z[(c==q)&(n[z]>=small)].max() if ((c==q)&(n[z]>=small)).any() else q*100 for q in range(c.max()+1)])
+    last=np.array([z[(c==q)&(n[z]>=small)].max() if ((c==q)&(n[z]>=small)).any() else q*NZ for q in range(c.max()+1)])
     z=np.where(n[z]<small,last[c],z)
     u,v=np.unique(z,return_inverse=True)
     R.lay=(torch.as_tensor(v,device=dev),len(u))

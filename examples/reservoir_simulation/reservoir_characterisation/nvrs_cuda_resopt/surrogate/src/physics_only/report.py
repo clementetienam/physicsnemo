@@ -29,31 +29,10 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import states  # noqa: E402
+from rates import well_rates  # noqa: E402
 
 OUT = sys.argv[1]
 IDS = [int(i) for i in sys.argv[2:]]
-
-
-def well_rates(name, data, m):
-    """rates per well name: (oil, water, gas) x report step x well"""
-    d = os.path.join(os.environ["EQ_WORK"], "rocks", name)
-    wells = open(d + "/r_wells.txt").read().split("DAYS")[0].split()
-    s = np.fromfile(d + "/r_sched.f64").reshape(-1, 15)
-    s = s[(s[:, 10] >= 0) & (s[:, 5] > 0) & (s[:, 12] > 0) & (s[:, 11] > 0)]
-    g = np.zeros((3, len(data["days"]), len(wells)))
-    for row in data["rows"]:
-        if row is None:
-            continue
-        n, rock, injector, *q = row
-        mine, order = rock == m, []
-        for y in s[s[:, 0] == n - 1]:
-            if (y[9] if y[2] > 0 else y[6:9].sum()) * y[13] > 0 and int(y[1]) not in order:
-                order.append(int(y[1]))
-        for j, w in enumerate(order):
-            if injector[mine][j] <= 0:
-                for p in range(3):
-                    g[p, n, w] = q[p][mine][j]
-    return wells, g
 
 
 def main():
@@ -64,8 +43,8 @@ def main():
         name = f"m{i:03d}"
         g, m = where[name]
         days = np.asarray(g["days"])
-        wells, q = well_rates(name, g, m)
-        z = np.load(glob.glob(f"{OUT}/walk_{name}_*.npz")[0])
+        wells, q = well_rates(os.path.join(os.environ["EQ_WORK"], "rocks", name), g, m)
+        z = np.load(glob.glob(f"{OUT}/walk_{name}.npz")[0])
         field = states.score(name, [z["p"], z["sw"], z["sg"]], z["steps"])
         truth = states.rates(i, days)
         rate = None

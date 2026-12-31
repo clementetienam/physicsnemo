@@ -469,6 +469,19 @@ custom:
   physics_only:                 # read when training_mode is "physics"; rocks are numbered from 0
     folder: "../MODELS/PHYSICS_ONLY"            # rock models, checkpoints, forecasts
     nvrs_runs: "../../runs/norne_wf/val_runs"   # finished NVRS-CUDA runs, only to score; none are needed
+    run_deck: "../../decks/NORNE.DATA"          # NVRS-CUDA run deck: gradients for the start, and what the field deck leaves out
+    decks: ""                   # another reservoir: complete field decks, one per rock (e.g. "../../my_field/rock*/FIELD.DATA");
+                                # empty: DECK above with the permeability, porosity and fault multipliers of the ensemble
+    field:                      # Norne's choices, which its trained networks need; null: derived from the deck
+      steps: [1, 24, 46, 58, 104, 115, 149, 193, 205, 247]   # report steps shown and stepped by the networks, the last one included
+      pressure_range: [20, 590] # bar
+      pressure_scale: [270, 60] # middle and spread of the network inputs: pressure (bar), depth (m), dissolved gas (sm3/sm3)
+      depth_scale: [2650, 150]
+      gas_scale: 120
+      step_tolerance: 0         # 0: one step per report step. null: steps are repeated shorter until the balances close (1e-4 of the
+                                # fluid in place), needed where report steps are long or the start is violent;
+                                # the solver then forecasts alone, without the networks' first guess
+      weak_layer: 20            # first layer (from 0) below a weak vertical connection, balanced by itself
     batch: 4                    # rocks trained together (18 GB on the GPU)
     check_rocks: ""             # rocks scored after every epoch where a run exists, never trained on (e.g. "94-95")
     test_rocks: "94-99"         # rocks to forecast

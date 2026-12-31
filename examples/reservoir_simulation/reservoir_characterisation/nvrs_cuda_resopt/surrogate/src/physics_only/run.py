@@ -25,7 +25,9 @@
 train.py and inference.py call it when `custom.training_mode` is "physics".
 """
 import argparse
+import glob
 import gzip
+import json
 import os
 import pickle
 import subprocess
@@ -44,7 +46,7 @@ CUDA_SRC = SURROGATE.parent / "simulator/full_reservoir_simulator/GPU_reservoir_
 LOSS = dict(RB="3", CLEAN="1", WF="30", SF=".1", LAG="1", NIT="2", JB="1,2", JH="1", WJ="15", SJ=".3", WLEV="5,3,1,1,15,15",
             SP=".005,.005,.01,.02,.3,.3", SSL=".005,.005,.003,.002,.001,.0003", WNW="1", SSAT=".005", SKI="0")
 FIRST_YEAR = dict(G0="24", HZ="24", INNER="2", PCT=".2", LRSK="1e-2")
-FULL = dict(HZ="247", GROW=".35", INNER="1", PCT=".1", LRSK="1e-3")
+FULL = dict(GROW=".35", INNER="1", PCT=".1", LRSK="1e-3")
 # how water, oil and gas are balanced in every closed part of the field after a step
 BALANCE = {"water_gas": dict(), "volume": dict(VS="1000000", FIX="4", FIT="1"), "room": dict(VS="1000000", FIX="5", FIT="1")}
 
@@ -76,55 +78,81 @@ def ensemble(cfg):
 def exporter(work):
     """The simulator's own grid and schedule reader as a small program (plain C++, no GPU)."""
     exe, src = work / "export_model", CUDA_SRC / "tools/export_model.cpp"
-    if not exe.is_file() or exe.stat().st_mtime < src.stat().st_mtime:
+    parts = [str(CUDA_SRC / f"src/{p}.cpp") for p in ("cpgrid", "schedule", "equil", "pvt_tables", "deck")]
+    cuda = os.environ.get("CUDA_HOME") or "/usr/local/cuda"        # only for its header files
+    if not exe.is_file() or exe.stat().st_mtime < max(os.path.getmtime(f) for f in (src, *parts)):
         print("  compiling", src.name, flush=True)
-        subprocess.run(["g++", "-O2", "-std=c++17", f"-I{CUDA_SRC / 'include'}", str(src), str(CUDA_SRC / "src/cpgrid.cpp"),
-                        str(CUDA_SRC / "src/schedule.cpp"), "-o", str(exe)], check=True)
+        subprocess.run(["g++", "-O2", "-std=c++17", f"-I{CUDA_SRC / 'include'}", f"-I{cuda}/include", str(src), *parts,
+                        "-o", str(exe)], check=True)
     return exe
+
+
+def is_fault(s):
+    try:
+        return len(s) == 3 and s[2] == "/" and float(s[1]) >= 0
+    except ValueError:
+        return False
+
+
+def write_rock(cfg, exe, d, perm, poro, fault, lines):
+    """the deck with this permeability, porosity and these fault multipliers in folder d, and what the reader makes of it"""
+    d.mkdir(parents=True, exist_ok=True)
+    own = {"permx.dat": ("PERMX", perm), "porosity.dat": ("PORO", poro)}
+    for f in Path(cfg["deck_dir"]).iterdir():
+        if f.suffix.lower() in (".prop", ".inc", ".grdecl", ".sch", ".dat", ".data") and f.name not in (*own, cfg["fault_file"]) \
+                and not os.path.lexists(d / f.name):
+            os.symlink(f.resolve(), d / f.name)
+    for f, (key, v) in own.items():
+        (d / f).write_text(key + "\n" + "\n".join("%.9g" % x for x in v) + "\n/\n")
+    k, out = 0, []
+    for line in lines:
+        s = line.split()
+        if is_fault(s):
+            s[1] = repr(float(fault[k]))
+            k += 1
+            line = " ".join(s)
+        out.append(line)
+    if k != len(fault):
+        raise RuntimeError(f"{cfg['fault_file']} lists {k} faults, the rocks have {len(fault)}")
+    (d / cfg["fault_file"]).write_text("\n".join(out))
+    export(exe, d, cfg["deck"], cfg["run_deck"])
+
+
+def export(exe, d, deck, run_deck):
+    r = subprocess.run([str(exe), str(d / deck), str(d / "r"), "s", str(run_deck)], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"{d.name}: {(r.stderr or r.stdout)[-400:]}")
 
 
 def make_rocks(cfg, work, ids):
     """One folder per rock: the deck with its permeability, porosity and fault multipliers, and the exported cells,
     connections, wells and schedule."""
-    todo = [i for i in ids if not (work / f"rocks/m{i:03d}/r_sched.f64").is_file()]
+    exe = exporter(work)
+
+    def current(i):          # exported, and by the present reader
+        f = work / f"rocks/m{i:03d}/r_sched.f64"
+        return f.is_file() and f.stat().st_mtime >= exe.stat().st_mtime
+
+    todo = [i for i in ids if not current(i)]
     if not todo:
+        return
+    if cfg.get("decks"):     # complete decks, one per rock
+        decks = sorted(glob.glob(str((HERE.parent / cfg["decks"]).resolve())))
+        if max(todo) >= len(decks):
+            sys.exit(f"rock {max(todo)} asked for, but physics_only.decks finds {len(decks)} decks (numbered from 0)")
+        for i in todo:
+            d = work / f"rocks/m{i:03d}"
+            d.mkdir(parents=True, exist_ok=True)
+            export(exe, d, decks[i], cfg["run_deck"])
         return
     (perm, poro, fault), origin = ensemble(cfg)
     if max(todo) >= perm.shape[1]:
         sys.exit(f"rock {max(todo)} asked for, but {origin} holds {perm.shape[1]} rocks (numbered from 0)")
-    deck, exe = Path(cfg["deck_dir"]), exporter(work)
+    deck = Path(cfg["deck_dir"])
     lines = (deck / cfg["fault_file"]).read_text().split("\n")
 
-    def is_fault(s):
-        try:
-            return len(s) == 3 and s[2] == "/" and float(s[1]) >= 0
-        except ValueError:
-            return False
-
     def one(i):
-        d = work / f"rocks/m{i:03d}"
-        d.mkdir(parents=True, exist_ok=True)
-        own = {"permx.dat": ("PERMX", perm[:, i]), "porosity.dat": ("PORO", poro[:, i])}
-        for f in deck.iterdir():
-            if f.suffix.lower() in (".prop", ".inc", ".grdecl", ".sch", ".dat", ".data") and f.name not in (*own, cfg["fault_file"]) \
-                    and not os.path.lexists(d / f.name):
-                os.symlink(f.resolve(), d / f.name)
-        for f, (key, v) in own.items():
-            (d / f).write_text(key + "\n" + "\n".join("%.9g" % x for x in v) + "\n/\n")
-        k, out = 0, []
-        for line in lines:
-            s = line.split()
-            if is_fault(s):
-                s[1] = repr(float(fault[k, i]))
-                k += 1
-                line = " ".join(s)
-            out.append(line)
-        if k != fault.shape[0]:
-            raise RuntimeError(f"{cfg['fault_file']} lists {k} faults, the rocks have {fault.shape[0]}")
-        (d / cfg["fault_file"]).write_text("\n".join(out))
-        r = subprocess.run([str(exe), str(d / cfg["deck"]), str(d / "r"), "s"], capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError(f"rock {i}: {(r.stderr or r.stdout)[-400:]}")
+        write_rock(cfg, exe, work / f"rocks/m{i:03d}", perm[:, i], poro[:, i], fault[:, i], lines)
 
     print(f"  {len(todo)} rocks from {origin}", flush=True)
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as ex:
@@ -169,19 +197,23 @@ def train(cfg, base, work):
     return True
 
 
+def compile_kernels():
+    lib = HERE / "libkernels.so"
+    if not lib.is_file() or lib.stat().st_mtime < (HERE / "kernels.cu").stat().st_mtime:
+        nvcc = os.environ.get("NVCC") or "nvcc"
+        subprocess.run([nvcc, "-O3", "-std=c++17", "--shared", "-Xcompiler", "-fPIC", str(HERE / "kernels.cu"), "-o", str(lib)], check=True)
+
+
 def forecast(cfg, base, work, networks=True):
     """States and well rates of the test rocks, and the page."""
     ids, out = members(cfg["test_rocks"]), work / "forecast"
     ck = Path(cfg["weights"]) if cfg.get("weights") else work / "checkpoints" / list(cfg["stages"])[-1] / "last.pth"
     if networks and not ck.is_file():
         sys.exit(f"no trained networks in {ck}: run the training first")
-    lib = HERE / "libkernels.so"
-    if not lib.is_file() or lib.stat().st_mtime < (HERE / "kernels.cu").stat().st_mtime:
-        nvcc = os.environ.get("NVCC") or "nvcc"
-        subprocess.run([nvcc, "-O3", "-std=c++17", "--shared", "-Xcompiler", "-fPIC", str(HERE / "kernels.cu"), "-o", str(lib)], check=True)
+    compile_kernels()
     n = int(cfg["forecast_batch"])
     groups = "/".join(names(ids[i:i + n]) for i in range(0, len(ids), n))
-    if call("forecast_equations.py", {**base, **LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "HZ": 247, "CK": ck, "OUT": out, "GROUPS_": groups,
+    if call("forecast_equations.py", {**base, **LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "CK": ck, "OUT": out, "GROUPS_": groups,
                                       "NONET": int(not networks)}, out):
         sys.exit("the forecast failed")
     if call("report.py", base, out, *ids):
@@ -220,9 +252,10 @@ def main():
     cfg = custom["physics_only"]
     root = lambda p: (HERE.parent / p).resolve()  # noqa: E731   (paths in the yaml start from surrogate/src)
     cfg["deck_dir"], cfg["deck"], cfg["fault_file"] = str(root(custom["DECK"]).parent), Path(custom["DECK"]).name, custom["FAULT_INCLUDE"]
+    cfg["run_deck"] = root(cfg["run_deck"])
     work = root(cfg["folder"])
     work.mkdir(parents=True, exist_ok=True)
-    base = {"EQ_WORK": work, "EQ_DECK_DIR": cfg["deck_dir"], "EQ_TRUTH": root(cfg["nvrs_runs"]), "PYTHONUNBUFFERED": 1, "NORNE_GRAD_CKPT": 1}
+    base = {"EQ_WORK": work, "EQ_DECK_DIR": cfg["deck_dir"], "EQ_TRUTH": root(cfg["nvrs_runs"]), "EQ_FIELD": json.dumps(cfg.get("field") or {}), "PYTHONUNBUFFERED": 1, "NORNE_GRAD_CKPT": 1}
     ids = members(cfg["test_rocks"]) if a.what == "forecast" else \
         sorted({i for st in cfg["stages"].values() for i in members(st["rocks"])} | {*members(cfg.get("check_rocks") or ""), *members(cfg["test_rocks"])})
     make_rocks(cfg, work, ids)

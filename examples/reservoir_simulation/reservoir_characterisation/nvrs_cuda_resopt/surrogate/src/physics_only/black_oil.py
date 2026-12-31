@@ -15,34 +15,28 @@
 # limitations under the License.
 #
 # Author: Clement Etienam
-"""The discrete three-phase black-oil equations of Norne on the simulator's own connection list (metric units, PyTorch).
+"""The discrete three-phase black-oil equations on the simulator's own connection list (metric units, PyTorch).
 
-Inputs: the exported rock (cells, connections, schedule) and the fluid and relative-permeability tables of the deck."""
+Inputs: what the simulator's reader makes of the deck (cells, connections, schedule, fluids, rock curves); model.py."""
 import os, sys, copy, numpy as np, torch
 from pathlib import Path
 # rocks and checkpoints (set by run.py)
 WORK=os.environ['EQ_WORK']
 SRC=str(Path(__file__).resolve().parents[1])
 sys.path.insert(0,SRC)
-from utils.well_analytic import AnalyticWells
-import inspect,textwrap,utils.well_analytic as _wa
-
-
-def _by_value():
-    """gas trapping (carlson by value): the imbibition curve keeps the table's height while KRG differs per cell, so the reversal is matched on krg, not on the table coordinate"""
-    t=textwrap.dedent(inspect.getsource(AnalyticWells.relperm))
-    a='        imb = inv3(tab, i_["sgcr"]'
-    a=a[4:]
-    assert t.count(a)==1
-    t=t.replace(a,'    tab = self._interp(self._interp(tab, T["sg"], T["krg"]) * self.krg_e / T["krg"][-1], T["krg"], T["sg"])\n'+a)
-    ns=dict(vars(_wa))
-    exec(t,ns)
-    AnalyticWells.relperm=ns['relperm']
-
-_by_value()
-from forward.tpfa_residual import _keyword_records
+from model import Model
+from rock_curves import Curves
 G=9.80665e-5
-RHO=(859.5,1033.0,0.854)
+_first=sorted(Path(WORK,'rocks').glob('*/r_model.json'))
+if not _first:
+    sys.exit(f'no exported rocks in {WORK}/rocks: run physics_only/run.py rocks')
+ROCK0=str(_first[0])[:-len('_model.json')]
+M=Model(ROCK0)
+RHO=tuple(M.m['density'])
+PROCK,CROCK=M.m['rock']
+PLO,PHI=M.p_range
+# highest pressure an injector may reach when the deck gives none
+PMAX=max(600.,PHI)
 
 
 def interp(x,xp,fp):
@@ -52,49 +46,25 @@ def interp(x,xp,fp):
 
 
 class Fluid:
-    VAP=0.5
+    VAP=float(M.m['vappars'][0])
     def __init__(s,dev,dt=torch.float64):
         s.dev,s.dt=dev,dt
-        f=lambda a:torch.as_tensor(np.asarray(a,float),dtype=dt,device=dev)
-        SIM=Path(os.environ['EQ_DECK_DIR'])
-        wn=[l.strip() for l in open(sorted(Path(WORK,'rocks').glob('*/r_wells.txt'))[0]) if not l.startswith('DAYS')]
-        aw=AnalyticWells([w for w in wn if w.startswith(('B-','D-','E-','K-')) ][:3],dev)
-        s.aw=aw
-        t=(SIM/'PVT-WET-GAS.INC').read_text(errors='replace')
-        o=sorted(_keyword_records(t,'PVTO')[0],key=lambda r:r[1])
-        g=_keyword_records(t,'PVTG')[0]
-        s.pb=f([r[1] for r in o])
-        s.rs=f([r[0] for r in o])
-        s.bo=f([r[2] for r in o])
-        s.mo=f([r[3] for r in o])
-        # undersaturated slopes of ln Bo and mu, per record (last record that has them for the ones without)
-        cb,cm=[],[]
-        for r in o:
-            if len(r)>=7:
-                cb.append(np.log(r[-2]/r[2])/(r[-3]-r[1]))
-                cm.append((r[-1]-r[3])/(r[-3]-r[1]))
-            else:
-                cb.append(np.nan)
-                cm.append(np.nan)
-        cb,cm=np.array(cb),np.array(cm)
-        ok=~np.isnan(cb)
-        x=np.arange(len(cb))
-        s.cb=f(np.interp(x,x[ok],cb[ok]))
-        s.cm=f(np.interp(x,x[ok],cm[ok]))
-        s.pg,s.rv,s.bg,s.mg=(aw.pvtg[:,i].to(dt) for i in range(4))
-        s.pw=aw.pvtw
-        from peaceman_check import read_table
-        sw=read_table(SIM/'SCAL_NORNE.INC','SWOF')
-        s.pcx,s.pcy=f(sw[:,0]),f(sw[:,3])
-    def cells(s,K):
-        from rate_split_check import SWL_LAYER
-        a=copy.copy(s.aw)
-        f=lambda v:torch.as_tensor(np.asarray(v,float),dtype=s.dt,device=s.dev)
-        a.swl=f(np.asarray(SWL_LAYER)[K])
-        a.krw_e=f(s.aw.grid['krw'][K])
-        a.krg_e=f(s.aw.grid['krg'][K])
-        a.T={k:v.to(s.dt) for k,v in s.aw.T.items()}
-        s.a=a
+        # contiguous: compiled code misreads a column cut out of a table
+        f=lambda a:torch.as_tensor(np.array(a,float,order='C').copy(),dtype=dt,device=dev)
+        o=np.reshape(M.m['pvto'],(-1,6))
+        o=o[np.argsort(o[:,1])]
+        s.rs,s.pb,s.bo,s.mo=(f(o[:,i]) for i in range(4))
+        # slopes of ln Bo and mu above the bubble point; a record without them takes its neighbours'
+        ok=o[:,4]>-1e29
+        x=np.arange(len(o))
+        s.cb,s.cm=(f(np.interp(x,x[ok],o[ok,i]) if ok.any() else 0*x) for i in (4,5))
+        s.pg,s.rv,s.bg,s.mg=(f(v) for v in np.reshape(M.m['pvtg'],(-1,4)).T)
+        s.pw=[float(v) for v in M.m['pvtw']]
+        w=np.reshape(M.m['swof'],(-1,4))
+        # Pcow over the moving range of the table, 0 at its first and 1 at its last saturation
+        s.pcx,s.pcy=f((w[:,0]-w[0,0])/(w[-1,0]-w[0,0])),f(w[:,3])
+    def cells(s,props):
+        s.a=Curves(M.m,props,s.dev,s.dt)
     def rssat(s,p):
         return interp(p,s.pb,s.rs)
     def rvlim(s,p,swh):
@@ -117,39 +87,29 @@ class Fluid:
         rv=rv*torch.where(som>0.01,(so.clamp(min=1e-3)/som).clamp(1e-3,1)**s.VAP,torch.ones_like(so))
         if rvo is not None:
             rv=torch.minimum(rv,rvo)
-        pcw=interp(((sw-s.a.swl)/(1-s.a.swl)).clamp(0,1),s.pcx,s.pcy)
+        pcw=interp(((sw-s.a.swl)/s.a.span).clamp(0,1),s.pcx,s.pcy)
         bo,bg,bw=1/Bo,1/Bg,1/Bw
         return dict(bo=bo,bg=bg,bw=bw,rs=rs,rv=rv,lo=kro/mo,lg=krg/mg,lw=krw/s.pw[3],pc=pcw,rho_o=(RHO[0]+rs*RHO[2])*bo,rho_w=RHO[1]*bw,rho_g=(RHO[2]+rv*RHO[0])*bg)
 
 
 def accum(R,p,sw,sg,q):
-    X=4.84e-5*(p-277.0)
+    X=CROCK*(p-PROCK)
     pv=R.pv*(1+X+X*X/2)
     so=1-sw-sg
     return pv*q['bw']*sw, pv*(q['bo']*so+q['rv']*q['bg']*sg), pv*(q['bg']*sg+q['rs']*q['bo']*so)
 
 
+# the kinds of target in this schedule; set by balance.py
+KINDS=(1,2,3,4)
+USED=set()
+
+
 class Wells:
-    """sinks per completion from the deck schedule only: closed-form BHP that meets each well's target (no crossflow)"""
-    def __init__(s,pre,dev,dt=torch.float64):
-        r=np.fromfile(pre+'_sched.f64').reshape(-1,15)
-        s.r=r[(r[:,10]>=0)&(r[:,5]>0)&(r[:,12]>0)&(r[:,11]>0)]
+    """what the wells take from and put into each cell, from the deck's schedule: the bottom-hole pressure that meets each well's target, or its pressure limit (no crossflow)"""
+    def __init__(s,dev,dt=torch.float64):
         s.dev,s.dt=dev,dt
         s.c={}
-        s.names=[l.strip() for l in open(pre+'_wells.txt') if not l.startswith('DAYS')]
-        s.days=np.array([float(x) for x in open(pre+'_wells.txt').readlines()[-1].split()[1:]])
-        s.n=len(s.names)
     def at(s,k):
-        if k not in s.c:
-            r=s.r[s.r[:,0]==k]
-            e=r[:,13]
-            inj=r[:,2]>0
-            r=r[np.where(inj,r[:,9],r[:,6]+r[:,7]+r[:,8])*e>0]
-            f=lambda a:torch.as_tensor(a,dtype=s.dt,device=s.dev)
-            w=r[:,1].astype(int)
-            q=np.zeros((s.n,7))
-            q[w]=np.stack([r[:,6]*r[:,13],r[:,7]*r[:,13],r[:,8]*r[:,13],r[:,9]*r[:,13],r[:,2]>0,r[:,3]==1,r[:,4]==1],1).astype(float)
-            s.c[k]=(torch.as_tensor(r[:,10].astype(np.int64),device=s.dev),torch.as_tensor(w,device=s.dev),f(r[:,11]),f(q))
         return s.c[k]
     def sinks(s,k,R,F,p,q,preg):
         c,w,wi,Q=s.at(k)
@@ -158,7 +118,7 @@ class Wells:
         S=lambda v:z.index_add(0,w,v)
         g={a:q[a][c] for a in ('lo','lg','lw','bo','bg','bw','rs','rv','rho_o','rho_w','rho_g')}
         # field averages: pressure, dissolved gas, vaporised oil
-        oo,wa,ga,ra,inj,gas,orat=Q[:,:7].unbind(1)
+        oo,wa,ga,ra,inj,gas,mode,zt,lim,val=Q[:,:10].unbind(1)
         pr,rsr,rvr=preg
         Bg=interp(pr,F.pg,F.bg)
         X=F.pw[2]*(pr-F.pw[0])
@@ -174,25 +134,32 @@ class Wells:
         tr=resv(oo,wa,ga)
         mo=g['bo']*g['lo']+g['rv']*g['bg']*g['lg']
         lt=g['lo']+g['lg']+g['lw']
-        I,GA,OR=inj[w]>0,gas[w]>0,orat[w]>0
+        I,GA=inj[w]>0,gas[w]>0
+        mg=g['bg']*g['lg']+g['rs']*g['bo']*g['lo']
+        mw=g['bw']*g['lw']
+        # what the target counts: reservoir volume (0 history, 5), oil 1, water 2, gas 3, liquid 4; 6 holds the pressure
+        md=mode[w]
+        cnt=lt
         b=torch.where(GA,g['bg'],g['bw'])
-        per=wi*torch.where(I,lt*b,torch.where(OR,mo,lt))
-        tgt=torch.where(inj>0,-ra,torch.where(orat>0,oo,tr))
+        for i_,v_ in zip(KINDS,(mo,mw,mg,mo+mw)):
+            if i_ in USED:
+                cnt=torch.where(md==i_,v_,cnt)
+        per=wi*torch.where(I,lt*b,cnt)
+        tgt=torch.where(inj>0,-ra,torch.where(mode<1,tr,val))
         lam=wi*lt
         rp=S(wi*(g['lo']*g['rho_o']+g['lw']*g['rho_w']+g['lg']*g['rho_g']))/S(lam).clamp(min=1e-30)
         ri=S(torch.where(GA,g['rho_g'],g['rho_w']))/S(torch.ones_like(wi)).clamp(min=1)
         zc=R.z[c]
-        zt=Q[:,7] if Q.shape[1]>7 else torch.full_like(z,1e9).scatter_reduce(0,w,zc,'amin')
         x=p[c]-torch.where(I,ri[w],rp[w])*G*(zc-zt[w])
         sg=torch.where(I,-1.,1.).to(s.dt)
         on=torch.ones_like(x)
-        mg=g['bg']*g['lg']+g['rs']*g['bo']*g['lo']
-        mw=g['bw']*g['lw']
-        his=(inj<1)&(orat<1)
+        his=(inj<1)&(mode<1)
         t0=tgt
         for _ in range(8):
             bh=(S(per*x*on)-tgt)/S(per*on).clamp(min=1e-30)
-            bh=torch.where(inj>0,bh.clamp(max=600.),bh.clamp(min=1.01325))
+            bh=torch.where(inj>0,torch.minimum(bh,lim),torch.maximum(bh,lim))
+            if 6 in USED:
+                bh=torch.where(mode==6,lim,bh)
             on=(sg*(x-bh[w].detach())>0).to(s.dt)
             d=(on*(x-bh[w])*wi).detach()
             tgt=torch.where(his,t0*(S(d*lt)/resv(S(d*mo),S(d*mw),S(d*mg)).clamp(min=1e-9)).clamp(.2,5).detach(),t0)

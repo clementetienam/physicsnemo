@@ -218,7 +218,7 @@ def loop3(R,x,y,n):
         for k in range(C['PR'] if o==0 else C['PR2']):
             s,v=press(R,x,p,w,*st(),n,k+o>0)
             dp=torch.nan_to_num(s(v,C['TOL'],C['MX'])).clamp(-C['DPX'],C['DPX'])
-            p1=(p+dp).clamp(20,590)
+            p1=(p+dp).clamp(PLO,PHI)
             X=flash((p,w,*st()),p1,x[4])
             p=p1
         w0=w

@@ -16,6 +16,7 @@
 #
 # Author: Clement Etienam
 """Reads finished NVRS-CUDA runs, only to score a forecast.  Never opened by the training itself."""
+import glob
 import os
 import struct
 
@@ -56,10 +57,15 @@ def folder(i):
     return os.path.join(os.environ["EQ_TRUTH"], f"Realisation{i}")
 
 
+def run_file(i, kind):
+    f = sorted(glob.glob(os.path.join(folder(i), "*." + kind)))
+    return f[0] if f else None
+
+
 def read(i):
     """pressure (bar), water and gas saturation of all report steps, or None without a run"""
-    f = os.path.join(folder(i), "FULLNORNE.UNRST")
-    if not os.path.isfile(f):
+    f = run_file(i, "UNRST")
+    if f is None:
         return None
     out = {"PRESSURE": [], "SWAT": [], "SGAS": []}
     for key, values in records(f):
@@ -85,9 +91,10 @@ def score(name, forecast, steps):
 
 def rates(i, days):
     """oil, water and gas rate of every producer (m3/day) at the given days, or None"""
-    f = os.path.join(folder(i), "FULLNORNE.")
-    if not os.path.isfile(f + "UNSMRY"):
+    f = run_file(i, "UNSMRY")
+    if f is None:
         return None
+    f = f[:-len("UNSMRY")]
     head = {k: v() for k, v in records(f + "SMSPEC")}
     table = np.array([v() for k, v in records(f + "UNSMRY") if k == "PARAMS"])
     keys, wells = head["KEYWORDS"], head.get("WGNAMES", head.get("NAMES"))

@@ -46,9 +46,47 @@ Everything is written to `surrogate/MODELS/PHYSICS_ONLY`; the page is `forecast/
 
 ## What you supply, and what NVRS-CUDA does
 
-You supply a reservoir model: the deck and a set of rocks. NVRS-CUDA's reader turns it into cells, pore volumes, connections, well factors
-and the schedule, in about 0.6 seconds for a rock. These are 91 % of the numbers the training reads. No simulator run is needed for training
-or forecasting. The initial state in `norne_start.npz` belongs to Norne, and so do the grid regions there, so another field needs its own file.
+You supply a reservoir model: the deck and a set of rocks. NVRS-CUDA's reader turns it into cells, pore volumes, connections, well factors,
+the schedule, the fluids, the rock curves and the initial state, in about 0.6 seconds for a rock. No simulator run is needed for training or
+forecasting.
+
+## Another reservoir
+
+Supply three things and set them under `physics_only`:
+
+| What | Key |
+|---|---|
+| The rocks: one complete field deck per rock, each with all its INCLUDE files. Eclipse and OPM decks are the same format and are read as they are | `decks` |
+| An NVRS-CUDA run deck: what the field deck leaves out | `run_deck` |
+| Your own choice of report steps and scales, or `null` to take them from the deck | `field` |
+
+```yaml
+    decks: "../../my_field/rock*/FIELD.DATA"
+    run_deck: "../../my_field/RUN.DATA"
+    field: {}
+```
+
+With `field: {}` a step whose balances do not close is repeated with a shorter one. The solver then forecasts alone, without the networks.
+Set `step_tolerance: 0` to take whole report steps with the networks, as for Norne; do so only where the balances close that way.
+
+The reader stops with a message when a deck uses physics these equations do not have: more than one SATNUM or PVTNUM region, no PVTO with
+PVTG or PVDG, SWATINIT, DRSDT, hysteresis models other than Carlson, or gas-oil capillary pressure. Wells may be on oil, water, gas, liquid,
+reservoir volume or bottom-hole pressure control. Two decks have been run: Norne, and a synthetic 50 x 50 x 10 reservoir with five wells. On the second, the solver with step control
+reaches R² of 0.998 for pressure, 0.9995 for water and 0.966 for gas saturation against NVRS-CUDA, and 0.999 for the three well rates.
+
+### A CMG IMEX model
+
+`cmg_to_deck.py` turns the IMEX input file (`.dat`) into the two decks:
+
+```bash
+python ../simulator/full_reservoir_simulator/GPU_reservoir_simulator/cuda/scripts/cmg_to_deck.py model.dat my_field FIELD
+```
+
+It writes `my_field/FIELD_FIELD.DATA` (for `decks`) and `my_field/FIELD.DATA` (for `run_deck`, or to run in NVRS-CUDA). It reads black-oil
+models on Cartesian or corner-point grids, in SI or FIELD units, with one PVT table and one rock type. A keyword that would change the answer
+and is not converted stops it with the line number. The `.sr3` files hold results and are not read. It was checked by writing the synthetic
+reservoir in IMEX form and converting it back, which returned the same cells, connections and schedule. Corner-point grids have not been
+checked that way, and neither has a file saved by CMG itself, so read the converted deck before relying on it.
 
 ## Settings
 
@@ -72,8 +110,8 @@ The published results used the 110 rocks that `nvrs_wf.sh label` draws, with 100
 | `correction.py`, `pressure_solver.py`, `transport.py` | the correction at prediction |
 | `fast_loss.py`, `fast_balance.py`, `kernels.py`, `kernels.cu` | the same equations, compiled for the forecast |
 | `forecast_equations.py`, `report.py`, `states.py` | forecast, page, and reading of finished runs for the scores |
-| `norne_start.npz` | initial state and regions of the Norne deck |
+| `model.py`, `rock_curves.py` | the reservoir as the reader wrote it: size, days, fluids, saturation functions, start |
 
 ## Scope
 
-The code is set up for the Norne deck and trains on one GPU. History matching and well placement use the networks trained on data.
+Training uses one GPU. The comparison, history matching and well placement steps of the workflow use the networks trained on data.

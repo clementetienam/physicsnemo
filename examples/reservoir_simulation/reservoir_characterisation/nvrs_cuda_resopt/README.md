@@ -186,7 +186,8 @@ TRAIN_MODE=data bash nvrs_wf.sh train           # simulator runs only
 bash nvrs_wf.sh train                           # both (training_mode: "data_physics", the default)
 ```
 
-The steps, settings and files are described in [surrogate/src/physics_only/README.md](surrogate/src/physics_only/README.md).
+The steps, settings and files are described in [surrogate/src/physics_only/README.md](surrogate/src/physics_only/README.md), and so is
+how to use another reservoir: Eclipse and OPM decks are read as they are, and CMG IMEX input is converted first.
 Training took 31 epochs and 8.4 hours on one RTX 6000 Ada, against 4.9 hours for 100 epochs on data and 16 hours for 360 epochs on data and
 physics. Those two also need 100 to 110 simulator runs first: 25 minutes on one Ada, 9 on four VR NVL72 and 11 on four GB200.
 
