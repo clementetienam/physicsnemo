@@ -202,6 +202,9 @@ def main():
     print("  Forward-model NPV error against NVRS-CUDA on these plans:")
     for f, e in err.items():
         print(f"    {ENTRANTS[f]:30s} {100 * e:6.1f} %")
+    if "perwell" in rows or "analytic" in rows:
+        print("  Use the NVRS-CUDA column: the per-well and analytical forecasts take the matched model's states,\n"
+              "  so a new well does not drain the oil around it and their NPV comes out too high.")
     print(f"  NVRS-CUDA runs used: {n_nvrs} (one per entrant, {len(ENTRANTS)} entrants)\n" + line, flush=True)
 
 

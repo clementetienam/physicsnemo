@@ -931,8 +931,17 @@ def build_place():
                  tr("NVRS-CUDA runs", f"{pj.get('nvrs_runs', 0)} (mean {pj.get('run_seconds_mean', 0):.0f} s each)"),
                  tr("wall clock", f"{pj.get('minutes', 0):.1f} min"),
                  tr("GPUs", f"{', '.join(map(str, pj.get('gpus', [])))} ({pj.get('slots_per_gpu', '')} runs per GPU at once)")]
-    rows.append(tr("forward model", "NVRS-CUDA, every plan (history wells kept)"))
+    if chk.get("forward"):  # the competition: a forecast searches, NVRS-CUDA runs the final plan of each entrant
+        rows += [tr("search by", str(chk["forward"])),
+                 tr("NPV the search expected", f"{float(chk.get('optimiser_npv') or 0) / 1e6:,.1f} M$"),
+                 tr("NVRS-CUDA runs", f"{chk.get('nvrs_runs', 1)} (the final plan of each entrant)")]
+    else:
+        rows.append(tr("forward model", "NVRS-CUDA, every plan (history wells kept)"))
     b += "<h2>Placement answer (an NVRS-CUDA result)</h2><table>" + "".join(rows) + "</table>"
+    if any(k in str(chk.get("forward", "")).lower() for k in ("per-well", "analytical")):
+        b += ("<p>Use the NVRS-CUDA NPV. The search expects more, because its pressures and saturations are those of the "
+              "matched model with the field's own wells: a new well does not drain the oil around it there. For a final "
+              "plan, search with NVRS-CUDA itself (runs/norne_wf/placement_nvrs.py).</p>")
 
     if ga or sq:
         lab = [f"GA {g['n']}" for g in ga] + [f"SQP {q['n']}" for q in sq]
