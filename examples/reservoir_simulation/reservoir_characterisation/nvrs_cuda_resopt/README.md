@@ -160,6 +160,26 @@ held to a small share of the loss (1.6 % at the end). This is one random start p
 
 ![Accuracy with and without the physics loss](surrogate/docs_figs/norne/physics_on_off.png)
 
+#### Training on the equations alone
+
+Four U-FNOs were also trained with no simulated labels. The rock, the initial state and the well schedule go in, and the leftover of the
+black-oil equations is the loss. Mean R² on six rocks not used in training, over all 247 report steps (scored at ten of them):
+
+| | Pressure | Water sat. | Oil sat. | Gas sat. | Pressure error (bar) |
+|---|---|---|---|---|---|
+| Equations only | 0.749 | 0.957 | 0.897 | 0.910 | 12.6 |
+| Equations only, with local correction passes | 0.711 | 0.981 | 0.957 | 0.969 | 11.7 |
+| Control: conservation step without the networks | 0.321 | 0.924 | 0.856 | 0.910 | 20.6 |
+| Trained on 100 runs, same six rocks | 0.810 | 0.993 | 0.984 | 0.985 | 9.5 |
+| Mean of nine other simulated rocks | 0.940 | 0.996 | 0.991 | 0.991 | |
+
+The well equation gives the rates without a trained well model: R² 0.71 for oil, 0.57 for water and 0.79 for gas, against 0.89, 0.90 and
+0.91 for the surrogate trained on data. A forecast takes 38 s per rock, or 66 s with the passes, so it is not faster than NVRS-CUDA (23 to
+32 s). Simulated states of three rocks, one of them a test rock, were used to find faults in the loss, never as labels. This surrogate has
+not been used for history matching or well placement, and its training code is not in this repository.
+
+![Training on data and on the equations alone](surrogate/docs_figs/norne/physics_only.png)
+
 ### The hybrid forward model
 
 Thirteen well models turn states, or rock and controls, into rates. Each is scored per rate on the held-out runs, inside
