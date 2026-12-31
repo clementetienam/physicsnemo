@@ -147,7 +147,7 @@ def main():
         from analytic_service import new_well_rates
         ana = new_well_rates(M, tA, float(ctrl_c[0]), dev)
     _err(f"perwell_service: model {name} (best by R2: {hm['meta'].get('best_by_r2')}), {pick}, "
-         f"{TA} report steps (states {"at every report day" if allsteps else f"at {T} trained steps, interpolated in time"}), grid {nx}x{ny}x{nz}")
+         f"{TA} report steps (states {'at every report day' if allsteps else f'at {T} trained steps, interpolated in time'}), grid {nx}x{ny}x{nz}")
     # print(json.dumps({"ready": True, "model": name, "t_days": t[:T].tolist()}), flush=True)
     print(json.dumps({"ready": True, "model": name, "t_days": tA.tolist(), "orat": float(ctrl_c[0]),
                       "wrat": float(ctrl_c[1]), "grat": float(ctrl_c[2])}), flush=True)

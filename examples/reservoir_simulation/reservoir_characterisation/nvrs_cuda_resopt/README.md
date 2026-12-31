@@ -286,11 +286,11 @@ surrogate repays its 25 min of simulation and 16 h of training after 2,000 to 4,
 |---|---|---|
 | one RTX 6000 Ada | 14.5 h (about 16 h for the 360 epochs of the study) | 1.0 |
 | four VR NVL72 | 3 h 45 min | 3.9 times faster |
-| four GB200 | 3 h 10 min | 4.6 times faster |
+| four GB200 | 3 h 28 min | 4.2 times faster |
 
 ![Training time and break-even](surrogate/docs_figs/norne/training_time_gpus.png)
 
-The four-GPU times are projected from the speed of the running trainings. On VR NVL72 the physics loss ran uncompiled, because
+The GB200 time is that of a complete run, 41 s per epoch; the VR NVL72 time is projected from the speed of the running training. On VR NVL72 the physics loss ran uncompiled, because
 the PyTorch compiler does not support that GPU yet. Trained once on such a node and then used on the workstation, the surrogate
 repays after about 500 to 1,200 forecasts with four GB200 GPUs and 600 to 1,300 with four VR NVL72. This saves waiting time; it does not change the accuracy of the match.
 
@@ -580,7 +580,7 @@ same as `bash nvrs_wf.sh train`.
 | Step | GPUs | Time for Norne on one RTX 6000 Ada |
 |---|---|---|
 | label | all, 3 NVRS runs per GPU | ~25 min |
-| train | all (torchrun) | ~175 s per epoch, up to 300 epochs (14.5 h); about 3 h 10 min on four GB200 |
+| train | all (torchrun) | ~175 s per epoch, up to 300 epochs (14.5 h); about 3 h 30 min on four GB200 |
 | metrics, compare, truedata | 1 | minutes |
 | wells | 1 | 1-2 h |
 | allsteps | 1 | ~15 min |

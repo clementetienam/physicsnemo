@@ -48,6 +48,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+WIN = ' style="font-weight:bold;background:#d6f5d6"'    # highlighted table row; kept out of the f-strings, Python 3.10 allows no backslash inside them
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -669,7 +670,7 @@ def _perwell_block(fd):
     # surrogate-state scores (the states placement runs on; the hybrid is chosen on them when present)
     sur = use_r2 and "leave_wells_out_sur_R2" in r and "leave_wells_out_sur_R2" in r["hybrid"]
     names = [nm for nm in names if not sur or nm == "PW-HYBRID" or nm in r["heldout_sur_R2"]]
-    rows = "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n == 'PW-HYBRID' else ''}><td>{html.escape(n)}</td>" +
+    rows = "".join(f"<tr{WIN if n == 'PW-HYBRID' else ''}><td>{html.escape(n)}</td>" +
                    "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_HO)) +
                    "".join(f"<td>{fmt.format(v)}</td>" for v in get(n, K_LWO)) +
                    ("".join(f"<td>{fmt.format(v)}</td>" for v in get(n, "heldout_sur_R2")) +
@@ -751,7 +752,7 @@ def build_ccr():
     rk = sorted(names, key=lambda n: np.mean([S[n][q][0] for q in range(3)]))
     b += (f"<h2>Competition: {_nc} well models and the hybrid</h2><table><tr><th>rank</th><th>Well model</th>" +
           "".join(f"<th>{q} rel L2</th><th>{q} R\u00b2</th><th>{q} RMSE</th>" for q in Q) + "</tr>" +
-          "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if n.startswith('HYBRID') else ''}>"
+          "".join(f"<tr{WIN if n.startswith('HYBRID') else ''}>"
                   f"<td>{i + 1}</td><td><span style='display:inline-block;width:12px;height:12px;margin-right:6px;"
                   f"background:{matplotlib.colors.to_hex(col[n])}'></span>{html.escape(n)}</td>" +
                   "".join(f"<td>{S[n][q][0]:.3f}</td><td>{S[n][q][1]:.3f}</td><td>{S[n][q][2]:.0f}</td>" for q in range(3)) +
@@ -1296,7 +1297,7 @@ def _oot_page(d, j, member_only=False):
         #     rk = sorted(S, key=lambda nm: np.mean([S[nm][q][part][0] for q in Qs]))
         #     pb += (f"<h3>{lab}</h3><table><tr><th>rank</th><th>Well model</th>" +
         #            "".join(f"<th>{q} rel L2</th><th>{q} R\u00b2</th><th>{q} RMSE</th>" for q in Qs) + "</tr>" +
-        #            "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if nm.startswith('HYBRID') else ''}>"
+        #            "".join(f"<tr{WIN if nm.startswith('HYBRID') else ''}>"
         #                    f"<td>{i + 1}</td><td>{html.escape(nm)}</td>" +
         #                    "".join(f"<td>{S[nm][q][part][0]:.3f}</td><td>{S[nm][q][part][1]:.3f}</td>"
         #                            f"<td>{S[nm][q][part][2]:.0f}</td>" for q in Qs) + "</tr>"
@@ -1339,7 +1340,7 @@ def _oot_page(d, j, member_only=False):
                 continue
             pb += (f"<h3>{lab}</h3><table><tr><th>rank</th><th>Well model</th>" +
                    "".join(f"<th>{q} rel L2</th><th>{q} R\u00b2</th><th>{q} RMSE</th>" for q in Qs) + "</tr>" +
-                   "".join(f"<tr{' style=\"font-weight:bold;background:#d6f5d6\"' if nm.startswith('HYBRID') else ''}>"
+                   "".join(f"<tr{WIN if nm.startswith('HYBRID') else ''}>"
                            f"<td>{i + 1}</td><td>{html.escape(nm)}</td>" +
                            "".join(f"<td>{S[nm][q][part][0]:.3f}</td><td>{S[nm][q][part][1]:.3f}</td>"
                                    f"<td>{S[nm][q][part][2]:.0f}</td>" for q in Qs) + "</tr>"
