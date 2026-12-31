@@ -123,7 +123,7 @@ Four U-FNO networks in NVIDIA PhysicsNeMo, one each for $`p`$, $`S_w`$, $`S_o`$ 
 10 anchor report steps, $`u_{n+1} = \mathcal{F}_\theta\bigl(u_n,\ m,\ q_n,\ \gamma(\Delta t_n),\ \gamma(t_n)\bigr)`$, with
 Fourier encodings $`\gamma`$ of the step length and the time. Training uses 100 NVRS-CUDA runs, 300 epochs and 60 more on the
 final runs, and always carries the black-oil residual $`R`$ and a near-well term. The last 60 epochs add a term $`\mathcal{L}_{\rm front}`$ on
-saturation jumps between neighbouring cells:
+saturation jumps between neighbouring cells. `nvrs_wf.sh train` uses all these terms from the first epoch for 300 epochs in all:
 
 ```math
 \mathcal{L}(\theta) = \sum_n \bigl\| u_{n+1}-\hat u_{n+1}\bigr\|^2
@@ -593,8 +593,8 @@ well rates score R² 0.97 to 0.99 against NVRS-CUDA and the pressure 0.86, about
 | `bash nvrs_wf.sh train` | Trains the surrogate: pressure and the three saturations (FNO or U-FNO, physics loss and near-well loss always on) and the well head, on every GPU with `torchrun`. Resumes from the last checkpoint; stops cleanly at `NORNE_WALL_H` | label | `surrogate/MODELS/PINO/` (checkpoints) | `train.html` |
 | `bash nvrs_wf.sh metrics` | Plots the training and held-out losses per epoch | train | figures beside the models | `train.html` |
 | `bash nvrs_wf.sh wells` | Trains the 13 well models that turn states into WOPR, WWPR and WGPR (CCR variants, LSTM, FNO, per-well models, the analytical model) and picks the best one for each quantity on the held-out members: the hybrid used from here on | train | well models beside the surrogate | `ccr.html` |
-| `bash nvrs_wf.sh compare` | Runs one member in NVRS-CUDA and in the surrogate and compares them at the 10 trained steps: 3-D pressure and saturation maps, movies, R2 and L2 | wells | `surrogate/RESULTS/COMPARE_RESULTS/` | `compare.html` |
-| `bash nvrs_wf.sh allsteps` | The same comparison on every report step (247 on Norne): the surrogate's 10 states are interpolated to every step and the hybrid gives rates at each one; rate plots and accuracy at every step | wells | `surrogate/RESULTS/COMPARE_RESULTS/.../ALL_STEPS_*` | `allsteps.html`, updates `compare.html` |
+| `bash nvrs_wf.sh compare` | Runs one member in NVRS-CUDA and in the surrogate and compares them: well rates, R2 and L2 on every report step (247 on Norne), 3-D pressure and saturation maps and movies at the 10 trained steps | wells | `surrogate/RESULTS/COMPARE_RESULTS/` | `compare.html` |
+| `bash nvrs_wf.sh allsteps` | Redoes only the every-step part of `compare` (247 on Norne), which `compare` already includes: the surrogate's 10 states are interpolated to every step and the hybrid gives rates at each one; rate plots and accuracy at every step | wells | `surrogate/RESULTS/COMPARE_RESULTS/.../ALL_STEPS_*` | `allsteps.html`, updates `compare.html` |
 | `bash nvrs_wf.sh truedata` | Runs the true model in NVRS-CUDA and saves its WOPR, WWPR and WGPR as the observed data, at the trained steps and at every step | install | `surrogate/TRUE_MODEL_NVRS/`, the observed-data files | none |
 | `bash nvrs_wf.sh hm` | History matching on the surrogate only: aREKI with 200 members on every GPU with `torchrun`, matching report steps 1 to `ASSIM_STEPS` (200) and forecasting the rest. The best member and the mean are then run once each in NVRS-CUDA | wells, truedata | `surrogate/RESULTS/HM_RESULTS/` (incl. `HM_MODELS.joblib`) | `hm.html` |
 | `bash nvrs_wf.sh place` | Turns the matched model (`PLACE_MODEL`, AUTO by default) into a deck, searches new well locations and rates on the surrogate with three competing forward models (per-well hybrid, analytical, CRM proxy), and checks the best plan once in NVRS-CUDA | hm | `runs/optimise*/` | `place.html` |
@@ -692,6 +692,7 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `--gpus N` (or `NGPU`), `CUDA_VISIBLE_DEVICES` | every GPU | how many and which GPUs |
 | `NTRAIN`, `NVAL` | 110, 10 | members simulated for training; how many of them are held out |
 | `NORNE_MAX_STEPS` | 300 | maximum training epochs |
+| `NORNE_TRAIN_SEED` | 1 | starting weights and batch order of the training |
 | `STATE_MODEL` | from `DECK_CONFIG.yaml` (`state_model`, UFNO) | FNO or UFNO for pressure and saturations, when training; inference always uses what was trained |
 | `ASSIM_STEPS` | 200 | history matching assimilates report steps 1 to this one |
 | `PLACE_MODEL` | AUTO | matched model used for placement: AUTO, P10, P50, P90, BEST, MEAN |

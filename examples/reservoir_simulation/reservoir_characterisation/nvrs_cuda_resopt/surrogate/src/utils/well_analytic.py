@@ -210,7 +210,7 @@ class AnalyticWells:
     @staticmethod
     def _interp(x, xp, fp):
         x = torch.clamp(x, xp[0], xp[-1]).contiguous()
-        j = torch.clamp(torch.searchsorted(xp, x) - 1, 0, len(xp) - 2)
+        j = torch.clamp(torch.searchsorted(xp.contiguous(), x) - 1, 0, len(xp) - 2)
         return fp[j] + (x - xp[j]) / (xp[j + 1] - xp[j]) * (fp[j + 1] - fp[j])
 
     def pvt(self, p):

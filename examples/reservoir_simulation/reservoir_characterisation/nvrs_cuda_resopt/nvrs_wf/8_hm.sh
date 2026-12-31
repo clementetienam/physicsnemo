@@ -24,8 +24,11 @@
 #   bash nvrs_wf.sh hm --gpus 1                    # one GPU (plain python)
 STAGE=hm; source "$(dirname "$0")/env.sh"
 banner "history matching on $NGPU GPU(s)" "Norne: ~1.3 h on one Ada"
-section "history matching"
 cd "$SRC"
+
+source "$R/nvrs_wf/model_error.sh"                                    # the error of the forecast against NVRS-CUDA, measured once
+
+section "history matching"
 if [[ $NGPU -gt 1 ]]; then
   run env OMP_NUM_THREADS=1 TORCH_NCCL_ASYNC_ERROR_HANDLING=1 torchrun --standalone --nproc_per_node=$NGPU \
       run_inverse.py $ARGS custom.model_Distributed=1 \

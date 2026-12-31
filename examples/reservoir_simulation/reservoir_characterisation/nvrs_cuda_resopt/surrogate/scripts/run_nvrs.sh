@@ -90,7 +90,7 @@ if [[ "${NVRS_PROGRESS:-0}" =~ ^[0-9]+$ && "${NVRS_PROGRESS:-0}" -gt 0 ]]; then
   CUDA_VISIBLE_DEVICES="$GPU" mpirun --bind-to none -n 1 "$NVRS_CUDA_DIR/nvrs_cuda" "$RUN/NVRS_$STEM.DATA" > "$OUT/nvrs.log" 2>&1 &
   npid=$!
   while kill -0 "$npid" 2>/dev/null; do
-    sleep "$NVRS_PROGRESS"
+    for ((k = 0; k < NVRS_PROGRESS; k++)); do kill -0 "$npid" 2>/dev/null || break 2; sleep 1; done   # leaves as soon as the run ends
     l=$(grep -a -E '^ +[0-9]+/[0-9]+ +[0-9.]+ ' "$OUT/nvrs.log" 2>/dev/null | tail -1)
     [[ -n "$l" ]] && echo "$l" | awk '{w="?"; for (i = 3; i <= NF; i++) if ($i ~ /^\[/) { w = $(i-1); break }
       printf "    NVRS-CUDA running: report step %s, day %s, %s s\n", $1, $2, w; fflush() }'
@@ -105,5 +105,11 @@ if [[ "$OUT" != "$RUN" ]]; then
   cp -a "$OUT"/. "$RUN"/ && rm -rf "$OUT"
 fi
 echo "GPU $GPU" >> "$RUN/nvrs.log"
+# a run that completed every report step and wrote its results, but whose process ended badly while shutting down, is a good run
+if [[ $rc -ne 0 && -s "$RUN/$STEM.UNSMRY" && -s "$RUN/$STEM.UNRST" ]] && grep -aq 'simulation finished in' "$RUN/nvrs.log" \
+   && ! grep -aqE '^\[rank [0-9]+\] error' "$RUN/nvrs.log"; then
+  echo "NVRS finished all report steps; exit code $rc came from the shutdown and is ignored" | tee -a "$RUN/nvrs.log"
+  rc=0
+fi
 grep -a -o 'simulation finished in [0-9.]* s' "$RUN/nvrs.log" || echo "NVRS failed in $RUN (rc=$rc); see nvrs.log" >&2
 exit $rc

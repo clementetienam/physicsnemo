@@ -895,6 +895,11 @@ def Forward_model_ensemble(
         and ``'ouut_p'`` (raw Peacemann model output).
     """
 
+    # training_mode "physics": states and rates from the equations, without networks trained on data
+    from physics_only import client as label_free
+    if label_free.enabled(cfg):
+        return label_free.forward(N, x_true, steppi, producer_wells, N_pr, active_mask_3d, cfg, output_variables)
+
     # Import helper functions locally to avoid circular imports
     from utils.array_utils import (
         Make_correct,

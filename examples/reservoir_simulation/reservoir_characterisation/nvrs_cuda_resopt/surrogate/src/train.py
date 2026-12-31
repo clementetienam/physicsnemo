@@ -1664,6 +1664,9 @@ def main(cfg: DictConfig) -> None:
 
     sequences = ["pressure", "saturation", "oil", "gas", "peacemann"]
     model_type = "FNO" if cfg.custom.fno_type == "FNO" else "PINO"
+    if os.environ.get("NORNE_TRAIN_SEED"):  # the same starting weights and batch order every time
+        torch.manual_seed(int(os.environ["NORNE_TRAIN_SEED"]))
+        np.random.seed(int(os.environ["NORNE_TRAIN_SEED"]))
     model_paths = [f"../MODELS/{model_type}/checkpoints_{seq}" for seq in sequences]
     checkpoint_dir = "checkpoints"
 

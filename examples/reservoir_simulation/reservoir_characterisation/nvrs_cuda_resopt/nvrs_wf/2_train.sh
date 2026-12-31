@@ -32,6 +32,7 @@
 # surrogate/MODELS/PINO aside first.
 STAGE=train; source "$(dirname "$0")/env.sh"
 export NORNE_MAX_STEPS=${NORNE_MAX_STEPS:-300} NORNE_PATIENCE=50 NORNE_MIN_DELTA=0.01
+export NORNE_TRAIN_SEED=${NORNE_TRAIN_SEED:-1}                          # starting weights and batch order; another number: another start
 export NORNE_CKPT_EVERY=5 NORNE_LOG_EVERY=1 NORNE_WALL_H=${NORNE_WALL_H:-0}
 banner "surrogate training on $NGPU GPU(s) ($([[ $NGPU -gt 1 ]] && echo torchrun DDP || echo single GPU)), up to $NORNE_MAX_STEPS epochs, wall limit ${NORNE_WALL_H} h (0 = none)" \
        "Norne: ~175 s per epoch on one Ada; divide by the GPU count"
@@ -40,17 +41,19 @@ if [[ "$MODE" == physics ]]; then      # the equations alone: no simulator runs,
   say "  mode        : physics only (surrogate/src/physics_only/README.md); no training data are read"
   cd "$SRC"
   run env TRAIN_MODE=physics CUDA_VISIBLE_DEVICES=$GPU0 python train.py $ARGS custom.model_Distributed=2 || exit 1
-  if [[ -f "$R/surrogate/MODELS/PHYSICS_ONLY/checkpoints/full_history_2/finished" ]]; then
+  _last=$(python -c "import yaml; c = yaml.safe_load(open('conf/DECK_CONFIG.yaml', encoding='utf-8'))['custom']['physics_only']; print(c['folder'] + '/checkpoints/' + list(c['stages'])[-1])")
+  if [[ -f "$_last/finished" ]]; then                                 # the last stage of the yaml
     run env TRAIN_MODE=physics CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2 || exit 1
   fi
   say "== train finished or paused $(date)"
-  say "   The later stages (wells, compare, hm, place) use the networks trained on data (MODELS/PINO)."
+  say "   Next, with the same training_mode:  bash nvrs_wf.sh compare allsteps truedata hm place"
+  say "   (no wells stage: the rates come from the equations; history matching may be slow, it says how long first)"
   exit 0
 fi
 export TRAIN_MODE=${MODE:-data_physics}
 section "storage"
 storage_setup
-[[ -s "$R/surrogate/data/data_train.pkl.gz" && -s "$R/surrogate/data/conversions.mat" ]] || {
+[[ -s "$R/surrogate/data/data_train.pkl.gz" && -s "$R/surrogate/data/data_train_peaceman.pkl.gz" && -s "$R/surrogate/data/conversions.mat" ]] || {
   say "STOPPED: no training data in surrogate/data (never made, or on a /tmp that was emptied)."
   say "  Make them first:  bash nvrs_wf.sh label train"; exit 1; }
 mkdir -p "$R/surrogate/MODELS/PINO"

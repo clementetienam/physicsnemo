@@ -423,7 +423,7 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
 
 def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx, layout, hm_dir, cfg=None,
                     log=print, write=True, nvrs=None, loc_w=None, truth=None, only=None, prior_G=None, me_pairs=None,
-                    norne_best=None, phi_full=None):
+                    norne_best=None, phi_full=None, norne_seconds=0.0):
     """prior: (N, n_m) ensemble (rows = members); norne_posteriors: {name: (N, n_m)} from the Norne
     loop (aREKI, ESMDA); forward(Z (P, n_m)) -> (P, n_d);
     d, Cd_diag: the assimilated data and its variance; t_idx: report step of each datum (EnKF
@@ -616,7 +616,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     # only: one method alone (INVERSE_PROBLEM.assimilation with competition "No"): no other entrant,
     # no refiner; its best member is the champion
     for name, Z in norne_posteriors.items():
-        enter(name, Z, 0.0)
+        enter(name, Z, norne_seconds)
     order = np.argsort(np.asarray(t_idx), kind="stable")  # EnKF: data in report-step order
     _FULL = {"EKI": "Ensemble Kalman Inversion", "EnKF": "Ensemble Kalman Filter",
              "EnRML": "Ensemble Randomised Maximum Likelihood", "IES2": "Iterative Ensemble Smoother (variant 2)"}

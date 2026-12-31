@@ -237,7 +237,7 @@ try:
         norne3d.rock_grid(str(fp), "PERM (mD): true, " + ", ".join(f"{n} mean" for n in CMP), fields, ncols=(2 if len(fields) == 4 else 3 if len(fields) >= 5 else len(fields)), shared=True, unit="mD")
         # norne3d relabels every later Matplotlib text ("NVRS-CUDA" -> "surrogate", for its compare panels):
         # switch that off, or the NVRS-CUDA panels below are titled "surrogate"
-        import ablation_compare as _ac
+        import field_panels as _ac
         _ac._RELABEL[:] = []
         fig_perm = "<img style='max-width:100%' src='data:image/png;base64," + base64.b64encode(fp.read_bytes()).decode() + "'>"
 except Exception as ex:

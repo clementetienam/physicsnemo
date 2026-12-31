@@ -1,0 +1,234 @@
+{
+ "title": "NORNE",
+ "nx": 46,
+ "ny": 112,
+ "nz": 22,
+ "n_active": 44431,
+ "cgrid": "cgrid.bin",
+ "cgrid_columns": [
+  "i",
+  "j",
+  "k",
+  "x",
+  "y",
+  "z"
+ ],
+ "wells": [
+  {
+   "name": "B-1AH",
+   "i": 10,
+   "j": 24,
+   "type": "prod"
+  },
+  {
+   "name": "B-1BH",
+   "i": 8,
+   "j": 26,
+   "type": "prod"
+  },
+  {
+   "name": "B-1H",
+   "i": 17,
+   "j": 44,
+   "type": "prod"
+  },
+  {
+   "name": "B-2H",
+   "i": 17,
+   "j": 31,
+   "type": "prod"
+  },
+  {
+   "name": "B-3H",
+   "i": 8,
+   "j": 41,
+   "type": "prod"
+  },
+  {
+   "name": "B-4AH",
+   "i": 9,
+   "j": 46,
+   "type": "prod"
+  },
+  {
+   "name": "B-4BH",
+   "i": 12,
+   "j": 52,
+   "type": "prod"
+  },
+  {
+   "name": "B-4DH",
+   "i": 16,
+   "j": 25,
+   "type": "prod"
+  },
+  {
+   "name": "B-4H",
+   "i": 10,
+   "j": 32,
+   "type": "prod"
+  },
+  {
+   "name": "C-1H",
+   "i": 26,
+   "j": 44,
+   "type": "ginj"
+  },
+  {
+   "name": "C-2H",
+   "i": 24,
+   "j": 14,
+   "type": "winj"
+  },
+  {
+   "name": "C-3H",
+   "i": 9,
+   "j": 13,
+   "type": "ginj"
+  },
+  {
+   "name": "C-4AH",
+   "i": 29,
+   "j": 51,
+   "type": "ginj"
+  },
+  {
+   "name": "C-4H",
+   "i": 11,
+   "j": 35,
+   "type": "winj"
+  },
+  {
+   "name": "D-1CH",
+   "i": 24,
+   "j": 31,
+   "type": "prod"
+  },
+  {
+   "name": "D-1H",
+   "i": 22,
+   "j": 22,
+   "type": "prod"
+  },
+  {
+   "name": "D-2H",
+   "i": 14,
+   "j": 26,
+   "type": "prod"
+  },
+  {
+   "name": "D-3AH",
+   "i": 17,
+   "j": 50,
+   "type": "prod"
+  },
+  {
+   "name": "D-3BH",
+   "i": 15,
+   "j": 48,
+   "type": "prod"
+  },
+  {
+   "name": "D-3H",
+   "i": 19,
+   "j": 54,
+   "type": "prod"
+  },
+  {
+   "name": "D-4AH",
+   "i": 17,
+   "j": 75,
+   "type": "prod"
+  },
+  {
+   "name": "D-4H",
+   "i": 19,
+   "j": 38,
+   "type": "prod"
+  },
+  {
+   "name": "E-1H",
+   "i": 17,
+   "j": 66,
+   "type": "prod"
+  },
+  {
+   "name": "E-2AH",
+   "i": 12,
+   "j": 63,
+   "type": "prod"
+  },
+  {
+   "name": "E-2H",
+   "i": 12,
+   "j": 64,
+   "type": "prod"
+  },
+  {
+   "name": "E-3AH",
+   "i": 7,
+   "j": 65,
+   "type": "prod"
+  },
+  {
+   "name": "E-3BH",
+   "i": 15,
+   "j": 74,
+   "type": "prod"
+  },
+  {
+   "name": "E-3CH",
+   "i": 13,
+   "j": 70,
+   "type": "prod"
+  },
+  {
+   "name": "E-3H",
+   "i": 12,
+   "j": 72,
+   "type": "prod"
+  },
+  {
+   "name": "E-4AH",
+   "i": 38,
+   "j": 98,
+   "type": "prod"
+  },
+  {
+   "name": "E-4H",
+   "i": 36,
+   "j": 96,
+   "type": "prod"
+  },
+  {
+   "name": "F-1H",
+   "i": 12,
+   "j": 85,
+   "type": "winj"
+  },
+  {
+   "name": "F-2H",
+   "i": 18,
+   "j": 83,
+   "type": "winj"
+  },
+  {
+   "name": "F-3H",
+   "i": 6,
+   "j": 57,
+   "type": "winj"
+  },
+  {
+   "name": "F-4H",
+   "i": 36,
+   "j": 68,
+   "type": "winj"
+  },
+  {
+   "name": "K-3H",
+   "i": 11,
+   "j": 24,
+   "type": "prod"
+  }
+ ]
+}

@@ -150,24 +150,23 @@ def plot_and_save(
     return kk, f_3
 
 
-def add_gnoise(Ytrue, SIGMA, SQ=None):
+def add_gnoise(Ytrue, SIGMA, SQ=None, rng=None):
     """Add Gaussian noise with scalar, diagonal or full covariance.
 
-    Returns the noisy vector and the square-root of covariance actually used.
+    Returns the noisy vector and the square-root of covariance actually used.  `rng`: the generator to draw from,
+    so that a seeded caller repeats its numbers.
     """
+    rng = np.random.default_rng() if rng is None else rng
     try:
         if SQ is not None and SQ == 1:
             RTSIGMA = SIGMA
             if np.isscalar(SIGMA) or np.ndim(SIGMA) == 1:
-                rng = np.random.default_rng()
                 error = RTSIGMA * rng.standard_normal(1)
             else:
-                rng = np.random.default_rng()
                 error = RTSIGMA @ rng.standard_normal((RTSIGMA.shape[1], 1))
         else:
             if np.isscalar(SIGMA) or np.ndim(SIGMA) == 1:
                 RTSIGMA = np.sqrt(SIGMA)
-                rng = np.random.default_rng()
                 error = RTSIGMA * rng.standard_normal(Ytrue.shape)
             else:
                 try:
@@ -176,7 +175,6 @@ def add_gnoise(Ytrue, SIGMA, SQ=None):
                     logger.warning("Problem with Cholesky factorization")
                     RTSIGMA = np.sqrtm(SIGMA).real
                     logger.info("Finally - we got a square root!")
-                rng = np.random.default_rng()
                 error = RTSIGMA @ rng.standard_normal(Ytrue.shape)
         Y = Ytrue + error.flatten()
     except Exception as e:

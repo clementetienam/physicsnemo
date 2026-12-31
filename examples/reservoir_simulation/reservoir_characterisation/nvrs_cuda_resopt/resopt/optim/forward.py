@@ -62,8 +62,9 @@ class CRMProxy:
     def _kline(self, p, q, n=24):
         ii = np.linspace(p[0], q[0], n).round().astype(int)
         jj = np.linspace(p[1], q[1], n).round().astype(int)
-        col = np.nanmean(self.perm[ii, jj, :], axis=1)
-        col = col[np.isfinite(col)]
+        k = self.perm[ii, jj, :]
+        k = k[np.isfinite(k).any(axis=1)]                  # columns with at least one active cell
+        col = np.nanmean(k, axis=1) if len(k) else np.empty(0)
         return 0.0 if col.size == 0 else len(col) / np.sum(1.0 / np.maximum(col, 1e-3))
 
     def __call__(self, plan: Plan) -> Profile:
@@ -140,11 +141,14 @@ class PerWellForward:
               f"({self.t[0]:g} to {self.t[-1]:g}), new producers on an oil-rate target of "
               f"{self.orat or 0:.0f} sm3/day", flush=True)
 
+    def request(self, plan):
+        return [dict(i=w.i, j=w.j, k1=w.k1, k2=w.k2) for w in plan.wells if w.kind == "PROD"]
+
     def rates(self, plan: Plan) -> np.ndarray:
         """(n_producers, T, 3) WOPR, WWPR, WGPR in sm3/day."""
-        prods = [dict(i=w.i, j=w.j, k1=w.k1, k2=w.k2) for w in plan.wells if w.kind == "PROD"]
-        if not prods:
+        if not plan.n_prod:
             return np.zeros((0, len(self.t), 3))
+        prods = self.request(plan)
         with self._lock:  # the GA evaluates plans on threads; one request at a time
             self.proc.stdin.write(self._json.dumps({"wells": prods}) + "\n")
             self.proc.stdin.flush()
@@ -173,6 +177,19 @@ class AnalyticForward(PerWellForward):
     """Producer rates from the analytical well model (NVRS-CUDA's producer equations, method A) on the
     history-matched model's states, for any number of new wells (surrogate/src/analytic_service.py)."""
     SERVICE, LABEL = "analytic_service.py", "analytical well model (A)"
+
+
+class LabelFreeForward(PerWellForward):
+    """The label-free forecast (training_mode physics) with the plan's wells inside the equations: they change the
+    pressure and saturations of the matched model, and injectors count (surrogate/src/label_free_service.py)."""
+    LABEL = "label-free forecast"
+
+    def __init__(self, base_deck, t_end=3650.0, **k):
+        self.SERVICE = f"label_free_service.py '{_wsl_path(Path(base_deck))}'"
+        super().__init__(t_end=t_end, **k)
+
+    def request(self, plan):
+        return [dict(name=w.name, kind=w.kind, i=w.i, j=w.j, k1=w.k1, k2=w.k2, rate=float(w.rate or 0)) for w in plan.wells]
 
 
 # ------------------------------------------------------------------------- NVRS

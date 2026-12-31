@@ -83,8 +83,30 @@ CONFIG = [paths.RESOPT_CONFIG]  # --config replaces it
 
 
 def cfg() -> dict:
-    from ruamel.yaml import YAML
-    return YAML(typ="safe").load(Path(CONFIG[0]).read_text())
+    text = Path(CONFIG[0]).read_text(encoding="utf-8")
+    try:
+        from ruamel.yaml import YAML
+    except ImportError:  # the training environment has PyYAML only
+        return _load_yaml(text)
+    return YAML(typ="safe").load(text)
+
+
+def _load_yaml(text: str) -> dict:
+    """The deck read with PyYAML as ruamel reads it: Yes, No, on and off stay words, 1e5 is a number."""
+    import re
+
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    Loader.yaml_implicit_resolvers = {k: [(t, r) for t, r in v if t not in ("tag:yaml.org,2002:bool", "tag:yaml.org,2002:float")]
+                                      for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+    Loader.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF"))
+    Loader.add_implicit_resolver("tag:yaml.org,2002:float", re.compile(
+        r"^[-+]?(?:[0-9][0-9_]*\.[0-9_]*(?:[eE][-+]?[0-9]+)?|[0-9][0-9_]*[eE][-+]?[0-9]+|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|\.(?:inf|Inf|INF))$|^\.(?:nan|NaN|NAN)$"),
+        list("-+0123456789."))
+    return yaml.load(text, Loader=Loader)
 
 
 def sec(name: str) -> dict:
@@ -597,7 +619,8 @@ def st_sur_infer(a):
 
 def st_sur_hm(a):
     banner(f"sur-hm: alpha-REKI history matching through the surrogate, {a.ranks} GPU(s)")
-    return _surrogate("run_inverse.py", a.ranks)
+    # the forecast's error against NVRS-CUDA first (measured once; nvrs_wf/model_error.sh)
+    return sh(f"{_surrogate_env()}bash nvrs_wf/model_error.sh", cwd=paths.NORNE.parent) or _surrogate("run_inverse.py", a.ranks)
 
 
 def _run_deck() -> str:
@@ -969,6 +992,9 @@ def st_optimise(a):
     elif kind == "analytic":  # NVRS-CUDA's producer equations on the matched model's states (method A)
         from resopt.optim.forward import AnalyticForward
         fwd = AnalyticForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+    elif kind == "label_free":  # training_mode physics: the forecast from the equations, the new wells inside them
+        from resopt.optim.forward import LabelFreeForward
+        fwd = LabelFreeForward(bd, t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
     elif kind == "surrogate":
         rc = ensure_ar_surrogate(a, yes(c.get("retrain_surrogate", "No")))
         if rc:
@@ -1005,7 +1031,7 @@ def st_optimise(a):
         live.add(str(c["optimiser"]), h["gen"], h["best"], plan)
     def make_fwd(k):  # the chosen forward model on one permeability realisation (nx, ny, nz)
         # if kind == "perwell":  # one matched model: the same forward for every realisation
-        if kind in ("perwell", "analytic"):  # one matched model: the same forward for every realisation
+        if kind in ("perwell", "analytic", "label_free"):  # one matched model: the same forward for every realisation
             return fwd
         if kind == "proxy":
             return CRMProxy(k, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))
@@ -1267,6 +1293,9 @@ def cfg() -> dict:  # noqa: F811 -- the deck, with run-time answers (full_charac
     c = _cfg_file()
     for s, kv in _OVERRIDES.items():
         c.setdefault(s, {}).update(kv)
+    bd = (c.get("optimisation") or {}).get("base_deck")
+    if bd and not Path(bd).is_absolute():  # given from the nvrs_cuda_resopt folder
+        c["optimisation"]["base_deck"] = str(Path(__file__).resolve().parents[1] / bd)
     return c
 
 

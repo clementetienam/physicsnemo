@@ -134,6 +134,7 @@ hm_two_gpu() {
   echo "== run_inverse.py on two GPUs failed: again on the Ada alone ($(date))"
   python run_inverse.py $OV
 }
+[[ "${SKIP:-}" == *' run_inverse.py '* ]] || env -u STAGE CUDA_VISIBLE_DEVICES=1 NGPU=1 bash "$R/nvrs_wf/model_error.sh" || exit 1   # the forecast's error against NVRS-CUDA, measured once
 step run_inverse.py hm_two_gpu
 step placement /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass \
   -File 'G:\NVIDIA\DevTech_work\physicsnemo_src\examples\reservoir_simulation\nvrs_cuda_resopt\runs\norne_wf\placement.ps1'

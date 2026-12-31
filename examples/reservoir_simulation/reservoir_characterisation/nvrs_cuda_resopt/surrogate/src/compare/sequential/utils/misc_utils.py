@@ -158,6 +158,11 @@ def sort_key(path):
 # =============================================================================
 # Helper — execution-time bar chart (flow vs physicsnemo)
 # =============================================================================
+def _hybrid_label():
+    """Name of the forecast in the plots: without labels there is no well model, the rates come from the equations."""
+    return "Forecast without labels" if os.environ.get("TRAIN_MODE") == "physics" else "HYBRID well model (per quantity)"
+
+
 def _plot_time_comparison(physicsnemo_time, flow_time, save_dir, oldfolder):
     """Bar-chart comparing flow simulator vs PhysicsNeMo surrogate execution time."""
     if physicsnemo_time < flow_time:
@@ -1285,7 +1290,7 @@ def compare_and_analyze_results(
     ]
     keys = ["CCR", "FNO", "FNO+CCR"]
     if FNO_hyb_wopr is not None:
-        keys.append("HYBRID"); labels.append("HYBRID well model (per quantity)"); colors.append("#000000")
+        keys.append("HYBRID"); labels.append(_hybrid_label()); colors.append("#000000")
 
     for ax, tag, title in zip(axes.flatten(), tags, titles, strict=False):
         values = [rmse[tag][k] for k in keys]
@@ -1336,7 +1341,7 @@ def compare_and_analyze_results(
                "Neural Operator - FNO+CCR": {"wopr": FNO_ccr_pred_wopr, "wwpr": FNO_ccr_pred_wwpr,
                                              "wgpr": FNO_ccr_pred_wgpr}}
         if FNO_hyb_wopr is not None:
-            _pp["HYBRID well model (per quantity)"] = {"wopr": FNO_hyb_wopr, "wwpr": FNO_hyb_wwpr,
+            _pp[_hybrid_label()] = {"wopr": FNO_hyb_wopr, "wwpr": FNO_hyb_wwpr,
                                                        "wgpr": FNO_hyb_wgpr}
         rmse_r2_histogram(_pp, {"wopr": Truedata_wopr, "wwpr": Truedata_wwpr, "wgpr": Truedata_wgpr},
                           "Histogram.png")

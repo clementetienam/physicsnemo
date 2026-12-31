@@ -1261,42 +1261,29 @@ def plot_rsm_percentile_model(pertoutt, True_mat, timezz, N_pr, well_names, ope_
         r2_val = r2(y_true, y_pred)* 100.0
         r2_vals.append(r2_val)
 
-        # fill between curves
-        ax.fill_between(timezz, y_true, y_pred,
-                        alpha=0.15, color=CLR_FILL, label="_nolegend_")
-
         # curves
         # ax.plot(timezz, y_true,
         # color=CLR_TRUE, lw=2.4, label="True model", zorder=4)
         # the true data as red dots (the ensemble lines stay as they are)
-        ax.plot(timezz, y_true, color="#d62728", lw=0.8, ls="-", zorder=5)  # historical data: solid red line, dots on it
-        ax.scatter(timezz, y_true, s=14, color="#d62728", edgecolors="none",
-                   label="True model", zorder=4)
+        ax.plot(timezz, y_true, color="#d62728", lw=0.35, ls="-", zorder=5)  # historical data: solid red line, dots on it
+        ax.scatter(timezz, y_true, s=9, color="#d62728", edgecolors="none",
+                   label="True model", zorder=6)
         _ad = _assim_day()
         if _ad is not None:  # end of the assimilated data: forecast to the right
             _mark_assim(ax, _ad, words=(k == 0))  # was ax.axvline(_ad, color="k", ls="--", lw=1.4, zorder=7)
         ax.plot(timezz, y_pred,
-                color=CLR_PRED, lw=2.2, linestyle="--",
-                label="History matched model", zorder=5)
-
-        # R² annotation
-        ax.annotate(
-            # f"R\u00b2 = {r2_val:.1f}%",  # plain text, bold and large as the comparison pages
-            _well_label(y_true, y_pred, r2_val, float(np.nanmax(np.abs(True_mat)))),
-            xy=(0.97, 0.05), xycoords="axes fraction",
-            ha="right", va="bottom",
-            fontsize=15, fontweight="heavy",
-            color="#0B2E4F",
-            bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
-                      edgecolor="#1A5276", linewidth=2, alpha=0.95),
-            zorder=10,  # box drawn over the curves
-        )
+                color=CLR_PRED, lw=1.1,
+                label="History matched model", zorder=4)
 
         # axes styling
         ax.set_xlabel("Time  (days)", fontsize=16, fontweight="bold", labelpad=6)
         # ax.set_ylabel(vc["ylabel"],   fontsize=16, fontweight="bold", labelpad=6)
         ax.set_ylabel(vc["ylabel"] if k == 0 else "",   fontsize=16, fontweight="bold", labelpad=6)  # panel [0, 0] only
-        ax.set_title(well_names[k],   fontsize=19, fontweight="bold", pad=(30 if (k == 0 and _assim_day() is not None) else 8))
+        # the well and its score above the panel, clear of the curves
+        _pad = 30 if (k == 0 and _assim_day() is not None) else 8
+        ax.set_title(well_names[k], fontsize=17, fontweight="bold", pad=_pad, loc="left")
+        ax.set_title(_well_label(y_true, y_pred, r2_val, float(np.nanmax(np.abs(True_mat)))), fontsize=13,
+                     fontweight="bold", pad=_pad, color="#0B2E4F", loc="right")
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))

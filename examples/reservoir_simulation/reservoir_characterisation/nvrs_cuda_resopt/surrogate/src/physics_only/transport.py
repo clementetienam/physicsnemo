@@ -65,7 +65,7 @@ def ev(R,p,sw,sg,rs,h0,h1,h2,ut):
     cg=torch.where(dg>=0,f2-ff,ff-f2).clamp(min=0)/e
     u=((sw-F.a.swl)/F.a.span).clamp(0,.9999)
     j=torch.clamp(torch.searchsorted(F.pcx,u.contiguous(),right=True)-1,0,len(F.pcx)-2)
-    s=((F.pcy[j+1]-F.pcy[j])/(F.pcx[j+1]-F.pcx[j])).abs()/F.a.span
+    s=((F.pcy[j+1]-F.pcy[j])/(F.pcx[j+1]-F.pcx[j])).abs()*F.a.pcs/F.a.span
     kc=R.T*l3[0]*(l3[1]+l3[2])/sum(l3).clamp(min=1e-6)*q['bw'][R.a]
     w=(1-sw).clamp(0,1)*R.pv
     den=per_rock(R,w)

@@ -21,12 +21,14 @@
 # accuracy at every step; maps stay at the 10 trained steps (one GPU).  The compare page is rebuilt
 # with the 247-step rates.
 #
+# 5_compare.sh does this too; run it alone to redo the 247-step part only.
+#
 #   bash nvrs_wf/6_allsteps.sh
 STAGE=allsteps; source "$(dirname "$0")/env.sh"
 banner "surrogate vs NVRS-CUDA, every report step" "Norne: ~15 min on one Ada"
 section "allsteps"
 bash "$H/clear_logs.sh" allsteps                                     # earlier all-steps logs to stale_logs/
 cd "$SRC"
-run env CUDA_VISIBLE_DEVICES=$GPU0 NORNE_ALL_STEPS=1 python inference.py $ARGS custom.model_Distributed=2
+run env CUDA_VISIBLE_DEVICES=$GPU0 NORNE_ALL_STEPS=1 NORNE_COMPARE_PAGE=1 python inference.py $ARGS custom.model_Distributed=2
 page allsteps
 page compare

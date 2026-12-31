@@ -60,6 +60,10 @@ MLR = SUR / "src" / "mlruns"
 HEADS = ("PEACEMANN_HYBRID", "PEACEMANN_FNO_CCR", "PEACEMANN_FNO", "PEACEMANN_CCR")
 HEAD_NAME = {"PEACEMANN_HYBRID": "HYBRID well model (per quantity)", "PEACEMANN_FNO_CCR": "FNO + CCR well head", "PEACEMANN_FNO": "FNO well head",
              "PEACEMANN_CCR": "CCR well head"}
+_mode = re.search(r'^ *training_mode: *"?([a-z_]+)', (SUR / "src" / "conf" / "DECK_CONFIG.yaml").read_text(encoding="utf-8"), re.M)
+LABEL_FREE = (os.environ.get("TRAIN_MODE") or (_mode.group(1) if _mode else "")) == "physics"
+if LABEL_FREE:  # no well model: the rates come from the equations
+    HEAD_NAME["PEACEMANN_HYBRID"] = "forecast without labels"
 
 CSS = """body{font-family:Segoe UI,Arial,sans-serif;max-width:1400px;margin:auto;padding:16px;color:#222}
 h1{color:#1a4f7a;font-size:22px} h2{border-bottom:2px solid #1a4f7a;padding-bottom:4px;margin-top:30px;font-size:18px}
@@ -147,7 +151,15 @@ def _rock(member, tag):
     maxK = float(sio.loadmat(SUR / "data" / "conversions.mat")["maxK"].ravel()[0])
     with gzip.open(SUR / "data" / "data_train.pkl.gz", "rb") as f:
         d = pickle.load(f)
-    act = np.asarray(d["Pressure"][member, 0]) > 0
+    if "Pressure" in d:
+        act = np.asarray(d["Pressure"][member, 0]) > 0
+    else:  # trained without labels: no simulated states, the deck's active cells
+        with gzip.open(SUR / "data" / "static.pkl.gz", "rb") as f:
+            st = pickle.load(f)
+        shp = norne3d.DIMS[::-1]
+        act = np.genfromtxt(SUR / "simulator_data" / "actnum.out").reshape(shp, order="F") > 0
+        d = {k: {(member, 0): np.asarray(st[e])[:, member].reshape(shp, order="F")} for k, e in (("permeability", "ensemble"), ("porosity", "ensemblep"))}
+        maxK = 1.0  # static.pkl.gz holds mD
     figs = OUT / "_fig"
     figs.mkdir(parents=True, exist_ok=True)
     out = []
@@ -264,7 +276,7 @@ def _member(base):
 
 def build_compare():
     if (SAVED / "compare_train").is_dir() or (SAVED / "compare_test").is_dir():
-        return _saved_page("compare", "Norne surrogate: comparison on the trained report steps", lambda st, m, i: (
+        return _saved_page("compare", "Norne: surrogate against NVRS-CUDA", lambda st, m, i: (
             f"The surrogate against NVRS-CUDA on the {i['trained_steps']} report steps used in training, {st} member {m}"
             + (" (seen in training)." if st == "training" else " (never seen in training).")), rates=True)
     # while the 247-step run works, inference.py keeps the 10-step results in FORWARD_RESULTS_held_during_all_steps
@@ -275,10 +287,11 @@ def build_compare():
     if not (CMP / "PINO").is_dir():
         return None
     m = _member(CMP)
-    note = (f"The surrogate against NVRS-CUDA on the {_info(CMP)['trained_steps']} report steps it was trained on"
-            + (f", training member {m}." if m is not None else "."))
-    # return write("compare", page("Norne surrogate: comparison on the trained report steps", _forward_body(CMP, note, m)))
-    return write("compare", page("Norne surrogate: comparison on the trained report steps",
+    note = (f"The surrogate against NVRS-CUDA: well rates on every report step, maps on the {_info(CMP)['trained_steps']} "
+            + ("steps shown" if LABEL_FREE else "steps it was trained on")
+            + (f", {'rock' if LABEL_FREE else _member_set(CMP) + ' member'} {m}." if m is not None else "."))
+    # return write("compare", page("Norne: surrogate against NVRS-CUDA", _forward_body(CMP, note, m)))
+    return write("compare", page("Norne: surrogate against NVRS-CUDA",
                                  _forward_body(CMP, note, m, rates_base=_allsteps_base() or CMP / "_none")))
 
 
@@ -295,7 +308,7 @@ def build_allsteps():
     base = Path(runs[-1])
     m = _member(base)
     note = ("The surrogate rolled out autoregressively over every simulator report step from the initial state, "
-            "against NVRS-CUDA" + (f", training member {m}" if m is not None else "") +
+            "against NVRS-CUDA" + (f", {'rock' if LABEL_FREE else _member_set(base) + ' member'} {m}" if m is not None else "") +
             f". Training used {_info(base)['trained_steps']} of these steps; the rest were never seen. Folder: "
             + html.escape(str(base.relative_to(SUR))))
     return write("allsteps", page("Norne surrogate: all-steps stress test", _forward_body(base, note, m)))
@@ -957,11 +970,14 @@ def build_place():
             b += img(figs / "place_water.png", width=800)
 
     wl = chk.get("wells") or pj.get("wells") or []
+    if chk.get("prod_orat"):  # a producer without a rate of its own runs on the forward's oil target
+        wl = [{**w, "rate": w["rate"] or chk["prod_orat"]} if w["kind"] == "PROD" else w for w in wl]
     if wl:
         b += ("<h2>Final plan</h2><table><tr><th>well</th><th>type</th><th>i</th><th>j</th><th>layers</th><th>control</th></tr>"
               + "".join(f"<tr><td>{html.escape(w['name'])}</td><td>{'producer' if w['kind'] == 'PROD' else 'injector'}</td>"
                         f"<td>{w['i']}</td><td>{w['j']}</td><td>{w['k1']}-{w['k2']}</td><td>"
-                        + (f"oil target {w['rate']:,.0f} sm3/day, BHP floor 150 bar" if w["kind"] == "PROD"
+                        + ((f"oil target {w['rate']:,.0f} sm3/day" if w["rate"] else "the schedule's oil target")
+                           + ", BHP floor 150 bar" if w["kind"] == "PROD"
                            else f"water {w['rate']:,.0f} sm3/day") + "</td></tr>" for w in wl) + "</table>")
         fig, ax = plt.subplots(figsize=(7, 3.6))
         bb = ax.bar([w["name"] for w in wl], [w["rate"] for w in wl],

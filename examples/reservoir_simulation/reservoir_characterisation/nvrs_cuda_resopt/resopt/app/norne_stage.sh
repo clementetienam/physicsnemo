@@ -36,8 +36,8 @@
 #   GPU           GPU for the one-GPU steps, default 1
 #   TRAIN_GPUS    GPUs for training, comma separated, default 0,1 (DDP)
 #   SOLVER        labelling simulator: nvrs or flow, default nvrs
-#   NORNE_PRESSURE_MODEL    pressure network for training: FNO or UFNO, default FNO
-#   NORNE_SATURATION_MODEL  water, oil and gas networks for training: FNO or UFNO, default FNO
+#   NORNE_PRESSURE_MODEL    pressure network for training: FNO or UFNO, default UFNO
+#   NORNE_SATURATION_MODEL  water, oil and gas networks for training: FNO or UFNO, default UFNO
 #   FORCE=1       label: label again even though data exist (the old data are moved aside, never deleted)
 #                 truedata: run the true model again
 # The environment and the Hydra overrides are those of runs/norne_wf/norne110.sh and post_train.sh, so a
@@ -57,7 +57,7 @@ export RESOPT_NVRS_HOME=${RESOPT_NVRS_HOME:-/root/nvrs_build}
 export CUDA_DEVICE_ORDER=PCI_BUS_ID MLFLOW_ALLOW_FILE_STORE=true PYTHONUNBUFFERED=1
 # state networks, FNO or UFNO: one choice for pressure, one for the saturations (water, oil, gas).
 # Only training reads them; inference builds what each head's arch.json records.
-export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-FNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-FNO}
+export NORNE_PRESSURE_MODEL=${NORNE_PRESSURE_MODEL:-UFNO} NORNE_SATURATION_MODEL=${NORNE_SATURATION_MODEL:-UFNO}
 export NORNE_UFNO_HEADS=${NORNE_UFNO_HEADS:-} NORNE_MAXP_BAR=${NORNE_MAXP_BAR:-600}
 OV="custom.fno_type=PINO custom.ntrain=$NTRAIN custom.interest=No custom.enter=No custom.file_response=no custom.reset_models=No custom.model_Distributed=2"
 cd "$R/surrogate/src" || exit 1
@@ -101,6 +101,7 @@ train)
   NPROC=$(awk -F, '{print NF}' <<< "$TRAIN_GPUS")
   export CUDA_VISIBLE_DEVICES=$TRAIN_GPUS NCCL_CUMEM_ENABLE=0 NCCL_P2P_DISABLE=1 NCCL_SHM_DISABLE=1
   export NORNE_TIME_BUDGET_H=${NORNE_TIME_BUDGET_H:-0} NORNE_CKPT_EVERY=${NORNE_CKPT_EVERY:-25} NORNE_LOG_EVERY=1
+  export NORNE_TRAIN_SEED=${NORNE_TRAIN_SEED:-1}                      # starting weights and batch order
   export NORNE_MAX_STEPS=${NORNE_MAX_STEPS:-300} NORNE_PATIENCE=${NORNE_PATIENCE:-50} NORNE_MIN_DELTA=${NORNE_MIN_DELTA:-0.01}
   rm -f "$R/surrogate/MODELS/learned_loss_weights.pt"
   echo "train: GPU(s) $TRAIN_GPUS ($NPROC process(es)), at most $NORNE_MAX_STEPS epochs"
@@ -121,7 +122,8 @@ compare)
   need "$MODEL" "train the surrogate first (Train surrogate tab)"
   need "$R/surrogate/ML_MACHINE" "build the well models first (Well models tab)"
   export CUDA_VISIBLE_DEVICES=$GPU NVRS_GPU=$GPU
-  python inference.py $OV ;;
+  export NORNE_INFER_MEMBER=${NORNE_INFER_MEMBER:-$((RANDOM % 90))}   # the same rock in both parts
+  python inference.py $OV && NORNE_ALL_STEPS=1 python inference.py $OV ;;   # maps at the trained steps, then rates on every report step
 allsteps)
   need "$MODEL" "train the surrogate first (Train surrogate tab)"
   need "$R/surrogate/ML_MACHINE" "build the well models first (Well models tab)"
@@ -149,6 +151,7 @@ hm)
   # prior (HM_SAMPLERS, e.g. SMC or SMC,pCN,MCMC; none by default) on the same forward
   WC="$H/well_models_110/well_model_choice_oot_${HM_FORWARD:-inside}.json"
   [[ -f "$WC" ]] && export NORNE_WELL_CHOICE="$WC" && echo "== HM forward: well models $(basename "$WC")"
+  env -u STAGE CUDA_VISIBLE_DEVICES=$GPU NGPU=1 bash "$R/nvrs_wf/model_error.sh" || exit 1   # the forecast's error against NVRS-CUDA, measured once
   python run_inverse.py $OV || exit $?
   if [[ -n "${HM_SAMPLERS:-}" && "${HM_SAMPLERS}" != "none" ]]; then
     echo "== Bayesian samplers from the prior: ${HM_SAMPLERS//,/ }"

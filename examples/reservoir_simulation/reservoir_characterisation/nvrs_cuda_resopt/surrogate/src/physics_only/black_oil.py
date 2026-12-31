@@ -65,6 +65,12 @@ class Fluid:
         s.pcx,s.pcy=f((w[:,0]-w[0,0])/(w[-1,0]-w[0,0])),f(w[:,3])
     def cells(s,props):
         s.a=Curves(M.m,props,s.dev,s.dt)
+        # SWATINIT: each cell's Pcow is scaled so that its starting water is at rest, as the simulator does (src/field_model.cu)
+        s.a.pcs=torch.ones_like(s.a.swl)
+        if M.m['swatinit_cells']:
+            sw,want=(torch.as_tensor(np.array(props[:,i],float,order='C'),dtype=s.dt,device=s.dev) for i in (1,3))
+            base=interp(((sw-s.a.swl)/s.a.span).clamp(0,1),s.pcx,s.pcy)
+            s.a.pcs=torch.where((want>0)&(base>1e-12),want/base.clamp(min=1e-12),s.a.pcs)
     def rssat(s,p):
         return interp(p,s.pb,s.rs)
     def rvlim(s,p,swh):
@@ -87,7 +93,7 @@ class Fluid:
         rv=rv*torch.where(som>0.01,(so.clamp(min=1e-3)/som).clamp(1e-3,1)**s.VAP,torch.ones_like(so))
         if rvo is not None:
             rv=torch.minimum(rv,rvo)
-        pcw=interp(((sw-s.a.swl)/s.a.span).clamp(0,1),s.pcx,s.pcy)
+        pcw=s.a.pcs*interp(((sw-s.a.swl)/s.a.span).clamp(0,1),s.pcx,s.pcy)
         bo,bg,bw=1/Bo,1/Bg,1/Bw
         return dict(bo=bo,bg=bg,bw=bw,rs=rs,rv=rv,lo=kro/mo,lg=krg/mg,lw=krw/s.pw[3],pc=pcw,rho_o=(RHO[0]+rs*RHO[2])*bo,rho_w=RHO[1]*bw,rho_g=(RHO[2]+rv*RHO[0])*bg)
 

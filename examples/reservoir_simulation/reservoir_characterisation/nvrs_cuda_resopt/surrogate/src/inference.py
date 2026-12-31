@@ -80,6 +80,7 @@ from omegaconf import DictConfig
 
 # Local Modules
 from hydra.utils import to_absolute_path
+from physics_only.client import enabled as label_free
 from physics_only.run import run_physics_only, training_mode
 from physicsnemo.distributed import DistributedManager
 
@@ -314,12 +315,17 @@ day {last_train_day:.0f} is past the end of the training period. The well models
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")
 def main(cfg: DictConfig) -> None:
     """Main function for FVM surrogate comparison sequential processing."""
-    if training_mode(cfg) == "physics":  # networks trained on the equations alone: forecast and page
+    # training_mode "physics": the forecast of the test rocks and its page, or with NORNE_COMPARE_PAGE=1
+    # (nvrs_wf.sh compare, allsteps) the comparison below, with the forecast from the equations
+    if training_mode(cfg) == "physics" and os.environ.get("NORNE_COMPARE_PAGE", "0") != "1":
         run_physics_only(cfg, "forecast")
         return
     # Initialize logging
     logger = setup_logging()
 
+    if label_free(cfg):
+        from physics_only.client import prepare_data
+        prepare_data(cfg, logger)
     # Initialize simulation data types
     (
         _type_dict,
@@ -578,6 +584,9 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     # a random member of the TRAINING part: the last NORNE_VAL_FRAC of the members are held out
     _n_val = int(round(float(os.environ.get("NORNE_VAL_FRAC", "0.1")) * cfg.custom.ntrain))
     index = int(os.environ.get("NORNE_INFER_MEMBER", random.randint(0, cfg.custom.ntrain - _n_val - 1)))
+    if index >= perm_ensemble.shape[1]:  # fewer rocks supplied than ntrain
+        logger.info(f"rock {index} asked for, {perm_ensemble.shape[1]} supplied: rock {index % perm_ensemble.shape[1]} is used")
+        index %= perm_ensemble.shape[1]
     os.environ["NORNE_INIT_MEMBER"] = str(index)
     # logger.info(f"Inference on training member {index}")
     _set = "held-out" if index >= cfg.custom.ntrain - _n_val else "training"
@@ -972,7 +981,10 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
 
         )
 
-    if cfg.custom.model_type == "FNO":
+    # training_mode "physics": the forecast comes from the equations (physics_only/client.py), no networks trained on data
+    if label_free(cfg):
+        models = {}
+    elif cfg.custom.model_type == "FNO":
         if cfg.custom.fno_type == "FNO":
             os.chdir("../MODELS/FNO")
             # logger.info(
@@ -1450,7 +1462,10 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     os.chdir(oldfolder)
     active_mask_3d_new = active_mask_3d
     # logger.info("********************Model Loaded*************************************")
-    if _HYB_ONLY:
+    if label_free(cfg):
+        os.environ["TRAIN_MODE"] = "physics"  # the plot labels read it
+        _rep.section("Forecast without labels (the rates come from the equations)", head="HYBRID")
+    elif _HYB_ONLY:
         _rep.section("Surrogate with the HYBRID well model (per-rate choice of the 12-way well-model selection)",
                      head="HYBRID")
     else:
@@ -1467,7 +1482,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         pass
     # load the HYBRID well models before the clock starts: the first load reads them over the G: drive
     # (13.2 s on a cold cache, 3.2 s warm, 12-12); the timer is the forward alone
-    if str(Trainmoe) == "HYBRID":
+    if str(Trainmoe) == "HYBRID" and not label_free(cfg):
         from utils.well_hybrid import get_hybrid as _gh0
         _gh0(device)
     start_time_plots2 = time.time()

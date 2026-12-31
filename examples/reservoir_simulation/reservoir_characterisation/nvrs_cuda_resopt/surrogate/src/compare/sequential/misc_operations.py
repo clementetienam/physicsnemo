@@ -705,7 +705,7 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
     # ── palette & style ───────────────────────────────────────────────────────
     CLR_TRUE = "#C0392B"      # deep red  — numerical
     CLR_PRED = "#2471A3"      # steel blue — surrogate
-    CLR_FILL = "#AED6F1"      # light blue fill between curves
+    PRED_NAME = "Forecast without labels" if os.environ.get("TRAIN_MODE") == "physics" else "PhysicsNeMo (surrogate)"
     FONT     = "DejaVu Sans"
 
     plt.rcParams.update({
@@ -728,9 +728,9 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
 
     # ── config per variable ───────────────────────────────────────────────────
     cfg = {
-        "WOPR":      {"ylabel": r"$Q_{oil}\ (bbl/day)$",         "title": r"Oil Production Rate: $Q_{oil}$",         "fname": "WOPR.png"},
-        "WWPR":      {"ylabel": r"$Q_{water}\ (bbl/day)$",       "title": r"Water Production Rate: $Q_{water}$",     "fname": "WWPR.png"},
-        "WGPR":      {"ylabel": r"$Q_{gas}\ (scf/day)$",         "title": r"Gas Production Rate: $Q_{gas}$",         "fname": "WGPR.png"},
+        "WOPR":      {"ylabel": r"$Q_{oil}\ (sm^3/day)$",         "title": r"Oil Production Rate: $Q_{oil}$",         "fname": "WOPR.png"},
+        "WWPR":      {"ylabel": r"$Q_{water}\ (sm^3/day)$",       "title": r"Water Production Rate: $Q_{water}$",     "fname": "WWPR.png"},
+        "WGPR":      {"ylabel": r"$Q_{gas}\ (sm^3/day)$",         "title": r"Gas Production Rate: $Q_{gas}$",         "fname": "WGPR.png"},
     }
     if ope_f not in cfg:
         raise ValueError(
@@ -740,8 +740,8 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
     # ── layout ────────────────────────────────────────────────────────────────
     ncols = min(N_pr, 5)
     nrows = int(np.ceil(N_pr / ncols))
-    fig   = plt.figure(figsize=(7 * ncols, 5.5 * nrows), constrained_layout=True)
-    gs    = gridspec.GridSpec(nrows, ncols, figure=fig, hspace=0.38, wspace=0.30)
+    fig   = plt.figure(figsize=(5.2 * ncols, 4.2 * nrows), constrained_layout=True)
+    gs    = gridspec.GridSpec(nrows, ncols, figure=fig)
 
     for k in range(N_pr):
         row, col = divmod(k, ncols)
@@ -752,36 +752,19 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
         r2     = r2_score(y_true, y_pred)
         r2_pct = r2 * 100.0
 
-        # fill between
-        ax.fill_between(timezz, y_true, y_pred,
-                         alpha=0.18, color=CLR_FILL, label="_nolegend_")
-
-        # curves
-        ax.plot(timezz, y_true, color=CLR_TRUE, lw=2.2,
-                label="NVRS-CUDA (truth)", zorder=4)
-        ax.plot(timezz, y_pred, color=CLR_PRED, lw=2.2,
-                linestyle="--", label="PhysicsNeMo (surrogate)", zorder=5)
-
-        # R² annotation box
-        ax.annotate(
-            # f"R\u00b2 = {r2_pct:.1f}%",  # plain text: mathtext ignores fontweight
-            _well_label(y_true, y_pred, r2_pct, float(np.nanmax(np.abs(True_mat)))),
-            xy=(0.97, 0.05), xycoords="axes fraction",
-            ha="right", va="bottom",
-            fontsize=15, fontweight="heavy",
-            color="#0B2E4F",
-            bbox=dict(boxstyle="round,pad=0.4", facecolor="white",
-                      edgecolor="#1A5276", linewidth=2.0, alpha=0.95),
-            zorder=10,  # box drawn over the curves
-        )
+        # the simulator as small red dots joined by a thin red line, the forecast as a thin blue line under them
+        ax.plot(timezz, y_pred, color=CLR_PRED, lw=1.1, label=PRED_NAME, zorder=4)
+        ax.plot(timezz, y_true, color="#d62728", lw=0.35, zorder=5)
+        ax.scatter(timezz, y_true, s=9, color="#d62728", edgecolors="none", label="NVRS-CUDA", zorder=6)
 
         # axes styling
-        ax.set_xlabel("Time  (days)", fontsize=12, fontweight="bold", labelpad=6)
-        # ax.set_ylabel(vc["ylabel"],   fontsize=12, fontweight="bold", labelpad=6)
-        # ax.set_title(columns[k],      fontsize=13, fontweight="bold", pad=8)
+        ax.set_xlabel("Time (days)", fontsize=12, fontweight="bold", labelpad=3)
         if col == 0:  # the quantity once per row
             ax.set_ylabel(vc["ylabel"], fontsize=15, fontweight="bold", labelpad=6)
-        ax.set_title(columns[k], fontsize=24, fontweight="heavy", pad=10, color="#0B2E4F")  # well name, legible
+        # the well and its score above the panel, clear of the curves
+        ax.set_title(columns[k], fontsize=17, fontweight="heavy", pad=6, color="#0B2E4F", loc="left")
+        ax.set_title(_well_label(y_true, y_pred, r2_pct, float(np.nanmax(np.abs(True_mat)))), fontsize=13,
+                     fontweight="bold", pad=6, color="#0B2E4F", loc="right")
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
         ax.xaxis.set_major_locator(MaxNLocator(6))
@@ -791,13 +774,8 @@ def plot_rsm_percentile(pertoutt, True_mat, timezz, well_names, N_pr, ope_f):
         ax.spines[["top", "right"]].set_visible(False)
 
         ax.tick_params(labelsize=13)
-        # leg = ax.legend(loc="upper right", frameon=True,
-        #                 handlelength=2.0, borderpad=0.6)
-        # for text in leg.get_texts():
-        #     text.set_fontweight("bold")
-        if k == 0:  # NVRS-CUDA / PhysicsNeMo legend on panel [0,0] only
-            leg = ax.legend(loc="upper left", frameon=True, fontsize=15,
-                            handlelength=2.4, borderpad=0.6)
+        if k == 0:  # the legend once
+            leg = ax.legend(loc="upper left", frameon=True, fontsize=13, handlelength=1.6, borderpad=0.5, markerscale=1.8)
             for text in leg.get_texts():
                 text.set_fontweight("bold")
 

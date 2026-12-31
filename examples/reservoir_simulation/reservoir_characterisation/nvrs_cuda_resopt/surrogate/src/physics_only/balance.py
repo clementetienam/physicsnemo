@@ -279,7 +279,7 @@ def wdiag(R,p,q,sw,dph):
         o.append(lam*torch.zeros_like(p).index_add(0,R.a,torch.where(dphi>0,f,0*f)).index_add(0,R.b,torch.where(dphi<0,f,0*f)))
     u=((sw-F.a.swl)/F.a.span).clamp(0,.9999)
     j=torch.clamp(torch.searchsorted(F.pcx,u.contiguous(),right=True)-1,0,len(F.pcx)-2)
-    dp=((F.pcy[j+1]-F.pcy[j])/(F.pcx[j+1]-F.pcx[j])).abs()/F.a.span
+    dp=((F.pcy[j+1]-F.pcy[j])/(F.pcx[j+1]-F.pcx[j])).abs()*F.a.pcs/F.a.span
     m=q['lw']*q['bw']
     f=R.T*torch.maximum(m[R.a],m[R.b])
     o[0]=o[0]+2*torch.zeros_like(sw).index_add(0,R.a,f).index_add(0,R.b,f)*dp

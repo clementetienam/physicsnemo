@@ -704,7 +704,7 @@ def log_system_info(logger=None):
 # Always the first and the last report step of the deck (Norne: step 1 = day 8, step 247 =
 # day 3312) and steppi - 2 distinct steps drawn at random in between, sorted.  The draw is logged
 # and saved in conversions.mat (steppi_indices), which every later stage reads.
-def norne_report_steps(steppi, n_report=None, seed=None):
+def norne_report_steps(steppi, n_report=None, seed=None, given=None):
     import os
     n = int(n_report or os.environ.get("NORNE_N_REPORT", "247"))
     if steppi < 2 or steppi > n:
@@ -716,6 +716,12 @@ def norne_report_steps(steppi, n_report=None, seed=None):
             raise ValueError(f"NORNE_STEP_LIST {out.tolist()} does not fit {steppi} steps up to {n}")
         return out
     s = os.environ.get("NORNE_STEP_SEED", "") if seed is None else seed
+    # custom.report_steps: the steps the released networks were trained on, so that a new labelling repeats them.
+    # A seed, "random", or a list that does not fit this deck: drawn below.
+    if s in ("", None) and given is not None and not isinstance(given, str):
+        out = np.array([int(v) for v in given])
+        if len(out) == steppi and out[0] == 1 and out[-1] == n and not np.any(np.diff(out) <= 0):
+            return out
     rng = np.random.default_rng(None if s in ("", None) else int(s))
     mid = np.sort(rng.choice(np.arange(2, n), size=steppi - 2, replace=False))
     return np.concatenate([[1], mid, [n]]).astype(int)

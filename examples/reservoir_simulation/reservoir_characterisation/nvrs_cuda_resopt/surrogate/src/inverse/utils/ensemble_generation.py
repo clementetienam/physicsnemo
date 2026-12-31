@@ -55,6 +55,7 @@ import torch.distributed as torchdist
 from hydra.utils import to_absolute_path
 
 # Local Modules
+from physics_only.client import enabled as label_free
 from inverse.inversion_operation_ensemble import (
     clip_ensemble_params,
 )
@@ -434,7 +435,10 @@ def setup_models_and_data(
         "oil": "./checkpoints_oil",
     }
 
-    if cfg.custom.model_type == "FNO":
+    # training_mode "physics": the forecast comes from the equations (physics_only/client.py), no networks trained on data
+    if label_free(cfg):
+        models = {}
+    elif cfg.custom.model_type == "FNO":
         if cfg.custom.fno_type == "FNO":
             os.chdir("../MODELS/FNO")
             if dist.rank == 0:
@@ -674,7 +678,9 @@ def setup_models_and_data(
         models["peacemann_lstm"] = load_lstm_well_model(os.path.abspath(lstm_path), device)
         if dist.rank == 0:
             logger.info(f"Loading LSTM well model {os.path.abspath(lstm_path)}")
-    if Trainmoe == "MoE":
+    if label_free(cfg):
+        TEMPLATEFILE["Peaceman modelling inference"] = "Inference peacemann = none, the rates come from the equations"
+    elif Trainmoe == "MoE":
         TEMPLATEFILE["Peaceman modelling inference"] = (
             "Inference peacemann = Mixture of Experts"
         )
@@ -771,7 +777,17 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
 
     # Re-seed before drawing indii so all ranks pick the same value.
     _safe_seed(cfg, dist)
-    indii = np.random.randint(1, cfg.custom.ntrain)
+    indii = np.random.randint(1, min(int(cfg.custom.ntrain), perm_ensembley.shape[1]))  # there may be fewer rocks than ntrain
+
+    # the supplied rocks may hold the true model itself (the first column of Norne's sgsim.out does): that is the one
+    # left out, so the match never starts from the answer
+    k_true = _true_perm(perm_ensembley.shape[0])
+    same = _rocks_equal_to(k_true, perm_ensembley)
+    if len(same):
+        indii = same if len(same) > 1 else int(same[0])
+        if dist.rank == 0:
+            logger.info("  the true rock is rock %s of the supplied set: left out of the starting ensemble",
+                        ", ".join(str(int(i)) for i in same))
 
     _, _True_data1, True_mat = historydata(timestep, steppi, steppi_indices, N_pr)
     True_mat[True_mat <= 0] = 0
@@ -784,7 +800,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         os.chdir(oldfolder)
     _barrier()
 
-    True_K = perm_ensembley[:, indii]
+    True_K = perm_ensembley[:, int(np.ravel(indii)[0])] if k_true is None else k_true
     # quant_big = {}
     # for k in range(lenwels):
         # quantt = {}
@@ -811,9 +827,29 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     )
 
 
+def _true_perm(n_cells):
+    """Permeability of the true model's deck (simulator_data/permx.dat) in mD, or None when it does not fit the grid."""
+    try:
+        k = np.asarray(read_until_line(to_absolute_path("../simulator_data/permx.dat")), np.float64).ravel()
+    except (OSError, ValueError):
+        return None
+    return k if k.size == n_cells else None
+
+
+def _rocks_equal_to(k_true, perms, tol=0.01):
+    """Columns of perms (cells, rocks) that are this rock: median difference of ln k below tol where both are active."""
+    if k_true is None:
+        return np.zeros(0, int)
+    a = np.flatnonzero((k_true > 0) & (np.asarray(perms[:, 0]) > 0))
+    lt = np.log(np.maximum(k_true[a], 1e-3))
+    d = [np.median(np.abs(np.log(np.maximum(np.asarray(perms[a, i], np.float64), 1e-3)) - lt)) for i in range(perms.shape[1])]
+    return np.flatnonzero(np.asarray(d) < tol)
+
+
 def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5):
     """Create NORNE-shaped initial ensemble from random seeds."""
     np.random.seed(int(randomNumber))
+    rng = np.random.default_rng(int(randomNumber))  # the correlation lengths: the same rocks for the same number
     N = ensembleSize
     norne = NorneGeostat(nx, ny, nz)
     A = norne["actnum"]
@@ -838,10 +874,10 @@ def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5):
         X = M_MF + S_MF * np.random.randn(53)
         ensemblefault[:, i] = X
         C = np.array(C)
-        X1 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[0], C_S)[0]
+        X1 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[0], C_S, rng)[0]
         X1 = X1.reshape(-1, 1)
         ensembleporo[indices, i] = (M[0] + S[0] * X1[indices]).ravel()
-        X2 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[1], C_S)[0]
+        X2 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[1], C_S, rng)[0]
         X2 = X2.reshape(-1, 1)
         X = R1 * X1 + np.sqrt(1 - R1**2) * X2
         indices = np.where(A == 1)
@@ -850,10 +886,10 @@ def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5):
 
 
 def gaussian_with_variable_parameters(
-    field_dim, mean_value, sdev, mean_corr_length, std_corr_length
+    field_dim, mean_value, sdev, mean_corr_length, std_corr_length, rng=None
 ):
     """Sample Gaussian field with variable variance/correlation across layers."""
-    corr_length = add_gnoise(mean_corr_length, std_corr_length, 1)
+    corr_length = add_gnoise(mean_corr_length, std_corr_length, 1, rng)
     if len(field_dim) < 3:
         x = mean_value + fast_gaussian(field_dim, sdev, corr_length)
     else:
@@ -865,14 +901,14 @@ def gaussian_with_variable_parameters(
                 x[idx_range] = mean_value[idx_range] + fast_gaussian(
                     field_dim[:2], sdev, corr_length
                 )
-                corr_length = add_gnoise(mean_corr_length, std_corr_length, 1)
+                corr_length = add_gnoise(mean_corr_length, std_corr_length, 1, rng)
         else:
             for i in range(field_dim[2]):
                 idx_range = slice(i * layer_dim, (i + 1) * layer_dim)
                 x[idx_range] = mean_value[idx_range] + fast_gaussian(
                     field_dim[:2], sdev[idx_range], corr_length
                 )
-                corr_length = add_gnoise(mean_corr_length, std_corr_length, 1)
+                corr_length = add_gnoise(mean_corr_length, std_corr_length, 1, rng)
     return x, corr_length
 
 
@@ -1137,7 +1173,11 @@ def generate_ensemble(
         logger.info("  Generating the ensemble")
         logger.info("-" * 78)
 
-    if Ne == int(cfg.custom.ntrain):
+    # the rocks there are: ntrain of them, or fewer when fewer were supplied; new ones are drawn for the rest of the ensemble
+    with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
+        n_rocks = min(int(cfg.custom.ntrain), pickle.load(f2)["ensemble"].shape[1])
+
+    if Ne == n_rocks:
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
             mat = pickle.load(f2)
         X_data1 = mat
@@ -1148,9 +1188,9 @@ def generate_ensemble(
         perm_ensemble = np.delete(perm_ensemble, indii, axis=1)
         poro_ensemble = np.delete(poro_ensemble, indii, axis=1)
         fault_ensemblep = np.delete(fault_ensemblep, indii, axis=1)
-        Neuse = 1
+        Neuse = int(np.size(indii))
         permf, porof, faultf = NorneInitialEnsemble(
-            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5
+            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5 + n_rocks  # not the numbers that drew the training rocks
         )
         ini_ensemble = np.hstack((permf, perm_ensemble))
         ini_ensemblep = np.hstack((porof, poro_ensemble))
@@ -1180,7 +1220,7 @@ def generate_ensemble(
         os.chdir(oldfolder)
         dt = Time_unie
 
-    if (Ne > int(cfg.custom.ntrain)) and (Ne < 5000):
+    if (Ne > n_rocks) and (Ne < 5000):
         os.chdir(to_absolute_path(cfg.custom.file_location))
         Time = Get_Time(nx, ny, nz, steppi, steppi_indices, Ne)
         Time_unie = np.zeros(steppi)
@@ -1210,15 +1250,15 @@ def generate_ensemble(
         True_data = np.reshape(_True_data1, (-1, 1), "F")
         mask = get_keep_mask(True_data, threshold=1e-4)
         True_data  = np.reshape(_True_data1, (-1, 1), "F")[mask]
-        Neuse = int(Ne - int(cfg.custom.ntrain)) + 1
+        Neuse = int(Ne - n_rocks) + int(np.size(indii))
         permf, porof, faultf = NorneInitialEnsemble(
-            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5
+            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5 + n_rocks  # not the numbers that drew the training rocks
         )
         ini_ensemble = np.hstack((permf, perm_ensemble))
         ini_ensemblep = np.hstack((porof, poro_ensemble))
         ini_ensemblefault = np.hstack((faultf, fault_ensemblep))
 
-    if Ne < int(cfg.custom.ntrain):
+    if Ne < n_rocks:
         # Re-seed before draws so all ranks pick same indices
         _safe_seed(cfg, dist)
         indices = np.random.choice(Ne, size=Ne, replace=False)

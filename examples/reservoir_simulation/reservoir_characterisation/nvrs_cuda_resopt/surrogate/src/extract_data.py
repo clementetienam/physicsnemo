@@ -260,7 +260,8 @@ def main(cfg: DictConfig) -> None:
 
     # steppi,steppi_indices,N_ens = None, None,None
     # --- If file exists, load the data ---
-    if file_exists:
+    # a file made by a label-free run (physics_only/client.py) holds no scales of simulated data: made afresh here
+    if file_exists and "label_free" not in sio.loadmat(file_path, variable_names=["label_free"]):
         mat = sio.loadmat(file_path)
         steppi = int(np.asarray(mat["steppi"]).item())
         steppi_indices = mat["steppi_indices"].flatten()
@@ -270,10 +271,10 @@ def main(cfg: DictConfig) -> None:
         steppi = cfg.custom.steppi
         # steppi_indices = cfg.custom.steppi_indices
         # steppi_indices = np.linspace(1, 164, steppi, dtype=int)
-        # rule: first + last report step + random steps in between (utils/array_utils.py)
+        # custom.report_steps, or the first and last report step with random steps in between (utils/array_utils.py)
         from utils.array_utils import norne_report_steps
-        steppi_indices = norne_report_steps(steppi)
-        logger.info(f"report steps for training (first, random, last): {steppi_indices.tolist()}")
+        steppi_indices = norne_report_steps(steppi, given=cfg.custom.get("report_steps"))
+        logger.info(f"report steps for training: {steppi_indices.tolist()}")
         N_ens = cfg.custom.ntrain
 
     # Print confirmation on each rank

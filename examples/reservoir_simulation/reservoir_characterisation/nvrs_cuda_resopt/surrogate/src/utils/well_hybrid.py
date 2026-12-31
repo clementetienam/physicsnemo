@@ -248,9 +248,25 @@ class WellHybrid:
             raise ValueError(f"{name} reads the rock: the forward needs _rock_k / _rock_p / _rock_f")
         k, p, f = rock
         T = X_states.shape[1]
-        if kind == "rock_lstm":
-            return self._rock_lstm_pred(k, p, f, T)
-        return self._ccr(self.rock_rows(k, p, f, T), *det)
+        run = (lambda n: self._rock_lstm_pred(k, p, f, n)) if kind == "rock_lstm" else \
+              (lambda n: self._ccr(self.rock_rows(k, p, f, n), *det))
+        anc = self._anchors(T)
+        if not anc:
+            return run(T)
+        # the time input of the rock models is the place in the trained sequence (1/A, 2/A, ... 1), not the
+        # report step: run that sequence, then its rates at the trained steps, linear in between
+        # (fill_rates_between_anchors replaces those by the schedule's changes)
+        out = np.asarray(run(len(anc)))
+        W = np.stack([np.interp(np.arange(T), anc, row) for row in np.eye(len(anc))], 1)
+        return np.einsum("ta,nac->ntc", W, out).astype(out.dtype)
+
+    @staticmethod
+    def _anchors(T):
+        """The trained report steps (0-based) inside a run of T steps; [] when the run is that sequence itself."""
+        anc = (os.environ.get("NORNE_WELL_ANCHORS", "") or os.environ.get("NORNE_AR_ANCHORS", "")).strip()
+        anc = sorted({int(v) for v in anc.split(",") if v.strip()}) if anc else []
+        anc = [a for a in anc if 0 <= a < T]
+        return [] if len(anc) >= T else anc
 
     def _fno_run(self, X, fno_model, chunk=64):
         outs = []
@@ -271,10 +287,8 @@ class WellHybrid:
         # last trained step (NORNE_AR_ANCHORS); the head must still see its 10-step trained sequence (a
         # 15-step one wrecked oil and gas over the whole history, 2026-12-13), and a step past the last
         # anchor takes the last anchor's slot like any step between anchors
-        anc = (os.environ.get("NORNE_WELL_ANCHORS", "") or os.environ.get("NORNE_AR_ANCHORS", "")).strip()
-        anc = sorted({int(v) for v in anc.split(",") if v.strip()}) if anc else []
-        anc = [a for a in anc if 0 <= a < T]
-        if not anc or len(anc) >= T:
+        anc = self._anchors(T)
+        if not anc:
             return self._fno_run(X_states, fno_model)
         N, A = X_states.shape[0], len(anc)
         base = X_states[:, anc]                                     # (N, A, C): the trained sequence

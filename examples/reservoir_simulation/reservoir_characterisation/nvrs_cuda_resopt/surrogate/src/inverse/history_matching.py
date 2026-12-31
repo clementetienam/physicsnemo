@@ -344,6 +344,8 @@ def run_history_matching_loop(
                         "Ensemble Smoother Multiple Data Assimilation (ES-MDA)")
         if solo:
             method_label = f"{assimilation} alone (no competition)"
+        if os.environ.get("NORNE_ME_ONLY") == "1":  # model_error.sh: this pass only measures the forecast's error
+            method_label = "error of the forecast against NVRS-CUDA (no matching in this pass)"
         # logger.info(f"  {method_label}")
         # logger.info("=" * 64)
         # logger.info("-" * 78)
@@ -516,6 +518,7 @@ def run_history_matching_loop(
             elif not np.isclose(_ks, (_raw * _sc).sum(), rtol=1e-5):
                 raise RuntimeError("model error: the residual file belongs to another data vector")
             _BIAS["b"], _BIAS["R"] = R.mean(0), R
+            _eg._NOISE_SCALE["bias"] = _BIAS["b"]   # the final scores (ensemble_results.py) use the same correction
             if dist.rank == 0:
                 logger.info(f"  surrogate correction: mean of {R.shape[0]} residuals added to the surrogate's rates, "
                             f"rms {np.sqrt(np.mean(_BIAS['b'] ** 2)):.3f} noise units; residual rms "
@@ -1090,9 +1093,10 @@ def run_history_matching_loop(
 
         if dist.rank == 0:
             logger.info("  [OK] ES-MDA: all iterations complete")
+    _main_s = time.time() - _t_main
     if not solo and dist.rank == 0:
         logger.info(f"  {'aREKI' if use_areki else 'ES-MDA'} total: {iteration_count} iterations, "
-                    f"{time.time() - _t_main:.0f} s (surrogate forwards + updates)")
+                    f"{_main_s:.0f} s (surrogate forwards + updates)")
 
     # ── history-matching competition: aREKI against EKI, EnRML, IES2 from the
     # same prior; the best of the best refined by pCN-MCMC, SMC and L-BFGS; the champion goes to
@@ -1215,6 +1219,8 @@ def run_history_matching_loop(
             here = os.getcwd()
             for f in sorted(glob.glob(pat)):
                 mem = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(f)))).split("_m")[-1].split("_")[0]
+                if os.path.basename(f).startswith("Realisation"):   # a held-out rock of the labelling, runs/norne_wf/val_runs
+                    mem = os.path.basename(f)[len("Realisation"):]
                 if mem in seen or not os.path.exists(os.path.join(f, deck + ".UNSMRY")):
                     continue
                 try:
@@ -1407,7 +1413,7 @@ def run_history_matching_loop(
             # each Norne loop's best forwarded ensemble: the competition scores a method on its best
             norne_best={**({("aREKI" if use_areki else "ESMDA"): _BEST_IT["main"]} if "main" in _BEST_IT else {}),
                         **{k_: v_ for k_, v_ in _BEST_IT.items() if k_ != "main"}},
-            only=(assimilation if solo else None),
+            only=(assimilation if solo else None), norne_seconds=_main_s,
             cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),

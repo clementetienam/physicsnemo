@@ -55,6 +55,12 @@ def analytic_is_good():
 if analytic_is_good():
     ENTRANTS["analytic"] = "analytical well model (A)"
 
+# training_mode physics (TRAIN_MODE, set by nvrs_wf.sh place from DECK_CONFIG.yaml): the label-free forecast, with the
+# new wells inside the equations, takes the place of the per-well hybrid, which needs simulator runs to train
+if os.environ.get("TRAIN_MODE") == "physics":
+    ENTRANTS = {"label_free": "label-free forecast", **{k: v for k, v in ENTRANTS.items() if k != "perwell"}}
+    OUTDIR["label_free"] = "optimise_label_free"
+
 
 def search(kind):
     """One placement search with forward `kind`; its runs/optimise moved to runs/<OUTDIR[kind]>."""
@@ -87,7 +93,7 @@ def search(kind):
 
 
 def main():
-    from resopt.optim.forward import AnalyticForward, CRMProxy, NVRSForward, PerWellForward
+    from resopt.optim.forward import AnalyticForward, CRMProxy, LabelFreeForward, NVRSForward, PerWellForward
     # PLACE_GPU (nvrs_wf.sh place): the GPU for the forward services and the NVRS-CUDA check, in place of
     # placement.yaml's perwell_gpu / workflow.gpus (GPU 1 on the workstation)
     _PLACE_GPU = os.environ.get("PLACE_GPU", "").strip()
@@ -120,9 +126,12 @@ def main():
         act = pipeline._norne_array("ACTNUM_0704.prop", nx * ny * nz).reshape(nz, ny, nx).transpose(2, 1, 0).astype(bool)
         fwds["proxy"] = CRMProxy(np.load(pf), act, t_end=c["horizon_days"],
                                  primary_rate=c.get("proxy_primary_rate", 1650.0))
+    if "label_free" in ENTRANTS:
+        fwds["label_free"] = LabelFreeForward(base, t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
     try:
         # fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
-        fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
+        if "perwell" in ENTRANTS:
+            fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
     except Exception as ex:
         print(f"   per-well forward not available for the cross-check: {ex}", flush=True)
     if "analytic" in ENTRANTS:
@@ -132,7 +141,7 @@ def main():
         except Exception as ex:
             print(f"   analytical forward not available for the cross-check: {ex}", flush=True)
     # _pw = fwds.get("perwell")
-    _pw = fwds.get("perwell") or fwds.get("analytic")  # both give a new producer the same oil-rate target
+    _pw = fwds.get("perwell") or fwds.get("label_free") or fwds.get("analytic")  # both give a new producer the same oil-rate target
     nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda",
                      t_end=float(_pw.t[-1]) if _pw is not None else c["horizon_days"],
                      # gpus=pipeline.cfg()["workflow"]["gpus"], keep_history=True,
@@ -156,7 +165,7 @@ def main():
               flush=True)
     # if "perwell" in fwds:
     #     fwds["perwell"].close()
-    for _k in ("perwell", "analytic"):
+    for _k in ("perwell", "analytic", "label_free"):
         if _k in fwds:
             fwds[_k].close()
     if not rows:
@@ -176,7 +185,7 @@ def main():
     (opt / "nvrs_check.json").write_text(json.dumps(
         {"nvrs_runs": n_nvrs, "nvrs_npv": w["nvrs_npv"], "nvrs_seconds": w["nvrs_seconds"], "nvrs_info": w["nvrs_info"],
          "optimiser": w["optimiser"], "optimiser_npv": w["optimiser_npv"], "wells": w["wells"],
-         "forward": ENTRANTS[win], "proxy_npv": w["predicted_npv"].get("proxy"),
+         "prod_orat": nv.prod_orat, "forward": ENTRANTS[win], "proxy_npv": w["predicted_npv"].get("proxy"),
          "perwell_npv": w["predicted_npv"].get("perwell")}, indent=1, default=float))
     # print(f"== placement answer: the {ENTRANTS[win]} plan, NVRS-CUDA NPV {w['nvrs_npv'] / 1e6:.1f} M$ "
     #       f"({n_nvrs} NVRS runs); forward NPV error vs NVRS: "

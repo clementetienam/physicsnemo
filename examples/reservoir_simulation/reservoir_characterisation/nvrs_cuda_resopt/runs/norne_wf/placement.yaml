@@ -256,7 +256,7 @@ history_matching:
 optimisation:
   # Norne after the 110-member surrogate HM: the matched model written by
   # runs/norne_wf/hm_to_deck.py, simulated by NVRS-CUDA (exact) for every candidate
-  base_deck: G:/NVIDIA/DevTech_work/physicsnemo_src/examples/reservoir_simulation/nvrs_cuda_resopt/runs/norne_wf/placement/matched/NVRS_FULLNORNE.DATA
+  base_deck: runs/norne_wf/placement/matched/NVRS_FULLNORNE.DATA   # from the nvrs_cuda_resopt folder, or a full path
   # proxy only inside the search: NVRS-CUDA runs once, on the converged best plan
   # (runs/norne_wf/placement_nvrs_check.py, called by placement.ps1)
   # perwell: the per-well hybrid well model (PW-HYBRID, any number of wells) on the matched model with

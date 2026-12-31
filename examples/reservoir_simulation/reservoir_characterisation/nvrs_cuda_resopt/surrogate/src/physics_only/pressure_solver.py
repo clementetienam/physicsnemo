@@ -16,6 +16,7 @@
 #
 # Author: Clement Etienam
 """Pressure system: conjugate gradients with a two-level preconditioner (cells grouped along their strongest connections)."""
+import warnings
 import torch
 f8=torch.float64
 
@@ -77,6 +78,7 @@ class PSys:
         s.N,s.nw,s.c,s.wl,s.per=N,nw,c,wl,per
         dg=D.index_add(0,R.a,g).index_add_(0,R.b,g)
         s.J=dg.index_add(0,c,per)
+        warnings.filterwarnings('ignore',message='.*[Ss]parse.*')
         s.S=torch.sparse_csr_tensor(R.crow,R.ccol,torch.cat([g,g])[R.cperm],(N,N),check_invariants=False)
         s.sp=z(nw).index_add_(0,wl,per).clamp_(min=1e-30) if nw else None
         s.zero=z

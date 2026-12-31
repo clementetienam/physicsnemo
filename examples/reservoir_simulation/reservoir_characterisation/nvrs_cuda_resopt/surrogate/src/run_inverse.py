@@ -301,6 +301,15 @@ def main(cfg: DictConfig) -> None:
     except Exception:
         TEMPLATEFILE["Surrogate model"] = "PINO" if cfg.custom.fno_type == "PINO" else "FNO"
 
+    from physics_only import client as label_free
+    if label_free.enabled(cfg):
+        if dist.rank == 0:
+            label_free.prepare_data(cfg, logger)
+            label_free.slow_warning(cfg, int(cfg.custom.INVERSE_PROBLEM.get("Ensemble_size", 200)),
+                                    int(cfg.custom.INVERSE_PROBLEM.get("iteration_count", 20)), logger)
+        if dist.world_size > 1:
+            torch.distributed.barrier()
+        TEMPLATEFILE["Surrogate model"] = f"label-free forecast ({label_free.service(cfg).g['forward']})"
     # ── Load conversion data ─────────────────────────────────────────────────
     exper = sio.loadmat(to_absolute_path("../data/exper.mat"))
     experts = exper["expert"]

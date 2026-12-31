@@ -23,6 +23,7 @@
 #   bash nvrs_wf/9_place.sh
 #   PLACE_MODEL=P50 bash nvrs_wf/9_place.sh       # AUTO (best R2, default), P10, P50, P90, BEST, MEAN
 STAGE=place; source "$(dirname "$0")/env.sh"
+export TRAIN_MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$SRC/conf/DECK_CONFIG.yaml" | head -1)}
 banner "well placement on the ${PLACE_MODEL:-AUTO} matched model" "Norne: ~1 h on one Ada"
 section "matched model -> deck"
 run env CUDA_VISIBLE_DEVICES=$GPU0 python "$H/hm_to_deck.py" --which "${PLACE_MODEL:-AUTO}"

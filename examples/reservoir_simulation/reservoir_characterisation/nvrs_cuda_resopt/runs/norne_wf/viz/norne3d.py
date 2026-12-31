@@ -17,7 +17,7 @@
 # Author: Clement Etienam
 
 """3-D Norne field figures for the HTML reports: the corner-point renderer of the NVRS-CUDA vs OPM
-ablation report (ablation_compare.py, matplotlib), on Norne's own geometry (norne_geom/cgrid.bin)
+ablation report (field_panels.py, matplotlib), on Norne's own geometry (norne_geom/cgrid.bin)
 with the well heads, colour map jet throughout.  The default for every Norne result page.
 
     compare_panel(path, title, rows, ref="NVRS-CUDA", cmp="surrogate")
@@ -37,13 +37,13 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 GEOM = HERE / "norne_geom"
-DIMS = (22, 112, 46)  # (nz, ny, nx), as ablation_compare takes them
+DIMS = (22, 112, 46)  # (nz, ny, nx), as field_panels takes them
 
 
 def _lib(ref, cmp):
     sys.path.insert(0, str(HERE))
     os.environ.pop("NVRS_REF_LABEL", None)
-    import ablation_compare as ac
+    import field_panels as ac
     ac.DIFF_CMAP = "jet"  # the user's standard: jet for every field and difference
     # Column titles: the renderer writes "OPM Flow", "NVRS-CUDA", "OPM − NVRS" and relabels them in
     # order; a non-breaking hyphen in the reference name keeps the second rule off the first title.

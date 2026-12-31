@@ -179,6 +179,18 @@ def _hm_row_scale(True_data):
                       np.float64).reshape(-1, 1)
 
 
+def _hm_scaled(sim, True_data):
+    """Simulated data in the units of the HM iterations, with the surrogate correction the iterations used.
+    The correction exists at the observed data only: scores take it, the rate curves show the plain forecast."""
+    from inverse.utils.ensemble_generation import _NOISE_SCALE
+    sim = np.asarray(sim, np.float64)
+    out = sim.reshape(sim.shape[0], -1) * _hm_row_scale(True_data)
+    b = _NOISE_SCALE.get("bias")
+    if b is not None and np.size(b) == out.shape[0]:
+        out = np.maximum(out + np.reshape(b, (-1, 1)), 0.0)
+    return out
+
+
 def process_final_results(
     cfg, dist, device, oldfolder: str,
     input_variables: list, output_variables: list,
@@ -538,7 +550,7 @@ def process_final_results(
     # scored as in every HM iteration (history_matching.py): rows scaled to one digit, so the posterior
     # bars are in the prior bars' units (unscaled, the gas rates made the posterior RMSE ~1700, 15 Dec 2026)
     _rs = _hm_row_scale(True_data)
-    _aa, _bb, cc = compute_data_mismatch(simDatafinal * _rs, np.reshape(True_data, (-1, 1)) * _rs)
+    _aa, _bb, cc = compute_data_mismatch(_hm_scaled(simDatafinal, True_data), np.reshape(True_data, (-1, 1)) * _rs)
     muv = np.argmin(cc)
 
     controlbest = {}
@@ -709,7 +721,7 @@ def process_final_results(
     yycheck = simout["sim"][rows_to_remove]
     # cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
     _rs = _hm_row_scale(True_data)  # the HM iterations' row scaling (see the posterior mismatch above)
-    cc = ((np.sum((((yycheck * _rs) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
+    cc = ((np.sum(((_hm_scaled(yycheck, True_data) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
     if dist.rank == 0:
         logger.info("RMSE OF MLE_RESERVOIR_MODEL   =  %s", str(cc))
 
@@ -857,7 +869,7 @@ def process_final_results(
     yycheck = simout["sim"][rows_to_remove]
     # cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
     _rs = _hm_row_scale(True_data)  # the HM iterations' row scaling (see the posterior mismatch above)
-    cc = ((np.sum((((yycheck * _rs) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
+    cc = ((np.sum(((_hm_scaled(yycheck, True_data) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
     if dist.rank == 0:
         logger.info("RMSE OF BEST RESERVOIR MODEL  =  %s", str(cc))
 
@@ -994,7 +1006,7 @@ def process_final_results(
     yycheck = simout["sim"][rows_to_remove]
     # cc = ((np.sum((((yycheck) - True_data) ** 2))) ** (0.5)) / True_data.shape[0]
     _rs = _hm_row_scale(True_data)  # the HM iterations' row scaling (see the posterior mismatch above)
-    cc = ((np.sum((((yycheck * _rs) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
+    cc = ((np.sum(((_hm_scaled(yycheck, True_data) - np.reshape(True_data, (-1, 1)) * _rs) ** 2))) ** (0.5)) / True_data.shape[0]
     if dist.rank == 0:
         logger.info("RMSE of MAP RESERVOIR MODEL  =  %s", str(cc))
         os.chdir(to_absolute_path("../RESULTS/HM_RESULTS"))

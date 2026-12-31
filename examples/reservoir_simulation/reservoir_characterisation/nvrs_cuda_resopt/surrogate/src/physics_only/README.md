@@ -70,9 +70,36 @@ With `field: {}` a step whose balances do not close is repeated with a shorter o
 Set `step_tolerance: 0` to take whole report steps with the networks, as for Norne; do so only where the balances close that way.
 
 The reader stops with a message when a deck uses physics these equations do not have: more than one SATNUM or PVTNUM region, no PVTO with
-PVTG or PVDG, SWATINIT, DRSDT, hysteresis models other than Carlson, or gas-oil capillary pressure. Wells may be on oil, water, gas, liquid,
+PVTG or PVDG, DRSDT, hysteresis models other than Carlson, or gas-oil capillary pressure. Wells may be on oil, water, gas, liquid,
 reservoir volume or bottom-hole pressure control. Two decks have been run: Norne, and a synthetic 50 x 50 x 10 reservoir with five wells. On the second, the solver with step control
 reaches R² of 0.998 for pressure, 0.9995 for water and 0.966 for gas saturation against NVRS-CUDA, and 0.999 for the three well rates.
+
+### Check the solver on your deck first
+
+The forecast without labels ends with an approximate solver, and that solver does not suit every reservoir. Before training, run it once on
+your deck and compare its rates and final pressure with one NVRS-CUDA run:
+
+```bash
+bash nvrs_wf.sh fast my_field/FIELD.DATA --run-deck my_field/RUN.DATA
+```
+
+It works on the Norne rocks and on the synthetic reservoir. It did not finish the SPE10 model (1.1 million cells, very sharp changes in
+permeability): its balances did not close at useful step lengths. It also loses part of the injected water over a long run, about 6 percent of the net
+injection on one Norne rock and 17 percent on the original Norne deck. If it disagrees with NVRS-CUDA, train on simulator runs instead
+(`training_mode: "data_physics"`).
+
+## After the training: compare, history matching, well placement
+
+```bash
+TRAIN_MODE=physics bash nvrs_wf.sh compare truedata hm place
+```
+
+There is no `wells` stage: the well rates come from the equations. The same solver forecasts every rock in the history match, so a match takes
+longer than with a model trained on simulator runs; it prints the expected time before it starts. Its best models, and the winning well plan,
+are checked in NVRS-CUDA.
+
+The match first measures how far the forecast is from NVRS-CUDA and corrects for it. With no labelled runs on disk it makes ten NVRS-CUDA runs
+for this (`ME_RUNS=10`), once; the result is kept in `surrogate/RESULTS/MODEL_ERROR` until the model, the settings or the data change.
 
 ### A CMG IMEX model
 

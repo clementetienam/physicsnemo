@@ -41,8 +41,6 @@ def refuse(m):
         bad.append("no live-oil and gas tables (PVTO with PVTG or PVDG)")
     if not m["swof"] or not m["sgof"]:
         bad.append("no SWOF and SGOF tables")
-    if m["swatinit_cells"]:
-        bad.append("SWATINIT")
     if m["drsdt"] >= 0 and m["vappars"][0] <= 0:
         bad.append("DRSDT")
     if m["hysteresis"] and m["ehystr_model"] != 0:
