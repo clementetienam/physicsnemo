@@ -163,22 +163,23 @@ held to a small share of the loss (1.6 % at the end). This is one random start p
 #### Training on the equations alone
 
 Four U-FNOs were also trained with no simulated labels. The rock, the initial state and the well schedule go in, and the leftover of the
-black-oil equations is the loss. Mean R² on six rocks not used in training, over all 247 report steps (scored at ten of them):
+black-oil equations is the loss. At prediction a correction solves the same equations approximately at each report step, without data. Mean R²
+on ten rocks not used in training, over all 247 report steps (states at ten of them, rates of 22 producers at all):
 
-| | Pressure | Water sat. | Oil sat. | Gas sat. | Pressure error (bar) |
-|---|---|---|---|---|---|
-| Equations only | 0.749 | 0.957 | 0.897 | 0.910 | 12.6 |
-| Equations only, with block correction and local passes | **0.875** | **0.981** | **0.956** | **0.968** | **7.0** |
-| The same corrections without the networks | 0.853 | 0.975 | 0.942 | 0.960 | 8.4 |
-| Trained on 100 runs, no correction | 0.810 | 0.993 | 0.984 | 0.985 | 9.5 |
-| Average of NVRS-CUDA runs of nine other rocks | 0.940 | 0.996 | 0.991 | 0.991 | |
+| | Simulator runs for training | Pressure | Water sat. | Gas sat. | Oil sat. | Oil rate | Water rate | Gas rate |
+|---|---|---|---|---|---|---|---|---|
+| Data only, 100 epochs | 100 | 0.842 | 0.994 | 0.985 | 0.984 | 0.902 | 0.894 | 0.916 |
+| Data and physics, 360 epochs | 110 | **0.864** | **0.994** | **0.985** | **0.984** | 0.893 | 0.892 | 0.920 |
+| Physics only, networks with correction | **0** | 0.862 | 0.991 | 0.971 | 0.972 | **0.960** | **0.979** | **0.977** |
+| Physics only, networks alone | 0 | 0.707 | 0.954 | 0.906 | 0.891 | 0.620 | 0.471 | 0.687 |
+| Correction without networks | 0 | 0.860 | 0.994 | 0.982 | 0.982 | 0.968 | 0.985 | 0.980 |
 
-The corrections use the same equations at prediction and no data. The well equation gives the rates without a trained well model: R² 0.71
-for oil, 0.57 for water and 0.79 for gas with the networks alone. A forecast takes 38 s per rock, or 71 s with the corrections, against 23
-to 32 s for NVRS-CUDA, so the method is meant for cases where simulator runs are slow or unavailable. Simulated states of three rocks, one
-of them a test rock, guided the design and were never labels. The training code is not in this repository.
+The rates follow from the well equation, without a trained well model. The correction supplies most of the accuracy and scores about the same
+without the networks. Ten rocks forecast together take 14 s each on one RTX 6000 Ada, against 26 s for one NVRS-CUDA run; a single rock takes
+74 s. Simulated states of two training rocks and two other test rocks guided the design and were never labels. The training code is not in this
+repository.
 
-![Training on data and on the equations alone](surrogate/docs_figs/norne/physics_only.png)
+![Three ways of training compared: states above, well rates below](surrogate/docs_figs/norne/physics_only.png)
 
 ### The hybrid forward model
 
