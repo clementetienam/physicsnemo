@@ -169,14 +169,14 @@ on ten rocks not used in training, over all 247 report steps (states at ten of t
 | | Simulator runs for training | Pressure | Water sat. | Gas sat. | Oil sat. | Oil rate | Water rate | Gas rate |
 |---|---|---|---|---|---|---|---|---|
 | Data only, 100 epochs | 100 | 0.842 | 0.994 | 0.985 | 0.984 | 0.902 | 0.894 | 0.916 |
-| Data and physics, 360 epochs | 110 | **0.864** | **0.994** | **0.985** | **0.984** | 0.893 | 0.892 | 0.920 |
-| Physics only, networks with correction | **0** | 0.862 | 0.991 | 0.971 | 0.972 | **0.960** | **0.979** | **0.977** |
+| Data and physics, 360 epochs | 110 | 0.864 | **0.994** | **0.985** | **0.984** | 0.893 | 0.892 | 0.920 |
+| Physics only, networks with correction | **0** | **0.868** | 0.992 | 0.971 | 0.974 | **0.960** | **0.981** | **0.978** |
 | Physics only, networks alone | 0 | 0.707 | 0.954 | 0.906 | 0.891 | 0.620 | 0.471 | 0.687 |
-| Correction without networks | 0 | 0.860 | 0.994 | 0.982 | 0.982 | 0.968 | 0.985 | 0.980 |
+| Correction without networks | 0 | 0.860 | 0.995 | 0.981 | 0.983 | 0.969 | 0.985 | 0.980 |
 
 The rates follow from the well equation, without a trained well model. The correction supplies most of the accuracy and scores about the same
-without the networks. Ten rocks forecast together take 14 s each on one RTX 6000 Ada, against 26 s for one NVRS-CUDA run; a single rock takes
-74 s. Simulated states of two training rocks and two other test rocks guided the design and were never labels. The training code is not in this
+without the networks. One rock takes 24 s on one RTX 6000 Ada and ten rocks forecast together 9.8 s each, against 26 s for one NVRS-CUDA run.
+Simulated states of two training rocks and two other test rocks guided the design and were never labels. The training code is not in this
 repository.
 
 ![Three ways of training compared: states above, well rates below](surrogate/docs_figs/norne/physics_only.png)
