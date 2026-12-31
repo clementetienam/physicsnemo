@@ -484,7 +484,6 @@ def run_training_loop(
                     mlflow.log_metric(
                         "training_physics_peacemann_loss", f_peacemann2, step=epoch
                     )
-                logger.debug(f"[MLflow] Logged training metrics for epoch {epoch}")
                 log_data = {}
                 if "PRESSURE" in output_variables:
                     log_data["training_data_pressure_loss"] = pressure_loss
@@ -660,7 +659,6 @@ def run_training_loop(
                     mlflow.log_metric(
                         "Validation_data_peacemann_loss", peacemann_loss, step=epoch
                     )
-                    logger.debug(f"[MLflow] Logged validation metrics for epoch {epoch}")
                     validation_log_data = {}
                     if "PRESSURE" in output_variables:
                         validation_log_data["Validation_data_pressure_loss"] = (

@@ -71,6 +71,7 @@ from filelock import FileLock
 import torch
 import hydra
 from hydra.utils import to_absolute_path
+from physics_only.run import run_physics_only, training_mode
 import mlflow
 import mlflow.tracking
 
@@ -643,6 +644,7 @@ def training_step(
                 prof("physics")
                 if (
                     cfg.custom.fno_type == "PINO"
+                    and training_mode(cfg) != "data"
                     and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
                 ):
                     input_varr = {
@@ -840,6 +842,7 @@ def training_step(
                 # PINO physics loss
                 if (
                     cfg.custom.fno_type == "PINO"
+                    and training_mode(cfg) != "data"
                     and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
                 ):
                     input_varr = {
@@ -1088,6 +1091,7 @@ def training_step(
         # PINO physics loss
         if (
             cfg.custom.fno_type == "PINO"
+            and training_mode(cfg) != "data"
             and epoch % int(os.environ.get("NORNE_PHYS_EVERY", 1)) == 0
         ):
             input_varr = {
@@ -1648,6 +1652,9 @@ def _well_loss(cfg, srcs):
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")
 def main(cfg: DictConfig) -> None:
     """Main function for batch forward problem solving."""
+    if training_mode(cfg) == "physics":  # the equations alone: no simulator runs, its own trainer
+        run_physics_only(cfg, "train")
+        return
     _gpu_available, logger = initialize_environment()
 
     (

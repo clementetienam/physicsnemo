@@ -23,6 +23,8 @@
 #   bash nvrs_wf.sh train                          # every GPU on the node (torchrun, DDP)
 #   bash nvrs_wf.sh train --gpus 1                 # one GPU (plain python, no torchrun)
 #   bash nvrs_wf.sh train --gpus 2                 # two GPUs (torchrun, DDP)
+#   TRAIN_MODE=data bash nvrs_wf.sh train         # simulator runs only, no physics loss
+#   TRAIN_MODE=physics bash nvrs_wf.sh train      # the equations alone, no simulator runs (one GPU)
 #   NORNE_WALL_H=3.6 bash nvrs_wf/2_train.sh      # 4-hour sessions: stop cleanly before 3.6 h
 #
 # It always resumes from the last checkpoint (saved every 5 epochs and when it stops), so running it
@@ -33,6 +35,19 @@ export NORNE_MAX_STEPS=${NORNE_MAX_STEPS:-300} NORNE_PATIENCE=50 NORNE_MIN_DELTA
 export NORNE_CKPT_EVERY=5 NORNE_LOG_EVERY=1 NORNE_WALL_H=${NORNE_WALL_H:-0}
 banner "surrogate training on $NGPU GPU(s) ($([[ $NGPU -gt 1 ]] && echo torchrun DDP || echo single GPU)), up to $NORNE_MAX_STEPS epochs, wall limit ${NORNE_WALL_H} h (0 = none)" \
        "Norne: ~175 s per epoch on one Ada; divide by the GPU count"
+MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$SRC/conf/DECK_CONFIG.yaml" | head -1)}
+if [[ "$MODE" == physics ]]; then      # the equations alone: no simulator runs, one GPU, forecast and page included
+  say "  mode        : physics only (surrogate/src/physics_only/README.md); no training data are read"
+  cd "$SRC"
+  run env TRAIN_MODE=physics CUDA_VISIBLE_DEVICES=$GPU0 python train.py $ARGS custom.model_Distributed=2 || exit 1
+  if [[ -f "$R/surrogate/MODELS/PHYSICS_ONLY/checkpoints/full_history_2/finished" ]]; then
+    run env TRAIN_MODE=physics CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2 || exit 1
+  fi
+  say "== train finished or paused $(date)"
+  say "   The later stages (wells, compare, hm, place) use the networks trained on data (MODELS/PINO)."
+  exit 0
+fi
+export TRAIN_MODE=${MODE:-data_physics}
 section "storage"
 storage_setup
 [[ -s "$R/surrogate/data/data_train.pkl.gz" && -s "$R/surrogate/data/conversions.mat" ]] || {

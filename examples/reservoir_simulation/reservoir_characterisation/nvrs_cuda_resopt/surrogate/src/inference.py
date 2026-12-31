@@ -80,6 +80,7 @@ from omegaconf import DictConfig
 
 # Local Modules
 from hydra.utils import to_absolute_path
+from physics_only.run import run_physics_only, training_mode
 from physicsnemo.distributed import DistributedManager
 
 from utils.opm_utils import simulation_data_types
@@ -313,6 +314,9 @@ day {last_train_day:.0f} is past the end of the training period. The well models
 @hydra.main(version_base="1.2", config_path="conf", config_name="DECK_CONFIG")
 def main(cfg: DictConfig) -> None:
     """Main function for FVM surrogate comparison sequential processing."""
+    if training_mode(cfg) == "physics":  # networks trained on the equations alone: forecast and page
+        run_physics_only(cfg, "forecast")
+        return
     # Initialize logging
     logger = setup_logging()
 

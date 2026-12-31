@@ -176,8 +176,19 @@ on ten rocks not used in training, over all 247 report steps (states at ten of t
 
 The rates follow from the well equation, without a trained well model. The correction supplies most of the accuracy and scores about the same
 without the networks. One rock takes 24 s on one RTX 6000 Ada and ten rocks forecast together 9.8 s each, against 26 s for one NVRS-CUDA run.
-Simulated states of two training rocks and two other test rocks guided the design and were never labels. The training code is not in this
-repository.
+Simulated states of two training rocks and two other test rocks guided the design and were never labels.
+
+To train this way, set one line in `surrogate/src/conf/DECK_CONFIG.yaml`, or give the mode for one command:
+
+```bash
+TRAIN_MODE=physics bash nvrs_wf.sh train        # the equations alone, no simulator runs
+TRAIN_MODE=data bash nvrs_wf.sh train           # simulator runs only
+bash nvrs_wf.sh train                           # both (training_mode: "data_physics", the default)
+```
+
+The steps, settings and files are described in [surrogate/src/physics_only/README.md](surrogate/src/physics_only/README.md).
+Training took 31 epochs and 8.4 hours on one RTX 6000 Ada, against 4.9 hours for 100 epochs on data and 16 hours for 360 epochs on data and
+physics. Those two also need 100 to 110 simulator runs first: 25 minutes on one Ada, 9 on four VR NVL72 and 11 on four GB200.
 
 ![Three ways of training compared: states above, well rates below](surrogate/docs_figs/norne/physics_only.png)
 
