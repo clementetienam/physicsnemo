@@ -570,6 +570,20 @@ defaults, so a plain deck runs with them. Over several nodes, call the binary wi
 `srun -N 2 --ntasks-per-node=4 --gpus-per-node=4 $NVRS_CUDA_DIR/nvrs_cuda MYDECK.DATA`. For Norne one
 GPU is fastest; several GPUs pay off from about a million cells.
 
+#### The fast solver alone
+
+```bash
+bash nvrs_wf.sh fast                                                    # Norne
+bash nvrs_wf.sh fast A/FIELD.DATA B/FIELD.DATA --run-deck RUN.DATA      # your decks, run together as one batch
+```
+
+This runs the sequential implicit solver of the label-free code by itself: no networks and no training. It takes 17.5 to 20 s for one Norne
+rock on one RTX 6000 Ada and 2.7 s per rock in a batch of ten; NVRS-CUDA takes 20 to 29 s for one.
+The first run of a new grid or number of decks compiles GPU code for about a minute more. It is approximate. Over ten Norne rocks the
+well rates score R² 0.97 to 0.99 against NVRS-CUDA and the pressure 0.86, about 8 bar. Use NVRS-CUDA where the balances must be met.
+`--tolerance 1e-4` shortens steps whose balances do not close, at a higher cost. The output is `rates.csv`, one `states_<number>.npz` per deck and `simulation.html`, in
+`runs/fast_solver/`.
+
 ### What each command does
 
 | Command | What it does | Needs | Writes | Result page |
@@ -589,6 +603,7 @@ GPU is fastest; several GPUs pay off from about a million cells.
 | `bash nvrs_wf.sh reset <step>` | Marks a step as not finished so `all` runs it again; deletes nothing | | | |
 | `bash nvrs_wf.sh nvrs [DECK]` | NVRS-CUDA alone on one GPU (Norne by default) | install | `runs/nvrs_1gpu/` | none |
 | `bash nvrs_wf.sh nvrs-mpi [DECK] [N]` | NVRS-CUDA alone on N GPUs with MPI, one rank per GPU | install | `runs/nvrs_<N>gpu/` | none |
+| `bash nvrs_wf.sh fast [DECK ...]` | the fast approximate solver alone on one GPU (Norne by default) | install | `runs/fast_solver/` | none |
 
 Each step is its own script in `nvrs_wf/` (`1_label.sh` ... `9_place.sh`). Before it starts, it prints the
 settings, and it shows every command it runs (python, `torchrun` or `mpirun`) as `$ ...`, so you can see

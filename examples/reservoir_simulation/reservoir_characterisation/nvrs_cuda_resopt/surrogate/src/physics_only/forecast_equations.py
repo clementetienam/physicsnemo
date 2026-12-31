@@ -19,6 +19,7 @@
 
 No simulator file is read.  Run it through run.py."""
 import os,sys,time,pickle
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR",os.path.expanduser("~/.cache/nvrs_fast_solver"))   # compiled GPU code, kept between runs
 import train_equations as Q
 from train_equations import *
 import equation_loss as res
@@ -125,7 +126,7 @@ def go(names):
     for m,nm in enumerate(names):
         s=slice(int(R.off[m]),int(R.off[m+1]))
         np.savez_compressed(f'{OUT}/walk_{nm}.npz',steps=[l for l in L[1:]],**{a:np.stack([q[i][s].cpu().numpy() for q in P]).astype('f4') for i,a in enumerate(('p','sw','sg'))})
-    pickle.dump(dict(names=names,days=days,rows=rows),open(f'{OUT}/rates_{names[0]}.pkl','wb'))
+    pickle.dump(dict(names=names,days=days,rows=rows,seconds=t_run),open(f'{OUT}/rates_{names[0]}.pkl','wb'))
 
 if __name__=='__main__':
     for g in os.environ['GROUPS_'].split('/'):

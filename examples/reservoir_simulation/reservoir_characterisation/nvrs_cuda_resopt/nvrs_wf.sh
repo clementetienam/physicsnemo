@@ -28,6 +28,7 @@
 #   bash nvrs_wf.sh reset <step>     run that step again next time (no data deleted)
 #   bash nvrs_wf.sh nvrs [DECK]      the simulator alone, one GPU
 #   bash nvrs_wf.sh nvrs-mpi [DECK] [N]   the simulator alone, N GPUs with MPI
+#   bash nvrs_wf.sh fast [DECK ...] the fast approximate solver alone, one GPU (--help for its options)
 #
 #   --gpus N  (anywhere on the line) how many GPUs: 1 = single-GPU training and history matching
 #             (plain python), N > 1 = multi-GPU with torchrun (DDP).  Default: every GPU on the node.
@@ -53,12 +54,13 @@ case "${1:-help}" in
   all)      bash "$W/run_all.sh" ;;
   nvrs)     shift; bash "$W/nvrs_single_gpu.sh" "$@" ;;
   nvrs-mpi) shift; bash "$W/nvrs_multi_gpu.sh" "$@" ;;
+  fast)     shift; bash "$W/fast_solver.sh" "$@" ;;
   list|status)
     for s in "${ORDER[@]}"; do [[ -f "$W/.done/${S[$s]}" ]] && echo "  [done] $s" || echo "  [    ] $s"; done
     echo "  result pages (runs/norne_wf/reports/):"; ls -1 "$R/runs/norne_wf/reports/"*.html 2>/dev/null | sed 's/^/    /' ;;
   reset)
     shift; for s in "$@"; do rm -f "$W/.done/${S[$s]:-none}"; done; echo "will run again: $*" ;;
-  help|-h|--help) sed -n '20,37p' "$0" ;;
+  help|-h|--help) sed -n '20,38p' "$0" ;;
   *)
     for s in "$@"; do [[ -n "${S[$s]:-}" ]] || { echo "unknown step: $s  (bash nvrs_wf.sh help)" >&2; exit 2; }; done
     for s in "$@"; do
