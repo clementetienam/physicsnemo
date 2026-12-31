@@ -1993,19 +1993,54 @@ def run_all_variants() -> int:
         rc = subprocess.call([sys.executable, str(here / "train_rate_proxy.py"), "--dump-ccr", str(rows)], cwd=here)
         if rc:
             return rc
-    bad = 0
-    for name, inputs, experts, folder in todo:
+    # NORNE_WELL_GPUS="0,1,2,3" (nvrs_wf.sh wells): the variants run side by side, one per GPU; each
+    # writes its own folder and its own log.  Without it they run one after the other, as before.
+    gpus = [g.strip() for g in os.environ.get("NORNE_WELL_GPUS", "").split(",") if g.strip()]
+
+    def _variant(v, gpu=None):
+        name, inputs, experts, folder = v
         env = dict(os.environ, NORNE_CCR_VARIANT=name, NORNE_CCR_DIR=folder, NORNE_CCR_COMPARE="1")
         if inputs == "rock":
             env["NORNE_CCR_DATA"] = ROCK_ROWS
         else:
             env.pop("NORNE_CCR_DATA", None)
+        # a run folder per variant: two started in the same second would otherwise share Hydra's
+        cmd = [sys.executable, str(here / "moe_ccr.py"), *args, f"custom.Type_of_experts={experts}"]
         print(f"== CCR {name}: {inputs} rows, Type_of_experts {experts} -> {folder} "
-              f"({datetime.datetime.now():%H:%M:%S})", flush=True)
-        rc = subprocess.call([sys.executable, str(here / "moe_ccr.py"), *args,
-                              f"custom.Type_of_experts={experts}"], cwd=here, env=env)
-        print(f"== CCR {name} exit {rc} ({datetime.datetime.now():%H:%M:%S})", flush=True)
-        bad += rc != 0
+              f"({'GPU ' + gpu + ', ' if gpu else ''}{datetime.datetime.now():%H:%M:%S})", flush=True)
+        if gpu is None:
+            rc, log = subprocess.call(cmd, cwd=here, env=env), None
+        else:
+            env["CUDA_VISIBLE_DEVICES"] = gpu
+            cmd.append(f"hydra.run.dir=outputs/ccr_{name}_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}")
+            log = here.parents[1] / "runs" / "norne_wf" / "logs" / f"ccr_{name}.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "w", encoding="utf-8") as fh:
+                rc = subprocess.call(cmd, cwd=here, env=env, stdout=fh, stderr=subprocess.STDOUT)
+        print(f"== CCR {name} exit {rc} ({datetime.datetime.now():%H:%M:%S})" + (f", log {log}" if log else ""),
+              flush=True)
+        if rc and log:
+            print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]), flush=True)
+        return rc != 0
+
+    if len(gpus) > 1 and len(todo) > 1:
+        import queue
+        from concurrent.futures import ThreadPoolExecutor
+        free = queue.Queue()
+        for g in gpus:
+            free.put(g)
+
+        def _on_free_gpu(v):
+            g = free.get()
+            try:
+                return _variant(v, g)
+            finally:
+                free.put(g)
+
+        with ThreadPoolExecutor(len(gpus)) as pool:
+            bad = sum(pool.map(_on_free_gpu, todo))
+    else:
+        bad = sum(_variant(v) for v in todo)
     if os.environ.get("NORNE_WELL_COMPETITION", "1") != "0":
         bad += well_competition(here)
     return 1 if bad else 0
@@ -2045,9 +2080,10 @@ def well_competition(here: Path) -> int:
     steps.append(("well-model page", [str(wf / "section_reports.py"), "ccr"], wf))
     for label, cmd, cwd in steps:
         print(f"== well competition: {label} ({datetime.datetime.now():%H:%M:%S})", flush=True)
-        rc = subprocess.call(cmd if cmd[0] == "bash" else [sys.executable, *cmd], cwd=cwd)
+        rc = subprocess.call(cmd if cmd[0] == "bash" else [sys.executable, *cmd], cwd=cwd,
+                             env=dict(os.environ, EVAL_PYTHON=sys.executable))
         if cmd[0] == "bash" and not (wf / "well_models_110" / "eval110_rollout_heldout_fields.npz").exists():
-            rc = rc or 1  # eval110.sh ends with an echo, so its exit code says nothing
+            rc = rc or 1  # no fields written: a failure, whatever the exit code
         # if rc and label.startswith("per-well"):  # the 22-producer chain does not depend on it
         if rc and (label.startswith("per-well") or label.startswith("analytical")):  # optional candidates
             print(f"== well competition: {label} failed ({rc}); going on without it", flush=True)

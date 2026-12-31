@@ -41,6 +41,12 @@ storage_setup
 mkdir -p "$R/surrogate/MODELS/PINO"
 _gb=12; ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1 && _gb=3   # the networks: ~10 GB
 need_gb "$(cd "$R/surrogate/MODELS/PINO" && pwd -P)" $_gb "the trained networks"
+_real=$(cd "$R/surrogate/MODELS/PINO" && pwd -P)
+if [[ "$_real" == /tmp/* || "$_real" == "${TMPDIR:-/tmp}"/* ]]; then
+  say "  WARNING     : the checkpoints are in $_real, which is emptied when this session ends."
+  say "                A paused training would then start again from epoch 1. To resume in another"
+  say "                session, set NVRS_WORK to a permanent disk, or copy that folder before the end."
+fi
 section "train"
 if ! ls "$R"/surrogate/MODELS/PINO/checkpoints_*/*.pt* > /dev/null 2>&1; then
   say "  no checkpoint: a fresh start (learned loss weights reset)"

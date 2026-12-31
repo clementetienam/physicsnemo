@@ -510,6 +510,12 @@ NORNE_WALL_H=3.6 bash nvrs_wf.sh all
 Training saves a checkpoint and stops before 3.6 hours. Run the same command in the next session:
 finished steps are skipped and training resumes from its checkpoint.
 
+For Norne on four GB200 GPUs, plan two sessions: `label` takes about 20 minutes and training 3 h 30 min, so a session of
+4 to 5 hours ends in the well models; history matching and well placement go in the next one.
+
+The checkpoints must survive between sessions. If `NVRS_WORK` points to `/tmp`, they are lost when the session ends and
+training starts again from epoch 1; `train` prints a warning in that case. Use a permanent disk.
+
 ### 3. Or run the steps one at a time, in this order
 
 ```bash
@@ -654,7 +660,8 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `NORNE_WALL_H` | off | stop training cleanly before this many hours; rerun to resume |
 | `NVRS_RUNS_DIR` | `auto` | where the simulations of `label` write (Norne: about 88 GB, deleted afterwards): the node's own `/tmp` when it has room, else the project folder; `project` or a folder to choose |
 | `NVRS_WORK` | off | a folder on another disk for the simulations, training data, held-out runs and trained networks (about 20 GB kept), when the project folder has a small quota. Under `/tmp` they are lost when the session ends |
-| `NVRS_SPACE_CHECK` | 1 | `label` and `train` stop at the start, with the fix, if their files would not fit; 0 skips the check |
+| `NORNE_WELL_GPUS` | every GPU | `wells`: the GPUs over which the four CCR variants are spread, one per GPU (for example `0,1`); the other well models use the first |
+| `NVRS_SPACE_CHECK` | 1 | `label`, `train` and `wells` stop at the start, with the fix, if their files would not fit; 0 skips the check |
 | `--gpus N` (or `NGPU`), `CUDA_VISIBLE_DEVICES` | every GPU | how many and which GPUs |
 | `NTRAIN`, `NVAL` | 110, 10 | members simulated for training; how many of them are held out |
 | `NORNE_MAX_STEPS` | 300 | maximum training epochs |
