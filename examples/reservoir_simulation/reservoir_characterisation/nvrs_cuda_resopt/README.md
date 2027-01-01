@@ -550,6 +550,7 @@ The train step shows its table of stages again each time until its forecast is d
 TRAIN_MODE=physics bash nvrs_wf.sh train                # the networks, then a forecast of the test rocks
 TRAIN_MODE=physics bash nvrs_wf.sh compare allsteps     # the score against NVRS-CUDA
 TRAIN_MODE=physics bash nvrs_wf.sh truedata hm          # observed rates, then history matching
+HM_METHODS="aREKI,ESMDA" TRAIN_MODE=physics bash nvrs_wf.sh hm   # two methods from the same rocks; the best goes on
 TRAIN_MODE=physics bash nvrs_wf.sh place                # well placement
 ```
 
@@ -756,6 +757,7 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `NORNE_TRAIN_SEED` | 1 | starting weights and batch order of the training |
 | `STATE_MODEL` | from `DECK_CONFIG.yaml` (`state_model`, UFNO) | FNO or UFNO for pressure and saturations, when training; inference always uses what was trained |
 | `ASSIM_STEPS` | 200 | history matching assimilates report steps 1 to this one |
+| `HM_METHODS` | `aREKI` (`entrants` in `DECK_CONFIG.yaml`) | the methods of the history match, for example `"aREKI,ESMDA"`. aREKI chooses its own number of updates, ES-MDA always makes `iteration_count` (10); the winner is chosen on NVRS-CUDA runs |
 | `PLACE_MODEL` | AUTO | matched model used for placement: AUTO, P10, P50, P90, BEST, MEAN |
 | `NVRS_PER_GPU` | 3 | simulator runs at a time per GPU while labelling |
 | `NVRS_GPU`, `PLACE_GPU` | the first GPU in use | the GPU for the NVRS-CUDA checks (true data, history-matching champions) and for placement |

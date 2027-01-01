@@ -556,7 +556,7 @@ def run_history_matching_loop(
                             scale=_s, device=device, seed=int(getattr(cfg.custom, "seed", 12345)) + 17)
             _LOCAL["u"] = u
             if dist.rank == 0:
-                logger.info(f"  model error in aREKI: {_BIAS['R'].shape[0]} residuals, scale {_s:g}, correlated in time within a well and "
+                logger.info(f"  model error: {_BIAS['R'].shape[0]} residuals, scale {_s:g}, correlated in time within a well and "
                             f"phase (e-folding {u.tau:.0f} days, last data day {float(np.max(np.asarray(Time_unie1, float).ravel()[idx % n_t])):.0f}), "
                             f"mean C_m diagonal {u.cm_mean:.3g} x the mean C_d; taper per well, half-width {half:g} cells")
         return _LOCAL["u"]
@@ -767,17 +767,20 @@ def run_history_matching_loop(
         CDd_t        = torch.as_tensor(CDd,          dtype=torch.float32, device=device)
         Dd           = True_dataa.repeat(1, Ne)
         simDatafinal = torch.as_tensor(simDatafinal, dtype=torch.float32, device=device)
-        _lu = _local_setup(True_data, mask) if alpha_fixed is None else None
+        _lu = _local_setup(True_data, mask)   # aREKI and ES-MDA: the same C = C_d + C_m, taper and bias
         if _lu is not None:
             CDd_t = _lu.C.to(torch.float32)
-        _me = _me_setup(True_data) if (alpha_fixed is None and _lu is None) else None   # aREKI only
+        _me = _me_setup(True_data) if _lu is None else None
         if _me is not None:
             CDd_t = _me["C"]
             Dd = Dd - _me["b"].reshape(-1, 1)
 
         # ── data mismatch and α ───────────────────────────────────────────────
-        yyy         = 0.5 * (Dd - simDatafinal).T @ torch.linalg.inv(CDd_t) @ (Dd - simDatafinal)
-        yyy         = torch.nan_to_num(torch.mean(yyy, dim=1), nan=0.0).reshape(-1, 1)
+        # the misfit of each member, 1/2 (d - g_j)^T C^-1 (d - g_j): its mean and variance over the ensemble set the step
+        _e = (Dd - simDatafinal).double()
+        _Ci = torch.linalg.cholesky(CDd_t.double()) if CDd_t.ndim == 2 else torch.diag(CDd_t.double().reshape(-1).sqrt())
+        yyy = 0.5 * (torch.linalg.solve_triangular(_Ci, _e, upper=False) ** 2).sum(0)
+        yyy = torch.nan_to_num(yyy, nan=0.0).reshape(-1, 1).float()
         alpha_star  = torch.mean(yyy)
         alpha_star2 = torch.var(yyy)
         leftt       = Nop / (2 * alpha_star)
@@ -839,7 +842,8 @@ def run_history_matching_loop(
                                    
 
         if dist.rank == 0:
-            logger.info(f"  α = {float(alpha):.4f}   iteration_converged = {float(iteration_converged):.4f}")
+            logger.info(f"  α = {float(alpha):.4f}   iteration_converged = {float(iteration_converged):.4f}   "
+                        f"misfit per datum {2.0 * float(alpha_star) / Nop:.2f} (1 = within the allowed error)")
 
         overall = {}
         if Do_parametrisation == "No":
@@ -891,7 +895,8 @@ def run_history_matching_loop(
             #                 device, perturbations, True_data, Ne, dist)
             upd = (kalman_fn(Y, simDatafinal, CDd_t, alpha, device, perturbations, True_data, Ne, dist)
                    if _me is None else
-                   kalman_fn(Y, simDatafinal, CDd_t, alpha, device, _me["pert"], _me["d"], Ne, dist, inv_sqrt=_me["isq"]))
+                   kalman_fn(Y, simDatafinal, CDd_t, alpha, device, _me["pert"], _me["d"], Ne, dist,
+                             **({"inv_sqrt": _me["isq"]} if alpha_fixed is None else {})))
             if (
                 Do_parametrisation == "No"
                 and do_localisation == "Yes"
@@ -1372,7 +1377,7 @@ def run_history_matching_loop(
                             "iteration (data RMSE)")
                 rule = "  " + "-" * 62
                 logger.info(rule)
-                logger.info(f"  | {'ensemble':<20s} | {'mean':>12s} | {'best member':>12s} | {'':<6s} |")
+                logger.info(f"  | {'ensemble':<20s} | {'mean of all':>12s} | {'best member':>12s} | {'':<6s} |")
                 logger.info(rule)
                 for i_, (lab, mm, bb) in enumerate(rows):
                     lab = lab if isinstance(lab, str) else ("start (prior)" if lab == 0 else f"after update {lab}")
@@ -1644,7 +1649,7 @@ def _rmse_table(logger, prev_mean, prev_best, cur_mean, cur_best, best_mean, bes
     logger.info(_rule)
     logger.info(f"  | {'Data RMSE':14s} | {'previous':>12s} | {'this iter':>12s} | {'change':>10s} | {'best so far':>12s} |")
     logger.info(_rule)
-    logger.info(f"  | {'ensemble mean':14s} | {f(prev_mean)} | {f(cur_mean)} | {ch(cur_mean, prev_mean)} | {f(best_mean)} |")
+    logger.info(f"  | {'mean forecast':14s} | {f(prev_mean)} | {f(cur_mean)} | {ch(cur_mean, prev_mean)} | {f(best_mean)} |")
     logger.info(f"  | {'best member':14s} | {f(prev_best)} | {f(cur_best)} | {ch(cur_best, prev_best)} | {f(best_best)} |")
     logger.info(_rule)
     # logger.info("  ensemble saved: " + ("yes, the mean improved" if saved else "no, the mean did not improve"))

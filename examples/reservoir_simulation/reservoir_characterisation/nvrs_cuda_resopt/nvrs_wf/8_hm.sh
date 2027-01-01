@@ -29,12 +29,18 @@ cd "$SRC"
 source "$R/nvrs_wf/model_error.sh"                                    # the error of the forecast against NVRS-CUDA, measured once
 
 section "history matching"
+# HM_METHODS="aREKI,ESMDA": these methods start from the same rocks and compete; the best, checked in NVRS-CUDA, goes to placement
+M=()
+if [[ -n "${HM_METHODS:-}" ]]; then
+  M=("++custom.INVERSE_PROBLEM.competition_settings.entrants=\"$HM_METHODS\"")
+  P="$H/reports/hm.html"; [[ -f "$P" ]] && cp -p "$P" "$H/reports/hm_$(date -r "$P" +%m%d_%H%M).html"     # the page of the earlier match stays
+fi
 if [[ $NGPU -gt 1 ]]; then
   run env OMP_NUM_THREADS=1 TORCH_NCCL_ASYNC_ERROR_HANDLING=1 torchrun --standalone --nproc_per_node=$NGPU \
-      run_inverse.py $ARGS custom.model_Distributed=1 \
+      run_inverse.py $ARGS custom.model_Distributed=1 "${M[@]+"${M[@]}"}" \
   || { say "  multi-GPU history matching failed: again on GPU $GPU0 alone"
-       run env CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2; }
+       run env CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2 "${M[@]+"${M[@]}"}"; }
 else
-  run env CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2
+  run env CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2 "${M[@]+"${M[@]}"}"
 fi
 page hm
