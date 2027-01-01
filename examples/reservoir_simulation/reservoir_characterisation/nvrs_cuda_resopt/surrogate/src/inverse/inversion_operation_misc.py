@@ -21,6 +21,7 @@
 """
 
 import os
+import sys
 import time
 from collections import OrderedDict
 import numpy as np
@@ -649,8 +650,18 @@ def process_step(
     os.chdir(fol)
     progressBar = "\rPlotting Progress: " + ProgressBar(steppi - 1, kk - 1, steppi - 1)
     ShowBar(progressBar)
-    time.sleep(1)
     current_time = dt[kk]
+    from compare.sequential.misc_model import _norne3d
+    n3 = _norne3d(nx, ny, nz)
+    if n3 is not None:  # Norne on its corner-point grid, as the compare page draws it; much faster than the voxels below
+        live = np.asarray(pressure[0, kk]) > 0
+        n3.rock_grid(f"Dynamic{int(kk)}.png", f"{float(current_time):.0f} days",
+                     [(lab, "jet", np.where(live, np.asarray(f[0, kk], float), np.nan)) for lab, f in
+                      (("Pressure (bar)", pressure), ("Water saturation", Swater), ("Oil saturation", Soil), ("Gas saturation", Sgas))],
+                     ncols=2, shared=False)
+        sys.modules["field_panels"]._RELABEL.clear()     # its renaming of titles is for the compare page only
+        os.chdir(fol1)
+        return
     f_3 = plt.figure(figsize=(20, 20), dpi=200)
     look = (pressure[0, kk, :, :, :]) * active_cells_ensemble  # [:, :, ::-1]
     ax1 = f_3.add_subplot(2, 2, 1, projection="3d")

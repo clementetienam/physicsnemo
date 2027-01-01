@@ -95,6 +95,13 @@ def _fault_range():
     from inverse.utils.ensemble_generation import FAULT_RANGE
     return FAULT_RANGE
 
+def _plot_jobs(nx, ny, nz, cores, pictures):
+    """Workers for the field pictures. Norne's take 2 to 3 s each on its corner-point grid, less than a worker needs to start:
+    drawn here, one after another. The voxel pictures of other grids take a minute or more: one worker per picture."""
+    from compare.sequential.misc_model import _norne3d
+    return 1 if _norne3d(nx, ny, nz) is not None else max(1, min(cores, pictures))
+
+
 def _plot_kk(steppi, steppi_indices):
     """Report steps whose pressure / saturation maps the HM draws (user 2026-12-12): only the 10 trained
     steps, not all 247 of the all-steps HM.  NORNE_HM_PLOT_STEPS: 1-based steps ("all" = every step)."""
@@ -667,7 +674,8 @@ def process_final_results(
     folderrin = os.path.join(oldfolder, "..", "RESULTS", "HM_RESULTS", "ADAPT_REKI")
 
     if dist.rank == 0:
-        Parallel(n_jobs=num_cores, backend="loky", verbose=10)(
+        _kks = _plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else []
+        Parallel(n_jobs=_plot_jobs(nx, ny, nz, num_cores, len(_kks)), backend="loky", verbose=10)(
             delayed(process_step)(
                 kk, steppi, dt, pree, active_cells_ensemble,
                 wats, oilss, gasss, nx, ny, nz, N_injw, N_pr, N_injg,
@@ -675,7 +683,7 @@ def process_final_results(
                 to_absolute_path(folderrin), oldfolder,
             )
             # for kk in range(steppi)
-            for kk in (_plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else [])
+            for kk in _kks
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
@@ -817,7 +825,8 @@ def process_final_results(
     folderrin = os.path.join(oldfolder, "..", "RESULTS", "HM_RESULTS", "BEST_RESERVOIR_MODEL")
 
     if dist.rank == 0:
-        Parallel(n_jobs=num_cores, backend="loky", verbose=10)(
+        _kks = _plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else []
+        Parallel(n_jobs=_plot_jobs(nx, ny, nz, num_cores, len(_kks)), backend="loky", verbose=10)(
             delayed(process_step)(
                 kk, steppi, dt, preebest, active_cells_ensemble,
                 watsbest, oilssbest, gasbest, nx, ny, nz, N_injw, N_pr, N_injg,
@@ -825,7 +834,7 @@ def process_final_results(
                 to_absolute_path(folderrin), oldfolder,
             )
             # for kk in range(steppi)
-            for kk in (_plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else [])
+            for kk in _kks
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
@@ -954,7 +963,8 @@ def process_final_results(
     folderrin = os.path.join(oldfolder, "..", "RESULTS", "HM_RESULTS", "MEAN_RESERVOIR_MODEL")
 
     if dist.rank == 0:
-        Parallel(n_jobs=num_cores, backend="loky", verbose=10)(
+        _kks = _plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else []
+        Parallel(n_jobs=_plot_jobs(nx, ny, nz, num_cores, len(_kks)), backend="loky", verbose=10)(
             delayed(process_step)(
                 kk, steppi, dt, preebest, active_cells_ensemble,
                 watsbest, oilssbest, gasbest, nx, ny, nz, N_injw, N_pr, N_injg,
@@ -962,7 +972,7 @@ def process_final_results(
                 to_absolute_path(folderrin), oldfolder,
             )
             # for kk in range(steppi)
-            for kk in (_plot_kk(steppi, steppi_indices) if os.environ.get("NORNE_HM_GIFS", "1") != "0" else [])
+            for kk in _kks
         )
         progressBar = "\rPlotting Progress: " + ProgressBar(
             steppi - 1, steppi - 1, steppi - 1
