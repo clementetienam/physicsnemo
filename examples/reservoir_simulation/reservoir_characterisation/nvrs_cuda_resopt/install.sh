@@ -113,7 +113,15 @@ PY
 
 part_nvrs() {
   head_ "NVRS-CUDA and solver stack ($NVRS_HOME)"
-  if [[ "$NVRS_HOME" == "$ROOT/simulator" && -x "$CUDA_DIR/nvrs_cuda" ]]; then ok "already built in simulator/, nothing to do"; return 0; fi
+  if [[ "$NVRS_HOME" == "$ROOT/simulator" && -x "$CUDA_DIR/nvrs_cuda" ]]; then
+    # make compiles again only what a git pull changed
+    local was log="$CUDA_DIR/rebuild.log"; was=$(stat -c %Y "$CUDA_DIR/nvrs_cuda")
+    if ! ( source "$ROOT/scripts/nvrs_env.sh"; cd "$CUDA_DIR" && make -j"$(nproc)" TENSORCORE=0 ) > "$log" 2>&1; then
+      err "NVRS-CUDA did not rebuild from the present source, see $log"; return 1; fi
+    if [[ $(stat -c %Y "$CUDA_DIR/nvrs_cuda") == "$was" ]]; then ok "already built in simulator/, up to date"
+    else ok "rebuilt in simulator/: its source had changed"; fi
+    return 0
+  fi
   bash "$ROOT/scripts/install_nvrs.sh"
 }
 
