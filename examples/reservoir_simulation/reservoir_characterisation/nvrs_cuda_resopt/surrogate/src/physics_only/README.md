@@ -101,7 +101,8 @@ TRAIN_MODE=physics bash nvrs_wf.sh compare truedata hm place
 ```
 
 There is no `wells` stage: the well rates come from the equations. The same solver forecasts every rock in the history match, so a match takes
-longer than with a model trained on simulator runs; it prints the expected time before it starts. Its best models, and the winning well plan,
+longer than with a model trained on simulator runs; it prints the expected time before it starts. On four GB200, 110 rocks take about 18 s
+per update, a match 2.3 to 3.6 minutes, and the placement search 4.6 minutes. Its best models, and the winning well plan,
 are checked in NVRS-CUDA.
 
 The match first measures how far the forecast is from NVRS-CUDA and corrects for it. With no labelled runs on disk it makes ten NVRS-CUDA runs

@@ -200,6 +200,47 @@ physics. Those two also need 100 to 110 simulator runs first: 25 minutes on one 
 
 ![Three ways of training compared: states above, well rates below](surrogate/docs_figs/norne/physics_only.png)
 
+**From training to a decision, without labels.** The whole workflow was run on four GB200 GPUs with `TRAIN_MODE=physics`:
+
+| Stage | Data only | Data and physics | Physics only, with correction |
+|---|---|---|---|
+| Simulator runs for training, four GB200 | 11 min | 11 min | **none** |
+| Training of the networks, four GB200 | 1.1 h * | 4.1 h * | 1.2 h (73 min) |
+| Training of the well models, one RTX 6000 Ada | 31 min | 31 min | **none** |
+| **Before the first forecast** | 1.9 h | 4.8 h | **1.2 h** |
+| Forecast of one rock, one RTX 6000 Ada | 3.3 s | 3.3 s | **2.0 s** |
+| Forecast per rock in a batch, workstation | **0.4 s** | **0.4 s** | 0.7 s |
+| History match | not run | 2 min, 200 rocks, workstation | 2.3 to 3.6 min, 110 rocks, four GB200 |
+| Well placement, search | not advised | not advised | **4.6 min**, four GB200 |
+| Mean R² of the well rates, ten new rocks | 0.90 | 0.90 | **0.97** |
+
+\* worked out from logged epoch times.
+
+![Time before the first forecast, time of a forecast, accuracy of the rates](surrogate/docs_figs/norne/label_free_why.png)
+
+*History match.* 110 rocks, rates of report steps 1 to 200. The best rock, run in NVRS-CUDA, has an error of 1.3 times the measurement
+error, against 2.5 for the best starting rock. Over steps 201 to 247, which the match did not see, its rates reach R² 0.94 for oil, 0.99 for
+water and 0.98 for gas. Ten NVRS-CUDA runs measure the forecast error before the match and three check the results. The true rock was one of
+the training rocks; no simulated answer of it was used.
+
+![History match with the label-free forecast](surrogate/docs_figs/norne/label_free_match.png)
+
+![Permeability and porosity before and after the match](surrogate/docs_figs/norne/label_free_rock.png)
+
+*Well placement.* Four producers and two injectors are placed on the matched rock. Each plan is run once in NVRS-CUDA, which decides:
+
+| Forecast used in the search | NPV in the search, M$ | NPV in NVRS-CUDA, M$ | Within water limits | Search time |
+|---|---:|---:|---|---:|
+| **Label-free forecast** | 2,134 | **1,969** | **yes** | 4.6 min |
+| CRM proxy | 6,334 | -4,045 | no | 0.2 min |
+| Analytical well model | 23,024 | -1,872 | no | 0.6 min |
+
+![New wells found with the label-free forecast](surrogate/docs_figs/norne/label_free_placement.png)
+
+The states of a rock that was not used in training, after nine years:
+
+![Pressure and saturations after nine years](surrogate/docs_figs/norne/label_free_fields.png)
+
 ### The hybrid forward model
 
 Thirteen well models turn states, or rock and controls, into rates. Each is scored per rate on the held-out runs, inside
