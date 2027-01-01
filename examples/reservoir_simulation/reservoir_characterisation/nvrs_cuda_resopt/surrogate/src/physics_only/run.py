@@ -77,14 +77,13 @@ def ensemble(cfg):
 
 
 def exporter(work):
-    """The simulator's own grid and schedule reader as a small program (plain C++, no GPU)."""
+    """The simulator's own grid and schedule reader as a small program (plain C++, no GPU; nvcc knows where CUDA's headers are)."""
     exe, src = work / "export_model", CUDA_SRC / "tools/export_model.cpp"
     parts = [str(CUDA_SRC / f"src/{p}.cpp") for p in ("cpgrid", "schedule", "equil", "pvt_tables", "deck")]
-    cuda = os.environ.get("CUDA_HOME") or "/usr/local/cuda"        # only for its header files
     if not exe.is_file() or exe.stat().st_mtime < max(os.path.getmtime(f) for f in (src, *parts)):
         print("  compiling", src.name, flush=True)
-        subprocess.run(["g++", "-O2", "-std=c++17", f"-I{CUDA_SRC / 'include'}", f"-I{cuda}/include", str(src), *parts,
-                        "-o", str(exe)], check=True)
+        nvcc = os.environ.get("NVCC") or "nvcc"
+        subprocess.run([nvcc, "-O2", "-std=c++17", f"-I{CUDA_SRC / 'include'}", str(src), *parts, "-o", str(exe)], check=True)
     return exe
 
 
