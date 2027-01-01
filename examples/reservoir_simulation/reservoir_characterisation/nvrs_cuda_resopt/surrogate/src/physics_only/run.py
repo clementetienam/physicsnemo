@@ -88,6 +88,18 @@ def nvcc(*args):
         sys.exit(f"nvcc failed:\n{r.stdout}{r.stderr}")
 
 
+def gpu_arch():
+    """-gencode for the GPU this process uses. Without it nvcc builds for the oldest GPU it knows (sm_52 in CUDA 12), which has no
+    atomicAdd in double precision. A GPU newer than the compiler gets portable code for the newest type the compiler knows."""
+    import torch
+    major, minor = torch.cuda.get_device_capability()
+    gpu = 10 * major + minor
+    r = subprocess.run([os.environ.get("NVCC") or "nvcc", "--list-gpu-arch"], capture_output=True, text=True)
+    known = [int(a[8:]) for a in r.stdout.split() if a.startswith("compute_") and a[8:].isdigit()]
+    use = max((a for a in known if a <= gpu), default=gpu)
+    return "-gencode", f"arch=compute_{use},code=" + (f"sm_{use}" if use == gpu else f"compute_{use}")
+
+
 def exporter(work):
     """The simulator's own grid and schedule reader as a small program (plain C++, no GPU; nvcc knows where CUDA's headers are)."""
     exe, src = work / "export_model", CUDA_SRC / "tools/export_model.cpp"
@@ -252,7 +264,7 @@ def compile_kernels():
     for name, lib in (("kernels.cu", "libkernels.so"), ("step.cu", "libstep.so")):
         src, lib = HERE / name, HERE / lib
         if not lib.is_file() or lib.stat().st_mtime < src.stat().st_mtime:
-            nvcc("-O3", "--shared", "-Xcompiler", "-fPIC", src, "-o", lib)
+            nvcc("-O3", *gpu_arch(), "--shared", "-Xcompiler", "-fPIC", src, "-o", lib)
 
 
 def forecast(cfg, base, work, networks=True):
