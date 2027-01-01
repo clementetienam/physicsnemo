@@ -39,6 +39,11 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+try:
+    from . import training_log as log
+except ImportError:          # started as a program
+    import training_log as log
+
 HERE = Path(__file__).resolve().parent
 SURROGATE = HERE.parents[1]
 CUDA_SRC = SURROGATE.parent / "simulator/full_reservoir_simulator/GPU_reservoir_simulator/cuda"
@@ -76,14 +81,19 @@ def ensemble(cfg):
     return [np.loadtxt(d / n) for n in ("sgsim.out", "sgsimporo.out", "faultensemble.dat")], str(d / "sgsim.out")
 
 
+def nvcc(*args):
+    """compile; what the compiler says is shown only when it fails"""
+    r = subprocess.run([os.environ.get("NVCC") or "nvcc", "-std=c++17", *map(str, args)], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"nvcc failed:\n{r.stdout}{r.stderr}")
+
+
 def exporter(work):
     """The simulator's own grid and schedule reader as a small program (plain C++, no GPU; nvcc knows where CUDA's headers are)."""
     exe, src = work / "export_model", CUDA_SRC / "tools/export_model.cpp"
     parts = [str(CUDA_SRC / f"src/{p}.cpp") for p in ("cpgrid", "schedule", "equil", "pvt_tables", "deck")]
     if not exe.is_file() or exe.stat().st_mtime < max(os.path.getmtime(f) for f in (src, *parts)):
-        print("  compiling", src.name, flush=True)
-        nvcc = os.environ.get("NVCC") or "nvcc"
-        subprocess.run([nvcc, "-O2", "-std=c++17", f"-I{CUDA_SRC / 'include'}", str(src), *parts, "-o", str(exe)], check=True)
+        nvcc("-O2", f"-I{CUDA_SRC / 'include'}", src, *parts, "-o", exe)
     return exe
 
 
@@ -154,7 +164,7 @@ def make_rocks(cfg, work, ids):
     def one(i):
         write_rock(cfg, exe, work / f"rocks/m{i:03d}", perm[:, i], poro[:, i], fault[:, i], lines)
 
-    print(f"  {len(todo)} rocks from {origin}", flush=True)
+    log.setup("Rocks", [("written for the equations", f"{len(todo)}, nothing simulated"), ("taken from", origin)])
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as ex:
         list(ex.map(one, todo))
 
@@ -180,11 +190,38 @@ def finished(folder):
     return (folder / "finished").is_file()
 
 
+def plan(cfg, out, title):
+    """the stages and where each one stands"""
+    rows, n = [], 0
+    for name, st in cfg["stages"].items():
+        h, of = log.history(out / name / "history.csv"), int(st.get("stop_after") or st["epochs"])
+        state = "finished" if finished(out / name) else f"stopped after epoch {h[-1]['epoch']}" if h else "to do"
+        took = f", {log.duration(sum(float(r['seconds']) for r in h))}, loss {float(h[-1]['training_loss']):.3e}" if h else ""
+        rows.append((name, f"epochs {n + 1} to {n + of}, {len(members(st['rocks']))} rocks, from {st['start_steps']} report steps: {state}{took}"))
+        n += of
+    log.setup(title, rows)
+
+
+def later(cfg, name):
+    """the stages after this one, for the estimate of the time left"""
+    out, seen = [], False
+    for k, st in cfg["stages"].items():
+        if seen:
+            own = FIRST_YEAR if int(st["start_steps"]) <= 24 else FULL
+            out.append((-(-len(members(st["rocks"])) // int(cfg["batch"])), st["epochs"], st.get("stop_after") or st["epochs"], st["start_steps"],
+                        float(own.get("GROW", .4)), int(own["INNER"])))
+        seen = seen or k == name
+    return json.dumps(out)
+
+
 def train(cfg, base, work):
     """The stages of the yaml in order.  Each starts from the weights of the one before; a finished stage is skipped."""
     out, before, t0 = work / "checkpoints", None, time.time()
     check = names(members(cfg.get("check_rocks") or ""))
-    for name, st in cfg["stages"].items():
+    log.banner("TRAINING ON THE EQUATIONS, NO SIMULATOR RUNS")
+    plan(cfg, out, "Stages")
+    length = [int(st.get("stop_after") or st["epochs"]) for st in cfg["stages"].values()]
+    for i, (name, st) in enumerate(cfg["stages"].items(), 1):
         d = out / name
         d.mkdir(parents=True, exist_ok=True)
         year = int(st["start_steps"]) <= 24
@@ -194,19 +231,20 @@ def train(cfg, base, work):
             env["INIT"] = before
         before = d / "last.pth"
         if finished(d):
-            print(f"== {name}: finished before, skipped", flush=True)
             continue
         n = gpus_for(len(members(st["rocks"])), int(cfg["batch"]))
-        print(f"== {name}: {len(members(st['rocks']))} rocks, {env['STOP']} epochs, {n} GPU{'s' if n > 1 else ''}", flush=True)
+        log.banner(f"STAGE {i} OF {len(length)}: {name}")
         hours = float(os.environ.get("NORNE_WALL_H", 0) or 0)
         if hours > 0:            # the limit is for all stages together
             hours = max(hours - (time.time() - t0) / 3600, 1e-3)
-        if call("train_parallel.py", {**base, **LOSS, **env, "BS": cfg["batch"], "VAL": check, "EVAL": 1, "CKO": 1, "SAVE_MIN": cfg.get("save_minutes", 10),
+        if call("train_parallel.py", {**base, **LOSS, **env, "BS": cfg["batch"], "VAL": check, "EVAL": 1, "CKO": 1, "SAVE_MIN": cfg.get("save_minutes", 10), "LATER": later(cfg, name), "EPOCHS_BEFORE": sum(length[:i - 1]), "EPOCHS_ALL": sum(length),
                                        **({"LIM_H": hours} if hours > 0 else {})}, d, gpus=n):
             sys.exit(f"{name} stopped with an error, see the lines above")
         if not finished(d):
             print(f"stopped at the wall-clock limit during {name}: run the same command again to go on", flush=True)
             return False
+    log.banner("TRAINING FINISHED")
+    plan(cfg, out, "Stages")
     return True
 
 
@@ -214,8 +252,7 @@ def compile_kernels():
     for name, lib in (("kernels.cu", "libkernels.so"), ("step.cu", "libstep.so")):
         src, lib = HERE / name, HERE / lib
         if not lib.is_file() or lib.stat().st_mtime < src.stat().st_mtime:
-            nvcc = os.environ.get("NVCC") or "nvcc"
-            subprocess.run([nvcc, "-O3", "-std=c++17", "--shared", "-Xcompiler", "-fPIC", str(src), "-o", str(lib)], check=True)
+            nvcc("-O3", "--shared", "-Xcompiler", "-fPIC", src, "-o", lib)
 
 
 def forecast(cfg, base, work, networks=True):
@@ -225,6 +262,7 @@ def forecast(cfg, base, work, networks=True):
     if networks and not ck.is_file():
         sys.exit(f"no trained networks in {ck}: run the training first")
     compile_kernels()
+    log.banner("FORECAST OF THE TEST ROCKS")
     n = int(cfg["forecast_batch"])
     groups = "/".join(names(ids[i:i + n]) for i in range(0, len(ids), n))
     if call("forecast_equations.py", {**base, **LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "CK": ck, "OUT": out, "GROUPS_": groups,

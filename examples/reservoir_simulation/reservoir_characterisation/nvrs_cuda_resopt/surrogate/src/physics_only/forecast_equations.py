@@ -131,7 +131,7 @@ def walk(folders,last=M.steps,keep=L[1:]):
 
 def go(names):
     R,P,rows,(t_load,t_run)=walk([f'{H}/rocks/{n}' for n in names])
-    print(names,f'load {t_load:.1f} s, forecast {t_run:.1f} s, {t_run/len(names):.1f} s per rock, peak {torch.cuda.max_memory_allocated()/2**30:.1f} GB'+(f', {R.steps} steps, {R.forced} at the shortest length without balancing' if M.step_tol else ''),flush=True)
+    print(f"  Rocks {', '.join(str(int(n[1:])) for n in names)}: {t_run:.1f} s, {t_run/len(names):.1f} s per rock (loading {t_load:.1f} s, GPU memory {torch.cuda.max_memory_allocated()/2**30:.1f} GB)"+(f', {R.steps} steps, {R.forced} at the shortest length without balancing' if M.step_tol else ''),flush=True)
     for m,nm in enumerate(names):
         s=slice(int(R.off[m]),int(R.off[m+1]))
         np.savez_compressed(f'{OUT}/walk_{nm}.npz',steps=[l for l in L[1:]],**{a:np.stack([q[i][s].cpu().numpy() for q in P]).astype('f4') for i,a in enumerate(('p','sw','sg'))})

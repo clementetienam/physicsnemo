@@ -65,7 +65,7 @@ def main():
         cells = [*(field or ["not run"] * 4), *(rate or ["not run"] * 3)]
         table.append(f"<tr><td>{i}</td>" + "".join(f"<td>{c:.3f}</td>" if isinstance(c, float) else f"<td>{c}</td>" for c in cells) + "</tr>")
         if rate:
-            print(f"   {name}: R2 of the well rates, oil {rate[0]:.3f} water {rate[1]:.3f} gas {rate[2]:.3f}", flush=True)
+            print(f"  Rock {i}: R2 of the well rates, oil {rate[0]:.3f}, water {rate[1]:.3f}, gas {rate[2]:.3f}", flush=True)
     head = "".join(f"<th>{h}</th>" for h in ("Rock", "Pressure", "Water sat.", "Gas sat.", "Oil sat.", "Oil rate", "Water rate", "Gas rate"))
     page = os.path.join(OUT, "forecast.html")
     with open(page, "w") as f:
@@ -73,7 +73,7 @@ def main():
                 "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 10px;text-align:right}img{width:100%}</style>"
                 "<h1>Forecast trained on the equations alone</h1><p>R&sup2; against NVRS-CUDA: states at ten report steps, rates of all producers at every report step.</p>"
                 f"<table><tr>{head}</tr>{''.join(table)}</table>{''.join(pictures)}")
-    print("   RESULT PAGE :", page, flush=True)
+    print("\n  RESULT PAGE :", page, flush=True)
 
 
 if __name__ == "__main__":

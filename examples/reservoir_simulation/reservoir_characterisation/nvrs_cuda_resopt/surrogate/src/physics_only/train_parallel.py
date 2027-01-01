@@ -36,9 +36,6 @@ if WORLD > 1:
     torch.cuda.set_device(DistributedManager().device)
     seen = torch.ones(1, device="cuda")
     td.all_reduce(seen)                                  # the cards answer each other before anything long starts
-    if not RANK:
-        print(f"{int(seen)} GPUs, gradients summed over NCCL {'.'.join(map(str, torch.cuda.nccl.version()))}, "
-              f"PyTorch {torch.__version__}", flush=True)
 if "NORNE_GRAD_CKPT" not in os.environ:      # keep the activations where they fit (12 GB for a Norne rock), else compute them twice
     each = -(-int(os.environ.get("BS", 4)) // WORLD)
     os.environ["NORNE_GRAD_CKPT"] = str(int(torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 2**30 < 13 * each + 8))
@@ -151,8 +148,11 @@ def share_gradients(nets, weight):
 if __name__ == "__main__":
     if os.environ.get("EQ_FAST", "1") != "0":
         install()
+    Q.GPUS = f"1, {torch.cuda.get_device_name()}"
     if WORLD > 1:
         Q.over_batch = over_batch
+        kinds = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())][:WORLD]
+        Q.GPUS = f"{int(seen)} ({' + '.join(f'{kinds.count(k)} x {k}' for k in dict.fromkeys(kinds))}), gradients summed with NCCL {'.'.join(map(str, torch.cuda.nccl.version()))}"
     if RANK:
         sys.stdout = open(os.devnull, "w")
     Q.main(RANK, WORLD, share_gradients, total)

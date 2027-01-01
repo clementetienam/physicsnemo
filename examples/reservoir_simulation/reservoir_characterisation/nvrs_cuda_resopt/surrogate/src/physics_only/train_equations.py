@@ -20,9 +20,12 @@
 Rock, state of day n and wells of step n go in, the state of day n+1 comes out.  The forecast goes into the three black-oil equations; what
 is left over is backpropagated, and the walk goes on from the forecast.  No simulated state is used.  Run it through run.py."""
 import os,json
+from pathlib import Path
 os.environ['PIECES']='1000'
 from network_inputs import *
 from balance import W
+import training_log as log
+GPUS='1'
 NIT=int(os.environ.get('NIT',1))
 AMP=float(os.environ.get('AMP',10))
 NIN=9+4+6+4+2+3*NLV+(4 if NIT>1 else 0)
@@ -243,6 +246,9 @@ def main(rank=0,world=1,share=None,total=None):
     GROW=float(os.environ.get('GROW',.4))
     hz=lambda e:min(LAST,int(G0+(LAST-G0)*min(1,e/max(1,GROW*EP))))
     tot=sum(hz(e) for e in range(EP))*nb*INNER*NIT
+    STOP_=min(EP,int(os.environ.get('STOP',EP)))
+    # updates of the stages after this one, for the time left: batches, epochs, epochs run, first steps, share of the epochs in which they grow, updates per step
+    later=sum(sum(min(M.steps,int(g+(M.steps-g)*min(1,e/max(1,w*n)))) for e in range(s))*b*i*NIT for b,n,s,g,w,i in json.loads(os.environ.get('LATER','[]')))
     par=[*NET.parameters()]
     sp=[q.skip for q in NET]
     opt=torch.optim.AdamW([dict(params=[p for q in NET for m_,p in q.named_parameters() if m_!='skip']),dict(params=sp)],LR,weight_decay=1e-5,fused=True)
@@ -251,17 +257,30 @@ def main(rank=0,world=1,share=None,total=None):
     ck=O+'/last.pth'
     EV=int(os.environ.get('EVAL',5))
     vn=[v for v in os.environ.get('VAL','').split(',') if v]
+    came='new networks'
     if os.environ.get('INIT'):
         NET.load_state_dict(torch.load(os.environ['INIT'],map_location=dev,weights_only=False)['n'])
-        print('weights from',os.environ['INIT'],flush=True)
+        came=f"the networks of {os.path.basename(os.path.dirname(os.environ['INIT']))}"
     if os.path.exists(ck):
         c=torch.load(ck,map_location=dev,weights_only=False)
         NET.load_state_dict(c['n'])
         opt.load_state_dict(c['o'])
         sch.load_state_dict(c['l'])
         e0=c['e']
+        came=f'epoch {e0}, where this stage stopped'
     VR=Batch([RockData(f'{H}/rocks/{n}') for n in vn]) if vn else None
-    print('rocks',len(tr),f'{time.time()-t0:.0f} s, updates planned {tot}',flush=True)
+    before_,all_=int(os.environ.get('EPOCHS_BEFORE',0)),int(os.environ.get('EPOCHS_ALL',STOP_))
+    hist=Path(O)/'history.csv'
+    if not rank:
+        if not e0:
+            hist.unlink(missing_ok=True)
+        log.setup('Training set-up',[('GPUs',GPUS),('training rocks',len(tr)),('rocks per batch',min(BS,len(tr))),
+            ('learns from','the oil, water and gas equations; no simulator runs'),
+            ('report steps',f'1 to {hz(e0)}, growing to {hz(STOP_-1)}' if hz(e0)<hz(STOP_-1) else f'1 to {hz(e0)}'),
+            ('learning rate',f'{LR:.3e}, one cycle'),('epochs',f'{before_+e0+1} to {before_+STOP_} of {all_}'),
+            ('updates',f'{sum(hz(e) for e in range(e0,STOP_))*nb*INNER*NIT:,}'),
+            ('gradient clipping','norm capped at 1'),('starts from',came),('checkpoint',ck)])
+    last_loss=None
     for e in range(e0,EP):
         NET.train()
         te=time.time()
@@ -270,6 +289,7 @@ def main(rank=0,world=1,share=None,total=None):
         bad=0
         order=rng.permutation(len(tr))
         h=hz(e)
+        full,at,half=h*nb*INNER*NIT,0,None
         for b in range(0,len(tr),BS):
             whole=order[b:b+BS] if len(tr)>BS else np.arange(len(tr))
             mine=tuple(int(i) for i in whole[rank::world])
@@ -290,30 +310,44 @@ def main(rank=0,world=1,share=None,total=None):
                     lp,m=equation_loss(R,x,ps(x,y),n,'p')
                     ls,_=equation_loss(R,x,fl(R,d[0],y),n,'s')
                     l=lp+ls
+                    with torch.no_grad():             # the gas part of ls, for the log
+                        lg=sum(w_*hs(t[2],c_,l_) for l_,(w_,t,c_) in enumerate(zip(WL,R.E,SSL)))
+                        if WNW>0 and n in R.__dict__.get('near',{}):
+                            lg=lg+WNW*TF.smooth_l1_loss(R.E[0][2][R.near[n]]/SW_,torch.zeros_like(R.E[0][2][R.near[n]]))
                     opt.zero_grad()
                     (l+out).backward()
                     if share:
                         share(NET,len(mine)/len(whole))
                     g=sum(torch.nn.utils.clip_grad_norm_(q.parameters(),1.) for q in NET)
-                    PL.append((float(lp.detach()),float(ls.detach())))
+                    PL.append((float(lp.detach()),float(ls.detach()),float(lg)))
                     if torch.isfinite(g):
                         opt.step()
                     else:
                         bad+=1
                     sch.step()
+                    at+=1
+                    if at==full//2:
+                        half=time.time()           # the first half of an epoch may compile
                 cn=R.cnew if CAR else None
                 x=nxt(x,conserve(R,x,y,n) if FIX else y)
                 epoch_means.append([float(l.detach()),*m])
                 R.carry=cn
                 if m[NLV-1]>15:
-                    print(f'RUNAWAY at epoch {e+1} step {n+1}: compartment out by {m[NLV-1]:.0f} bar, stopping',flush=True)
+                    log.info(f'STOPPED in epoch {before_+e+1}, step {n+1}: a compartment is out by {m[NLV-1]:.0f} bar')
                     sys.exit(3)
         epoch_means,PL=np.mean(epoch_means,0),np.mean(PL,0)
         over=torch.tensor([time.time()-t0>LIM],dtype=torch.float64,device=dev)
         if total:                                 # the same numbers and the same decision to stop on every GPU
             epoch_means,PL=(total(f64(v)).cpu().numpy()/world for v in (epoch_means,PL))
             over=total(over)
-        print(f'epoch {e+1}/{EP} steps 1 to {h} (day {days[h]:.0f}) equation error {epoch_means[0]:.3f} (pressure {PL[0]:.2f}, water+gas {PL[1]:.2f}) | pressure form, cell to field (bar) '+' '.join(f'{v:.3f}' for v in epoch_means[1:1+NLV])+' | water '+' '.join(f'{v:.4f}' for v in epoch_means[1+NLV:1+2*NLV])+' | gas '+' '.join(f'{v:.4f}' for v in epoch_means[1+2*NLV:1+3*NLV])+f' | skipped {bad} | {time.time()-te:.1f} s, peak {torch.cuda.max_memory_allocated()/1e9:.1f} GB',flush=True)
+        took,each=time.time()-te,(time.time()-half)/max(1,full-full//2)
+        left=(sum(hz(v) for v in range(e+1,STOP_))*nb*INNER*NIT+later)*each
+        if not rank:
+            log.epoch(hist,before_+e+1,all_,{'training_physics_pressure_loss':PL[0],'training_physics_water_loss':PL[1]-PL[2],'training_physics_gas_loss':PL[2],
+                'Learning Rate - pressure':opt.param_groups[0]['lr'],'Learning Rate - saturation':opt.param_groups[0]['lr'],'training_loss':PL[0]+PL[1],
+                'grad steps non-finite':float(bad),'grad steps total':float(full)},h,days[h],took,left,
+                {f'{q}_level{v}':epoch_means[1+i*NLV+v] for i,q in enumerate(('pressure_bar','water','gas')) for v in range(NLV)}|{'gpu_gb':torch.cuda.max_memory_allocated()/1e9},last_loss)
+        last_loss=PL[0]+PL[1]
         last=e+1>=min(EP,int(os.environ.get('STOP',EP))) or float(over)>0
         if (e+1)%EV==0 or last:
             NET.eval()

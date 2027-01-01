@@ -79,13 +79,13 @@ def score(name, forecast, steps):
     """prints and returns the R2 of pressure, water, gas and oil saturation over the given report steps"""
     t = read(int(name[1:]))
     if t is None:
-        print(f"   {name}: no NVRS-CUDA run in {folder(int(name[1:]))}, not scored", flush=True)
+        print(f"  Rock {int(name[1:])}: not scored, no NVRS-CUDA run in {folder(int(name[1:]))}", flush=True)
         return None
     t = [v[steps] for v in t]
     f = [*forecast, 1 - forecast[1] - forecast[2]]
     t.append(1 - t[1] - t[2])
     o = [r2(a, b) for a, b in zip(f, t)]
-    print(f"   {name}: R2 pressure {o[0]:.3f} water {o[1]:.3f} gas {o[2]:.3f} oil {o[3]:.3f} | mean absolute pressure error {np.abs(f[0] - t[0]).mean():.1f} bar", flush=True)
+    print(f"  Rock {int(name[1:])}: R2 pressure {o[0]:.3f}, water {o[1]:.3f}, gas {o[2]:.3f}, oil {o[3]:.3f}; mean pressure error {np.abs(f[0] - t[0]).mean():.1f} bar", flush=True)
     return o
 
 
