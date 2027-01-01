@@ -103,6 +103,9 @@ def wide(o):
     return o if OPW==1 else o*(o.abs()+.02)**(OPW-1)
 
 
+over_batch=lambda v,rocks:v      # several GPUs: the mean over the rocks of all of them (train_parallel.py)
+
+
 def step(R,x,n,yk=None,k=0):
     """pass 0 predicts the step; pass k takes the forecast yk, reads what the three equations still leave over, and predicts a correction on the scale of that leftover"""
     b=yk or (*x[:4],1-x[1]-x[2])
@@ -112,7 +115,7 @@ def step(R,x,n,yk=None,k=0):
     g[:,R.idx[R.U]]=R.wq[n+1]
     X0=torch.where(b[2]>1e-6,b[2],((b[3]-F.rssat(b[0]))/CX).clamp(max=0))
     ef=leftover_now(R,x,n,yk)
-    rm=[e.pow(2).mean(1).sqrt().clamp(min=1e-7) for e in ef]
+    rm=[v.sqrt().clamp(min=1e-7) for v in over_batch(torch.stack([e.pow(2).mean(1) for e in ef]),R.n)]
     ge=torch.zeros(3*NLV,R.n*NX*NY*NZ,device=dev)
     ge[:,R.idx]=torch.cat([e/v[:,None] for e,v in zip(ef,rm)] if k else [ef[0],ef[1]/.01,ef[2]/.01]).float().clamp(-10,10)
     I=torch.cat([R.g0,ge.reshape(3*NLV,R.n,NZ,NX,NY).transpose(0,1),g.reshape(6,R.n,NZ,NX,NY).transpose(0,1),R.grid((x[0]-M.p_scale[0])/M.p_scale[1]),R.grid(x[1]),R.grid(x[2]),R.grid(x[3]/M.rs_scale),one*dt/30,one*days[n+1]/days[-1]],1)
@@ -224,12 +227,17 @@ def walk(R,names,last):
         score(nm,[np.stack([q[i][s] for q in P]) for i in range(3)],K)
 
 
-def main():
+def main(rank=0,world=1,share=None,total=None):
+    """on several GPUs (train_parallel.py) every process takes its part of each batch and `share` adds the gradients up"""
     t0=time.time()
     names=os.environ.get('ROCKS')
     names=names.split(',') if names else [f't{i:03d}' for i in range(NTR)]
     tr=[RockData(f'{H}/rocks/{n}') for n in names]
     nb=math.ceil(len(tr)/BS)
+    if min(BS,len(tr)-(nb-1)*BS)<world:
+        sys.exit(f'{world} GPUs for batches of {min(BS,len(tr)-(nb-1)*BS)} rocks: every GPU needs at least one. Use fewer GPUs, or a larger physics_only.batch')
+    kept={}
+    SAVE,saved=60*float(os.environ.get('SAVE_MIN',0)),time.time()
     LAST=int(os.environ.get('HZ',M.steps))
     G0=int(os.environ.get('G0',24))
     GROW=float(os.environ.get('GROW',.4))
@@ -237,7 +245,7 @@ def main():
     tot=sum(hz(e) for e in range(EP))*nb*INNER*NIT
     par=[*NET.parameters()]
     sp=[q.skip for q in NET]
-    opt=torch.optim.AdamW([dict(params=[p for q in NET for m_,p in q.named_parameters() if m_!='skip']),dict(params=sp)],LR,weight_decay=1e-5)
+    opt=torch.optim.AdamW([dict(params=[p for q in NET for m_,p in q.named_parameters() if m_!='skip']),dict(params=sp)],LR,weight_decay=1e-5,fused=True)
     sch=torch.optim.lr_scheduler.OneCycleLR(opt,[LR,float(os.environ.get('LRSK',1e-2))],total_steps=tot+1,pct_start=float(os.environ.get('PCT','.05')))
     e0=0
     ck=O+'/last.pth'
@@ -254,7 +262,6 @@ def main():
         e0=c['e']
     VR=Batch([RockData(f'{H}/rocks/{n}') for n in vn]) if vn else None
     print('rocks',len(tr),f'{time.time()-t0:.0f} s, updates planned {tot}',flush=True)
-    one=None
     for e in range(e0,EP):
         NET.train()
         te=time.time()
@@ -264,8 +271,11 @@ def main():
         order=rng.permutation(len(tr))
         h=hz(e)
         for b in range(0,len(tr),BS):
-            R=one or Batch([tr[i] for i in (order[b:b+BS] if len(tr)>BS else range(len(tr)))])
-            one=R if len(tr)<=BS else None
+            whole=order[b:b+BS] if len(tr)>BS else np.arange(len(tr))
+            mine=tuple(int(i) for i in whole[rank::world])
+            R=kept.get(mine) or Batch([tr[i] for i in mine])
+            if len(mine)==1 or len(tr)<=BS:       # the same batch comes back in the next epoch
+                kept[mine]=R
             prep(R)
             F.a=R.Fa
             x=start(R)
@@ -282,6 +292,8 @@ def main():
                     l=lp+ls
                     opt.zero_grad()
                     (l+out).backward()
+                    if share:
+                        share(NET,len(mine)/len(whole))
                     g=sum(torch.nn.utils.clip_grad_norm_(q.parameters(),1.) for q in NET)
                     PL.append((float(lp.detach()),float(ls.detach())))
                     if torch.isfinite(g):
@@ -296,12 +308,23 @@ def main():
                 if m[NLV-1]>15:
                     print(f'RUNAWAY at epoch {e+1} step {n+1}: compartment out by {m[NLV-1]:.0f} bar, stopping',flush=True)
                     sys.exit(3)
-        epoch_means=np.mean(epoch_means,0)
-        print(f'epoch {e+1}/{EP} steps 1 to {h} (day {days[h]:.0f}) equation error {epoch_means[0]:.3f} (pressure {np.mean(PL,0)[0]:.2f}, water+gas {np.mean(PL,0)[1]:.2f}) | pressure form, cell to field (bar) '+' '.join(f'{v:.3f}' for v in epoch_means[1:1+NLV])+' | water '+' '.join(f'{v:.4f}' for v in epoch_means[1+NLV:1+2*NLV])+' | gas '+' '.join(f'{v:.4f}' for v in epoch_means[1+2*NLV:1+3*NLV])+f' | skipped {bad} | {time.time()-te:.1f} s, peak {torch.cuda.max_memory_allocated()/1e9:.1f} GB',flush=True)
-        last=e+1>=min(EP,int(os.environ.get('STOP',EP))) or time.time()-t0>LIM
+        epoch_means,PL=np.mean(epoch_means,0),np.mean(PL,0)
+        over=torch.tensor([time.time()-t0>LIM],dtype=torch.float64,device=dev)
+        if total:                                 # the same numbers and the same decision to stop on every GPU
+            epoch_means,PL=(total(f64(v)).cpu().numpy()/world for v in (epoch_means,PL))
+            over=total(over)
+        print(f'epoch {e+1}/{EP} steps 1 to {h} (day {days[h]:.0f}) equation error {epoch_means[0]:.3f} (pressure {PL[0]:.2f}, water+gas {PL[1]:.2f}) | pressure form, cell to field (bar) '+' '.join(f'{v:.3f}' for v in epoch_means[1:1+NLV])+' | water '+' '.join(f'{v:.4f}' for v in epoch_means[1+NLV:1+2*NLV])+' | gas '+' '.join(f'{v:.4f}' for v in epoch_means[1+2*NLV:1+3*NLV])+f' | skipped {bad} | {time.time()-te:.1f} s, peak {torch.cuda.max_memory_allocated()/1e9:.1f} GB',flush=True)
+        last=e+1>=min(EP,int(os.environ.get('STOP',EP))) or float(over)>0
         if (e+1)%EV==0 or last:
             NET.eval()
+            if rank:
+                if last:
+                    break
+                continue
             VR and walk(VR,vn,h)
+            if not last and time.time()-saved<SAVE:    # 7 GB with the optimiser: not after every short epoch
+                continue
+            saved=time.time()
             torch.save(dict(n=NET.state_dict(),e=e+1) if e+1>=min(EP,int(os.environ.get('STOP',EP))) or os.environ.get('CKO','0')=='0' else dict(n=NET.state_dict(),o=opt.state_dict(),l=sch.state_dict(),e=e+1),ck+'.tmp')
             os.replace(ck+'.tmp',ck)
         if last:

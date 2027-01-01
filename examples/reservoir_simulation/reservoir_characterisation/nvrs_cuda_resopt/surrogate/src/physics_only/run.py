@@ -32,6 +32,7 @@ import os
 import pickle
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -159,11 +160,21 @@ def make_rocks(cfg, work, ids):
         list(ex.map(one, todo))
 
 
-def call(script, env, *args):
+def call(script, env, *args, gpus=1):
     e = {**os.environ, **{k: str(v) for k, v in env.items()}}
-    e.pop("LOCAL_RANK", None)
+    for k in ("LOCAL_RANK", "RANK", "WORLD_SIZE", "MASTER_ADDR", "MASTER_PORT"):
+        e.pop(k, None)
     e["PYTHONPATH"] = os.pathsep.join(q for q in (str(SURROGATE.parent), e.get("PYTHONPATH")) if q)  # the resopt package
-    return subprocess.run([sys.executable, str(HERE / script), *map(str, args)], env=e, cwd=HERE).returncode
+    start = ["-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={gpus}"] if gpus > 1 else []
+    if gpus > 1:
+        e.setdefault("OMP_NUM_THREADS", "4")
+    return subprocess.run([sys.executable, *start, str(HERE / script), *map(str, args)], env=e, cwd=HERE).returncode
+
+
+def gpus_for(rocks, batch):
+    """NGPU (nvrs_wf.sh --gpus N), as far as every GPU gets a rock of every batch; 1 when it is not set"""
+    least = min(batch, rocks % batch or batch, rocks)
+    return max(1, min(int(os.environ.get("NGPU") or 1), least))
 
 
 def finished(folder):
@@ -172,7 +183,7 @@ def finished(folder):
 
 def train(cfg, base, work):
     """The stages of the yaml in order.  Each starts from the weights of the one before; a finished stage is skipped."""
-    out, before = work / "checkpoints", None
+    out, before, t0 = work / "checkpoints", None, time.time()
     check = names(members(cfg.get("check_rocks") or ""))
     for name, st in cfg["stages"].items():
         d = out / name
@@ -186,10 +197,13 @@ def train(cfg, base, work):
         if finished(d):
             print(f"== {name}: finished before, skipped", flush=True)
             continue
-        print(f"== {name}: {len(members(st['rocks']))} rocks, {env['STOP']} epochs", flush=True)
+        n = gpus_for(len(members(st["rocks"])), int(cfg["batch"]))
+        print(f"== {name}: {len(members(st['rocks']))} rocks, {env['STOP']} epochs, {n} GPU{'s' if n > 1 else ''}", flush=True)
         hours = float(os.environ.get("NORNE_WALL_H", 0) or 0)
-        if call("train_equations.py", {**base, **LOSS, **env, "BS": cfg["batch"], "VAL": check, "EVAL": 1, "CKO": 1,
-                                       **({"LIM_H": hours} if hours > 0 else {})}, d):
+        if hours > 0:            # the limit is for all stages together
+            hours = max(hours - (time.time() - t0) / 3600, 1e-3)
+        if call("train_parallel.py", {**base, **LOSS, **env, "BS": cfg["batch"], "VAL": check, "EVAL": 1, "CKO": 1, "SAVE_MIN": cfg.get("save_minutes", 10),
+                                       **({"LIM_H": hours} if hours > 0 else {})}, d, gpus=n):
             sys.exit(f"{name} stopped with an error, see the lines above")
         if not finished(d):
             print(f"stopped at the wall-clock limit during {name}: run the same command again to go on", flush=True)
@@ -237,7 +251,7 @@ def run_physics_only(cfg, what):
         return
     f = (HERE.parent / cfg.custom.physics_only.folder).resolve() / "settings.yaml"
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(yaml.safe_dump({"custom": OmegaConf.to_container(cfg.custom, resolve=False)}))
+    f.write_text(yaml.safe_dump({"custom": OmegaConf.to_container(cfg.custom, resolve=False)}, sort_keys=False))  # the stages keep their order
     rc = subprocess.run([sys.executable, str(HERE / "run.py"), what, "--config", str(f)]).returncode
     if rc:
         sys.exit(rc)
@@ -256,7 +270,7 @@ def main():
     cfg["run_deck"] = root(cfg["run_deck"])
     work = root(cfg["folder"])
     work.mkdir(parents=True, exist_ok=True)
-    base = {"EQ_WORK": work, "EQ_DECK_DIR": cfg["deck_dir"], "EQ_TRUTH": root(cfg["nvrs_runs"]), "EQ_FIELD": json.dumps(cfg.get("field") or {}), "PYTHONUNBUFFERED": 1, "NORNE_GRAD_CKPT": 1}
+    base = {"EQ_WORK": work, "EQ_DECK_DIR": cfg["deck_dir"], "EQ_TRUTH": root(cfg["nvrs_runs"]), "EQ_FIELD": json.dumps(cfg.get("field") or {}), "PYTHONUNBUFFERED": 1}
     ids = members(cfg["test_rocks"]) if a.what == "forecast" else \
         sorted({i for st in cfg["stages"].values() for i in members(st["rocks"])} | {*members(cfg.get("check_rocks") or ""), *members(cfg["test_rocks"])})
     make_rocks(cfg, work, ids)

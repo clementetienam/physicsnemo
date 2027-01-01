@@ -20,6 +20,7 @@
 # run_all.sh -- the whole workflow, from one command.
 #
 #   bash nvrs_wf/run_all.sh                       # every stage not finished yet
+#   TRAIN_MODE=physics bash nvrs_wf/run_all.sh    # no labels: without label, metrics and wells
 #   NORNE_WALL_H=3.6 bash nvrs_wf/run_all.sh      # 4-hour sessions: training pauses, rerun to go on
 #   START=4 bash nvrs_wf/run_all.sh               # from stage 4 (wells) on
 #   rm nvrs_wf/.done/8_hm                         # to run stage 8 again
@@ -32,8 +33,11 @@ set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"; mkdir -p "$D/.done"
 CASE_NAME=$(grep -m1 '^ *DECK:' "$D/../surrogate/src/conf/DECK_CONFIG.yaml" | sed 's/.*\///; s/\.DATA.*//')
 STAGES=(1_label 2_train 3_metrics 4_wells 5_compare 6_allsteps 7_truedata 8_hm 9_place)
+export TRAIN_MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$D/../surrogate/src/conf/DECK_CONFIG.yaml" | head -1)}
+# the equations alone: nothing to label, no metrics page of a labelled training, no well models
+[[ "$TRAIN_MODE" == physics ]] && STAGES=(2_train 5_compare 6_allsteps 7_truedata 8_hm 9_place)
 echo "=============================================================================="
-echo " Workflow: $CASE_NAME"
+echo " Workflow: $CASE_NAME   learns from: $TRAIN_MODE"
 for s in "${STAGES[@]}"; do
   [[ -f "$D/.done/$s" ]] && echo "   [done] $s" || echo "   [    ] $s"
 done
@@ -43,7 +47,7 @@ echo "   budget      : Norne training up to ~15 h on one Ada, ~3-4 h on 4 GB200 
 echo "   started     : $(date)"
 echo "=============================================================================="
 # training data on a /tmp that was emptied: simulate again rather than fail in training
-if [[ -f "$D/.done/1_label" && ! -f "$D/.done/2_train" && ! -s "$D/../surrogate/data/conversions.mat" ]]; then
+if [[ "$TRAIN_MODE" != physics && -f "$D/.done/1_label" && ! -f "$D/.done/2_train" && ! -s "$D/../surrogate/data/conversions.mat" ]]; then
   echo "== the training data are gone: stage 1 runs again"; rm -f "$D/.done/1_label"
 fi
 for s in "${STAGES[@]}"; do

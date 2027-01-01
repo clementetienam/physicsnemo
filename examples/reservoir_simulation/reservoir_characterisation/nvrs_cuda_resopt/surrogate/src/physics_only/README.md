@@ -29,6 +29,12 @@ python inference.py      # forecasts the test rocks and writes the page
 ```
 
 `TRAIN_MODE` overrides the yaml for one command. `NORNE_WALL_H=3.6` stops the training cleanly after an epoch once 3.6 hours have passed.
+The whole workflow, without labels: `TRAIN_MODE=physics bash nvrs_wf.sh all`. It leaves out the labelling, the training curves and the
+well models, which this training does not need.
+
+Training uses every GPU of the node, up to one per rock of a batch (four as shipped): each GPU takes its rocks, and the gradients are
+summed over NCCL before every update, so the updates are those of one GPU. `--gpus 1` keeps it on one.
+
 Needed: one GPU with about 20 GB of free memory, `g++`, and `nvcc` for the forecast.
 
 What happens:
@@ -142,4 +148,4 @@ The published results used the 110 rocks that `nvrs_wf.sh label` draws, with 100
 
 ## Scope
 
-Training uses one GPU. The comparison, history matching and well placement steps of the workflow use the networks trained on data.
+The comparison, history matching and well placement steps of the workflow use this forecast when `training_mode` is `physics`.

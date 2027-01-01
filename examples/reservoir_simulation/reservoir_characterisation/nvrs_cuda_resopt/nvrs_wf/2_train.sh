@@ -24,7 +24,7 @@
 #   bash nvrs_wf.sh train --gpus 1                 # one GPU (plain python, no torchrun)
 #   bash nvrs_wf.sh train --gpus 2                 # two GPUs (torchrun, DDP)
 #   TRAIN_MODE=data bash nvrs_wf.sh train         # simulator runs only, no physics loss
-#   TRAIN_MODE=physics bash nvrs_wf.sh train      # the equations alone, no simulator runs (one GPU)
+#   TRAIN_MODE=physics bash nvrs_wf.sh train      # the equations alone, no simulator runs (up to 4 GPUs)
 #   NORNE_WALL_H=3.6 bash nvrs_wf/2_train.sh      # 4-hour sessions: stop cleanly before 3.6 h
 #
 # It always resumes from the last checkpoint (saved every 5 epochs and when it stops), so running it
@@ -34,13 +34,24 @@ STAGE=train; source "$(dirname "$0")/env.sh"
 export NORNE_MAX_STEPS=${NORNE_MAX_STEPS:-300} NORNE_PATIENCE=50 NORNE_MIN_DELTA=0.01
 export NORNE_TRAIN_SEED=${NORNE_TRAIN_SEED:-1}                          # starting weights and batch order; another number: another start
 export NORNE_CKPT_EVERY=5 NORNE_LOG_EVERY=1 NORNE_WALL_H=${NORNE_WALL_H:-0}
+MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$SRC/conf/DECK_CONFIG.yaml" | head -1)}
+if [[ "$MODE" == physics ]]; then
+  banner "label-free training on the equations, up to 4 GPUs (torchrun), wall limit ${NORNE_WALL_H} h (0 = none)" \
+         "Norne: the four stages of physics_only in DECK_CONFIG.yaml, 31 epochs, about 16,000 updates"
+else
 banner "surrogate training on $NGPU GPU(s) ($([[ $NGPU -gt 1 ]] && echo torchrun DDP || echo single GPU)), up to $NORNE_MAX_STEPS epochs, wall limit ${NORNE_WALL_H} h (0 = none)" \
        "Norne: ~175 s per epoch on one Ada; divide by the GPU count"
-MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$SRC/conf/DECK_CONFIG.yaml" | head -1)}
-if [[ "$MODE" == physics ]]; then      # the equations alone: no simulator runs, one GPU, forecast and page included
+fi
+if [[ "$MODE" == physics ]]; then      # the equations alone: no simulator runs, one rock of a batch of four per GPU, forecast and page included
   say "  mode        : physics only (surrogate/src/physics_only/README.md); no training data are read"
+  section "storage"
+  storage_setup
+  _po="$R/surrogate/MODELS/PHYSICS_ONLY"; mkdir -p "$_po"; _po=$(cd "$_po" && pwd -P)
+  _gb=24; ls "$_po"/checkpoints/*/last.pth > /dev/null 2>&1 && _gb=12   # four stages of 2.4 GB, and a checkpoint with its optimiser
+  need_gb "$_po" $_gb "the label-free networks"
+  [[ "$_po" == /tmp/* ]] && say "  WARNING     : $_po is emptied when this session ends; a permanent disk keeps the training"
   cd "$SRC"
-  run env TRAIN_MODE=physics CUDA_VISIBLE_DEVICES=$GPU0 python train.py $ARGS custom.model_Distributed=2 || exit 1
+  run env TRAIN_MODE=physics NGPU=$NGPU python train.py $ARGS custom.model_Distributed=2 || exit 1
   _last=$(python -c "import yaml; c = yaml.safe_load(open('conf/DECK_CONFIG.yaml', encoding='utf-8'))['custom']['physics_only']; print(c['folder'] + '/checkpoints/' + list(c['stages'])[-1])")
   if [[ -f "$_last/finished" ]]; then                                 # the last stage of the yaml
     run env TRAIN_MODE=physics CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2 || exit 1

@@ -79,10 +79,10 @@ need_gb() {     # need_gb DIR GB WHAT: stop now if GB cannot be written in DIR (
 }
 storage_setup() {   # called by the label and train steps
   local r=$R/surrogate p
-  for p in "$r/RUNS" "$r/data" "$r/MODELS/PINO" "$H/val_runs"; do revive "$p"; done
+  for p in "$r/RUNS" "$r/data" "$r/MODELS/PINO" "$r/MODELS/PHYSICS_ONLY" "$H/val_runs"; do revive "$p"; done
   if [[ -n "${NVRS_WORK:-}" ]]; then
     mkdir -p "$NVRS_WORK"; NVRS_WORK=$(cd "$NVRS_WORK" && pwd)
-    put_at "$r/data" "$NVRS_WORK/data"; put_at "$r/MODELS/PINO" "$NVRS_WORK/PINO"; put_at "$H/val_runs" "$NVRS_WORK/val_runs"
+    put_at "$r/data" "$NVRS_WORK/data"; put_at "$r/MODELS/PINO" "$NVRS_WORK/PINO"; put_at "$r/MODELS/PHYSICS_ONLY" "$NVRS_WORK/PHYSICS_ONLY"; put_at "$H/val_runs" "$NVRS_WORK/val_runs"
     say "  large files : $NVRS_WORK"
   fi
 }

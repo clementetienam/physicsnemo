@@ -59,12 +59,12 @@ def settings(custom):
 
 def prepare_data(cfg, logger):
     """The files in surrogate/data that compare and history matching read and a run without labels has not made: the
-    rocks, the report steps shown and the scales.  Nothing is simulated; files that exist are left as they are."""
+    rocks, the report steps shown and the scales.  Nothing is simulated; files made for this schedule are left as they are."""
     import gzip
     import pickle
 
     from compare.sequential.misc_plotting_utils import read_compdats2
-    from scipy.io import savemat
+    from scipy.io import loadmat, savemat
     from utils.array_utils import norne_report_steps
 
     if str(HERE.parents[2]) not in sys.path:
@@ -73,14 +73,24 @@ def prepare_data(cfg, logger):
 
     from .run import ensemble
     data = HERE.parents[1] / "data"
-    if (data / "conversions.mat").is_file():
-        return
     data.mkdir(parents=True, exist_ok=True)
     custom, deck = cfg.custom, (HERE.parent / cfg.custom.file_location).resolve()
     shape = (custom.PROPS.nx, custom.PROPS.ny, custom.PROPS.nz)
-    (perm, poro, fault), origin = ensemble({"deck_dir": deck})
-    n, days = perm.shape[1], np.array([s.t1 for s in schedule_steps(deck / Path(custom.DECK).name)])
+    days = np.array([s.t1 for s in schedule_steps(deck / Path(custom.DECK).name)])
     steps = norne_report_steps(int(custom.steppi), n_report=len(days), given=custom.get("report_steps"))
+    if (data / "conversions.mat").is_file():
+        m = loadmat(data / "conversions.mat", variable_names=["steppi_indices", "label_free"])
+        there = np.ravel(m["steppi_indices"]).astype(int)
+        if "label_free" in m or there[-1] == len(days):      # made here, or by a labelling of this schedule
+            return
+        # the tensors that come with the code stop before the last report step: not for this schedule
+        aside = data / f"other_steps_{time.strftime('%Y%m%d_%H%M%S')}"
+        aside.mkdir()
+        for p in [*data.glob("*.mat"), *data.glob("*.pkl.gz")]:
+            p.rename(aside / p.name)
+        logger.info(f"the files in {data} are for report steps {there.tolist()}: moved to {aside.name}, made again")
+    (perm, poro, fault), origin = ensemble({"deck_dir": deck})
+    n = perm.shape[1]
     act = np.genfromtxt(deck / "actnum.out").reshape(shape, order="F").astype(np.float32)
     days10 = days[steps - 1].astype(np.float32)
 

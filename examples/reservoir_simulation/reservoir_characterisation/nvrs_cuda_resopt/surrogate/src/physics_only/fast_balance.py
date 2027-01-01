@@ -108,14 +108,20 @@ def lean2(R,x0,y,k,need='all'):
         s_=torch.zeros(n,8,**Z8).index_add_(0,m,st)
         if li not in R.sv:
             R.sv[li]=sadd(n,m,R.pv)
-        Bg=s_[:,4]-s_[:,5]/R.sv[li]*s_[:,3]
+        Bv,Bg=s_[:,1],s_[:,4]-s_[:,5]/R.sv[li]*s_[:,3]
+        if not (res.VS and n<=res.VS*R.n):
+            R.dv=d
+            Bv,Bg=summed(R,r,q,m,n)
         gc=g[e]
         cw,cg=edge(R,p,q,sw,dph,e)
-        E.append([s_[:,1]/s_[:,0].index_add(0,i,gc).index_add_(0,j,gc),s_[:,2]/(s_[:,6]+sadd(n,m,cw)),Bg/(s_[:,7]+sadd(n,m,cg))])
+        E.append([Bv/s_[:,0].index_add(0,i,gc).index_add_(0,j,gc),s_[:,2]/(s_[:,6]+sadd(n,m,cw)),Bg/(s_[:,7]+sadd(n,m,cg))])
         if ZONE and li==NLV-3:
             gz=gl[e].clamp(min=1e-9)
             Az=torch.diag(s_[:,0].index_add(0,i,gz).index_add_(0,j,gz)).reshape(-1).index_add_(0,i*n+j,-gz).index_add_(0,j*n+i,-gz).reshape(n,n)
-            E[-1][0]=torch.linalg.solve(Az,s_[:,1])
+            E[-1][0]=torch.linalg.solve(Az,Bv)
+    if getattr(R,'carry',None) is not None:       # training: what a compartment has not balanced so far is added
+        den=(s_[:,0].index_add(0,i,gc).index_add_(0,j,gc),s_[:,6]+sadd(n,m,cw),s_[:,7]+sadd(n,m,cg))
+        E[-1]=[(a+c_/dt)/e_ for a,c_,e_ in zip((Bv,s_[:,2],Bg),R.carry,den)]
     R.E=[tuple(t) for t in E]
 
 

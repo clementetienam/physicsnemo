@@ -184,7 +184,8 @@ Simulated states of two training rocks and two other test rocks guided the desig
 To train this way, set one line in `surrogate/src/conf/DECK_CONFIG.yaml`, or give the mode for one command:
 
 ```bash
-TRAIN_MODE=physics bash nvrs_wf.sh train        # the equations alone, no simulator runs
+TRAIN_MODE=physics bash nvrs_wf.sh train        # the equations alone, no simulator runs; one rock of a batch of four per GPU
+TRAIN_MODE=physics bash nvrs_wf.sh all          # the same, then compare, history matching and well placement
 TRAIN_MODE=data bash nvrs_wf.sh train           # simulator runs only
 bash nvrs_wf.sh train                           # both (training_mode: "data_physics", the default)
 ```
@@ -617,8 +618,9 @@ same as `bash nvrs_wf.sh train`.
 |---|---|---|
 | label | all, 3 NVRS runs per GPU | ~25 min |
 | train | all (torchrun) | ~175 s per epoch, up to 300 epochs (14.5 h); about 3 h 30 min on four GB200 |
+| train, equations alone | up to 4 (torchrun) | 8.4 h before the faster training update, about half of it now |
 | metrics, compare, truedata | 1 | minutes |
-| wells | 1 | 1-2 h |
+| wells | all, one well model per GPU | 1-2 h; not needed after a training on the equations alone |
 | allsteps | 1 | ~15 min |
 | hm | all (torchrun) | ~1.3 h |
 | place | 1 | ~1 h |

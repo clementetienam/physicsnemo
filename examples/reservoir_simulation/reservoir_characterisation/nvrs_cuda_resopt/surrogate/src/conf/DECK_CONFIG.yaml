@@ -482,7 +482,9 @@ custom:
                                 # fluid in place), needed where report steps are long or the start is violent;
                                 # the solver then forecasts alone, without the networks' first guess
       weak_layer: 20            # first layer (from 0) below a weak vertical connection, balanced by itself
-    batch: 4                    # rocks trained together (18 GB on the GPU)
+    batch: 4                    # rocks trained together, shared between the GPUs: one rock per GPU on four (12 GB each), all on
+                                # one GPU otherwise (12 GB)
+    save_minutes: 10            # a checkpoint (7 GB) at most this often, and at the end of every stage; a stopped run goes on from it
     check_rocks: ""             # rocks scored after every epoch where a run exists, never trained on (e.g. "94-95")
     test_rocks: "94-99"         # rocks to forecast
     forecast_batch: 16          # rocks forecast together
