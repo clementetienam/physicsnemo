@@ -33,10 +33,6 @@ SUR = HERE.parent
 BHP_MIN = float(os.environ.get("NORNE_PLACEMENT_BHP", "150"))
 
 
-def _err(msg):
-    print(msg, file=sys.stderr, flush=True)
-
-
 def new_well_rates(M, tA, orat, dev):
     """For perwell_service.py when its hybrid picks the analytical model for a quantity: returns
     f(wells [(i, j, k1, k2)]) -> (W, len(tA), 3) sm3/day from the matched model M's states, the same
@@ -122,8 +118,6 @@ def main():
     if orat is None:
         c = aw.ctrl[..., 0].cpu().numpy()
         orat = float(np.median(c[c > 0]))
-    _err(f"analytic_service: model {name}, {len(tA)} report steps (states at {A} days, linear in time), "
-         f"new producers ORAT {orat:.0f} sm3/day, BHP >= {BHP_MIN:g} bar, grid {nx}x{ny}x{nz}")
     print(json.dumps({"ready": True, "model": name, "t_days": tA.tolist(), "orat": orat, "wrat": 0.0,
                       "grat": 0.0}), flush=True)
 

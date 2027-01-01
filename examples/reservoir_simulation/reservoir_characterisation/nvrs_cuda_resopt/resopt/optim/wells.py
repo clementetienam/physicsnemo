@@ -263,6 +263,9 @@ def ga(space, forward, econ, pop=24, gens=30, pc=0.9, eta_c=15, eta_m=20, elite=
         X = np.array(children[:pop])
         f, info, plans = evaluate_batch(X, space, forward, econ, workers)
     b = int(np.argmax(f))
+    hist.append({"gen": gens, "best": float(f[b]), "mean": float(f.mean())})  # the last generation too
+    if callback:
+        callback(hist[-1], plans[b])
     return Result(X[b], float(f[b]), plans[b], info[b], hist)
 
 
@@ -292,4 +295,7 @@ def pso(space, forward, econ, swarm=24, iters=30, chi=0.7298, c1=1.49618, c2=1.4
         for s in np.flatnonzero(f > fP):
             P[s], fP[s], P_plan[s], P_info[s] = X[s], f[s], plans[s], info[s]
         g = int(np.argmax(fP))
+    hist.append({"gen": iters, "best": float(fP[g]), "mean": float(f.mean())})  # the last step too
+    if callback:
+        callback(hist[-1], P_plan[g])
     return Result(P[g], float(fP[g]), P_plan[g], P_info[g], hist)

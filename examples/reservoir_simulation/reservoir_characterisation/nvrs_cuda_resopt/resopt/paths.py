@@ -77,8 +77,12 @@ else:
     RESOPT_HOME = str(ROOT / ".resopt")
 # NVRS_HOME: the reservoir_simulator tree that holds the build.  RESOPT_NVRS_BUILD is the
 # older name for the same thing and is still honoured.
-NVRS_HOME = (os.environ.get("RESOPT_NVRS_HOME") or os.environ.get("RESOPT_NVRS_BUILD")
-             or f"{RESOPT_HOME}/nvrs")
+# Without either: the installed tree, or this repository's simulator/ when only that one is built (as scripts/nvrs_env.sh)
+NVRS_HOME = os.environ.get("RESOPT_NVRS_HOME") or os.environ.get("RESOPT_NVRS_BUILD") or f"{RESOPT_HOME}/nvrs"
+if not ON_WINDOWS and NVRS_HOME == f"{RESOPT_HOME}/nvrs":
+    _exe = "full_reservoir_simulator/GPU_reservoir_simulator/cuda/nvrs_cuda"
+    if not Path(NVRS_HOME, _exe).exists() and (SIMULATOR / _exe).exists():
+        NVRS_HOME = str(SIMULATOR)
 NVRS_BUILD = NVRS_HOME
 NVRS_BUILD_CUDA = f"{NVRS_HOME}/full_reservoir_simulator/GPU_reservoir_simulator/cuda"
 NVRS_BUILD_BENCH = f"{NVRS_BUILD_CUDA}/benchmark"

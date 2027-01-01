@@ -508,9 +508,10 @@ def main(cfg: DictConfig) -> None:
     if DEFAULT == "Yes" and dist.rank == 0:
         logger.info("Random generated ensemble")
 
-    TEMPLATEFILE["Data assimilation method"] = (
-        "ADAPT_REKI (Vanilla Adaptive Ensemble Kalman Inversion)\n"
-    )
+    _inv = cfg.custom.INVERSE_PROBLEM
+    TEMPLATEFILE["Data assimilation method"] = str(
+        (_inv.get("competition_settings") or {}).get("entrants", "aREKI") if str(_inv.get("competition", "Yes")) == "Yes"
+        else _inv.get("assimilation", "aREKI")) + "\n"
     Termm = int(cfg.custom.INVERSE_PROBLEM.get("iteration_count", 20))  # aREKI cap and ES-MDA steps, both modes
     TEMPLATEFILE["Iterations"] = Termm
 
@@ -868,24 +869,10 @@ def main(cfg: DictConfig) -> None:
     if dist.rank == 0:
         logger.info("-" * 78)
         # logger.info("  α-REKI finished")
-        logger.info(f"  {_meth_txt} finished")
+        logger.info("  History matching finished")
         logger.info("-" * 78)
     elapsed_time_secs = time.time() - start_time
-    comment = "Adaptive Regularised Ensemble Kalman Inversion"
-    comment2 = "PINO-CCR" if Trainmoe == "MoE" else "PINO-FNO"
-    if dist.rank == 0:
-        logger.info("Inverse problem solution used =: " + comment)
-        logger.info("Forward model surrogate =: " + comment2)
-        logger.info("Ensemble size = " + str(Ne))
-    msg = "Execution took: {} secs (Wall clock time)".format(timedelta(
-        seconds=round(elapsed_time_secs)
-    ))
-    if dist.rank == 0:
-        logger.info(msg)
-    TEMPLATEFILE["Inverse problem solution used =: "] = comment
-    TEMPLATEFILE["Forward model surrogate =: "] = comment2
-    TEMPLATEFILE["Ensemble size = "] = Ne
-    TEMPLATEFILE["Execution in secs = "] = timedelta(seconds=round(elapsed_time_secs))
+    TEMPLATEFILE["Run time"] = str(timedelta(seconds=round(elapsed_time_secs)))
     if dist.rank == 0:
         # logger.info("-" * 78)
         # logger.info("  History matching operational conditions")
@@ -900,8 +887,6 @@ def main(cfg: DictConfig) -> None:
     if dist.rank == 0:
         with open(yaml_filename, "w") as yaml_file:
             yaml.dump(TEMPLATEFILE, yaml_file)
-    if dist.rank == 0:
-        logger.info("  History matching finished")
 
 
 if __name__ == "__main__":

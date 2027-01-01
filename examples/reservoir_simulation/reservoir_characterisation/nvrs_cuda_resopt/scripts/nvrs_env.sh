@@ -26,6 +26,7 @@ RESOPT_HOME="${RESOPT_HOME:-$_H}"; export RESOPT_HOME
 _cu=full_reservoir_simulator/GPU_reservoir_simulator/cuda/nvrs_cuda
 if [[ -z "${RESOPT_NVRS_HOME:-}" && ! -x "$RESOPT_HOME/nvrs/$_cu" && -x "$_R/simulator/$_cu" ]]; then RESOPT_NVRS_HOME="$_R/simulator"; fi
 NVRS_HOME="${RESOPT_NVRS_HOME:-${RESOPT_NVRS_BUILD:-$RESOPT_HOME/nvrs}}"
+export RESOPT_NVRS_HOME="$NVRS_HOME"   # the Python stages run the same build
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd: -)"; export PATH
 [[ -x /usr/local/cuda/bin/nvcc ]] && export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda
 for e in full_reservoir_simulator/Mixed_precision/hypre_env.sh full_reservoir_simulator/amgx-install/amgx_env.sh \

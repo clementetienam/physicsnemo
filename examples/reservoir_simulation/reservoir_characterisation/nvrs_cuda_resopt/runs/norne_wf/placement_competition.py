@@ -37,6 +37,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(R))
 from resopt import paths, pipeline  # noqa: E402
+from resopt.optim import log  # noqa: E402
 
 H = R / "runs" / "norne_wf"
 YAML = H / "placement.yaml"
@@ -80,8 +81,7 @@ def search(kind):
             shutil.move(str(d), str(d.parent / f"{d.name}_before_{time.strftime('%Y%m%d_%H%M%S')}"))
     t0 = time.time()
     # print(f"== placement search, forward {ENTRANTS[kind]} ({time.strftime('%c')})", flush=True)
-    print("-" * 78 + f"\n  Placement search, forward model: {ENTRANTS[kind]}   ({time.strftime('%c')})\n" + "-" * 78,
-          flush=True)
+    log.section(f"PLACEMENT SEARCH {list(ENTRANTS).index(kind) + 1} OF {len(ENTRANTS)}: {ENTRANTS[kind].upper()}   ({time.strftime('%H:%M')})")
     rc = subprocess.call([sys.executable, "-m", "resopt.pipeline", "deck", "--config", str(y)], cwd=str(R))
     if rc != 0 or not (opt / "result.json").exists():
         print(f"   search with {kind} failed (exit {rc})", flush=True)
@@ -109,6 +109,8 @@ def main():
                      injection_capacity=c["injection_capacity"], capex_producer=c["capex_producer"],
                      capex_injector=c["capex_injector"], penalty_water=c.get("penalty", 1300.0),
                      penalty_inj=c.get("penalty", 1300.0))
+    if not paths.build_exists("nvrs_cuda"):  # the plans are checked with it at the end: say so before searching
+        raise SystemExit(f"  NVRS-CUDA not found: {paths.NVRS_BUILD_CUDA}/nvrs_cuda (set RESOPT_NVRS_HOME to its tree)")
     results = {k: search(k) for k in ENTRANTS}
     base = Path(c["base_deck"])
     # nv = NVRSForward(base, nvrs_bin=f"{paths.NVRS_BUILD_CUDA}/nvrs_cuda", t_end=c["horizon_days"],
@@ -149,6 +151,8 @@ def main():
                      gpus=[int(_PLACE_GPU)] if _PLACE_GPU else pipeline.cfg()["workflow"]["gpus"], keep_history=True,
                      prod_orat=getattr(_pw, "orat", None))
     rows, n_nvrs = {}, 0
+    log.section(f"NVRS-CUDA CHECK OF THE {sum(r is not None for r in results.values())} PLANS")
+    checks = log.Table([("Plan from", max(map(len, ENTRANTS.values()))), (("Search NPV, M$",), 14), (("NVRS-CUDA NPV, M$",), 17), (("Time, s",), 7)])
     for k, res in results.items():
         if res is None:
             continue
@@ -162,8 +166,8 @@ def main():
                    "predicted_npv": {f: npv(fw(plan), econ)[0] for f, fw in fwds.items()}}
         # print(f"   {ENTRANTS[k]}: optimiser NPV {float(res.get('npv') or np.nan) / 1e6:.1f} M$, "
         #       f"NVRS-CUDA NPV {J / 1e6:.1f} M$", flush=True)
-        print(f"  NVRS-CUDA check of the {ENTRANTS[k]} plan: {J / 1e6:.1f} M$ in {rows[k]['nvrs_seconds']:.0f} s",
-              flush=True)
+        checks.row(ENTRANTS[k], log.musd(float(res.get("npv") or np.nan)), log.musd(J), (f"{rows[k]['nvrs_seconds']:.0f}",))
+    checks.end()
     # if "perwell" in fwds:
     #     fwds["perwell"].close()
     for _k in ("perwell", "analytic", "label_free"):
@@ -191,22 +195,18 @@ def main():
     # print(f"== placement answer: the {ENTRANTS[win]} plan, NVRS-CUDA NPV {w['nvrs_npv'] / 1e6:.1f} M$ "
     #       f"({n_nvrs} NVRS runs); forward NPV error vs NVRS: "
     #       + ", ".join(f"{ENTRANTS[f]} {100 * e:.1f} %" for f, e in err.items()), flush=True)
-    line = "-" * 78
-    print(line + "\n  Placement competition: NPV of each plan (M$)\n" + line)
-    print(f"  {'Forward model':30s} {'optimiser':>10s} {'NVRS-CUDA':>10s} {'search s':>9s} {'wells':>6s}")
-    print("  " + "-" * 30 + " " + " ".join("-" * n for n in (10, 10, 9, 6)))
-    for k, r in rows.items():
-        on = float(r["optimiser_npv"] or np.nan) / 1e6
-        print(f"  {r['forward']:30s} {on:10.1f} {r['nvrs_npv'] / 1e6:10.1f} {float(r['search_seconds'] or 0):9.0f}"
-              f" {len(r['wells']):6d}" + ("   <- chosen" if k == win else ""))
-    print(line)
-    print("  Forward-model NPV error against NVRS-CUDA on these plans:")
-    for f, e in err.items():
-        print(f"    {ENTRANTS[f]:30s} {100 * e:6.1f} %")
+    log.section("WELL PLACEMENT RESULT")
+    log.table(["Forward model", "Search NPV, M$", "NVRS-CUDA NPV, M$", "Forecast error", "Within water limits",
+               "Search time", "Chosen"],
+              [(r["forward"], log.musd(float(r["optimiser_npv"] or np.nan)), log.musd(r["nvrs_npv"]),
+                (f"{100 * err[k]:.1f} %" if k in err else "-",), "yes" if r["nvrs_info"]["feasible"] else "no",
+                (f"{float(r['search_seconds'] or 0) / 60:.1f} min",), "yes" if k == win else "") for k, r in rows.items()])
+    print("  Forecast error: each plan forecast again by that model and compared with NVRS-CUDA, mean over the plans.\n"
+          "  Within water limits: by the NVRS-CUDA run.")
     if "perwell" in rows or "analytic" in rows:
-        print("  Use the NVRS-CUDA column: the per-well and analytical forecasts take the matched model's states,\n"
-              "  so a new well does not drain the oil around it and their NPV comes out too high.")
-    print(f"  NVRS-CUDA runs used: {n_nvrs} (one per entrant, {len(ENTRANTS)} entrants)\n" + line, flush=True)
+        print("  The analytical and per-well models do not drain the oil around a new well, so they read high:\n"
+              "  the choice is made on the NVRS-CUDA column.")
+    log.wells([Well(**v) for v in w["wells"]], f"Chosen plan: {ENTRANTS[win]}, {w['nvrs_npv'] / 1e6:,.1f} M$ in NVRS-CUDA")
 
 
 if __name__ == "__main__":

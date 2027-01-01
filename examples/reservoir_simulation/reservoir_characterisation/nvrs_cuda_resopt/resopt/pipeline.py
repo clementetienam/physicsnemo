@@ -957,7 +957,7 @@ class _Live:
 
 def st_optimise(a):
     c = cfg()["optimisation"]
-    banner(f"optimise: {c['optimiser']}, {c['n_producers']} producers + {c['n_injectors']} injectors, NPV")
+    from resopt.optim import log
     from resopt.optim.forward import CRMProxy, NVRSForward
     from resopt.optim.npv import Economics
     from resopt.optim.wells import Space, ga, pso
@@ -974,17 +974,18 @@ def st_optimise(a):
     from resopt.optim.wells import SubSpace, encode
     kind = str(c.get("forward", "proxy" if yes(c.get("use_proxy", "Yes")) else "nvrs")).lower()
     target = str(c.get("target", "both")).lower()
+    model = f"case {cfg()['workflow']['case']}"
     post = _posterior_perm(act)  # after history matching, optimise on the matched model
     bd = c.get("base_deck")  # a ready matched-model deck (Norne surrogate HM: runs/norne_wf/hm_to_deck.py)
     if bd:
         post = None
-        print(f"  model: matched deck {bd}")
+        model = log.short(bd)
         pf = Path(bd).parent / "matched_perm.npy"  # (nx, ny, nz) mD, for the CRM proxy
         if pf.exists():
             perm = np.load(pf)
     if post is not None:
         perm = post
-        print("  model: posterior mean of the history match")
+        model = "posterior mean of the history match"
     if kind == "proxy":
         fwd = CRMProxy(perm, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))
     elif kind == "perwell":  # per-well hybrid well model on the best-R2 matched model, any number of wells
@@ -995,6 +996,7 @@ def st_optimise(a):
         fwd = AnalyticForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
     elif kind == "label_free":  # training_mode physics: the forecast from the equations, the new wells inside them
         from resopt.optim.forward import LabelFreeForward
+        log.say("  starting the label-free forecast on the GPUs, about a minute ...")
         fwd = LabelFreeForward(bd, t_end=c["horizon_days"], gpu=os.environ.get("PLACE_GPUS") or str(c.get("perwell_gpu", 1)))
     elif kind == "surrogate":
         rc = ensure_ar_surrogate(a, yes(c.get("retrain_surrogate", "No")))
@@ -1022,13 +1024,22 @@ def st_optimise(a):
         from resopt.optim.wells import Plan, Well
         plan0 = Plan([Well(**w) for w in json.loads(src.read_text())["wells"]])
         x_fixed = encode(space, plan0)
-        print(f"  well locations held from {src}")
+        model += f", well locations from {log.short(src)}"
     space = SubSpace(space, target, x_fixed, float(c.get("fixed_rate", 4000.0)))
-    print(f"  optimising {target}: {space.dim} decision variables; forward model {kind}")
+    names = {"both": "well locations and rates", "locations": "well locations", "rates": "injection rates"}
+    log.table(["Setting", "Value"],
+              [("Goal", "highest net present value (NPV)"), ("Search", f"{c['optimiser']}: {c['population']} plans a step, {c['generations']} steps"),
+               ("New wells", f"{c['n_producers']} producers, {c['n_injectors']} injectors"),
+               ("Searched", f"{names.get(target, target)} ({space.dim} variables)"), ("Matched model", model)]
+              + (fwd.summary() if hasattr(fwd, "summary") else [("Forward model", {"proxy": "CRM proxy", "nvrs": "NVRS-CUDA"}.get(kind, kind))]))
     live = _Live(act, perm, c["optimiser"])
 
+    def steps(name):  # the table of a global search
+        return log.Progress(f"{name}: each row is one generation of {c['population']} plans", "Generation", "Best NPV, M$",
+                            "Mean NPV, M$", c["generations"] + 1)
+
     def cb(h, plan):
-        print(f"  gen {h['gen']:3d}  best NPV {h['best'] / 1e6:10.1f} M$   mean {h['mean'] / 1e6:10.1f} M$", flush=True)
+        prog.add(h["gen"], h["best"], log.musd(h["mean"])[0])
         live.add(str(c["optimiser"]), h["gen"], h["best"], plan)
     def make_fwd(k):  # the chosen forward model on one permeability realisation (nx, ny, nz)
         # if kind == "perwell":  # one matched model: the same forward for every realisation
@@ -1057,16 +1068,18 @@ def st_optimise(a):
     hybrid = opt in ("GA+EnOpt", "PSO+EnOpt")
     if hybrid:  # GA or PSO places the wells globally, EnOpt then tunes the rates robustly
         nw = len(cfg()["workflow"]["gpus"])
+        prog = steps("Stage 1 of 2, " + ("genetic algorithm (GA)" if opt == "GA+EnOpt" else "particle swarm (PSO)"))
         if opt == "GA+EnOpt":
             def cb_ga(h, plan):
-                print(f"  [GA] gen {h['gen']:3d}  best NPV {h['best'] / 1e6:10.1f} M$", flush=True)
+                prog.add(h["gen"], h["best"], log.musd(h["mean"])[0])
                 live.add("GA", h["gen"], h["best"], plan)
             r0 = ga(space, fwd, econ, pop=c["population"], gens=c["generations"], workers=nw, callback=cb_ga)
         else:
             def cb_pso(h, plan):
-                print(f"  [PSO] iter {h.get('iter', h.get('gen', 0)):3d}  best NPV {h['best'] / 1e6:10.1f} M$", flush=True)
+                prog.add(h["gen"], h["best"], log.musd(h["mean"])[0])
                 live.add("PSO", h.get("iter", h.get("gen", 0)), h["best"], plan)
             r0 = pso(space, fwd, econ, swarm=c["population"], iters=c["generations"], workers=nw, callback=cb_pso)
+        prog.end()
         if space.rate_indices().size == 0:
             print(f"  no rates to tune (target: locations); the {opt.split('+')[0]} result stands")
         else:
@@ -1079,16 +1092,18 @@ def st_optimise(a):
     if not hybrid:
         algo = ga if opt == "GA" else pso
         kw = {"pop": c["population"], "gens": c["generations"]} if algo is ga else {"swarm": c["population"], "iters": c["generations"]}
+        prog = steps("Genetic algorithm (GA)" if algo is ga else "Particle swarm (PSO)")
         r = algo(space, fwd, econ, workers=len(cfg()["workflow"]["gpus"]), callback=cb, **kw)
+        prog.end()
     out = run_dir("optimise")
     (out / "best_schedule.inc").write_text(r.best_plan.schedule(150, 450))
     (out / "result.json").write_text(json.dumps({
         "optimiser": c["optimiser"], "npv": r.best_npv, "info": r.best_info, "history": r.history,
         "wells": [w.__dict__ for w in r.best_plan.wells]}, indent=1))
-    print(f"\n  best NPV {r.best_npv / 1e6:.1f} M$  feasible={r.best_info['feasible']}")
-    for w in r.best_plan.wells:
-        print(f"    {w.name:4s} {w.kind:4s} i={w.i:3d} j={w.j:3d} k={w.k1}-{w.k2}" + (f"  rate={w.rate:.0f}" if w.kind == "INJ" else ""))
-    print(f"  schedule written to {out / 'best_schedule.inc'}")
+    log.wells(r.best_plan.wells)
+    log.table(["Result of the search", "Value"],
+              [("Best NPV, M$", log.musd(r.best_npv)), ("Within the water limits", ("yes" if r.best_info["feasible"] else "no",)),
+               ("Schedule", log.short(out / "best_schedule.inc"))])
     live.done()
     return 0
 
@@ -1098,6 +1113,7 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None, live=No
     from resopt.optim.enopt import enopt
     from resopt.optim.forward import CRMProxy
     from resopt.optim.npv import npv
+    from resopt.optim import log
     nx, ny, nz = act.shape
     reals = []
     for f in sorted((paths.RUNS / "hm").glob("posterior_*.npz")) + [paths.RUNS / "priors" / "prior.npz"]:
@@ -1114,12 +1130,12 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None, live=No
                 else:
                     full = v
                 reals.append(full.reshape(nz, ny, nx).transpose(2, 1, 0))
-            print(f"  realisations: {len(reals)} from {f.name}")
+            rocks = f"{len(reals)} rocks from {f.name}"
             break
     if not reals:
         rng = np.random.default_rng(0)
         reals = [perm * np.exp(0.4 * rng.standard_normal(perm.shape)) for _ in range(c.get("enopt_realisations", 10))]
-        print(f"  realisations: {len(reals)} log-normal perturbations of the base permeability (no prior/posterior found)")
+        rocks = f"{len(reals)} log-normal changes of the base permeability"
     if make_fwd is None:
         make_fwd = lambda k: CRMProxy(k, act, t_end=c["horizon_days"], primary_rate=c.get("proxy_primary_rate", 1650.0))  # noqa: E731
     fwds = [make_fwd(k) for k in reals]
@@ -1136,9 +1152,14 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None, live=No
         u0 = np.asarray(x_fixed)[ri]
     obj = lambda u, j: npv(fwds[j](space.decode(full(u))), econ)[0]  # noqa: E731
     J0 = np.mean([obj(u0, j) for j in range(len(fwds))])
-    print(f"  starting E[NPV] {J0 / 1e6:.1f} M$ over {len(fwds)} realisations", flush=True)
+    one = all(f is fwds[0] for f in fwds)  # a forward on the matched model alone: every realisation is that model
+    what = "the matched model" if one else rocks
+    prog = log.Progress(f"{'Stage 2 of 2' if x_fixed is not None else 'Search'}, ensemble gradient (EnOpt) on {what}; "
+                        f"start {J0 / 1e6:,.1f} M$", "Iteration", "NPV, M$" if one else "Mean NPV, M$", "Step size",
+                        c["generations"] + 1)
+
     def cb(h, u):
-        print(f"  [EnOpt] iter {h['iter']:3d}  E[NPV] {h['J'] / 1e6:10.1f} M$  step {h['step']:.3f}", flush=True)
+        prog.add(h["iter"], h["J"], f"{h['step']:.3f}")
         if live is not None:
             live.add("EnOpt", h["iter"], h["J"], space.decode(full(u)))
     r = enopt(obj, u0, n_real=len(reals), N=c["population"], iters=c["generations"],
@@ -1146,6 +1167,7 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None, live=No
               # one forward for every realisation that takes a population at once: the perturbed plans go together
               ahead=(lambda U: fwds[0].many([space.decode(full(u)) for u in U]))
               if hasattr(fwds[0], "many") and all(f is fwds[0] for f in fwds) else None)
+    prog.end()
     plan = space.decode(full(r.u))
     out = run_dir("optimise")
     (out / "best_schedule.inc").write_text(plan.schedule(150, 450))
@@ -1153,9 +1175,10 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None, live=No
     (out / "result.json").write_text(json.dumps({
         "optimiser": "EnOpt", "npv": r.J, "npv_per_realisation": per_real, "history": r.history,
         "info": npv(fwds[0](plan), econ)[1], "wells": [w.__dict__ for w in plan.wells]}, indent=1))
-    print(f"\n  E[NPV] {r.J / 1e6:.1f} M$  (P10 {np.percentile(per_real, 10) / 1e6:.1f}, P90 {np.percentile(per_real, 90) / 1e6:.1f} M$ over {len(reals)} realisations)")
-    for w in plan.wells:
-        print(f"    {w.name:4s} {w.kind:4s} i={w.i:3d} j={w.j:3d} k={w.k1}-{w.k2}" + (f"  rate={w.rate:.0f}" if w.kind == "INJ" else ""))
+    log.wells(plan.wells)
+    log.table(["Result of the search", "Value"], [("NPV, M$" if one else "Mean NPV, M$", log.musd(r.J))]
+              + ([] if one else [(f"P{q} NPV, M$", log.musd(np.percentile(per_real, q))) for q in (10, 90)])
+              + [("Schedule", log.short(out / "best_schedule.inc"))])
     if live is not None:
         live.done()
     return 0
@@ -1309,12 +1332,14 @@ def st_deck(a):
     if mode == "full_characterisation":
         _OVERRIDES.update(_apply_full_answers())
     todo = _mode_tasks(mode)
-    print(f"  mode: {mode}")
-    banner(f"deck {Path(CONFIG[0]).name}: " + (", ".join(k for k, _ in todo) or "nothing switched on in run:"))
+    if len(todo) != 1:  # one task prints its own heading
+        print(f"  mode: {mode}")
+        banner(f"deck {Path(CONFIG[0]).name}: " + (", ".join(k for k, _ in todo) or "nothing switched on in run:"))
     a.case = w.get("case", a.case)
     failed = []
     for k, f in todo:
-        print(f"\n\033[1;32m== {k} ==\033[0m", flush=True)
+        if len(todo) != 1:
+            print(f"\n\033[1;32m== {k} ==\033[0m", flush=True)
         rc = f(a) or 0
         if rc:
             failed.append(k)

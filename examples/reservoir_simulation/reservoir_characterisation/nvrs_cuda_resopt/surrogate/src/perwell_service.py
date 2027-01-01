@@ -47,10 +47,6 @@ SUR = HERE.parent
 QN = ("WOPR", "WWPR", "WGPR")
 
 
-def _err(msg):
-    print(msg, file=sys.stderr, flush=True)
-
-
 def main():
     if not torch.cuda.is_available():
         raise SystemExit("GPU only: no CUDA device")
@@ -141,13 +137,10 @@ def main():
         PnA, SA = PnFull, SFull
     ctrlA = np.stack([np.interp(tA, t10, ctrl[:T, c]) for c in range(ctrl.shape[1])], 1)
     TA = len(tA)
-    pick = ", ".join(q + " " + ch["per_quantity"][q] for q in QN)
     ana = None
     if ANA in ch["per_quantity"].values():   # analytical rates at every report day, as analytic_service.py
         from analytic_service import new_well_rates
         ana = new_well_rates(M, tA, float(ctrl_c[0]), dev)
-    _err(f"perwell_service: model {name} (best by R2: {hm['meta'].get('best_by_r2')}), {pick}, "
-         f"{TA} report steps (states {'at every report day' if allsteps else f'at {T} trained steps, interpolated in time'}), grid {nx}x{ny}x{nz}")
     # print(json.dumps({"ready": True, "model": name, "t_days": t[:T].tolist()}), flush=True)
     print(json.dumps({"ready": True, "model": name, "t_days": tA.tolist(), "orat": float(ctrl_c[0]),
                       "wrat": float(ctrl_c[1]), "grat": float(ctrl_c[2])}), flush=True)

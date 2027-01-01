@@ -97,9 +97,7 @@ def main():
 
     base = rates([[]])
     days = base["days"].tolist()
-    print(f"label_free_service: {s.g['forward']}, matched deck {deck}, {len(days)} report steps, {s.seconds} s per plan, "
-          f"new producers ORAT {orat:.0f} sm3/day, BHP >= {BHP_MIN:g} bar", file=sys.stderr, flush=True)
-    answer({"ready": True, "model": f"label-free ({s.g['forward']})", "t_days": days, "orat": orat, "wrat": 0.0, "grat": 0.0})
+    answer({"ready": True, "model": str(s.g["forward"]), "seconds": s.seconds, "t_days": days, "orat": orat, "wrat": 0.0, "grat": 0.0})
     for line in sys.stdin:
         if not line.strip():
             continue

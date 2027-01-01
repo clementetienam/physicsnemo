@@ -27,7 +27,7 @@ Posterior_Ensembles_percentile.joblib holds P10, P50, P90, best, mean and the pr
 each with its surrogate states; CHAMPION_RESERVOIR_MODEL.pkl.gz holds the champion.
 Shapes: PERM/PORO/FAULT (n_cells,) or (n_faults,); PRESSURE (bar) and saturations (T, nx, ny, nz);
 WELLS (T, 3 N_pr) as WOPR | WWPR | WGPR.  Smaller on disk: rock and pressure float32, saturations float16
-(steps of 5e-4), compress=3.  P10 should equal BEST and P50 is often close to MEAN: logged.
+(steps of 5e-4), compress=3.  P50 is often close to MEAN.
 """
 from __future__ import annotations
 
@@ -221,7 +221,10 @@ def score_and_plot(out, true_mat, times, well_names, hm_dir, log=print):
     fig.tight_layout()
     fig.savefig(os.path.join(pdir, "R2_models.png"), dpi=110)
     plt.close(fig)
-    log(f"HM_MODELS: R2 {', '.join(f'{m} {mean_r2[m]:.3f}' for m in models)}; best by R2: {best}; plots in {pdir}")
+    rule = "  " + "-" * 48
+    log(f"  Matched models against the true rates\n{rule}\n  | {'Model':<10} | {'Mean R2, %':>10} | {'Relative RMSE, %':>18} |\n{rule}\n"
+        + "\n".join(f"  | {m + (' *' if m == best else ''):<10} | {100 * mean_r2[m]:>10.1f} | {100 * mean_nrmse[m]:>18.1f} |" for m in models)
+        + f"\n{rule}\n  * best R2, the model well placement uses")
     return {"r2": r2, "r2_per_well": r2_well, "mean_r2": mean_r2, "rmse": rmse, "relative_rmse": nrmse,
             "mean_relative_rmse": mean_nrmse, "best_by_r2": best, "plots": pdir}
 
@@ -259,9 +262,6 @@ def build(hm_dir, log=print, true_mat=None, times=None, well_names=None):
                    "units": {"PERM": "as the history match keeps it", "PRESSURE": "bar",
                              "WELLS": "WOPR | WWPR | WGPR, sm3/day"},
                    "layout": {"states": "(T, nx, ny, nz)", "WELLS": "(T, 3 N_pr)"}}
-    for a, b in (("P10", "BEST"), ("P50", "MEAN")):
-        if "PERM" in out[a] and "PERM" in out[b]:
-            log(f"HM_MODELS: {a} vs {b} max |dPERM| = {float(np.max(np.abs(out[a]['PERM'] - out[b]['PERM']))):.4g}")
     if true_mat is not None:
         try:
             out["meta"].update(score_and_plot(out, np.asarray(true_mat, float), times, well_names, hm_dir, log))
@@ -269,5 +269,5 @@ def build(hm_dir, log=print, true_mat=None, times=None, well_names=None):
             log(f"HM_MODELS: production plots not made: {type(ex).__name__}: {ex}")
     dst = os.path.join(hm_dir, "HM_MODELS.joblib")
     joblib.dump(out, dst, compress=3)
-    log(f"HM_MODELS: {', '.join(out['meta']['models'])} -> {dst} ({os.path.getsize(dst) / 1e6:.1f} MB)")
+    log(f"  {len(out['meta']['models'])} matched models saved: HM_RESULTS/HM_MODELS.joblib ({os.path.getsize(dst) / 1e6:.1f} MB)")
     return dst

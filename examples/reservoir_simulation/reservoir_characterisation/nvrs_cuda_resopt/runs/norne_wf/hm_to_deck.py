@@ -162,10 +162,10 @@ def main():
     INFO.extend([("deck", _rel(out / "NVRS_FULLNORNE.DATA")), ("permeability", f"{k.min():.4g} to {k.max():.4g} mD"),
              ("porosity", f"{p[p > 0].min():.3g} to {p.max():.3g}"),
              ("fault multipliers", f"{f.min():.3g} to {f.max():.3g} ({f.size} faults)")])
-    print("-" * 78 + "\n  Matched model for well placement\n" + "-" * 78)
-    for a, b in INFO:
-        print(f"  {a:<35}{b}")
-    print("-" * 78)
+    sys.path.insert(0, str(R))
+    from resopt.optim import log
+    log.section("MATCHED MODEL FOR WELL PLACEMENT")
+    log.table(["Item", "Value"], [(a[:1].upper() + a[1:], str(b)) for a, b in INFO])
 
 
 if __name__ == "__main__":

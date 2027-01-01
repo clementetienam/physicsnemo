@@ -137,9 +137,17 @@ class PerWellForward:
         self.t = t
         self.orat, self.wrat, self.grat = (head.get(k) for k in ("orat", "wrat", "grat"))
         self._lock = threading.Lock()
-        print(f"  forward: {self.LABEL} on the matched model {self.model}, {len(self.t)} report days "
-              f"({self.t[0]:g} to {self.t[-1]:g}), new producers on an oil-rate target of "
-              f"{self.orat or 0:.0f} sm3/day", flush=True)
+        self.seconds = head.get("seconds")
+
+    def summary(self):
+        """(setting, value) rows for the log"""
+        rows = [("Forward model", f"{self.LABEL} ({self.model})"),
+                ("Report days", f"{len(self.t)}, day {self.t[0]:g} to {self.t[-1]:g}"),
+                ("New producers", f"oil-rate target {self.orat or 0:,.0f} sm3/day")]
+        cards = getattr(self, "_cards", None)
+        if cards:
+            rows += [("GPUs", str(len(cards))), ("First forecast, with start-up", f"{max(c.seconds or 0 for c in cards):.0f} s")]
+        return rows
 
     def request(self, plan):
         return [dict(i=w.i, j=w.j, k1=w.k1, k2=w.k2) for w in plan.wells if w.kind == "PROD"]
