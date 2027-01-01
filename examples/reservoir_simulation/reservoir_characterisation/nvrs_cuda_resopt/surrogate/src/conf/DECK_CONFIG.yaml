@@ -304,7 +304,7 @@ custom:
     CD_matrix: "Percentage of data value"                   # CD construction method
 
     # ── Ensemble & iteration controls ────────────────────────────────────────
-    Ensemble_size: 200                         # number of ensemble realisations (200 for the HM)
+    Ensemble_size: 110                         # rocks in the match: the supplied ones (110); more than that are drawn with their statistics
     Recommend_alpha: "Yes"                     # use recommended inflation factor
 #   iteration_count: 20                        # max outer iterations (aREKI cap, ES-MDA steps); was 6
     iteration_count: 10                        # max outer iterations, at most 10 (user 2026-12-15); was 20

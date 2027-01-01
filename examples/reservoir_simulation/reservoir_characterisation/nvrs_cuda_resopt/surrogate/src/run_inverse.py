@@ -305,7 +305,7 @@ def main(cfg: DictConfig) -> None:
     if label_free.enabled(cfg):
         if dist.rank == 0:
             label_free.prepare_data(cfg, logger)
-            label_free.slow_warning(cfg, int(cfg.custom.INVERSE_PROBLEM.get("Ensemble_size", 200)),
+            label_free.slow_warning(cfg, int(cfg.custom.INVERSE_PROBLEM.get("Ensemble_size", 110)),
                                     int(cfg.custom.INVERSE_PROBLEM.get("iteration_count", 20)), logger)
         if dist.world_size > 1:
             torch.distributed.barrier()
@@ -435,7 +435,7 @@ def main(cfg: DictConfig) -> None:
     input_variables = cfg.custom.input_properties
     output_variables = cfg.custom.output_properties
 
-    Ne = int(cfg.custom.INVERSE_PROBLEM.get("Ensemble_size", 200))  # 200 (user 2026-12-11), DEFAULT or not
+    Ne = int(cfg.custom.INVERSE_PROBLEM.get("Ensemble_size", 110))  # DEFAULT or not
     N_ens = Ne
 
 

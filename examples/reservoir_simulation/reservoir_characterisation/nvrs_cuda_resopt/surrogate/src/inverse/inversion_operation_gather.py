@@ -2468,65 +2468,10 @@ def fast_gaussian(dimension, Sdev, Corr):
     return x
 
 
-def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5):
-    """Generate initial permeability, porosity, and fault multiplier ensembles.
-
-    Parameters
-    ----------
-    nx : int
-        Number of grid cells in X direction.
-    ny : int
-        Number of grid cells in Y direction.
-    nz : int
-        Number of grid cells in Z direction.
-    ensembleSize : int, optional
-        Number of ensemble members to generate, by default 100.
-    randomNumber : float, optional
-        Seed for the NumPy random generator, by default 1.2345e5.
-
-    Returns
-    -------
-    ensembleperm : np.ndarray
-        Permeability ensemble, shape (nx*ny*nz, ensembleSize).
-    ensembleporo : np.ndarray
-        Porosity ensemble, shape (nx*ny*nz, ensembleSize).
-    ensemblefault : np.ndarray
-        Fault multiplier ensemble, shape (53, ensembleSize).
-    """
-    rng = np.random.default_rng(int(randomNumber))
-    N = ensembleSize
-    norne = NorneGeostat(nx, ny, nz)
-    A = norne["actnum"]
-    D = norne["dim"]
-    N_F = D[0] * D[1] * D[2]
-    M = [norne["poroMean"], norne["permxLogMean"], 0.6]
-    S = [norne["poroStd"], norne["permxStd"], norne["ntgStd"]]
-    A_L = [A[i : i + D[1] * D[2]] for i in range(0, len(A), D[1] * D[2])]
-    A_L = np.array(A_L)
-    M_MF = 0.6
-    S_MF = norne["multfltStd"]
-    C = [norne["poroRange"], norne["permxRange"], norne["ntgRange"]]
-    C_S = 2
-    R1 = norne["poroPermxCorr"]
-    ensembleperm = np.zeros((N_F, N))
-    ensemblefault = np.zeros((53, N))
-    ensembleporo = np.zeros((N_F, N))
-    indices = np.where(A == 1)
-    for i in range(N):
-        A_MZ = A_L[:, [0, 7, 10, 11, 14, 17]]  # Adjusted indexing to 0-based
-        A_MZ = A_MZ.flatten()
-        X = M_MF + S_MF * rng.standard_normal(53)
-        ensemblefault[:, i] = X
-        C = np.array(C)
-        X1 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[0], C_S)[0]
-        X1 = X1.reshape(-1, 1)
-        ensembleporo[indices, i] = (M[0] + S[0] * X1[indices]).ravel()
-        X2 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[1], C_S)[0]
-        X2 = X2.reshape(-1, 1)
-        X = R1 * X1 + np.sqrt(1 - R1**2) * X2
-        indices = np.where(A == 1)
-        ensembleperm[indices, i] = np.exp((M[1] + S[1] * X[indices]).ravel())
-    return ensembleperm, ensembleporo, ensemblefault
+def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5, rocks=None):
+    """New rocks built as the supplied ones are: see inverse/utils/ensemble_generation.py, the one place that draws them."""
+    from inverse.utils.ensemble_generation import NorneInitialEnsemble as draw
+    return draw(nx, ny, nz, ensembleSize, randomNumber, rocks)
 
 
 def gaussian_with_variable_parameters(

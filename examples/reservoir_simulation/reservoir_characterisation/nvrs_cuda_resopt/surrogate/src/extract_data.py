@@ -473,29 +473,16 @@ def main(cfg: DictConfig) -> None:
                     os.path.join(source_dir, "faultensemble.dat"), dtype="float"
                 )
 
-                # more members than sgsim.out holds (100): the rest from Norne's own initial-ensemble
-                # generator (NorneGeostat), as run_inverse.generate_ensemble tops up the prior
+                # more members than the deck supplies: the rest drawn with the statistics of the supplied ones
                 if perm_ensemble.shape[1] < N_ens:
                     from inverse.utils.ensemble_generation import NorneInitialEnsemble
                     n_more = N_ens - perm_ensemble.shape[1]
-                    pm_, po_, fm_ = NorneInitialEnsemble(nx, ny, nz, ensembleSize=n_more, randomNumber=1.2345e5)
-                    # Bound the top-up exactly as Norne's generate_ensemble does (clip_ensemble_params):
-                    # perm to [minK, maxK] of the sgsim members, poro to [Low_P, High_P] = [0.05, 0.5],
-                    # active cells only.  Fault multipliers as Norne's history matching treats the
-                    # generator's draws: raw values clipped to [0, 1] (np.clip(ensemblef, 0, 1)), with the
-                    # floor at the sgsim members' smallest multiplier so no fault is fully sealed by a clip.
-                    _act = np.where(pm_.any(axis=1) | po_.any(axis=1))[0]
-                    _act_o = perm_ensemble[:, :] > 0
-                    _kmin = float(perm_ensemble[_act_o].min()); _kmax = float(perm_ensemble.max())
-                    pm_[_act] = np.clip(pm_[_act], _kmin, _kmax)
-                    po_[_act] = np.clip(po_[_act], 0.05, 0.5)
-                    fm_ = np.clip(fm_, float(fault_ensemble.min()), 1.0)
-                    logger.info(f"top-up bounded: perm [{_kmin:.4g}, {_kmax:.4g}] mD, poro [0.05, 0.5], "
-                                f"fault [{fault_ensemble.min():.3g}, 1]")
+                    pm_, po_, fm_ = NorneInitialEnsemble(nx, ny, nz, ensembleSize=n_more, randomNumber=1.2345e5,
+                                                         rocks=(perm_ensemble, poro_ensemble, fault_ensemble))
                     perm_ensemble = np.hstack((perm_ensemble, pm_))
                     poro_ensemble = np.hstack((poro_ensemble, po_))
                     fault_ensemble = np.hstack((fault_ensemble, fm_))
-                    logger.info(f"ensemble: {N_ens - n_more} from sgsim.out + {n_more} from NorneInitialEnsemble")
+                    logger.info(f"ensemble: {N_ens - n_more} supplied + {n_more} drawn with their statistics")
 
                 perm_ensemble = clip_and_convert_to_float32(perm_ensemble)
                 poro_ensemble = clip_and_convert_to_float32(poro_ensemble)

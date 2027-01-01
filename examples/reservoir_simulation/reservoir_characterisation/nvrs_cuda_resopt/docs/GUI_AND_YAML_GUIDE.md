@@ -236,7 +236,7 @@ The blocks you are most likely to touch:
 - `custom.INVERSE_PROBLEM`: the history match. `assimilation` picks the method (aREKI by default). `competition_settings` holds the entrants (`"aREKI"`, or `"all"` to add ES-MDA, EnRML and IES2), the iterations, the measurement noise, the surrogate's own error (`model_error`, `model_error_bias`) and the local update.
 
 ### How the history match works
-1. aREKI updates 200 members through the surrogate, with no NVRS run inside the loop. It matches the oil, water and gas rates of report steps 1 to 200 and forecasts the last 47.
+1. aREKI updates 110 rocks (`Ensemble_size`) through the surrogate, with no NVRS run inside the loop. It matches the oil, water and gas rates of report steps 1 to 200 and forecasts the last 47.
 2. The mean error of the surrogate, measured on rocks outside its training set, is added to its rates, and the rest of that error enters the misfit as a covariance correlated in time. Each well updates only the grid columns near it.
 3. The best member and the ensemble mean are each run once with NVRS. The one with the lower misfit is the **champion** and goes to well placement.
 

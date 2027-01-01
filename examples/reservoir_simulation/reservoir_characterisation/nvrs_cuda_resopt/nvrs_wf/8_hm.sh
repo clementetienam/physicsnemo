@@ -17,7 +17,7 @@
 #
 # Author: Clement Etienam
 #
-# 8_hm.sh -- history matching: aREKI with 200 members on the surrogate, sharded over every GPU with
+# 8_hm.sh -- history matching: aREKI with the 110 rocks of Ensemble_size on the surrogate, sharded over every GPU with
 # torchrun, on every report step, assimilated up to ASSIM_STEPS (200); the champions are checked in NVRS-CUDA.
 #
 #   bash nvrs_wf.sh hm                             # every GPU on the node (torchrun)

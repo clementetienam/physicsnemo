@@ -846,43 +846,115 @@ def _rocks_equal_to(k_true, perms, tol=0.01):
     return np.flatnonzero(np.asarray(d) < tol)
 
 
-def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5):
-    """Create NORNE-shaped initial ensemble from random seeds."""
-    np.random.seed(int(randomNumber))
-    rng = np.random.default_rng(int(randomNumber))  # the correlation lengths: the same rocks for the same number
-    N = ensembleSize
-    norne = NorneGeostat(nx, ny, nz)
-    A = norne["actnum"]
-    D = norne["dim"]
-    N_F = D[0] * D[1] * D[2]
-    M = [norne["poroMean"], norne["permxLogMean"], 0.6]
-    S = [norne["poroStd"], norne["permxStd"], norne["ntgStd"]]
-    A_L = [A[i : i + D[1] * D[2]] for i in range(0, len(A), D[1] * D[2])]
-    A_L = np.array(A_L)
-    M_MF = 0.6
-    S_MF = norne["multfltStd"]
-    C = [norne["poroRange"], norne["permxRange"], norne["ntgRange"]]
-    C_S = 2
-    R1 = norne["poroPermxCorr"]
-    ensembleperm = np.zeros((N_F, N))
-    ensemblefault = np.zeros((53, N))
-    ensembleporo = np.zeros((N_F, N))
-    indices = np.where(A == 1)
+def supplied_rocks():
+    """The rocks that come with the deck: permeability in mD, porosity and fault multipliers, one column per rock."""
+    d = to_absolute_path("../simulator_data")
+    names = ("sgsim.out", "sgsimporo.out", "faultensemble.dat")
+    if all(os.path.isfile(os.path.join(d, n)) for n in names):
+        return tuple(np.loadtxt(os.path.join(d, n), ndmin=2) for n in names)
+    with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f:
+        s = pickle.load(f)
+    return tuple(np.asarray(s[k], np.float64) for k in ("ensemble", "ensemblep", "ensemblefault"))
+
+
+def number_supplied(in_file):
+    """How many of the rocks kept in static.pkl.gz came with the deck; any after them were drawn to fill up."""
+    f = to_absolute_path("../simulator_data/sgsim.out")
+    if os.path.isfile(f):
+        with open(f) as fh:
+            n = len(fh.readline().split())
+        if 2 <= n < in_file:
+            return n
+    return in_file
+
+
+def _covariances(a, b, live, n_lag, axis):
+    """Covariance of two standardised fields (nx, ny, nz, rocks) at lags 0..n_lag along axis: in the same layer, and between layers."""
+    a, b, m = (np.moveaxis(x, axis, 0) for x in (a, b, live.astype(float)))
+    sa, sb, sm = a.sum(2), b.sum(2), m.sum(2)
+    same, other = np.zeros(n_lag + 1), np.zeros(n_lag + 1)
+    for h in range(n_lag + 1):
+        u, v = slice(h, None), slice(None, a.shape[0] - h)
+        s, n = float(np.vdot(a[u], b[v])) / a.shape[3], float(np.vdot(m[u], m[v]))
+        t, k = float(np.vdot(sa[u], sb[v])) / a.shape[3] - s, float(np.vdot(sm[u], sm[v])) - n
+        same[h], other[h] = s / max(n, 1.0), t / k if k > 0 else 0.0
+    return same, other
+
+
+def _spectrum(along_i, along_j, shape):
+    """Spectrum on a periodic grid of C(0) exp(-(h / a)^p), a range a along i and another along j, fitted to the measured lags."""
+    from scipy.optimize import least_squares
+    c0 = 0.5 * (along_i[0] + along_j[0])
+    if abs(c0) < 0.02:                                  # of a variance of 1: nothing there
+        return np.zeros(shape)
+    hi, hj = np.arange(len(along_i)), np.arange(len(along_j))
+    model = lambda q, h, a: np.exp(-(h / np.exp(a)) ** q[2])  # noqa: E731
+    miss = lambda q: np.r_[model(q, hi, q[0]) - along_i / c0, model(q, hj, q[1]) - along_j / c0]  # noqa: E731
+    top = np.log(4.0 * max(shape))
+    q = least_squares(miss, [np.log(5.0), np.log(5.0), 1.0], bounds=([-2.0, -2.0, 0.3], [top, top, 2.0])).x
+    i, j = np.meshgrid(*(np.minimum(np.arange(n), n - np.arange(n)) for n in shape), indexing="ij")
+    return np.fft.fft2(c0 * np.exp(-np.hypot(i / np.exp(q[0]), j / np.exp(q[1])) ** q[2])).real
+
+
+def NorneInitialEnsemble(nx, ny, nz, ensembleSize=100, randomNumber=1.2345e5, rocks=None):
+    """New rocks built as the supplied ones are: permeability (mD), porosity and fault multipliers, one column per rock.
+
+    Everything is measured on the supplied rocks (rocks, or those that come with the deck): the mean and the spread of every
+    cell in ln k and porosity, how both are correlated along i and j, the part of ln k that all layers share, and the link
+    between ln k and porosity. New Gaussian fields with those covariances are then drawn with Fourier transforms. The fault
+    multipliers are drawn in logarithms, one fault at a time, so they are never negative. All values stay inside the range of
+    the supplied rocks. The true model is never read: a rock drawn around it would give a history match part of the answer."""
+    perm, poro, fault = (np.asarray(x, np.float64) for x in (supplied_rocks() if rocks is None else rocks))
+    N, J = int(ensembleSize), perm.shape[1]
+    rng = np.random.default_rng(int(randomNumber))
+    K, P = np.zeros((perm.shape[0], N)), np.zeros((perm.shape[0], N))
+    live = (perm > 0).all(1) & (poro > 0).all(1)
+
+    # the supplied rocks in standard form: ln k and porosity of each cell with mean 0 and variance 1
+    stats, z = [], []
+    for x in (np.log(perm[live]), poro[live]):
+        m, s = x.mean(1, keepdims=True), x.std(1, ddof=1, keepdims=True)
+        full = np.zeros((perm.shape[0], J))
+        full[live] = (x - m) / np.maximum(s, 1e-12)
+        stats.append((m, s))
+        z.append(full.reshape(nx, ny, nz, J, order="F"))
+    grid = live.reshape(nx, ny, nz, order="F")
+
+    # covariances, split into a map shared by every layer and a part of each layer's own; their spectra, 2 x 2 per frequency
+    lags = [max(1, min(24, n // 2)) for n in (nx, ny)]
+    shape = (2 * nx, 2 * ny)                            # twice the grid, so opposite sides do not touch
+    S = np.zeros((2, *shape, 2, 2))                     # shared, own
+    for a, b in ((0, 0), (1, 1), (0, 1)):
+        c = []
+        for axis in (0, 1):
+            same, other = _covariances(z[a], z[b], grid, lags[axis], axis)
+            c.append((other, same - other))
+        for part in (0, 1):
+            S[part, ..., a, b] = S[part, ..., b, a] = _spectrum(c[0][part], c[1][part], shape)
+    root = []
+    for part in (0, 1):
+        val, vec = np.linalg.eigh(S[part])
+        val = np.maximum(val, 0)                        # measured covariances are not exactly positive
+        total = np.einsum("xyij,xyj,xyij->i", vec, val, vec) / np.prod(shape)
+        want = np.array([S[part, ..., i, i].mean() for i in (0, 1)])
+        root.append(vec * np.sqrt(val)[..., None, :] * np.sqrt(np.clip(want, 0, None) / np.maximum(total, 1e-30))[:, None])
+
+    def draw(part, count):
+        w = np.fft.fft2(rng.standard_normal((count, 2, *shape)), axes=(2, 3))
+        g = np.einsum("xyij,cjxy->cixy", root[part], w)
+        return np.fft.ifft2(g, axes=(2, 3)).real[:, :, :nx, :ny]
+
     for i in range(N):
-        A_MZ = A_L[:, [0, 7, 10, 11, 14, 17]]
-        A_MZ = A_MZ.flatten()
-        X = M_MF + S_MF * np.random.randn(53)
-        ensemblefault[:, i] = X
-        C = np.array(C)
-        X1 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[0], C_S, rng)[0]
-        X1 = X1.reshape(-1, 1)
-        ensembleporo[indices, i] = (M[0] + S[0] * X1[indices]).ravel()
-        X2 = gaussian_with_variable_parameters(D, np.zeros(N_F), 1, C[1], C_S, rng)[0]
-        X2 = X2.reshape(-1, 1)
-        X = R1 * X1 + np.sqrt(1 - R1**2) * X2
-        indices = np.where(A == 1)
-        ensembleperm[indices, i] = np.exp((M[1] + S[1] * X[indices]).ravel())
-    return ensembleperm, ensembleporo, ensemblefault
+        g = draw(0, 1) + draw(1, nz)                    # layer, property, i, j
+        for q, (out, (m, s), x) in enumerate(((K, stats[0], perm), (P, stats[1], poro))):
+            v = m[:, 0] + s[:, 0] * g[:, q].transpose(1, 2, 0).reshape(-1, order="F")[live]
+            out[live, i] = np.clip(np.exp(v) if q == 0 else v, x[live].min(), x[live].max())
+
+    log = bool((fault > 0).all())
+    f = np.log(fault) if log else fault
+    F = f.mean(1, keepdims=True) + f.std(1, ddof=1, keepdims=True) * rng.standard_normal((f.shape[0], N))
+    F = np.clip(np.exp(F) if log else F, max(0.0, fault.min()), fault.max())
+    return K, P, F
 
 
 def gaussian_with_variable_parameters(
@@ -1176,6 +1248,8 @@ def generate_ensemble(
     # the rocks there are: ntrain of them, or fewer when fewer were supplied; new ones are drawn for the rest of the ensemble
     with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
         n_rocks = min(int(cfg.custom.ntrain), pickle.load(f2)["ensemble"].shape[1])
+    if int(cfg.custom.geostats.type_geo) == 2:                # the deck's own rocks; the other types draw every rock themselves
+        n_rocks = number_supplied(n_rocks)
 
     if Ne == n_rocks:
         with gzip.open(to_absolute_path("../data/static.pkl.gz"), "rb") as f2:
@@ -1185,13 +1259,15 @@ def generate_ensemble(
         perm_ensemble = X_data1["ensemble"]
         poro_ensemble = X_data1["ensemblep"]
         fault_ensemblep = X_data1["ensemblefault"]
-        perm_ensemble = np.delete(perm_ensemble, indii, axis=1)
-        poro_ensemble = np.delete(poro_ensemble, indii, axis=1)
-        fault_ensemblep = np.delete(fault_ensemblep, indii, axis=1)
-        Neuse = int(np.size(indii))
+        perm_ensemble, poro_ensemble, fault_ensemblep = (x[:, :n_rocks] for x in (perm_ensemble, poro_ensemble, fault_ensemblep))
+        _out = np.atleast_1d(indii)[np.atleast_1d(indii) < n_rocks]   # left out of the start: the true rock, or one at random
+        perm_ensemble = np.delete(perm_ensemble, _out, axis=1)
+        poro_ensemble = np.delete(poro_ensemble, _out, axis=1)
+        fault_ensemblep = np.delete(fault_ensemblep, _out, axis=1)
+        Neuse = int(_out.size)
         permf, porof, faultf = NorneInitialEnsemble(
-            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5 + n_rocks  # not the numbers that drew the training rocks
-        )
+            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5 + n_rocks,  # not the numbers that drew the training rocks
+            rocks=(perm_ensemble, poro_ensemble, fault_ensemblep))
         ini_ensemble = np.hstack((permf, perm_ensemble))
         ini_ensemblep = np.hstack((porof, poro_ensemble))
         ini_ensemblefault = np.hstack((faultf, fault_ensemblep))
@@ -1235,9 +1311,11 @@ def generate_ensemble(
         perm_ensemble = X_data1["ensemble"]
         poro_ensemble = X_data1["ensemblep"]
         fault_ensemblep = X_data1["ensemblefault"]
-        perm_ensemble = np.delete(perm_ensemble, indii, axis=1)
-        poro_ensemble = np.delete(poro_ensemble, indii, axis=1)
-        fault_ensemblep = np.delete(fault_ensemblep, indii, axis=1)
+        perm_ensemble, poro_ensemble, fault_ensemblep = (x[:, :n_rocks] for x in (perm_ensemble, poro_ensemble, fault_ensemblep))
+        _out = np.atleast_1d(indii)[np.atleast_1d(indii) < n_rocks]   # left out of the start: the true rock, or one at random
+        perm_ensemble = np.delete(perm_ensemble, _out, axis=1)
+        poro_ensemble = np.delete(poro_ensemble, _out, axis=1)
+        fault_ensemblep = np.delete(fault_ensemblep, _out, axis=1)
         _, _True_data1, True_mat = historydata(timestep, steppi, steppi_indices, N_pr)
         True_mat[True_mat <= 0] = 0
         if dist.rank == 0:
@@ -1250,10 +1328,10 @@ def generate_ensemble(
         True_data = np.reshape(_True_data1, (-1, 1), "F")
         mask = get_keep_mask(True_data, threshold=1e-4)
         True_data  = np.reshape(_True_data1, (-1, 1), "F")[mask]
-        Neuse = int(Ne - n_rocks) + int(np.size(indii))
+        Neuse = int(Ne - n_rocks) + int(_out.size)
         permf, porof, faultf = NorneInitialEnsemble(
-            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5 + n_rocks  # not the numbers that drew the training rocks
-        )
+            nx, ny, nz, ensembleSize=Neuse, randomNumber=1.2345e5 + n_rocks,  # not the numbers that drew the training rocks
+            rocks=(perm_ensemble, poro_ensemble, fault_ensemblep))
         ini_ensemble = np.hstack((permf, perm_ensemble))
         ini_ensemblep = np.hstack((porof, poro_ensemble))
         ini_ensemblefault = np.hstack((faultf, fault_ensemblep))
