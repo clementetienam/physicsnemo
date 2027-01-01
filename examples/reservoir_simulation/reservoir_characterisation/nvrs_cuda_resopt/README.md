@@ -194,7 +194,8 @@ Every command, restarts included, is in [Run everything](#2-run-everything).
 
 The steps, settings and files are described in [surrogate/src/physics_only/README.md](surrogate/src/physics_only/README.md), and so is
 how to use another reservoir: Eclipse and OPM decks are read as they are, and CMG IMEX input is converted first.
-Training took 31 epochs and 8.4 hours on one RTX 6000 Ada, against 4.9 hours for 100 epochs on data and 16 hours for 360 epochs on data and
+Training took 31 epochs: 8.4 hours on one RTX 6000 Ada, and 73 minutes on four GB200 with the faster update that is now in the code. On the
+Ada that compares with 4.9 hours for 100 epochs on data and 16 hours for 360 epochs on data and
 physics. Those two also need 100 to 110 simulator runs first: 25 minutes on one Ada, 9 on four VR NVL72 and 11 on four GB200.
 
 ![Three ways of training compared: states above, well rates below](surrogate/docs_figs/norne/physics_only.png)
@@ -672,7 +673,7 @@ same as `bash nvrs_wf.sh train`.
 |---|---|---|
 | label | all, 3 NVRS runs per GPU | ~25 min |
 | train | all (torchrun) | ~175 s per epoch, up to 300 epochs (14.5 h); about 3 h 30 min on four GB200 |
-| train, equations alone | up to 4 (torchrun) | 8.4 h before the faster training update, about half of it now |
+| train, equations alone | up to 4 (torchrun) | 8.4 h before the faster training update, about half of it now; 73 min on four GB200 |
 | metrics, compare, truedata | 1 | minutes |
 | wells | all, one well model per GPU | 1-2 h; not needed after a training on the equations alone |
 | allsteps | 1 | ~15 min |

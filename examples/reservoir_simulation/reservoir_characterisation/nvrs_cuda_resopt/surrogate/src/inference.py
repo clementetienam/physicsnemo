@@ -1485,8 +1485,7 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
     if str(Trainmoe) == "HYBRID" and not label_free(cfg):
         from utils.well_hybrid import get_hybrid as _gh0
         _gh0(device)
-    start_time_plots2 = time.time()
-    simout = Forward_model_ensemble(
+    _fwd = lambda: Forward_model_ensemble(  # noqa: E731
         Ne,
         inn,
         steppi,
@@ -1538,6 +1537,12 @@ Gaussian Process Experts. arXiv preprint arXiv:2006.13309, 2020.\n"
         minQg,
         maxQg,
     )
+    if label_free(cfg):  # the first forecast also loads the networks and compiles, once per start: not part of the time of a forecast
+        start_time_plots2 = time.time()
+        _fwd()
+        print(f"  Start-up, once: {time.time() - start_time_plots2:.1f} s (loading, compiling and a first forecast)", flush=True)
+    start_time_plots2 = time.time()
+    simout = _fwd()
     elapsed_time_secs2 = time.time() - start_time_plots2
     msg = (
         f"Reservoir simulation with Nvidia PhysicsNeMo (CCR - Hard prediction)  took: {timedelta(seconds=round(elapsed_time_secs2))} secs (Wall clock time)"
