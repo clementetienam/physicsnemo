@@ -49,6 +49,10 @@ NGPU=${NGPU:-$NODE_GPUS}                                            # GPUs to us
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((NGPU - 1)))}
 GPU0=${CUDA_VISIBLE_DEVICES%%,*}                                     # the GPU single-GPU stages use
 export NVRS_GPU=${NVRS_GPU:-$GPU0}                                   # NVRS-CUDA checks (true data, HM champions); code default is GPU 1
+# the label-free forecast of placement shares each population of plans over the visible GPUs of one model: a plan's value shifts a
+# little between GPU models, which would decide between close plans
+export PLACE_GPUS=${PLACE_GPUS:-$(nvidia-smi --query-gpu=index,name --format=csv,noheader | awk -F', *' -v vis=",$CUDA_VISIBLE_DEVICES," -v one="${PLACE_GPU:-$GPU0}" \
+    -v alone="${PLACE_GPU:+1}" '{n[$1]=$2; o[NR]=$1} END {if (alone) {print one; exit} for (k=1;k<=NR;k++) if (index(vis, ","o[k]",") && n[o[k]]==n[one]) s=s (s==""?"":",") o[k]; print s==""?one:s}')}
 export PLACE_GPU=${PLACE_GPU:-$GPU0}                                 # placement services and its NVRS-CUDA check
 export NVRS_SCRATCH=${NVRS_SCRATCH:-none}                            # simulator output straight into each run folder
                                                                      # (the default, /root/nvrs_scratch, is not writable as a normal user)

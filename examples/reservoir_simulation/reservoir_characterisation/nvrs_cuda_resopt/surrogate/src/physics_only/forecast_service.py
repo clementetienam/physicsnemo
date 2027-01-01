@@ -18,7 +18,7 @@
 """Label-free forecasts on request, for compare, history matching and well placement.
 
 Started once by client.py; compiles and loads once, then answers one request per line:
-    in   {"folders": [rock folder, ...], "batch": 10, "keep": [report steps, from 1], "out": "file.npz"}
+    in   {"folders": [rock folder, ...], "batch": 10, "keep": [report steps, from 1], "last": 200, "out": "file.npz"}
     out  {"seconds": 12.3}   or   {"error": "..."}
 The file holds `rates` (rock, oil/water/gas, report step, well; sm3/day) with `wells`, `days`, and for the steps in
 `keep` the fields `p` (bar), `sw`, `sg` as (rock, step, nx, ny, nz), layers from the top of the deck."""
@@ -44,15 +44,14 @@ def answer(d):
 def serve(q):
     folders, keep, n = q["folders"], [int(v) for v in q.get("keep") or []], max(1, int(q.get("batch", 10)))
     fields = {k: np.zeros((len(folders), len(keep), NX * NY * NZ), np.float32) for k in ("p", "sw", "sg")} if keep else {}
-    rates, wells = [], None
+    rates, wells = [], []
+    span = {"last": int(q["last"])} if q.get("last") else {}      # stop after this report step; the rates after it stay zero
     for lo in range(0, len(folders), n):
         part = folders[lo:lo + n]
-        R, P, rows, _ = walk(part, keep=keep)
+        R, P, rows, _ = walk(part, keep=keep, **span)
         for m, f in enumerate(part):
             w, g = well_rates(f, {"days": days, "rows": rows}, m)
-            if wells is not None and w != wells:
-                raise ValueError("the rocks of one request must have the same wells")
-            wells = w
+            wells.append(w)
             rates.append(g[:, 1:].astype(np.float32))
             s = slice(int(R.off[m]), int(R.off[m + 1]))
             cells = np.asarray(R.idx[s].cpu() if torch.is_tensor(R.idx) else R.idx[s]) - m * NX * NY * NZ
@@ -61,7 +60,11 @@ def serve(q):
                 fields[name][lo + m][:, (i * NY + j) * NZ + k] = np.stack([x[a][s].cpu().numpy() for x in P])
         del R, P
         torch.cuda.empty_cache()
-    np.savez(q["out"], rates=np.stack(rates), wells=np.array(wells), days=np.asarray(days)[1:],
+    names = list(dict.fromkeys(w for ws in wells for w in ws))       # a rock without one of these wells has zeros for it
+    full = np.zeros((len(folders), *rates[0].shape[:2], len(names)), np.float32)
+    for m, (ws, g) in enumerate(zip(wells, rates)):
+        full[m][:, :, [names.index(w) for w in ws]] = g
+    np.savez(q["out"], rates=full, wells=np.array(names), days=np.asarray(days)[1:],
              **{k: v.reshape(len(folders), len(keep), NX, NY, NZ) for k, v in fields.items()})
 
 

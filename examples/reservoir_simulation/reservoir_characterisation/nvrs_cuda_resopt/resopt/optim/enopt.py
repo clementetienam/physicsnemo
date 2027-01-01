@@ -60,11 +60,12 @@ def spherical_cov(n, corr_len, sd):
 
 def enopt(objective: Callable[[np.ndarray, int], float], u0: np.ndarray, n_real: int,
           N: int = 20, iters: int = 20, step: float = 0.3, sd: float = 0.1, cov: np.ndarray | None = None,
-          max_backtrack: int = 4, workers: int = 2, seed: int = 0, callback=None) -> EnOptResult:
+          max_backtrack: int = 4, workers: int = 2, seed: int = 0, callback=None, ahead=None) -> EnOptResult:
     """Maximise E_j[ objective(u, j) ] over j = 0..n_real-1.
 
     ``objective(u, j)``: NPV of decision vector u in realisation j (any forward model).
-    ``cov``: control covariance (D x D); default sd^2 I."""
+    ``cov``: control covariance (D x D); default sd^2 I.
+    ``ahead``: called with the (N, D) perturbed controls before they are evaluated, for a forward that runs them together."""
     rng = np.random.default_rng(seed)
     D = u0.size
     C = cov if cov is not None else sd**2 * np.eye(D)
@@ -86,6 +87,8 @@ def enopt(objective: Callable[[np.ndarray, int], float], u0: np.ndarray, n_real:
         reals = rng.integers(0, n_real, N)
         Z = rng.standard_normal((N, D))
         U = np.clip(u + (torch.as_tensor(Z, dtype=torch.float64, device=_d) @ L.T).cpu().numpy(), 0, 1)
+        if ahead:
+            ahead(U)
         base = dict(zip(set(reals.tolist()), ex.map(lambda j: objective(u, j), set(reals.tolist()))))
         Jp = np.array(list(ex.map(lambda k: objective(U[k], int(reals[k])), range(N))))
         dJ = Jp - np.array([base[int(j)] for j in reals])

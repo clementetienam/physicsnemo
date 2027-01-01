@@ -128,6 +128,7 @@ def main():
                                  primary_rate=c.get("proxy_primary_rate", 1650.0))
     if "label_free" in ENTRANTS:
         fwds["label_free"] = LabelFreeForward(base, t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
+        fwds["label_free"].many([Plan([Well(**w) for w in r["wells"]]) for r in results.values() if r])   # together
     try:
         # fwds["perwell"] = PerWellForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
         if "perwell" in ENTRANTS:

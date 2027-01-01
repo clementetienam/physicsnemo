@@ -277,6 +277,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 #menu .mod .tt{font-weight:600} #menu .mod .tt .n{background:none;color:var(--dim);padding:0;min-width:26px;margin:0;text-align:left;font-weight:500;font-size:14px}
 #menu .mod .dd{font-size:13px} #menu .mod .go,#menu .mod:hover .go{background:none;color:var(--dim);font-weight:500;font-size:13px;padding:0} #menu .mod:hover .go{color:var(--green2)}
 /* the running workflow, at the top of every page */
+.stopb{font:inherit;font-size:12.5px;font-weight:600;padding:5px 14px;border-radius:7px;border:1px solid var(--red);background:transparent;color:var(--red);cursor:pointer} .stopb:hover,.stopb.yes{background:var(--red);color:#fff} .stopb.no{border-color:var(--line);color:var(--text)} .stopb.no:hover{background:var(--panel2)} .stopb:disabled{opacity:.6;cursor:default} .stopq{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text)}
 #run{display:none;max-width:1440px;margin:20px auto 0;padding:0 24px} #run.on{display:block} body.at-menu #run{max-width:940px;padding:0 16px}
 #run .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
 #run .hd{display:flex;align-items:center;gap:12px;flex-wrap:wrap} #run .hd b{font-size:15px;font-weight:600} #run .hd .end{margin-left:auto;color:var(--dim)} #run .hd .end b{color:var(--text)}
@@ -829,12 +830,30 @@ function stepState(s){
   return ["", "not run yet"];
 }
 const PHYS = () => document.querySelector('[data-path="norne::custom.training_mode"] .on')?.dataset.v === "physics";
+const STOP = {ask:null, sent:{}};  // the run whose Stop was pressed once, and the runs told to stop
+function put(el, h){ if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } }
+function stopHtml(id, status){
+  if (!id || !["running", "stopping"].includes(status)) return "";
+  if (status === "stopping" || STOP.sent[id]) return `<button class="stopb" disabled>Stopping…</button>`;
+  if (STOP.ask === id) return `<span class="stopq">Stop it? Finished steps and the last checkpoint are kept. <button class="stopb yes" data-stop="${id}" data-sure="1">Yes, stop</button><button class="stopb no" data-stop="">Keep running</button></span>`;
+  return `<button class="stopb" data-stop="${id}">Stop</button>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest?.("[data-stop]"); if (!b) return;
+  const id = b.dataset.stop;
+  if (b.dataset.sure) {
+    STOP.sent[id] = 1; STOP.ask = null;
+    try { await api(`/api/jobs/${id}/stop`, {}); } catch (x) { delete STOP.sent[id]; alert("The run was not stopped: " + (x.message || x)); }
+    setTimeout(loadNorneStatus, 1500);
+  } else STOP.ask = id || null;
+  renderSteps(); wfDraw();
+});
 function renderSteps(){
   $$(".stage[data-step]").forEach(el => {
     const s = el.dataset.step, S = STEPS[s];
     if (!el.dataset.built) {
       el.innerHTML = `<h3>${S.title} <span class="badge" data-badge></span></h3><p>${S.desc}</p><div class="needs" data-needs></div>
-        <div class="row"><button class="btn" data-nrun="${s}">Run</button>${S.force ? `<label class="muted"><input type="checkbox" data-force> ${S.force}</label>` : ""}</div>`;
+        <div class="row"><button class="btn" data-nrun="${s}">Run</button><span data-stopspot></span>${S.force ? `<label class="muted"><input type="checkbox" data-force> ${S.force}</label>` : ""}</div>`;
       el.dataset.built = 1;
     }
     const [cls, txt] = stepState(s);
@@ -844,6 +863,7 @@ function renderSteps(){
       `<a href="#" data-goto="${STEPS[n].tab}">${STEPS[n].title} (${TITLE_OF_TAB[STEPS[n].tab]})</a>`).join(", ") : "";
     const phys = PHYS() && !["workflow","preview","truedata"].includes(s);  // the equations alone: these run inside the workflow
     if (phys) el.querySelector("[data-needs]").innerHTML = `With training_mode physics this runs inside the <a href="#" data-goto="train">whole workflow</a>.`;
+    const J = NST.jobs?.[s]; put(el.querySelector("[data-stopspot]"), stopHtml(J?.id, J?.status));
     el.querySelector("[data-nrun]").disabled = cls === "running" || phys || NST.jobs?.workflow?.status === "running";
   });
   document.body.classList.toggle("physics", PHYS());
@@ -1010,7 +1030,7 @@ function wfDraw(chart){
   if (tr && e) { const used = ok.reduce((a, x) => a + x.sec, 0) + Math.min(Math.max(0, now - (e.end || now)), e.sec * 3), full = ok.reduce((a, x) => a + x.sec, 0) + (e.left ?? 0); pct = e.left != null ? Math.min(99, 100 * used / Math.max(full, 1)) : 100 * e.n / WF.all; }
   const nm = WFNAME[WF.now] || "Starting", fin = tr && on && e?.left != null && e.end ? e.end + e.left : null;
   const num = (k, v) => `<div><b>${v}</b><span>${k}</span></div>`;
-  el.querySelector(".top").innerHTML = `<div class="hd"><b>Norne workflow</b><span class="badge ${on ? "running" : WF.stat === "done" ? "done" : "failed"}">${on ? nm + ", " + span(now - WF.t0) + " since the start" : WF.stat === "done" ? "finished" : WF.stat + " at " + nm.toLowerCase()}</span>
+  el.querySelector(".top").innerHTML = `<div class="hd"><b>Norne workflow</b><span class="badge ${on ? "running" : WF.stat === "done" ? "done" : "failed"}">${on ? nm + ", " + span(now - WF.t0) + " since the start" : WF.stat === "done" ? "finished" : WF.stat + " at " + nm.toLowerCase()}</span>${stopHtml(WF.id, WF.stat)}
     ${fin ? `<span class="end">training ends at about <b>${clock(fin)}</b></span>` : ""}</div>
     <div class="st">${WF.stages.map(s => { const c = s.done || WF.stat === "done" ? "done" : s.k === WF.now ? (on ? "now" : "bad") : ""; return `<div class="${c}" title="${WFNAME[s.k] || s.k}"><i><u ${c === "now" ? `style="width:${pct}%"` : ""}></u></i><span>${WFNAME[s.k] || s.k}</span></div>`; }).join("")}</div>
     ${tr && e ? `<div class="nums">${num("epochs finished", `${e.n} of ${WF.all}`)}${e.loss != null ? num("loss", e.loss.toPrecision(4)) : ""}${e.steps ? num("report steps", e.steps) : ""}${num("last epoch", span(e.sec))}${on && e.end ? num("in this epoch", span(Math.max(0, now - e.end))) : ""}</div>` : ""}`;

@@ -17,10 +17,10 @@
 # Author: Clement Etienam
 """Rates of ANY set of new wells from the label-free forecast, with the wells inside the equations.
 
-Well placement (resopt.optim.forward.LabelFreeForward) starts this once and sends one plan per line, the protocol of
-analytic_service.py with the injectors included:
-    in   {"wells": [{"name": "P1", "kind": "PROD", "i": 12, "j": 40, "k1": 1, "k2": 18, "rate": 0.0}, ...]}
-    out  {"t_days": [...], "rates": [[[WOPR, WWPR, WGPR] per report step] per producer]}   sm3/day
+Well placement (resopt.optim.forward.LabelFreeForward) starts this once and sends any number of plans per
+line, forecast together in batches of physics_only.forecast_batch:
+    in   {"plans": [[{"name": "P1", "kind": "PROD", "i": 12, "j": 40, "k1": 1, "k2": 18, "rate": 0.0}, ...], ...]}
+    out  {"t_days": [...], "rates": [[[[WOPR, WWPR, WGPR] per report step] per producer] per plan]}   sm3/day
 The plan is written into the schedule of the matched deck exactly as for the NVRS-CUDA check (Plan.schedule: producers
 on an oil-rate target with a lower pressure limit, the history wells kept), NVRS-CUDA's reader turns it into cells,
 connections and wells, and physics_only/forecast_service.py runs the 247 report steps.  Unlike the services built on
@@ -29,6 +29,7 @@ import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -73,22 +74,28 @@ def main():
     at = re.search(r"^\s*SCHEDULE\b", text, re.M)
     custom = yaml.safe_load(open(HERE / "conf/DECK_CONFIG.yaml", encoding="utf-8"))["custom"]
     s, orat = Service(settings(custom)), oil_target()
-    d = Path(s.tmp) / "plan"
-    d.mkdir()
-    for f in deck.parent.iterdir():
-        if f.is_file() and f != deck and f.stat().st_size < 1 << 28:
-            os.symlink(f.resolve(), d / f.name)
+    beside = [f.resolve() for f in deck.parent.iterdir() if f.is_file() and f != deck and f.stat().st_size < 1 << 28]
 
-    def rates(wells):
+    def folder(k, wells):
+        """the matched deck with this plan's wells, exported, in folder k"""
+        d = Path(s.tmp) / f"plan{k:03d}"
+        if not d.is_dir():
+            d.mkdir()
+            for f in beside:
+                os.symlink(f, d / f.name)
         if wells:
             plan = Plan([Well(**w) for w in wells]).schedule(BHP_MIN, BHP_INJ, orat)
             (d / deck.name).write_text(f"{text[:at.start()]}SCHEDULE\n{plan}\n{text[at.end():]}")
         else:
             (d / deck.name).write_text(text)
         export(s.exe, d, deck.name, s.g["run_deck"])
-        return s.forecast([str(d)])
+        return str(d)
 
-    base = rates([])
+    def rates(plans):
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as ex:
+            return s.forecast(list(ex.map(folder, range(len(plans)), plans)))
+
+    base = rates([[]])
     days = base["days"].tolist()
     print(f"label_free_service: {s.g['forward']}, matched deck {deck}, {len(days)} report steps, {s.seconds} s per plan, "
           f"new producers ORAT {orat:.0f} sm3/day, BHP >= {BHP_MIN:g} bar", file=sys.stderr, flush=True)
@@ -97,10 +104,11 @@ def main():
         if not line.strip():
             continue
         try:
-            wells = json.loads(line)["wells"]
-            r = rates(wells)
+            plans = json.loads(line)["plans"]
+            r = rates(plans)
             names = [str(w) for w in r["wells"]]
-            q = [r["rates"][0][:, :, names.index(w["name"])].T.tolist() for w in wells if w["kind"] == "PROD"]
+            q = [[r["rates"][k][:, :, names.index(w["name"])].T.tolist() for w in wells if w["kind"] == "PROD"]
+                 for k, wells in enumerate(plans)]
             answer({"t_days": days, "rates": q})
         except Exception as ex:  # one bad plan must not end the service
             answer({"error": f"{type(ex).__name__}: {ex}"})

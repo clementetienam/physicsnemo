@@ -214,8 +214,11 @@ Forward = Callable[[Plan], Profile]
 
 def evaluate_batch(X, space: Space, forward: Forward, econ: Economics, workers: int = 2):
     plans = [space.decode(x) for x in X]
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        profiles = list(ex.map(forward, plans))
+    if hasattr(forward, "many"):          # a forward that takes the whole population at once
+        profiles = forward.many(plans)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            profiles = list(ex.map(forward, plans))
     out = [npv(pr, econ) for pr in profiles]
     return np.array([v for v, _ in out]), [d for _, d in out], plans
 

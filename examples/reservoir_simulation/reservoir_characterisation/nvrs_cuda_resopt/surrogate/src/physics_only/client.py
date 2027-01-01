@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +38,19 @@ import yaml
 from .run import HERE, LOSS, compile_kernels, exporter, training_mode, write_rock
 
 _SERVICE = {}
+_WANT = {"fields": True, "last": None}
+
+
+@contextmanager
+def rates_only(last=None):
+    """forecasts inside this block return the well rates alone, up to report step `last` (None: all): what a history
+    match compares with the data.  The fields are then neither kept, written nor shared between the GPUs."""
+    before = dict(_WANT)
+    _WANT.update(fields=False, last=last)
+    try:
+        yield
+    finally:
+        _WANT.update(before)
 
 
 def enabled(cfg):
@@ -167,18 +182,36 @@ class Service:
             raise RuntimeError(f"label-free forecast: {r['error']} (see {self.log.name})")
         return r
 
-    def folders(self, perm, poro, fault):
+    def folders(self, perm, poro, fault, slot=0):
         """decks and connections of these rocks (columns: rocks), numbered inside the scratch folder"""
-        from concurrent.futures import ThreadPoolExecutor
-        out = [Path(self.tmp) / "rocks" / f"r{i:04d}" for i in range(perm.shape[1])]
+        out = [Path(self.tmp) / "rocks" / f"s{slot}" / f"r{i:04d}" for i in range(perm.shape[1])]
         lines = (Path(self.g["deck_dir"]) / self.g["fault_file"]).read_text().split("\n")
         with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as ex:
             list(ex.map(lambda i: write_rock(self.g, self.exe, out[i], perm[:, i], poro[:, i], fault[:, i], lines), range(len(out))))
         return [str(f) for f in out]
 
-    def forecast(self, folders, keep=()):
+    def forecast_rocks(self, rock, keep=(), last=None):
+        """`forecast` of any number of rocks (perm, poro, fault; columns: rocks) in even batches; the decks of the next
+        batch are written while the GPU works on this one"""
+        n = rock[0].shape[1]
+        groups = np.array_split(np.arange(n), -(-n // max(1, int(self.g["forecast_batch"]))))
+        parts = []
+        with ThreadPoolExecutor(1) as ex:
+            def write(k):
+                return ex.submit(self.folders, *(r[:, groups[k]] for r in rock), slot=k % 2)
+            ahead = write(0)
+            for k in range(len(groups)):
+                here = ahead.result()
+                if k + 1 < len(groups):
+                    ahead = write(k + 1)
+                parts.append(self.forecast(here, keep, last))
+        if len(parts) == 1:
+            return parts[0]
+        return {k: v if k in ("wells", "days") else np.concatenate([p[k] for p in parts]) for k, v in parts[0].items()}
+
+    def forecast(self, folders, keep=(), last=None):
         out = f"{self.tmp}/answer.npz"
-        self.p.stdin.write(json.dumps({"folders": folders, "batch": int(self.g["forecast_batch"]), "keep": [int(v) for v in keep], "out": out}) + "\n")
+        self.p.stdin.write(json.dumps({"folders": folders, "batch": int(self.g["forecast_batch"]), "keep": [int(v) for v in keep], "last": last, "out": out}) + "\n")
         self.p.stdin.flush()
         self.seconds = self._read()["seconds"]
         with np.load(out) as z:
@@ -211,7 +244,7 @@ def slow_warning(cfg, members, passes, logger):
     g = service(cfg).g
     solver = g["forward"] == "solver"
     every = not solver and g["network_steps"] == "all"
-    each = 0.4 if solver else 7.3 if every else 0.7     # s per rock in a batch of ten, RTX 6000 Ada
+    each = 0.4 if solver else 7.3 if every else 0.8     # s per rock in a full batch, RTX 6000 Ada
     logger.warning("-" * 78)
     logger.warning("  History matching with the label-free forecast" + (" MAY BE SLOW." if every else "."))
     logger.warning(f"  One pass of {members} rocks takes about {members * each / 60:.0f} min on an RTX 6000 Ada, up to "
@@ -234,21 +267,23 @@ def forward(N, x_true, steppi, producer_wells, N_pr, active_mask_3d, cfg, output
     trained = np.ravel(loadmat(HERE.parents[1] / "data/conversions.mat")["steppi_indices"]).astype(int).tolist()
     # the fields at every step for a few members, at the ten steps for an ensemble, as the other forecasts
     everything = steppi > len(trained) and N * steppi * int(np.prod(np.shape(active_mask_3d))) * 16 < 6e9
-    keep = list(range(1, steppi + 1)) if everything else trained
-    part = s.forecast(s.folders(*rock), keep) if mine else None
+    keep = [] if not _WANT["fields"] else list(range(1, steppi + 1)) if everything else trained
+    part = s.forecast_rocks(rock, keep, _WANT["last"]) if mine else None
     if ranks > 1:
         box = [None] * ranks
         td.all_gather_object(box, part)
         part = {k: v for k, v in next(b for b in box if b).items()}
-        for k in ("rates", "p", "sw", "sg"):
+        for k in [k for k in ("rates", "p", "sw", "sg") if k in part]:
             full = np.zeros((N, *part[k].shape[1:]), np.float32)
             for r, b in enumerate(box):
                 if b:
                     full[r::ranks] = b[k]
             part[k] = full
+    fields = {}
+    if "p" in part:
+        fields = {"PRESSURE": part["p"], "SWAT": part["sw"], "SGAS": part["sg"]}
+        fields["SOIL"] = np.clip(1 - part["sw"] - part["sg"], 0, 1) * (part["p"] > 0)
     mask = np.asarray(active_mask_3d)[None, None, :, :, ::-1]      # actnum lists the layers from the bottom
-    fields = {"PRESSURE": part["p"], "SWAT": part["sw"], "SGAS": part["sg"]}
-    fields["SOIL"] = np.clip(1 - part["sw"] - part["sg"], 0, 1) * (part["p"] > 0)
     out = {k: v * mask for k, v in fields.items() if k in output_variables}
     if os.environ.get("NORNE_DUMP_STATES", "").strip():
         out.update({"RAW_" + k: v for k, v in fields.items()})

@@ -57,6 +57,7 @@ from __future__ import annotations
 import warnings  # live-map nanmean (2026-12-15)
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -994,7 +995,7 @@ def st_optimise(a):
         fwd = AnalyticForward(t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
     elif kind == "label_free":  # training_mode physics: the forecast from the equations, the new wells inside them
         from resopt.optim.forward import LabelFreeForward
-        fwd = LabelFreeForward(bd, t_end=c["horizon_days"], gpu=str(c.get("perwell_gpu", 1)))
+        fwd = LabelFreeForward(bd, t_end=c["horizon_days"], gpu=os.environ.get("PLACE_GPUS") or str(c.get("perwell_gpu", 1)))
     elif kind == "surrogate":
         rc = ensure_ar_surrogate(a, yes(c.get("retrain_surrogate", "No")))
         if rc:
@@ -1141,7 +1142,10 @@ def _enopt_stage(c, space, econ, perm, act, x_fixed=None, make_fwd=None, live=No
         if live is not None:
             live.add("EnOpt", h["iter"], h["J"], space.decode(full(u)))
     r = enopt(obj, u0, n_real=len(reals), N=c["population"], iters=c["generations"],
-              workers=len(cfg()["workflow"]["gpus"]), callback=cb)
+              workers=len(cfg()["workflow"]["gpus"]), callback=cb,
+              # one forward for every realisation that takes a population at once: the perturbed plans go together
+              ahead=(lambda U: fwds[0].many([space.decode(full(u)) for u in U]))
+              if hasattr(fwds[0], "many") and all(f is fwds[0] for f in fwds) else None)
     plan = space.decode(full(r.u))
     out = run_dir("optimise")
     (out / "best_schedule.inc").write_text(plan.schedule(150, 450))

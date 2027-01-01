@@ -42,7 +42,7 @@ if ! grep -E '^ *competition_settings:' conf/DECK_CONFIG.yaml | grep -qiE 'model
     [[ $nruns -gt 0 ]] && say "  no held-out runs on disk: $nruns NVRS-CUDA runs are made first"
     [[ -f "$ME/model_error.npz" ]] && mv "$ME" "${ME}_before_$(date +%m%d_%H%M%S)"
     C="++custom.INVERSE_PROBLEM.competition_settings"
-    run env NORNE_ME_ONLY=1 CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2 custom.INVERSE_PROBLEM.assimilation=SMC \
+    run env NORNE_ME_ONLY=1 NVRS_CHECK_GPUS=$CUDA_VISIBLE_DEVICES NVRS_CHECK_PER_GPU=$NVRS_PER_GPU CUDA_VISIBLE_DEVICES=$GPU0 python run_inverse.py $ARGS custom.model_Distributed=2 custom.INVERSE_PROBLEM.assimilation=SMC \
         custom.INVERSE_PROBLEM.competition=No custom.INVERSE_PROBLEM.Ensemble_size=20 $C.model_error_runs=$nruns
     [[ -f "$ME/model_error.npz" ]] || { say "  the error of the forecast was not measured: see $LOG"; exit 1; }
     echo "$made_for" > "$ME/made_for.txt"

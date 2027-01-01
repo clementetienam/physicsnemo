@@ -184,9 +184,51 @@ class LabelFreeForward(PerWellForward):
     pressure and saturations of the matched model, and injectors count (surrogate/src/label_free_service.py)."""
     LABEL = "label-free forecast"
 
-    def __init__(self, base_deck, t_end=3650.0, **k):
+    def __init__(self, base_deck, t_end=3650.0, gpu="1", **k):
+        """gpu: one card or a list "0,1,2,3"; each card runs its own service and a population is shared between them"""
+        from concurrent.futures import ThreadPoolExecutor
         self.SERVICE = f"label_free_service.py '{_wsl_path(Path(base_deck))}'"
-        super().__init__(t_end=t_end, **k)
+        cards = [g.strip() for g in str(gpu).split(",") if g.strip()]
+        self._done, self._pool = {}, ThreadPoolExecutor(len(cards))     # plans already forecast: their rates
+        others = [self._pool.submit(LabelFreeForward, base_deck, t_end, g, **k) for g in cards[1:]]
+        super().__init__(t_end=t_end, gpu=cards[0], **k)
+        self._cards = [self] + [o.result() for o in others]
+
+    def _ask(self, plans):
+        with self._lock:
+            self.proc.stdin.write(self._json.dumps({"plans": plans}) + "\n")
+            self.proc.stdin.flush()
+            r = self._json.loads(self.proc.stdout.readline() or '{"error": "the service ended"}')
+        if "error" in r:
+            raise RuntimeError(f"{self.SERVICE}: {r['error']}")
+        return [np.asarray(q, float) for q in r["rates"]]
+
+    def many(self, plans):
+        """the profiles of a whole population: each new plan is forecast once, in batches over the cards"""
+        asked = {}
+        for p in plans:
+            key = self._json.dumps(self.request(p))
+            if p.n_prod and key not in self._done:
+                asked[key] = self.request(p)
+        keys = list(asked)
+        shares = [keys[g::len(self._cards)] for g in range(len(self._cards))]
+        runs = [(s, self._pool.submit(c._ask, [asked[v] for v in s])) for c, s in zip(self._cards, shares) if s]
+        for s, r in runs:
+            self._done.update(zip(s, r.result()))
+        return [self(p) for p in plans]
+
+    def rates(self, plan):
+        if not plan.n_prod:
+            return np.zeros((0, len(self.t), 3))
+        key = self._json.dumps(self.request(plan))
+        if key not in self._done:
+            self._done[key] = self._ask([self.request(plan)])[0]
+        return self._done[key]
+
+    def close(self):
+        for c in self._cards[1:]:
+            c.close()
+        super().close()
 
     def request(self, plan):
         return [dict(name=w.name, kind=w.kind, i=w.i, j=w.j, k1=w.k1, k2=w.k2, rate=float(w.rate or 0)) for w in plan.wells]

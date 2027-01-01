@@ -83,8 +83,9 @@ class Job:
         self.status, self.rc = "running", None
         self.t0, self.t1 = time.time(), None
         self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True, bufsize=1, env={**os.environ, **(env or {}),
-                                                                "PYTHONUNBUFFERED": "1"})
+                                     text=True, bufsize=1, env={**os.environ, **(env or {}), "PYTHONUNBUFFERED": "1",
+                                                                "RESOPT_JOB": self.id,      # found again by stop()
+                                                                "WSLENV": (os.environ.get("WSLENV", "") + ":RESOPT_JOB").lstrip(":")})
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self):
@@ -93,6 +94,22 @@ class Job:
         self.rc = self.proc.wait()
         self.status = "done" if self.rc == 0 else ("stopped" if self.status == "stopping" else "failed")
         self.t1 = time.time()
+
+    def stop(self):
+        """End the script and everything it started, torchrun's workers and the simulator included: every process that
+        carries this job's RESOPT_JOB is asked to end, and killed if it is still there ten seconds later."""
+        self.status = "stopping"
+        find = f"for d in /proc/[0-9]*; do grep -qsz '^RESOPT_JOB={self.id}$' $d/environ && echo ${{d#/proc/}}; done"
+        script = f"kill -TERM $({find}) 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; [ -z \"$({find})\" ] && exit 0; done; kill -KILL $({find}) 2>/dev/null"
+        clean = {k: v for k, v in os.environ.items() if k != "RESOPT_JOB"}
+        if os.name == "nt":                  # the Linux side through WSL, then the Windows programs
+            subprocess.run(["wsl", "-d", os.environ.get("RESOPT_WSL_DISTRO", "Ubuntu-24.04"), "-e", "bash", "-c", script],
+                           env=clean, capture_output=True, timeout=60)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True, timeout=30)
+        else:
+            subprocess.run(["bash", "-c", script], env=clean, capture_output=True, timeout=60)
+        if self.proc.poll() is None:
+            self.proc.terminate()
 
     def info(self):
         return {"id": self.id, "name": self.name, "status": self.status, "rc": self.rc,
@@ -527,8 +544,9 @@ def stop_job(jid: str):
     j = JOBS.get(jid)
     if not j:
         raise HTTPException(404)
-    j.status = "stopping"
-    j.proc.terminate()
+    if j.status == "running":
+        threading.Thread(target=j.stop, daemon=True).start()
+        j.status = "stopping"
     return j.info()
 
 

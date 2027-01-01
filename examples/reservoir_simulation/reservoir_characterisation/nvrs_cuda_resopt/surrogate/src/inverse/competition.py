@@ -225,9 +225,12 @@ def _figures(hm_dir, ph0, ent, champ, bob, ph_ch, z_ch, layout, nd, log=print, m
             f"prior mean and posterior spread, 3-D corner-point)")
 
 
-def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
+def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print, gradient="central"):
     """torch.optim.LBFGS (strong Wolfe) on the k leading subspace coordinates of the target's
-    -log posterior; the gradient by central differences, all 2k+1 runs in one forward batch."""
+    -log posterior; the gradient by central differences, all 2k+1 runs in one forward batch.
+    gradient "forward": k+1 runs give the derivative J of the predictions, and the gradient is
+    x + J^T (G - d) / sd^2, so the misfit's curvature does not bias it as it would a one-sided
+    difference of the misfit itself."""
     import torch
     from resopt.hm.refine import _embed
     k = min(k, t.sub.r)
@@ -247,7 +250,7 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
         en = e.detach().cpu().numpy()
         # f = t.nlp(emb(np.vstack([en, en + h * eye, en - h * eye])))
         # the same -log posterior as t.nlp, with G kept so each evaluation logs its data RMSE
-        X = emb(np.vstack([en, en + h * eye, en - h * eye]))
+        X = emb(np.vstack([en, en + h * eye] + ([] if gradient == "forward" else [en - h * eye])))
         G = t.G(X)
         f = 0.5 * np.sum(np.atleast_2d(X) ** 2, 1) + 0.5 * np.sum(((G - t.d) / t.sd) ** 2, axis=1)
         hist.append(float(f[0]))
@@ -266,7 +269,11 @@ def lbfgs_torch(t, k=30, iters=40, h=0.05, log=print):
         _n = f"{len(hist)}/{int(opt.param_groups[0]['max_eval'])}"  # line search may take more evaluations than iterations
         log(f"  | {_n:>12} | {_r:12.4f} | {best_r[0]:12.4f} | {time.time() - _t[0]:6.1f} s |")
         _t[0] = time.time()
-        e.grad = torch.as_tensor((f[1:k + 1] - f[k + 1:]) / (2 * h), dtype=torch.float64)
+        if gradient == "forward":
+            _g = X[0, :k] + (G[1:] - G[0]) @ ((G[0] - t.d) / t.sd ** 2) / h
+        else:
+            _g = (f[1:k + 1] - f[k + 1:]) / (2 * h)
+        e.grad = torch.as_tensor(_g, dtype=torch.float64)
         return torch.as_tensor(float(f[0]), dtype=torch.float64)
     try:
         opt.step(closure)
@@ -343,16 +350,19 @@ def _model_error_phi(prior, prior_G, forward, clip, d, Cd, nvrs, hm_dir, cfg, lo
         if len(pick):
           log(f"  model error: {len(pick)} prior members (seed {seed}: {', '.join(map(str, pick))}) in NVRS-CUDA, "
             f"one run each, next to their surrogate forward")
+        tags = [f"ME_{int(i):03d}" for i in pick]
+        many = getattr(nvrs, "many", None)   # several runs side by side where the caller can
+        runs = many([clip(P[i])[0] for i in pick], tags) if many and len(pick) else None
         for j, i in enumerate(pick):
-            t1 = time.time()
-            tag = f"ME_{int(i):03d}"
-            g = np.asarray(nvrs(clip(P[i])[0], tag), float).ravel()
+            t1, tag = time.time(), tags[j]
+            g, secs = next(runs) if runs is not None else (nvrs(clip(P[i])[0], tag), None)
+            g, secs = np.asarray(g, float).ravel(), secs or time.time() - t1
             rows.append(g - Gs[j])
             _info.append(dict(source="prior", member=int(i), nvrs=float(np.linalg.norm(g - d) / d.size),
                               surrogate=float(np.linalg.norm(Gs[j] - d) / d.size), gap=float(np.linalg.norm(rows[-1]) / d.size)))
             log(f"    model-error run {j + 1}/{len(pick)} (prior member {int(i)}): data RMSE NVRS-CUDA "
                 f"{np.linalg.norm(g - d) / d.size:.4f}, surrogate {np.linalg.norm(Gs[j] - d) / d.size:.4f}, "
-                f"NVRS-CUDA vs surrogate {np.linalg.norm(rows[-1]) / d.size:.4f}  ({time.time() - t1:.0f} s)")
+                f"NVRS-CUDA vs surrogate {np.linalg.norm(rows[-1]) / d.size:.4f}  ({secs:.0f} s)")
             shutil.rmtree(Path(hm_dir) / "COMPETITION" / "NVRS" / tag, ignore_errors=True)  # the deck and its output, GBs
         R = np.asarray(rows, float)
         if R.shape[0] < 3:
@@ -854,7 +864,7 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
     t = Target(sub, z_bob, fwd, d, sd)
     ens_xi = sub.coords(ent[bob]["Z"])
     ref = {}
-    runs = {"L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log)}
+    runs = {"L-BFGS": lambda: lbfgs_torch(t, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log, gradient=str(cfg.get("lbfgs_gradient", "central")))}
     for m in (REFINERS if only is None else ()):  # a method alone is not refined
         t1, n0 = time.time(), t.n_fwd
         try:
@@ -903,7 +913,8 @@ def run_competition(prior, norne_posteriors, forward, d, Cd_diag, bounds, t_idx,
         try:
             tm = Target(sub, z_mean, fwd, d, sd)
             log(f"  refining the {bob} ensemble mean with L-BFGS (at most {int(cfg.get('lbfgs_iters', 100))} iterations)")
-            xm, _, _ = lbfgs_torch(tm, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log)
+            xm, _, _ = lbfgs_torch(tm, int(cfg.get("k", 30)), int(cfg.get("lbfgs_iters", 100)), log=log,
+                                   gradient=str(cfg.get("lbfgs_gradient", "central")))
             zm = clip(tm.z(xm))[0]
             candm["mean + L-BFGS"] = (check(zm[None], "mean L-BFGS"), float(rmse(fwd(zm[None]))[0]), zm)
         except Exception as ex:

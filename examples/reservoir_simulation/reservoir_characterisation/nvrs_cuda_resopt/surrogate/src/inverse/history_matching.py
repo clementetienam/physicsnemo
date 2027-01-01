@@ -359,6 +359,8 @@ def run_history_matching_loop(
     n_iterations = Termm
 
     # ── shared forward-model call ─────────────────────────────────────────────
+    _LAST_STEP = [None]   # the last report step a label-free forecast is needed for (None: all of them)
+
     def _forward(ensemblepy):
         """Run the forward surrogate model on the current ensemble.
 
@@ -371,6 +373,14 @@ def run_history_matching_loop(
         so chunking gives the same numbers. Only the well output (sim, ouut_p) is kept here.
         """
         N_all = int(next(v.shape[0] for v in ensemblepy.values() if hasattr(v, "shape")))
+        from physics_only import client as label_free
+        if label_free.enabled(cfg):  # batches the rocks itself, full on every GPU; only the rates are needed here
+            _t0 = time.time()
+            with label_free.rates_only(last=_LAST_STEP[0]):
+                out = _forward_chunk(ensemblepy, N_all, Time)
+            if int(os.environ.get("RANK", "0")) == 0 and os.environ.get("NORNE_HM_QUIET_FWD") != "1":
+                logger.info(f"  label-free forecast: {N_all} rocks, {time.time() - _t0:.1f} s (no NVRS-CUDA)")
+            return _same_on_all_ranks({"sim": out["sim"], "ouut_p": out["ouut_p"]})
         chunk = max(1, int(os.environ.get("NORNE_HM_CHUNK", "24")))
         if N_all <= chunk:
             out = _forward_chunk(ensemblepy, N_all, Time)
@@ -1138,7 +1148,11 @@ def run_history_matching_loop(
                     minQ, maxQ, minQw, maxQw, minQg, maxQg,
                     steppi, device, steppi_indices, input_variables, cfg,
                 )
-                so = _forward(epy)
+                _LAST_STEP[0] = int(_t_idx.max()) + 1   # the steps after the last datum are masked out below
+                try:
+                    so = _forward(epy)
+                finally:
+                    _LAST_STEP[0] = None
                 _g = (np.asarray(_to_np(so["sim"]))[_mask] * _scale).T[:P]
                 if _bias_on():
                     _g = np.maximum(_g + _bias(_d)[None, :], 0.0)
@@ -1153,13 +1167,10 @@ def run_history_matching_loop(
         _post = np.hstack([_to_np(v_).T for k_, v_ in
                            (("PERM", ensemble), ("PORO", ensemblep), ("FAULT", ensemblef))
                            if k_ in input_variables]).astype(np.float64)
-        def _comp_nvrs(z, tag):
-            """ONE NVRS-CUDA run of rock vector z -> the assimilated data (WOPR | WWPR | WGPR as the
-            surrogate's sim), masked and scaled as aREKI scales it.  Used at most 10 times (inverse/competition.py)."""
+        def _nvrs_deck(z, tag):
+            """The folder with the deck of rock vector z, ready to run."""
             import shutil
-            from compare.sequential.misc_gather_utils import copy_files, save_files, Run_simulator
-            from utils.ecl_binary import EclBinaryParser
-            from utils.array_utils import find_first_numeric_row
+            from compare.sequential.misc_gather_utils import copy_files, save_files
             folder = to_absolute_path("../RESULTS/HM_RESULTS/COMPETITION/NVRS/" + tag.replace(" ", "_"))
             if os.path.isdir(folder):
                 shutil.rmtree(folder)
@@ -1174,17 +1185,14 @@ def run_history_matching_loop(
             save_files(kk.astype(np.float32), parts["PORO"].astype(np.float32), parts["FAULT"].astype(np.float32),
                        folder, here, cfg.custom.FAULT_INCLUDE, cfg.custom.PERMX_INCLUDE, cfg.custom.PORO_INCLUDE)
             os.chdir(here)
+            return folder
+
+        def _nvrs_data(folder):
+            """The assimilated data (WOPR | WWPR | WGPR as the surrogate's sim) of a finished run, masked and scaled."""
+            from utils.ecl_binary import EclBinaryParser
+            from utils.array_utils import find_first_numeric_row
+            here = os.getcwd()
             deck = os.path.basename(cfg.custom.DECK)
-            # NVRS_PROGRESS: run_nvrs.sh prints the latest report step every 30 s, so the HM log shows the
-            # check moving (NORNE_NVRS_PROGRESS=0 keeps it quiet)
-            os.environ["NVRS_PROGRESS"] = os.environ.get("NORNE_NVRS_PROGRESS", "30")
-            logger.info(f"  NVRS-CUDA check [{tag}] started: 247 report steps, progress every "
-                        f"{os.environ['NVRS_PROGRESS']} s")
-            try:
-                Run_simulator(folder, here,
-                              f"bash {to_absolute_path('../scripts/run_nvrs.sh')} {deck} {os.environ.get('NVRS_GPU', '1')}")
-            finally:
-                os.environ.pop("NVRS_PROGRESS", None)
             os.chdir(folder)
             try:
                 vec = EclBinaryParser(os.path.splitext(deck)[0]).read_vectors()
@@ -1198,6 +1206,45 @@ def run_history_matching_loop(
                 os.chdir(here)
             arr[arr <= 0] = 0
             return (np.reshape(arr, (-1, 1), "F")[_mask] * _scale).ravel()
+
+        def _nvrs_many(zs, tags):
+            """NVRS-CUDA runs side by side, NVRS_CHECK_PER_GPU on each GPU of NVRS_CHECK_GPUS (model_error.sh sets
+            them; one at a time without), in rounds: yields (data, seconds of its round) in the order of zs."""
+            import shlex
+            import subprocess
+            gpus = [g for g in os.environ.get("NVRS_CHECK_GPUS", "").split(",") if g.strip()] or [os.environ.get("NVRS_GPU", "1")]
+            seats = [g for _ in range(max(1, int(os.environ.get("NVRS_CHECK_PER_GPU", "1")))) for g in gpus]
+            deck = os.path.basename(cfg.custom.DECK)
+            for lo in range(0, len(zs), len(seats)):
+                t1 = time.time()
+                part = [_nvrs_deck(z, t) for z, t in zip(zs[lo:lo + len(seats)], tags[lo:lo + len(seats)])]
+                logger.info(f"  NVRS-CUDA: {len(part)} runs side by side on GPU {', '.join(dict.fromkeys(seats[:len(part)]))}")
+                runs = [subprocess.Popen(shlex.split(f"bash {to_absolute_path('../scripts/run_nvrs.sh')} {deck} {g}"), cwd=f,
+                                         env={**os.environ, "NVRS_PROGRESS": "0"}) for f, g in zip(part, seats)]
+                for r in runs:
+                    r.wait()
+                secs = time.time() - t1
+                for f in part:
+                    yield _nvrs_data(f), secs
+
+        def _comp_nvrs(z, tag):
+            """ONE NVRS-CUDA run of rock vector z -> the assimilated data.  Used at most 10 times (inverse/competition.py)."""
+            from compare.sequential.misc_gather_utils import Run_simulator
+            folder = _nvrs_deck(z, tag)
+            here = os.getcwd()
+            deck = os.path.basename(cfg.custom.DECK)
+            # NVRS_PROGRESS: run_nvrs.sh prints the latest report step every 30 s, so the HM log shows the
+            # check moving (NORNE_NVRS_PROGRESS=0 keeps it quiet)
+            os.environ["NVRS_PROGRESS"] = os.environ.get("NORNE_NVRS_PROGRESS", "30")
+            logger.info(f"  NVRS-CUDA check [{tag}] started: 247 report steps, progress every "
+                        f"{os.environ['NVRS_PROGRESS']} s")
+            try:
+                Run_simulator(folder, here,
+                              f"bash {to_absolute_path('../scripts/run_nvrs.sh')} {deck} {os.environ.get('NVRS_GPU', '1')}")
+            finally:
+                os.environ.pop("NVRS_PROGRESS", None)
+            return _nvrs_data(folder)
+        _comp_nvrs.many = _nvrs_many
 
         def _me_pairs():
             """(user 2026-12-17) held-out members with an NVRS-CUDA run already on disk (the out-of-time
@@ -1407,6 +1454,7 @@ def run_history_matching_loop(
             if not np.isclose(f_(_d - r_)[0], 0.5 * r_ @ np.linalg.solve(C_, r_), rtol=1e-6):
                 raise RuntimeError("sampler misfit check failed")
             return f_
+        _comp_cfg = dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {})
         _comp_out = run_competition(
             _comp_prior, _norne_post, _comp_forward, _d, _cd, (_lo, _hi), _t_idx, _comp_layout,
             to_absolute_path("../RESULTS/HM_RESULTS"), loc_w=_loc_w, truth=_comp_truth, prior_G=_pG,
@@ -1414,7 +1462,7 @@ def run_history_matching_loop(
             norne_best={**({("aREKI" if use_areki else "ESMDA"): _BEST_IT["main"]} if "main" in _BEST_IT else {}),
                         **{k_: v_ for k_, v_ in _BEST_IT.items() if k_ != "main"}},
             only=(assimilation if solo else None), norne_seconds=_main_s,
-            cfg=dict(cfg.custom.INVERSE_PROBLEM.get("competition_settings", {}) or {}),
+            cfg=_comp_cfg,
             log=(logger.info if dist.rank == 0 else (lambda *a_, **k_: None)), write=(dist.rank == 0),
             nvrs=(_comp_nvrs if (dist.rank == 0 and str(cfg.custom.get("numerical_solver", "nvrs")) == "nvrs") else None),
             me_pairs=_me_pairs, phi_full=_phi_full(),
