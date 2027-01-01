@@ -190,6 +190,8 @@ TRAIN_MODE=data bash nvrs_wf.sh train           # simulator runs only
 bash nvrs_wf.sh train                           # both (training_mode: "data_physics", the default)
 ```
 
+Every command, restarts included, is in [Run everything](#2-run-everything).
+
 The steps, settings and files are described in [surrogate/src/physics_only/README.md](surrogate/src/physics_only/README.md), and so is
 how to use another reservoir: Eclipse and OPM decks are read as they are, and CMG IMEX input is converted first.
 Training took 31 epochs and 8.4 hours on one RTX 6000 Ada, against 4.9 hours for 100 epochs on data and 16 hours for 360 epochs on data and
@@ -513,26 +515,78 @@ takes 30-90 minutes.
 
 ### 2. Run everything
 
+Choose what the surrogate learns from, and use that command **every time**, restarts included:
+
+| The surrogate learns from | Command | Steps |
+|---|---|---|
+| **the equations alone**, no simulator runs for training | `TRAIN_MODE=physics bash nvrs_wf.sh all` | train, compare, allsteps, truedata, hm, place |
+| simulator runs and the equations (the default) | `TRAIN_MODE=data_physics bash nvrs_wf.sh all` | label, train, metrics, wells, compare, allsteps, truedata, hm, place |
+| simulator runs alone | `TRAIN_MODE=data bash nvrs_wf.sh all` | the same nine |
+
+The first lines on the screen say which one is running: `learns from: physics`. Without `TRAIN_MODE` the scripts use
+`training_mode` in `surrogate/src/conf/DECK_CONFIG.yaml`. If that differs from the last run, they stop and print the command to use.
+
+#### The whole workflow without labels, from start to finish
+
 ```bash
-bash nvrs_wf.sh all
+cd nvrs_cuda_resopt
+bash nvrs_wf.sh install                       # once
+TRAIN_MODE=physics bash nvrs_wf.sh all        # every step, on every GPU of the node
 ```
 
-On a cluster with a time limit per session (for example 4 hours):
+**If it stops** (session over, an error, Ctrl+C), run the same command again. Finished steps are skipped and training goes on from
+its last checkpoint:
 
 ```bash
-NORNE_WALL_H=3.6 bash nvrs_wf.sh all
+TRAIN_MODE=physics bash nvrs_wf.sh all
 ```
 
-Training saves a checkpoint and stops before 3.6 hours. Run the same command in the next session:
-finished steps are skipped and training resumes from its checkpoint.
+The train step shows its table of stages again each time until its forecast is done. Stages marked `finished` are not trained again.
 
-For Norne on four GB200 GPUs, plan two sessions: `label` takes about 20 minutes and training 3 h 30 min, so a session of
+**To run only some steps:**
+
+```bash
+TRAIN_MODE=physics bash nvrs_wf.sh train                # the networks, then a forecast of the test rocks
+TRAIN_MODE=physics bash nvrs_wf.sh compare allsteps     # the score against NVRS-CUDA
+TRAIN_MODE=physics bash nvrs_wf.sh truedata hm          # observed rates, then history matching
+TRAIN_MODE=physics bash nvrs_wf.sh place                # well placement
+```
+
+**To see where it is**, in another terminal:
+
+```bash
+bash nvrs_wf.sh list                          # finished steps and result pages
+tail -f runs/norne_wf/logs/train.log          # the log of a step: train, compare, hm, place ...
+```
+
+**To get a newer version of the code:**
+
+```bash
+git pull --ff-only
+```
+
+This can be done while a step runs: that step keeps the code it started with, and the next one uses the new code.
+
+#### Sessions with a time limit
+
+On a cluster with a limit per session (for example 4 hours), add `NORNE_WALL_H`:
+
+```bash
+NORNE_WALL_H=3.6 TRAIN_MODE=physics bash nvrs_wf.sh all         # without labels
+NORNE_WALL_H=3.6 TRAIN_MODE=data_physics bash nvrs_wf.sh all    # with simulator runs
+```
+
+Training saves a checkpoint and stops before 3.6 hours. Run the same command in the next session.
+
+With simulator runs, plan two sessions for Norne on four GB200 GPUs: `label` takes about 20 minutes and training 3 h 30 min, so a session of
 4 to 5 hours ends in the well models; history matching and well placement go in the next one.
 
 The checkpoints must survive between sessions. If `NVRS_WORK` points to `/tmp`, they are lost when the session ends and
 training starts again from epoch 1; `train` prints a warning in that case. Use a permanent disk.
 
 ### 3. Or run the steps one at a time, in this order
+
+These are the nine steps with simulator runs, the default. Without labels, use the commands above.
 
 ```bash
 bash nvrs_wf.sh label       # 1. simulate the prior members in NVRS-CUDA -> training data
@@ -689,6 +743,7 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 
 | Variable | Default | What it does |
 |---|---|---|
+| `TRAIN_MODE` | `training_mode` in `DECK_CONFIG.yaml` (`data_physics`) | what the surrogate learns from: `physics`, `data` or `data_physics`; give it on every command of a run |
 | `NORNE_WALL_H` | off | stop training cleanly before this many hours; rerun to resume |
 | `NVRS_RUNS_DIR` | `auto` | where the simulations of `label` write (Norne: about 88 GB, deleted afterwards): the node's own `/tmp` when it has room, else the project folder; `project` or a folder to choose |
 | `NVRS_WORK` | off | a folder on another disk for the simulations, training data, held-out runs and trained networks (about 20 GB kept), when the project folder has a small quota. Under `/tmp` they are lost when the session ends |
@@ -996,7 +1051,8 @@ for the simulator, and `NORNE_WALL_H` for sessions with a time limit. In short:
 
 ```bash
 bash nvrs_wf.sh install                 # once
-NORNE_WALL_H=3.6 bash nvrs_wf.sh all    # every session, until it says all stages are done
+NORNE_WALL_H=3.6 TRAIN_MODE=data_physics bash nvrs_wf.sh all    # every session, until it says all stages are done
+NORNE_WALL_H=3.6 TRAIN_MODE=physics bash nvrs_wf.sh all         # the same without labels
 ```
 
 ## Tests

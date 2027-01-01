@@ -59,7 +59,7 @@ if [[ "$MODE" == physics ]]; then      # the equations alone: no simulator runs,
     CUDA_VISIBLE_DEVICES=$GPU0 python inference.py $ARGS custom.model_Distributed=2 2>&1 | tee -a "$LOG"; [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
   fi
   say "== train finished or paused $(date)"
-  say "   Next, with the same training_mode:  bash nvrs_wf.sh compare allsteps truedata hm place"
+  say "   Next, in the same mode:  TRAIN_MODE=physics bash nvrs_wf.sh compare allsteps truedata hm place"
   say "   (no wells stage: the rates come from the equations; history matching may be slow, it says how long first)"
   exit 0
 fi

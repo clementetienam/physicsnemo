@@ -33,6 +33,7 @@ set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"; mkdir -p "$D/.done"
 CASE_NAME=$(grep -m1 '^ *DECK:' "$D/../surrogate/src/conf/DECK_CONFIG.yaml" | sed 's/.*\///; s/\.DATA.*//')
 STAGES=(1_label 2_train 3_metrics 4_wells 5_compare 6_allsteps 7_truedata 8_hm 9_place)
+source "$D/mode.sh"; check_mode all || exit 2
 export TRAIN_MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$D/../surrogate/src/conf/DECK_CONFIG.yaml" | head -1)}
 # the equations alone: nothing to label, no metrics page of a labelled training, no well models
 [[ "$TRAIN_MODE" == physics ]] && STAGES=(2_train 5_compare 6_allsteps 7_truedata 8_hm 9_place)

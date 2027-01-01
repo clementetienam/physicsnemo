@@ -26,6 +26,7 @@ set -eo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"           # nvrs_cuda_resopt
 SRC="$R/surrogate/src"; H="$R/runs/norne_wf"; mkdir -p "$H/logs"
 LOG="$H/logs/${STAGE:-stage}.log"
+case "${STAGE:-}" in train|compare|allsteps|truedata|hm|place) source "$R/nvrs_wf/mode.sh"; check_mode "$STAGE" || exit 2 ;; esac
 say()     { printf '%s\n' "$*" | tee -a "$LOG"; }
 section() { say ""; say "-- $* $(printf '%*s' $((70 - ${#1})) '' | tr ' ' '-')"; }
 run()     { say "  \$ $*"; "$@" 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}"; }
