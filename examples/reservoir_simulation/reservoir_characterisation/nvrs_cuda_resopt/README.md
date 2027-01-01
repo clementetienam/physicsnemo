@@ -175,7 +175,8 @@ on ten rocks not used in training, over all 247 report steps (states at ten of t
 | Correction without networks | 0 | 0.860 | 0.995 | 0.981 | 0.983 | 0.969 | 0.985 | 0.980 |
 
 The rates follow from the well equation, without a trained well model. The correction supplies most of the accuracy and scores about the same
-without the networks. One rock takes 24 s on one RTX 6000 Ada and ten rocks forecast together 9.8 s each, against 26 s for one NVRS-CUDA run.
+without the networks. One rock takes 16 s on one RTX 6000 Ada and ten rocks forecast together 7.3 s each, against 26 s for one NVRS-CUDA run.
+The correction alone (`physics_only.forward: "solver"`) takes 1.6 s for one rock and 0.4 s each in a batch of ten.
 Simulated states of two training rocks and two other test rocks guided the design and were never labels.
 
 To train this way, set one line in `surrogate/src/conf/DECK_CONFIG.yaml`, or give the mode for one command:
@@ -297,14 +298,14 @@ surrogate repays its 25 min of simulation and 16 h of training after 2,000 to 4,
 | GPUs | 300 epochs | against one Ada |
 |---|---|---|
 | one RTX 6000 Ada | 14.5 h (about 16 h for the 360 epochs of the study) | 1.0 |
-| four VR NVL72 | 3 h 45 min | 3.9 times faster |
+| four VR NVL72 | 4 h 01 min | 3.6 times faster |
 | four GB200 | 3 h 28 min | 4.2 times faster |
 
 ![Training time and break-even](surrogate/docs_figs/norne/training_time_gpus.png)
 
-The GB200 time is that of a complete run, 41 s per epoch; the VR NVL72 time is projected from the speed of the running training. On VR NVL72 the physics loss ran uncompiled, because
+Both four-GPU times are complete runs, 41 s per epoch on GB200 and 48 s on VR NVL72. On VR NVL72 the physics loss ran uncompiled, because
 the PyTorch compiler does not support that GPU yet. Trained once on such a node and then used on the workstation, the surrogate
-repays after about 500 to 1,200 forecasts with four GB200 GPUs and 600 to 1,300 with four VR NVL72. This saves waiting time; it does not change the accuracy of the match.
+repays after about 500 to 1,200 forecasts with four GB200 GPUs and 600 to 1,400 with four VR NVL72. This saves waiting time; it does not change the accuracy of the match.
 
 **When to use which.** Times are for the workstation. "After training" means 25 min of training runs and about 16 h of training
 on one Ada, or about 4 h on a four-GPU node.
@@ -577,10 +578,10 @@ bash nvrs_wf.sh fast                                                    # Norne
 bash nvrs_wf.sh fast A/FIELD.DATA B/FIELD.DATA --run-deck RUN.DATA      # your decks, run together as one batch
 ```
 
-This runs the sequential implicit solver of the label-free code by itself: no networks and no training. It takes 17.5 to 20 s for one Norne
-rock on one RTX 6000 Ada and 2.7 s per rock in a batch of ten; NVRS-CUDA takes 20 to 29 s for one.
-The first run of a new grid or number of decks compiles GPU code for about a minute more. It is approximate. Over ten Norne rocks the
-well rates score R² 0.97 to 0.99 against NVRS-CUDA and the pressure 0.86, about 8 bar. Use NVRS-CUDA where the balances must be met.
+This runs the sequential implicit solver of the label-free code by itself: no networks and no training. It takes 1.6 s for one Norne
+rock on one RTX 6000 Ada and 0.4 s per rock in a batch of ten, without reading the decks (about 4 s for the first forecast of a run); NVRS-CUDA takes 20 to 29 s for one.
+The first run compiles GPU code for about a minute more. It is approximate. Over ten Norne rocks the
+well rates score R² 0.97 to 0.99 against NVRS-CUDA and the pressure 0.89, about 6 bar. Use NVRS-CUDA where the balances must be met.
 `--tolerance 1e-4` shortens steps whose balances do not close, at a higher cost. The output is `rates.csv`, one `states_<number>.npz` per deck and `simulation.html`, in
 `runs/fast_solver/`.
 

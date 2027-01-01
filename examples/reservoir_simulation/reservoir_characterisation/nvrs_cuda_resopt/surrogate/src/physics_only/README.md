@@ -135,6 +135,7 @@ The published results used the 110 rocks that `nvrs_wf.sh label` draws, with 100
 | `equation_loss.py` | the loss, read in cells, blocks, zones and compartments |
 | `network_inputs.py`, `train_equations.py` | network inputs, the four U-FNOs and the training loop |
 | `correction.py`, `pressure_solver.py`, `transport.py` | the correction at prediction |
+| `step.py`, `step.cu` | the same correction compiled into one library: one report step for a batch of rocks |
 | `fast_loss.py`, `fast_balance.py`, `kernels.py`, `kernels.cu` | the same equations, compiled for the forecast |
 | `forecast_equations.py`, `report.py`, `states.py` | forecast, page, and reading of finished runs for the scores |
 | `model.py`, `rock_curves.py` | the reservoir as the reader wrote it: size, days, fluids, saturation functions, start |

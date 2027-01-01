@@ -28,6 +28,7 @@ import fast_balance as lean2
 lean2.install(bool(int(os.environ.get("COMPILE_NETS","0"))))
 import correction as tr2,kernels
 kernels.install()
+from step import Stepper
 if not NONET:
     NET.load_state_dict(torch.load(os.environ['CK'],map_location=dev,weights_only=False)['n'])
 NET.eval()
@@ -89,6 +90,7 @@ def walk(folders,last=M.steps,keep=L[1:]):
     prep(R)
     F.a=R.Fa
     x=start(R)
+    S=None if M.step_tol else Stepper(R)
     P=[]
     RT=[]
     torch.cuda.synchronize()
@@ -100,8 +102,13 @@ def walk(folders,last=M.steps,keep=L[1:]):
             y,dt,x=controlled(R,x,n,dt)
         for k in range(0 if NONET or M.step_tol else int(os.environ.get("NPASS",1))):
             y=Q.step(R,x,n,y,k)[0]
-        if not M.step_tol:
-            y=tr2.loop3(R,x,y if y is not None else (*x[:4],1-x[1]-x[2]),n)
+        if S:
+            y,o=S(x,n,y)
+            RT.append([R.w[n][4],R.w[n][3][:,4],o[2],o[1],o[3],o[0],R.w[n][3][:,10]] if o is not None else None)
+            x=nxt(x,y)
+            if n+1 in keep:
+                P.append([v.clone() for v in y[:3]])
+            continue
         h=(torch.maximum(x[4][0],y[2]),torch.minimum(x[4][1],y[1]+y[2]),x[4][2])
         G_=lean2.geo(R)
         c_,wl_,wi_,Q_,wr_=R.w[n]

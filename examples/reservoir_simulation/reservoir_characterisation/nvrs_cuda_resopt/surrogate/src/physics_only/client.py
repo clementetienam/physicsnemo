@@ -196,14 +196,14 @@ def service(cfg):
 def slow_warning(cfg, members, passes, logger):
     """before a history match: what one pass of the ensemble costs with this forecast"""
     solver = service(cfg).g["forward"] == "solver"
-    each = 2.6 if solver else 9.8     # s per rock in a batch of ten, RTX 6000 Ada
+    each = 0.4 if solver else 7.3     # s per rock in a batch of ten, RTX 6000 Ada
     logger.warning("-" * 78)
-    logger.warning("  History matching with the label-free forecast MAY BE SLOW.")
+    logger.warning("  History matching with the label-free forecast" + ("." if solver else " MAY BE SLOW."))
     logger.warning(f"  One pass of {members} rocks takes about {members * each / 60:.0f} min on an RTX 6000 Ada, up to "
                    f"{passes} passes: {members * each * passes / 3600:.1f} h or more.")
     logger.warning("  The networks trained on data need about 1.3 min per pass, after labelling and training.")
     if not solver:
-        logger.warning('  physics_only.forward: "solver" is about four times faster at similar accuracy.')
+        logger.warning('  physics_only.forward: "solver" is about 18 times faster at similar accuracy.')
     logger.warning("  To shorten it, lower INVERSE_PROBLEM.Ensemble_size or iteration_count.")
     logger.warning("-" * 78)
 

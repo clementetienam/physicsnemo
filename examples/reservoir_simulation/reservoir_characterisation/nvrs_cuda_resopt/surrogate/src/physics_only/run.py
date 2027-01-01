@@ -198,10 +198,11 @@ def train(cfg, base, work):
 
 
 def compile_kernels():
-    lib = HERE / "libkernels.so"
-    if not lib.is_file() or lib.stat().st_mtime < (HERE / "kernels.cu").stat().st_mtime:
-        nvcc = os.environ.get("NVCC") or "nvcc"
-        subprocess.run([nvcc, "-O3", "-std=c++17", "--shared", "-Xcompiler", "-fPIC", str(HERE / "kernels.cu"), "-o", str(lib)], check=True)
+    for name, lib in (("kernels.cu", "libkernels.so"), ("step.cu", "libstep.so")):
+        src, lib = HERE / name, HERE / lib
+        if not lib.is_file() or lib.stat().st_mtime < src.stat().st_mtime:
+            nvcc = os.environ.get("NVCC") or "nvcc"
+            subprocess.run([nvcc, "-O3", "-std=c++17", "--shared", "-Xcompiler", "-fPIC", str(src), "-o", str(lib)], check=True)
 
 
 def forecast(cfg, base, work, networks=True):
