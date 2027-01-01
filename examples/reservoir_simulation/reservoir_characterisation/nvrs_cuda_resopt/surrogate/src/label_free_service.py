@@ -73,7 +73,9 @@ def main():
     text = deck.read_text(errors="replace").replace("\r", "")
     at = re.search(r"^\s*SCHEDULE\b", text, re.M)
     custom = yaml.safe_load(open(HERE / "conf/DECK_CONFIG.yaml", encoding="utf-8"))["custom"]
-    s, orat = Service(settings(custom)), oil_target()
+    g = settings(custom)
+    g["step"] = g.get("placement_step") or {}       # new wells disturb the field: more rounds per report step than for the history
+    s, orat = Service(g), oil_target()
     beside = [f.resolve() for f in deck.parent.iterdir() if f.is_file() and f != deck and f.stat().st_size < 1 << 28]
 
     def folder(k, wells):

@@ -18,6 +18,7 @@
 """The correction of one report step as compiled launches (step.cu): the equations and the order of work of correction.loop3, which
 stays for steps that are repeated shorter."""
 import ctypes as ct
+import json
 import os
 
 import torch
@@ -36,6 +37,10 @@ LIN, TOL, MX = 6, 0.1, 60                    # sweeps of an update; share of the
 LIMS, DPX, EPS = 0.2, 60.0, 1e-3             # largest change of a saturation and of a pressure (bar); step of the numerical slopes
 MOVE, STILL = 3e-3, 5e-3                     # a round ends once less than this share of the cells (STILL) moves more than MOVE
 EVERY, KEEP, GROUP = 48, 12, 3               # report steps between new groups of cells and between new coarse matrices; groups' size
+# other values for one service, e.g. more rounds where new wells disturb the field (physics_only.placement_step)
+_own = json.loads(os.environ.get("EQ_STEP") or "{}")
+OUTER, LIN, TOL, MX, STILL = (_own.get(k, v) for k, v in dict(rounds=OUTER, sweeps=LIN, pressure_tolerance=TOL, pressure_iterations=MX, still=STILL).items())
+NWT = (int(_own["updates"]),) * 3 if "updates" in _own else NWT
 
 
 class Col(ct.Structure):

@@ -127,6 +127,7 @@ checked that way, and neither has a file saved by CMG itself, so read the conver
 |---|---|
 | `stages` | rocks, epochs, first number of report steps (`start_steps`) and learning rate of each stage |
 | `check_rocks` | rocks scored after every epoch where a run exists |
+| `placement_step` | the correction's work per report step in well placement, where new wells disturb the field: rounds, updates, sweeps, pressure tolerance and iterations |
 | `test_rocks`, `forecast_batch` | rocks to forecast, and how many together |
 | `weights` | forecast with these weights instead of your own last stage |
 

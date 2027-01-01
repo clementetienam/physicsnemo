@@ -493,6 +493,9 @@ custom:
                                 # 0.4 s, no training needed)
     network_steps: "shown"      # the networks run at the report steps in field.steps, the correction at every step; "all": both at
                                 # every step (16 s for one rock, 7.3 s each in a batch of ten, same accuracy)
+    # the correction's work per report step in well placement: new wells disturb the field, and with the shorter work used for
+    # the history the same plan gives a different answer each time. {}: the work used for the history
+    placement_step: {rounds: 8, updates: 4, sweeps: 20, pressure_tolerance: 0.01, pressure_iterations: 200, still: 0}
     weights: ""                 # forecast with these weights instead of the last stage below
     stages:                     # in order, each from the weights of the one before; 8.4 h in all on one RTX 6000 Ada
       first_year:      {rocks: "20-23", epochs: 16, start_steps: 24, learning_rate: 3.0e-4, balance: water_gas}

@@ -159,7 +159,7 @@ class Service:
             from .run import make_rocks
             make_rocks(g, g["work"], [0])
         env = {**LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "NONET": int(solver), "NET_STEPS": g["network_steps"], "CK": g["checkpoint"],
-               "EQ_WORK": g["work"], "EQ_DECK_DIR": g["deck_dir"], "EQ_TRUTH": g["truth"], "EQ_FIELD": json.dumps(g.get("field") or {}), "NORNE_GRAD_CKPT": 1}
+               "EQ_WORK": g["work"], "EQ_DECK_DIR": g["deck_dir"], "EQ_TRUTH": g["truth"], "EQ_FIELD": json.dumps(g.get("field") or {}), "EQ_STEP": json.dumps(g.get("step") or {}), "NORNE_GRAD_CKPT": 1}
         e = {**os.environ, **{k: str(v) for k, v in env.items()}}
         for k in ("LOCAL_RANK", "RANK", "WORLD_SIZE"):
             e.pop(k, None)

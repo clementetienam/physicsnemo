@@ -206,13 +206,16 @@ def main():
     #       f"({n_nvrs} NVRS runs); forward NPV error vs NVRS: "
     #       + ", ".join(f"{ENTRANTS[f]} {100 * e:.1f} %" for f, e in err.items()), flush=True)
     log.section("WELL PLACEMENT RESULT")
-    log.table(["Forward model", "Search NPV, M$", "NVRS-CUDA NPV, M$", "Forecast error", "Within water limits",
+    log.table(["Forward model", "Search NPV, M$", "NVRS-CUDA NPV, M$", "Limit penalty, M$", "Forecast error", "Within water limits",
                "Search time", "Chosen"],
               [(r["forward"], log.musd(float(r["optimiser_npv"] or np.nan)), log.musd(r["nvrs_npv"]),
-                (f"{100 * err[k]:.1f} %" if k in err else "-",), "yes" if r["nvrs_info"]["feasible"] else "no",
+                log.musd(r["nvrs_info"]["penalty"]), (f"{100 * err[k]:.1f} %" if k in err else "-",), "yes" if r["nvrs_info"]["feasible"] else "no",
                 (f"{r['search_seconds'] / 60:.1f} min" if r["search_seconds"] else "-",), "yes" if k == win else "") for k, r in rows.items()])
     print("  Forecast error: each plan forecast again by that model and compared with NVRS-CUDA, mean over the plans.\n"
-          "  Within water limits: by the NVRS-CUDA run.")
+          "  Within water limits: by the NVRS-CUDA run. Limit penalty: what the NPV loses for water above the limits; not a real cost.")
+    if not any(r["nvrs_info"]["feasible"] for r in rows.values()):
+        print("  WARNING: no plan stays within the water limits in NVRS-CUDA. The chosen plan is the least bad, not one to use:\n"
+              "  search again, with other limits or fewer wells if it happens again.")
     if "perwell" in rows or "analytic" in rows:
         print("  The analytical and per-well models do not drain the oil around a new well, so they read high:\n"
               "  the choice is made on the NVRS-CUDA column.")
