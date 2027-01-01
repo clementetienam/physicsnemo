@@ -324,7 +324,7 @@ class Case:
         if adjoint:
             env += f" NVRS_ADJ_CELLS=1 NVRS_ADJ_TOL={ADJ_TOL} NVRS_ADJ_WELLOBS={wsl(wobs)}" + (" NVRS_ADJ_OBJONLY=1" if objonly else "")
         t0 = time.time()
-        r = subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-lc", f"cd {wsl(d)} && env {env} {BIN} CASE.DATA"],
+        r = subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-lc", f"cd {wsl(d)} && env {env} mpirun --bind-to none -n 1 {BIN} CASE.DATA"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         (d / "nvrs.log").write_text(r.stdout + "\n" + r.stderr, encoding="utf-8")
         m = re.findall(r"\[adjoint\] objective ([-+0-9.eE]+)", r.stdout)

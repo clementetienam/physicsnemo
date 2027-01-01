@@ -366,7 +366,7 @@ class Ensemble:
             deck.write_text(txt.replace("\nOUTDIR ", f"\n{extra}OUTDIR ", 1))
         mps = (f"export CUDA_MPS_PIPE_DIRECTORY=/tmp/resopt-mps-{g}; " if self.mps else "")
         cmd = (f"{self.env}{mps}cd {_linux(deck.parent)} && CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={g} NVRS_AUTOPLOT={1 if self.plots else 0} "
-               f"{self.bin} {deck.name} > nvrs.log 2>&1")
+               f"mpirun --bind-to none -n 1 {self.bin} {deck.name} > nvrs.log 2>&1")
         t = time.time()
         rc = subprocess.run(paths.shell(cmd)).returncode
         dt = time.time() - t

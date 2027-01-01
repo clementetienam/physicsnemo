@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -284,6 +285,7 @@ class NVRSForward:
         self.keep_history, self.prod_orat = keep_history, prod_orat
         self.use_wsl = (os.name == "nt") if use_wsl is None else use_wsl
         self.workdir = Path(workdir or tempfile.gettempdir()) / "resopt_runs"
+        self.progress = 0  # seconds between progress lines; 0: none
         self._next = 0
 
     def deck_text(self, plan: Plan) -> str:
@@ -353,12 +355,24 @@ class NVRSForward:
         self._next += 1
         if self.use_wsl:
             cmd = ["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-lc",
-                   f"cd {_wsl_path(run)} && CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} {self.bin} CASE.DATA"]
+                   f"cd {_wsl_path(run)} && CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} "
+                   f"mpirun --bind-to none -n 1 {self.bin} CASE.DATA"]
             env = None
         else:
-            cmd, env = [self.bin, "CASE.DATA"], {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": str(gpu)}
-        r = subprocess.run(cmd, cwd=run, env=env, capture_output=True, text=True)
-        (run / "nvrs.log").write_text(r.stdout + "\n" + r.stderr)
+            # always through mpirun: a program started without it can wait forever for the job's MPI server
+            cmd = ["mpirun", "--bind-to", "none", "-n", "1", self.bin, "CASE.DATA"]
+            env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": str(gpu), "NVRS_AUTOPLOT": "0"}
+        with open(run / "nvrs.log", "w") as out:      # written as it runs, so a slow run can be followed
+            r = subprocess.Popen(cmd, cwd=run, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+            t0 = time.time()
+            while True:
+                try:
+                    r.wait(timeout=self.progress or None)
+                    break
+                except subprocess.TimeoutExpired:
+                    step = re.findall(r"^ +(\d+/\d+) +[\d.]+ ", (run / "nvrs.log").read_text(errors="replace"), re.M)
+                    print(f"    NVRS-CUDA running: report step {step[-1] if step else 'not started yet'}, "
+                          f"{time.time() - t0:.0f} s (log: {run / 'nvrs.log'})", flush=True)
         rsm = next((run / f"{run.name}_out").rglob("*.RSM"), None)
         if r.returncode != 0 or rsm is None:
             raise RuntimeError(f"NVRS failed in {run} (exit {r.returncode}); see nvrs.log")

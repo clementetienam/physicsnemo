@@ -128,10 +128,7 @@ class CudaForward(ForwardModel):
         env["CUDA_VISIBLE_DEVICES"] = str(gpu)
         if self.hypre_lib:
             env["LD_LIBRARY_PATH"] = self.hypre_lib + ":" + env.get("LD_LIBRARY_PATH", "")
-        if self.ranks > 1:
-            cmd = ["mpirun", "-np", str(self.ranks), self.exe, deckfile]
-        else:
-            cmd = [self.exe, deckfile]
+        cmd = ["mpirun", "-np", str(self.ranks), self.exe, deckfile]
         subprocess.run(cmd, cwd=mdir, env=env, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         vec, _, _ = parse_rsm(os.path.join(outdir, "RSM_FVM.csv"), self.meas_types)

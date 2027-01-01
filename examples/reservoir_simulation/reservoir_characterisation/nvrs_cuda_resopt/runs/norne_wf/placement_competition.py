@@ -64,7 +64,13 @@ if os.environ.get("TRAIN_MODE") == "physics":
 
 
 def search(kind):
-    """One placement search with forward `kind`; its runs/optimise moved to runs/<OUTDIR[kind]>."""
+    """One placement search with forward `kind`; its runs/optimise moved to runs/<OUTDIR[kind]>.
+    PLACE_CHECK=1: no search, the plan saved by the last one (the NVRS-CUDA check alone)."""
+    saved = paths.RUNS / OUTDIR[kind] / "result.json"
+    if os.environ.get("PLACE_CHECK") == "1" and saved.exists():
+        res = json.loads(saved.read_text())
+        print(f"  {ENTRANTS[kind]}: the plan of the last search, {res['npv'] / 1e6:,.1f} M$ ({log.short(saved)})", flush=True)
+        return res
     txt = YAML.read_text()
     lines, sec = [], ""
     for ln in txt.splitlines():  # only optimisation: forward (run: has its own "forward: No" switch)
@@ -89,6 +95,7 @@ def search(kind):
     shutil.move(str(opt), str(dst))
     res = json.loads((dst / "result.json").read_text())
     res["search_seconds"] = round(time.time() - t0, 1)
+    (dst / "result.json").write_text(json.dumps(res, indent=1))
     return res
 
 
@@ -129,6 +136,7 @@ def main():
         fwds["proxy"] = CRMProxy(np.load(pf), act, t_end=c["horizon_days"],
                                  primary_rate=c.get("proxy_primary_rate", 1650.0))
     if "label_free" in ENTRANTS:
+        print("\n  forecasting the chosen plans once more for the comparison, about a minute ...", flush=True)
         fwds["label_free"] = LabelFreeForward(base, t_end=c["horizon_days"], gpu=_PLACE_GPU or str(c.get("perwell_gpu", 1)))
         fwds["label_free"].many([Plan([Well(**w) for w in r["wells"]]) for r in results.values() if r])   # together
     try:
@@ -150,13 +158,15 @@ def main():
                      # gpus=pipeline.cfg()["workflow"]["gpus"], keep_history=True,
                      gpus=[int(_PLACE_GPU)] if _PLACE_GPU else pipeline.cfg()["workflow"]["gpus"], keep_history=True,
                      prod_orat=getattr(_pw, "orat", None))
+    nv.progress = 20
     rows, n_nvrs = {}, 0
     log.section(f"NVRS-CUDA CHECK OF THE {sum(r is not None for r in results.values())} PLANS")
-    checks = log.Table([("Plan from", max(map(len, ENTRANTS.values()))), (("Search NPV, M$",), 14), (("NVRS-CUDA NPV, M$",), 17), (("Time, s",), 7)])
+    checks = []
     for k, res in results.items():
         if res is None:
             continue
         plan = Plan([Well(**w) for w in res["wells"]])
+        print(f"  plan of the {ENTRANTS[k]} ...", flush=True)
         t0 = time.time()
         J, info = npv(nv(plan), econ)
         n_nvrs += 1
@@ -166,8 +176,8 @@ def main():
                    "predicted_npv": {f: npv(fw(plan), econ)[0] for f, fw in fwds.items()}}
         # print(f"   {ENTRANTS[k]}: optimiser NPV {float(res.get('npv') or np.nan) / 1e6:.1f} M$, "
         #       f"NVRS-CUDA NPV {J / 1e6:.1f} M$", flush=True)
-        checks.row(ENTRANTS[k], log.musd(float(res.get("npv") or np.nan)), log.musd(J), (f"{rows[k]['nvrs_seconds']:.0f}",))
-    checks.end()
+        checks.append((ENTRANTS[k], log.musd(float(res.get("npv") or np.nan)), log.musd(J), (f"{rows[k]['nvrs_seconds']:.0f}",)))
+    log.table(["Plan from", "Search NPV, M$", "NVRS-CUDA NPV, M$", "Time, s"], checks, "NVRS-CUDA on each plan")
     # if "perwell" in fwds:
     #     fwds["perwell"].close()
     for _k in ("perwell", "analytic", "label_free"):
@@ -200,7 +210,7 @@ def main():
                "Search time", "Chosen"],
               [(r["forward"], log.musd(float(r["optimiser_npv"] or np.nan)), log.musd(r["nvrs_npv"]),
                 (f"{100 * err[k]:.1f} %" if k in err else "-",), "yes" if r["nvrs_info"]["feasible"] else "no",
-                (f"{float(r['search_seconds'] or 0) / 60:.1f} min",), "yes" if k == win else "") for k, r in rows.items()])
+                (f"{r['search_seconds'] / 60:.1f} min" if r["search_seconds"] else "-",), "yes" if k == win else "") for k, r in rows.items()])
     print("  Forecast error: each plan forecast again by that model and compared with NVRS-CUDA, mean over the plans.\n"
           "  Within water limits: by the NVRS-CUDA run.")
     if "perwell" in rows or "analytic" in rows:

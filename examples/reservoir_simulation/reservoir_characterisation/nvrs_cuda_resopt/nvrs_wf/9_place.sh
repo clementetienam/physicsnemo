@@ -21,6 +21,7 @@
 # NVRS-CUDA (one GPU).
 #
 #   bash nvrs_wf/9_place.sh
+#   PLACE_CHECK=1 bash nvrs_wf/9_place.sh         # the last searches' plans, NVRS-CUDA check and page only
 #   PLACE_MODEL=P50 bash nvrs_wf/9_place.sh       # AUTO (best R2, default), P10, P50, P90, BEST, MEAN
 STAGE=place; source "$(dirname "$0")/env.sh"
 export TRAIN_MODE=${TRAIN_MODE:-$(sed -n 's/^ *training_mode: *"\{0,1\}\([a-z_]*\).*/\1/p' "$SRC/conf/DECK_CONFIG.yaml" | head -1)}
