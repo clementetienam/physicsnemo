@@ -96,11 +96,13 @@ def walk(folders,last=M.steps,keep=L[1:]):
     torch.cuda.synchronize()
     t1=time.time()
     dt=1.
+    guess=not NONET and not M.step_tol
+    every=os.environ.get('NET_STEPS','shown')=='all'        # else the networks run at the report steps in L, the correction at all of them
     for n in range(last):
         y=None
         if M.step_tol:
             y,dt,x=controlled(R,x,n,dt)
-        for k in range(0 if NONET or M.step_tol else int(os.environ.get("NPASS",1))):
+        for k in range(int(os.environ.get("NPASS",1)) if guess and (every or n+1 in L) else 0):
             y=Q.step(R,x,n,y,k)[0]
         if S:
             y,o=S(x,n,y)

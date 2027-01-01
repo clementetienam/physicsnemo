@@ -50,6 +50,9 @@ def settings(custom):
     g["forward"] = os.environ.get("NORNE_LABEL_FREE_FORWARD") or g.get("forward", "networks")
     if g["forward"] not in ("solver", "networks"):
         sys.exit(f"physics_only.forward is '{g['forward']}': choose solver or networks")
+    g["network_steps"] = g.get("network_steps") or "shown"
+    if g["network_steps"] not in ("shown", "all"):
+        sys.exit(f"physics_only.network_steps is '{g['network_steps']}': choose shown or all")
     g["checkpoint"] = Path(g["weights"]) if g.get("weights") else g["work"] / "checkpoints" / list(g["stages"])[-1] / "last.pth"
     return g
 
@@ -130,7 +133,7 @@ class Service:
         if first is None:
             from .run import make_rocks
             make_rocks(g, g["work"], [0])
-        env = {**LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "NONET": int(solver), "CK": g["checkpoint"],
+        env = {**LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "NONET": int(solver), "NET_STEPS": g["network_steps"], "CK": g["checkpoint"],
                "EQ_WORK": g["work"], "EQ_DECK_DIR": g["deck_dir"], "EQ_TRUTH": g["truth"], "EQ_FIELD": json.dumps(g.get("field") or {}), "NORNE_GRAD_CKPT": 1}
         e = {**os.environ, **{k: str(v) for k, v in env.items()}}
         for k in ("LOCAL_RANK", "RANK", "WORLD_SIZE"):
@@ -195,15 +198,17 @@ def service(cfg):
 
 def slow_warning(cfg, members, passes, logger):
     """before a history match: what one pass of the ensemble costs with this forecast"""
-    solver = service(cfg).g["forward"] == "solver"
-    each = 0.4 if solver else 7.3     # s per rock in a batch of ten, RTX 6000 Ada
+    g = service(cfg).g
+    solver = g["forward"] == "solver"
+    every = not solver and g["network_steps"] == "all"
+    each = 0.4 if solver else 7.3 if every else 0.7     # s per rock in a batch of ten, RTX 6000 Ada
     logger.warning("-" * 78)
-    logger.warning("  History matching with the label-free forecast" + ("." if solver else " MAY BE SLOW."))
+    logger.warning("  History matching with the label-free forecast" + (" MAY BE SLOW." if every else "."))
     logger.warning(f"  One pass of {members} rocks takes about {members * each / 60:.0f} min on an RTX 6000 Ada, up to "
                    f"{passes} passes: {members * each * passes / 3600:.1f} h or more.")
     logger.warning("  The networks trained on data need about 1.3 min per pass, after labelling and training.")
-    if not solver:
-        logger.warning('  physics_only.forward: "solver" is about 18 times faster at similar accuracy.')
+    if every:
+        logger.warning('  physics_only.network_steps: "shown" is about ten times faster at the same accuracy.')
     logger.warning("  To shorten it, lower INVERSE_PROBLEM.Ensemble_size or iteration_count.")
     logger.warning("-" * 78)
 

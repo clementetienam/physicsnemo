@@ -215,7 +215,7 @@ def forecast(cfg, base, work, networks=True):
     n = int(cfg["forecast_batch"])
     groups = "/".join(names(ids[i:i + n]) for i in range(0, len(ids), n))
     if call("forecast_equations.py", {**base, **LOSS, "VS": 1000000, "FIX": 5, "FIT": 2, "INNER": 1, "CK": ck, "OUT": out, "GROUPS_": groups,
-                                      "NONET": int(not networks)}, out):
+                                      "NONET": int(not networks), "NET_STEPS": cfg.get("network_steps") or "shown"}, out):
         sys.exit("the forecast failed")
     if call("report.py", base, out, *ids):
         sys.exit("the page was not made")

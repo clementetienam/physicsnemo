@@ -175,7 +175,9 @@ on ten rocks not used in training, over all 247 report steps (states at ten of t
 | Correction without networks | 0 | 0.860 | 0.995 | 0.981 | 0.983 | 0.969 | 0.985 | 0.980 |
 
 The rates follow from the well equation, without a trained well model. The correction supplies most of the accuracy and scores about the same
-without the networks. One rock takes 16 s on one RTX 6000 Ada and ten rocks forecast together 7.3 s each, against 26 s for one NVRS-CUDA run.
+without the networks. One rock takes 2.0 s on one RTX 6000 Ada and ten rocks forecast together 0.7 s each, against 26 s for one NVRS-CUDA run.
+The networks give the first guess at ten report steps and the correction runs at all 247 (`physics_only.network_steps: "shown"`); the table was
+made with the networks at every step (`"all"`: 16 s and 7.3 s), which scores the same.
 The correction alone (`physics_only.forward: "solver"`) takes 1.6 s for one rock and 0.4 s each in a batch of ten.
 Simulated states of two training rocks and two other test rocks guided the design and were never labels.
 
