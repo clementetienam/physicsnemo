@@ -110,6 +110,17 @@ def main():
         # print(f"perm given as k/maxK: x maxK = {maxK:g} mD")
         INFO.append(("permeability scale", f"k/maxK, times maxK = {maxK:g} mD"))
         k = k * maxK
+    # a fault multiplier outside the range of the starting rocks (a negative one above all) never reaches the simulator
+    st = SUR / "data" / "static.pkl.gz"
+    lo, hi = 0.0, np.inf
+    if st.exists():
+        with gzip.open(st) as fh:
+            e = np.asarray(pickle.load(fh)["ensemblefault"], float)
+        lo, hi = max(0.0, float(e.min())), float(e.max())
+    bad = np.where((f < lo * (1 - 1e-4)) | (f > hi * (1 + 1e-4)))[0]
+    if bad.size:
+        INFO.append(("WARNING", f"{bad.size} fault multipliers outside {lo:.3g} to {hi:.3g} (lowest {f.min():.3g}, highest {f.max():.3g}): set to the limit"))
+    f = np.clip(f, lo, hi)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     copy_files(str(SUR / "simulator_data"), str(out))
