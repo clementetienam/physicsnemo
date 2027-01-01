@@ -276,7 +276,8 @@ def main(cfg: DictConfig) -> None:
     if dist.rank == 0:
         navail = multiprocessing.cpu_count()
         logger.info(f"Available CPU cores: {navail}")
-    njobs = max(1, min(multiprocessing.cpu_count(), int(os.environ.get("NORNE_CPU_JOBS", 16))))  # NORNE_CPU_JOBS (default 16)
+    from utils.cores import cores_to_use
+    njobs = cores_to_use()                       # 80 percent of the cores; NORNE_CPU_JOBS sets another number
     num_cores = njobs
 
     DEFAULT = cfg.custom.INVERSE_PROBLEM.DEFAULT

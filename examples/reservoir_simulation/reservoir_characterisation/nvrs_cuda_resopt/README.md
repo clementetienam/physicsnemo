@@ -755,6 +755,7 @@ Logs are in `runs/norne_wf/logs/<step>.log`.
 | `NTRAIN`, `NVAL` | 110, 10 | members simulated for training; how many of them are held out |
 | `NORNE_MAX_STEPS` | 300 | maximum training epochs |
 | `NORNE_TRAIN_SEED` | 1 | starting weights and batch order of the training |
+| `NORNE_CPU_JOBS` | 80 % of the cores | CPU workers for plots, data extraction and the well models |
 | `STATE_MODEL` | from `DECK_CONFIG.yaml` (`state_model`, UFNO) | FNO or UFNO for pressure and saturations, when training; inference always uses what was trained |
 | `ASSIM_STEPS` | 200 | history matching assimilates report steps 1 to this one |
 | `HM_METHODS` | `aREKI` (`entrants` in `DECK_CONFIG.yaml`) | the methods of the history match, for example `"aREKI,ESMDA"`. aREKI chooses its own number of updates, ES-MDA always makes `iteration_count` (10); the winner is chosen on NVRS-CUDA runs |

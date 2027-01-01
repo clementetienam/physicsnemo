@@ -1927,7 +1927,8 @@ def main(cfg: DictConfig) -> None:
     if dist.rank == 0:
         navail = multiprocessing.cpu_count()
         logger.info(f"Available CPU cores: {navail}")
-    njobs = max(1, multiprocessing.cpu_count() // 5)  # Ensure at least 1 core is used
+    from utils.cores import cores_to_use
+    njobs = cores_to_use()                           # 80 percent of the cores
     if dist.rank == 0:
         logger.info(f"Using {njobs} cores for parallel processing.")
     sourc_dir = cfg.custom.file_location
