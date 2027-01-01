@@ -42,6 +42,7 @@ from ruamel.yaml import YAML
 # Choice sets the comments describe in prose; key name -> options.
 CHOICES = {
     "fno_type": ["FNO", "PINO"],
+    "training_mode": ["data", "physics", "data_physics"],
     "model_type": ["FNO", "TRANSOLVER"],
     "assimilation": ["aREKI", "ESMDA", "DDPM-DSI"],
     "Relperm": [1, 2],

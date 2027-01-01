@@ -438,6 +438,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
     <div class="nset" data-nset data-train></div>
     <div class="two">
       <div>
+        <div class="card stage" data-step="workflow"></div>
         <div class="card stage" data-step="train"></div>
         <div class="card stage" data-step="metrics"></div>
       </div>
@@ -732,6 +733,8 @@ function defaultGpu(){ const ada = SYS.gpus.find(g => /ada/i.test(g.name)); retu
 
 // ------------------------------------------------- the Norne workflow steps
 const STEPS = {
+  workflow:{tab:"train",   title:"Whole workflow, every step not finished yet", needs:[],
+            desc:"Runs the steps in order on the GPUs ticked above and carries on where it stopped. The setting training_mode below says what it learns from: data, data_physics, or physics (the equations alone: no labelled data and no well models, so it starts with training)."},
   preview: {tab:"label",   title:"Preview the prior (multiple-point statistics)", needs:[],
             desc:"The training image and three realisations of layer 1 that type_geo 3 would give, in a few seconds on the CPU. It redraws by itself when you change a prior setting below (training image, facies values, MPSlib settings). Set type_geo to 3 to label with it."},
   label:   {tab:"label",   title:"Label the training ensemble", needs:[], force:"Label again (the current data are moved aside, not deleted)",

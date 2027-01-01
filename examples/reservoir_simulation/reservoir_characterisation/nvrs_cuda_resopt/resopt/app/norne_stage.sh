@@ -19,6 +19,8 @@
 #
 # One step of the Norne surrogate workflow, as the GUI runs it (one tab per step):
 #
+#   workflow  every step not finished yet, in order (nvrs_wf.sh all), on TRAIN_GPUS; training_mode in DECK_CONFIG.yaml
+#             says what it learns from: data, data_physics or physics (no labelled data, no well models)
 #   label     labelled training data: the prior ensemble run in NVRS-CUDA or OPM Flow (extract_data.py)
 #   train     the PINO/FNO surrogate (train.py, torchrun DDP); its runs are logged to MLflow
 #   metrics   training curves (plot_metrics_run.py)
@@ -77,6 +79,9 @@ MODEL=$R/surrogate/MODELS/PINO/checkpoints_pressure
 
 echo "== $STEP ($(date)); NTRAIN=$NTRAIN, held out $NORNE_VAL_FRAC, NVRS $RESOPT_NVRS_HOME"
 case "$STEP" in
+workflow)
+  export CUDA_VISIBLE_DEVICES=$TRAIN_GPUS NGPU=$(awk -F, '{print NF}' <<< "$TRAIN_GPUS")
+  cd "$R" && bash nvrs_wf.sh all ;;
 label)
   SOLVER=${SOLVER:-nvrs}
   if [[ -f "$DATA" && "${FORCE:-0}" != "1" ]]; then

@@ -537,7 +537,7 @@ def stop_job(jid: str):
 # resopt/app/norne_stage.sh with the environment and overrides of the full chain.
 NORNE_STAGE_SH = Path(__file__).with_name("norne_stage.sh")
 # NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "truedata", "hm", "place"]
-NORNE_STEPS = ["preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "oot", "truedata", "hm", "place"]
+NORNE_STEPS = ["workflow", "preview", "label", "train", "metrics", "ccr", "compare", "allsteps", "oot", "truedata", "hm", "place"]
 NORNE_DEFAULTS = {"ntrain": 110, "val_frac": 0.0909091, "gpu": 1, "train_gpus": [0, 1],
                   "pressure_model": "UFNO", "saturation_model": "UFNO",  # state networks: FNO or UFNO
                   # 2026-12-17 (user): the HM forward's well models (INSIDE: chosen inside the history, AI: chosen
@@ -676,6 +676,7 @@ def norne_status():
     hm = _hm_main()
     allsteps = sorted((N / "RESULTS" / "COMPARE_RESULTS").glob("*/ALL_STEPS_*/index.html"))
     out = {
+        "workflow": _newest(paths.ROOT / "nvrs_wf" / ".done", "9_place"),
         "preview": _newest(N / "data" / "mps_preview.png"),
         "label": _newest(N / "data" / "data_train.pkl.gz"),
         "train": _newest(N / "MODELS" / "PINO" / "checkpoints_pressure", "pino_pressure_forward_model.pth"),
