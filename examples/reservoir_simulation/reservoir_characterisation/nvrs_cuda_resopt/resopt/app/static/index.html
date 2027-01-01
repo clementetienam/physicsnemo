@@ -23,9 +23,10 @@
 <title>NVRS_CUDA_RESOPT</title>
 <style>
 :root{
-  --bg:#0a0a0a; --panel:#121212; --panel2:#181818; --line:#262626; --text:#e8e8e8; --dim:#9a9a9a;
-  --green:#76b900; --green2:#9be22d; --greendim:#2c4400; --red:#ff5a4e; --amber:#f2b632; --blue:#4aa3ff;
-  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  --bg:#0f1114; --panel:#171a1f; --panel2:#1e2228; --line:#2a2f37; --text:#e7e9ec; --dim:#9aa3ae;
+  --green:#76b900; --green2:#9ccc3c; --greendim:#2c4400; --red:#f0716a; --amber:#e0b050; --blue:#6aa9e9;
+  --field:#12151a; --fg:var(--text);
+  --mono:"Cascadia Mono",Consolas,ui-monospace,SFMono-Regular,"Liberation Mono",monospace;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -233,16 +234,73 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 .cbar canvas{border:1px solid var(--line)}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px} .kv b{color:var(--text);font-family:var(--mono);font-weight:500}
 @media (max-width:1000px){.studio,.two,.live{grid-template-columns:1fr}.studio{height:auto}#editor{height:60vh}.field{grid-template-columns:1fr}.flow .arr{display:none}}
+/* ---- look of the app: calm surfaces, white titles, green only for what is active or done ---- */
+body{font-size:14px;line-height:1.5}
+header{background:var(--bg);border-bottom:1px solid var(--line);padding:12px 24px}
+header .logo{width:22px;height:22px;border-radius:5px;clip-path:none}
+header h1{font-size:15px;font-weight:600;letter-spacing:0} header h1 b{color:var(--text)}
+.pill,.pill.ok{border-color:var(--line);color:var(--dim);background:var(--panel);padding:3px 10px;border-radius:999px;font-variant-numeric:tabular-nums}
+.pill.ok::before,.pill.bad::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:7px;vertical-align:1px}
+.pill.bad{border-color:var(--line);color:var(--dim)} .pill.bad::before{background:var(--red)}
+#pagebar{background:var(--bg);padding:10px 24px} #pagebar button{color:var(--dim);border-radius:8px} #pagebar button:hover{color:var(--text);border-color:#3d444f}
+#pagebar .t{font-size:16px}
+main{padding:20px 24px 48px;max-width:1440px}
+.card,details.sec,.nset,.start{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.card{padding:18px 20px;margin-bottom:16px} .card h3{color:var(--text);font-size:15px;font-weight:600;margin-bottom:8px}
+.card p{line-height:1.55} .stage{border-top:1px solid var(--line)}
+.start h2,.start .dh,.guide h1,.guide h2,details.sec>summary{color:var(--text)} .start .dh{border-top-color:var(--line)}
+.btn{border-radius:8px;padding:8px 18px;color:#10140a} .btn:hover{background:#86cc0d} .btn.sm{padding:3px 11px}
+.btn.ghost{color:var(--text);border-color:#3d444f} .btn.ghost:hover{background:var(--panel2)}
+.intro{border-left:0;padding:0;margin:0 0 16px;font-size:14px;max-width:900px}
+.nset{padding:12px 18px;gap:12px 20px;font-size:13px} .nset input.text{width:88px} .nset input[type=checkbox]{width:auto;margin:0}
+input.text,select,textarea,.stepper input,table.t input{background:var(--field)} input.text,select,textarea{border-radius:8px}
+input[type=checkbox]{accent-color:var(--green)}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+.gpusel label{border-radius:8px} .gpusel label.on{border-color:#4d6b1c;color:var(--text);background:#1d2616}
+.seg,.stepper{border-radius:8px} .stepper{overflow:hidden} .seg button.on{background:#2b3a17;color:var(--text)}
+.field{border-bottom-color:#21262d;padding:11px 0}
+.badge{border:0;background:var(--panel2);padding:2px 10px;border-radius:999px;font-weight:500}
+.badge.done{background:#1f2b12;color:var(--green2)} .badge.running{background:#2e2612;color:var(--amber)} .badge.failed{background:#351c1b;color:var(--red)}
+.log{background:#0b0d10;border-radius:10px;color:#c9d0d8;height:520px;padding:14px 16px;font-size:12.5px;line-height:1.5;white-space:pre} .log.sm{height:240px}
+.flow .box{border-radius:10px;background:var(--panel2)} .flow .box:hover{border-color:#4d6b1c} .flow .num,.flow .arr{color:var(--dim)}
+.needs,.needs a{color:var(--dim)} table.list tr.sel td{background:#1d2616} table.list tbody tr:hover td{background:var(--panel2)}
+.guide code,.guide pre{background:var(--field)}
+#menu{max-width:940px;margin-top:28px}
+#menu .banner{background:none;border:0;padding:4px 4px 8px} #menu .banner .logo{display:none} #menu .banner h2{font-size:26px;font-weight:600}
+#menu .banner p{font-size:14.5px;max-width:640px}
+#menu .panel{background:none;border:0;overflow:visible;margin:22px 0}
+#menu .panel > .ph{background:none;border:0;padding:0 4px 10px;text-transform:none;letter-spacing:0;font-size:15px;font-weight:600}
+#menu .grid,#menu .flow{padding:0;gap:10px} #menu .flow{display:block;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+#menu .mod{background:var(--panel);border-color:var(--line);border-radius:12px;padding:14px 18px} #menu .mod:hover{background:var(--panel2);border-color:#3d444f;transform:none}
+#menu .flow .mod{border:0;border-bottom:1px solid var(--line);border-radius:0} #menu .flow .mod:last-child{border-bottom:0} #menu .flow .arrow{display:none !important}
+#menu .mod .ic{width:38px;height:38px;background:var(--panel2);border:0} #menu .mod .ic svg{width:21px;height:21px;stroke:var(--dim)} #menu .mod:hover .ic svg{stroke:var(--green2)}
+#menu .mod .tt{font-weight:600} #menu .mod .tt .n{background:none;color:var(--dim);padding:0;min-width:26px;margin:0;text-align:left;font-weight:500;font-size:14px}
+#menu .mod .dd{font-size:13px} #menu .mod .go,#menu .mod:hover .go{background:none;color:var(--dim);font-weight:500;font-size:13px;padding:0} #menu .mod:hover .go{color:var(--green2)}
+/* the running workflow, at the top of every page */
+#run{display:none;max-width:1440px;margin:20px auto 0;padding:0 24px} #run.on{display:block} body.at-menu #run{max-width:940px;padding:0 16px}
+#run .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+#run .hd{display:flex;align-items:center;gap:12px;flex-wrap:wrap} #run .hd b{font-size:15px;font-weight:600} #run .hd .end{margin-left:auto;color:var(--dim)} #run .hd .end b{color:var(--text)}
+#run .st{display:flex;gap:6px;margin:16px 0 0} #run .st div{flex:1;min-width:0;border:0;padding:0;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#run .st i{display:block;height:5px;border-radius:3px;background:var(--panel2);margin-bottom:7px;overflow:hidden} #run .st i u{display:block;height:100%;width:0;background:var(--green);border-radius:3px;transition:width .6s}
+#run .st .done i u{width:100%} #run .st .now{color:var(--text);font-weight:500} #run .st .bad i u{width:100%;background:var(--red)}
+#run .nums{display:flex;flex-wrap:wrap;gap:10px 40px;margin-top:16px} #run .nums span{display:block;font-size:12.5px;color:var(--dim)} #run .nums b{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+#run .ch{display:none;margin-top:14px} body.at-train #run .ch{display:block} #run .ch p{margin:4px 0 0;color:var(--dim);font-size:12.5px}
+:root{color-scheme:dark}
+body.physics .nset label:has([data-nm]),body.physics .nset label:has([data-ns="ntrain"]),body.physics .nset label:has([data-ns="val_frac"]){display:none}
+body.physics #train .stage:not([data-step="workflow"]),body.physics #mlcard{display:none}
+@media (max-width:760px){#run .st div span{display:none} #run .hd .end{margin-left:0} header .status{margin-left:0}}
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
 </style>
 </head>
 <body>
 <header>
   <div class="logo"></div>
-  <h1><b>NVRS</b>_CUDA_<b>RESOPT</b></h1>
+  <h1>NVRS-CUDA ResOpt</h1>
   <div class="status" id="status"></div>
 </header>
 <nav id="tabs"></nav>
 <div id="pagebar"><button id="backbtn" title="Back to all steps">&larr; All steps</button><span class="t" id="pagetitle"></span></div>
+<div id="run"></div>
 <div id="menu"></div>
 <main>
 
@@ -434,7 +492,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
 
   <!-- ============================================================ 3 train -->
   <section id="train">
-    <p class="intro"><b>Train the surrogate</b> (PINO: Fourier neural operators for pressure and saturations, with the black-oil residual in the loss) on the labelled data. Every training run is logged to MLflow; the table below lists the runs and plots their losses while they train.</p>
+    <p class="intro">Train the networks that forecast pressure and saturations: on simulator runs, on runs and the black-oil equations together, or on the equations alone. Choose with training_mode in the settings below.</p>
     <div class="nset" data-nset data-train></div>
     <div class="two">
       <div>
@@ -444,7 +502,7 @@ table.list tr.sel td{background:#16210a} table.list tbody tr{cursor:pointer} tab
       </div>
       <div class="card"><h3>Log</h3><div class="log" data-log></div></div>
     </div>
-    <div class="card"><h3>MLflow runs</h3>
+    <div class="card" id="mlcard"><h3>MLflow runs</h3>
       <p>From <span class="mono">surrogate/src/mlruns</span>, refreshed every 30 s. Click a run to plot it. For the full MLflow UI run <span class="mono">mlflow ui --backend-store-uri surrogate/src/mlruns</span> in WSL and open the address it prints.</p>
       <div style="max-height:260px;overflow:auto"><table class="list" id="mlruns"></table></div>
       <div class="legend" id="mllegend"></div>
@@ -669,7 +727,7 @@ function renderMenu(){  // 2026-12-17 (user): a front panel of modules; each ope
   const groups = [[], [], []]; let g = 0;
   TABS.forEach(t => { if (t === "|") { g++; return; } groups[Math.min(g, 2)].push(t); });
   const mod = t => `<button class="mod" data-t="${t[0]}" title="Click to open ${esc(t[1])}"><span class="ic"><svg viewBox="0 0 24 24">${ICON[t[0]] || ""}</svg></span>
-    <span class="tx"><span class="tt">${t[2] ? `<span class="n">${t[2]}</span>` : ""}${esc(t[1])}</span><span class="dd" style="display:block">${DESC[t[0]] || ""}</span></span><span class="go">Click to open &rsaquo;</span></button>`;
+    <span class="tx"><span class="tt">${t[2] ? `<span class="n">${t[2]}</span>` : ""}${esc(t[1])}</span><span class="dd" style="display:block">${DESC[t[0]] || ""}</span></span><span class="go">Open &rsaquo;</span></button>`;
   $("#menu").innerHTML = `
     <div class="banner"><div class="logo">RO</div><div><h2>NVRS-CUDA ResOpt</h2>
       <p>Reservoir simulation, surrogates, history matching and well placement on the GPU. Click a module to open it; <b>All steps</b> at the top of every page brings you back here.</p></div></div>
@@ -683,6 +741,7 @@ function show(id, fromHistory){
   if (!fromHistory && (location.hash.slice(1) || "menu") !== id) history.pushState(null, "", id === "menu" ? location.pathname : "#" + id);
   TAB = id;
   $("#menu").classList.toggle("on", id === "menu");
+  document.body.classList.toggle("at-menu", id === "menu"); document.body.classList.toggle("at-train", id === "train");
   $("#pagebar").classList.toggle("on", id !== "menu");
   const tt = TABS.find(t => t !== "|" && t[0] === id); $("#pagetitle").textContent = tt ? (tt[2] ? tt[2] + "  " : "") + tt[1] : "";
   if (id === "menu") { $$("main > section").forEach(x => x.classList.toggle("on", false)); window.scrollTo(0, 0); return; }
@@ -763,12 +822,13 @@ let NST = {done:{}, jobs:{}, settings:{}};
 function stepState(s){
   const j = NST.jobs[s], d = NST.done[s];
   if (j && j.status === "running") return ["running", `running ${Math.round(j.elapsed/60)} min`];
-  if ((NST.external || []).includes(s)) return ["running", "running (started outside this page)"];
+  if ((NST.external || []).includes(s)) return ["running", NST.jobs?.workflow?.status === "running" ? "running (whole workflow)" : "running (started outside this page)"];
   if (j && j.status === "failed" && (j.rc === 2 || j.rc === 3) && !d) return ["", j.rc === 3 ? "not started: another step was running" : "not started: an earlier step is missing"];
   if (j && j.status !== "done" && (!d || d < j.t0)) return ["failed", j.status === "stopped" ? "stopped" : "failed: see the log"];
   if (d) return ["done", `done · ${fmtT(d)}`];
   return ["", "not run yet"];
 }
+const PHYS = () => document.querySelector('[data-path="norne::custom.training_mode"] .on')?.dataset.v === "physics";
 function renderSteps(){
   $$(".stage[data-step]").forEach(el => {
     const s = el.dataset.step, S = STEPS[s];
@@ -782,8 +842,11 @@ function renderSteps(){
     const miss = S.needs.filter(n => !NST.done[n]);
     el.querySelector("[data-needs]").innerHTML = miss.length ? "First: " + miss.map(n =>
       `<a href="#" data-goto="${STEPS[n].tab}">${STEPS[n].title} (${TITLE_OF_TAB[STEPS[n].tab]})</a>`).join(", ") : "";
-    el.querySelector("[data-nrun]").disabled = cls === "running";
+    const phys = PHYS() && !["workflow","preview","truedata"].includes(s);  // the equations alone: these run inside the workflow
+    if (phys) el.querySelector("[data-needs]").innerHTML = `With training_mode physics this runs inside the <a href="#" data-goto="train">whole workflow</a>.`;
+    el.querySelector("[data-nrun]").disabled = cls === "running" || phys || NST.jobs?.workflow?.status === "running";
   });
+  document.body.classList.toggle("physics", PHYS());
   renderFlow();
 }
 const FLOW = [["solver","1","Simulate","one NVRS-CUDA run of a deck",null],["label","2","Label data","the ensemble in NVRS-CUDA or OPM Flow","label"],
@@ -798,6 +861,7 @@ function renderFlow(){
 }
 async function loadNorneStatus(){
   try { NST = await api("/api/norne/status"); } catch(e){ return; }
+  wfFollow();
   renderSteps();
 }
 async function runNorne(step, force){
@@ -876,6 +940,7 @@ const TABLOG = {};   // tab -> job id shown
 function tabLog(tab){ return document.querySelector(`#${tab} [data-log]`); }
 function logMsg(tab, msg){ const el = tabLog(tab); if (!el) { alert(msg); return; } el.style.display = ""; el.textContent = msg + "\n"; }
 function streamTo(tab, id, name){
+  if (name === "norne:workflow") { loadNorneStatus().then(() => wfShow(tab)); return; }
   const el = tabLog(tab);
   if (!el) { openJob(id); show("jobs"); return; }
   el.style.display = "";
@@ -883,13 +948,86 @@ function streamTo(tab, id, name){
   el.textContent = `${name}\n`;
   const es = new EventSource(`/api/jobs/${id}/stream`);
   TABLOG[tab] = {id, es};
-  es.onmessage = e => { const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent += JSON.parse(e.data).replace(/\x1b\[[0-9;]*m/g, "") + "\n"; if (atEnd) el.scrollTop = el.scrollHeight; };
+  es.onmessage = e => { const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30; el.textContent += cleanLine(JSON.parse(e.data)) + "\n"; if (atEnd) el.scrollTop = el.scrollHeight; };
   es.addEventListener("end", e => { const j = JSON.parse(e.data); el.textContent += `\n[${j.status}, ${Math.round(j.elapsed)} s]\n`; el.scrollTop = el.scrollHeight; es.close(); loadNorneStatus(); loadJobs(); loadSummary(); if (tab === "solver") loadReports(true); document.querySelectorAll(`#${tab} .secframe`).forEach(el => loadSection(el)); });
 }
+const cleanLine = l => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/^\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ - INFO - ?/, "").replace(/^(\s*)[=─]{60,}$/, (m, a) => a + m.trim()[0].repeat(78));
+
+// ------------------------------------------------- the whole workflow: one stream, its progress and its log
+const WF = {id:null, es:null, lines:[], stages:[], now:null, ep:[], marks:[], last:null, off:null, stat:"running", t0:0, all:0};
+const WFNAME = {label:"Label data", train:"Training", metrics:"Curves", wells:"Well models", compare:"Compare", allsteps:"Every step", truedata:"Observed data", hm:"History match", place:"Well placement"};
+function wfRead(raw){
+  let m;
+  if ((m = raw.match(/^\s*(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d),\d+ - INFO/))) {
+    const t = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() / 1000;
+    if (WF.off === null) WF.off = Math.round((t - WF.t0) / 1800) * 1800;  // the machine may be in another time zone
+    WF.last = t - WF.off;
+  }
+  const l = cleanLine(raw);
+  if ((m = l.match(/^\s*\[(done|\s+)\]\s+(\d+)_(\w+)\s*$/))) WF.stages.push({k:m[3], done:m[1] === "done"});
+  else if ((m = l.match(/^ stage: (\w+)\s+case:/))) { const i = WF.stages.findIndex(s => s.k === m[1]); WF.stages.forEach((s, j) => { if (j < i) s.done = true; }); WF.now = m[1]; }
+  else if ((m = l.match(/STAGE (\d+) OF (\d+): (\w+)/))) WF.marks.push([(WF.ep.at(-1)?.n || 0) + 1, m[3].replace(/_/g, " ")]);
+  else if ((m = l.match(/^\s*Epoch (\d+)\/(\d+)/))) { WF.ep.push({n:+m[1]}); WF.all = +m[2]; }
+  else if (WF.ep.length && WF.now === "train") {
+    const e = WF.ep.at(-1);
+    if ((m = l.match(/^\s*total\s+([\d.]+e[+-]\d+)/)) && e.loss == null) e.loss = +m[1];
+    else if ((m = l.match(/^\s*report steps\s+(\d+ to \d+)/))) e.steps = m[1];
+    else if ((m = l.match(/^\s*time \(s\)\s+([\d.]+)/))) { e.sec = +m[1]; if (WF.last) e.end = WF.last += e.sec; }
+    else if ((m = l.match(/^\s*time left\s+(?:(\d+) h)?\s*(?:(\d+) min)?/)) && (m[1] || m[2])) e.left = (+(m[1] || 0) * 60 + +(m[2] || 0)) * 60;
+  }
+  WF.lines.push(l);
+  return l;
+}
+function wfShow(tab){  // the workflow's log in this tab
+  const el = tabLog(tab); if (!el || !WF.id) return;
+  if (TABLOG[tab]?.id === WF.id) return;
+  if (TABLOG[tab]?.es) TABLOG[tab].es.close();
+  TABLOG[tab] = {id: WF.id, wf: true}; el.style.display = "";
+  el.textContent = WF.lines.join("\n") + "\n"; el.scrollTop = el.scrollHeight;
+}
+let WFT = null;
+function wfFollow(){  // called with every status: open the stream of the newest workflow run once
+  const j = NST.jobs?.workflow; if (!j || j.id === WF.id) return;
+  WF.es?.close(); Object.assign(WF, {id:j.id, lines:[], stages:[], now:null, ep:[], marks:[], last:null, off:null, stat:j.status, t0:j.t0, all:0});
+  const es = WF.es = new EventSource(`/api/jobs/${j.id}/stream`);
+  let buf = [];
+  const flush = () => {
+    WFT = null; const add = buf.join("\n") + "\n"; buf = [];
+    Object.entries(TABLOG).forEach(([t, o]) => { if (o.id !== WF.id) return; const el = tabLog(t), end = el.scrollTop + el.clientHeight >= el.scrollHeight - 40; el.append(add); if (end) el.scrollTop = el.scrollHeight; });
+    wfDraw(true);
+  };
+  es.onmessage = e => { buf.push(wfRead(JSON.parse(e.data))); WFT ??= setTimeout(flush, 150); };
+  es.addEventListener("end", e => { WF.stat = JSON.parse(e.data).status; es.close(); wfDraw(true); loadNorneStatus(); });
+  es.onerror = () => { if (es.readyState === 2 || WF.stat !== "running") return; es.close(); WF.id = null; };  // reconnect from the start with the next status
+}
+const clock = t => new Date(t * 1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+const span = s => s >= 5400 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : s >= 120 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`;
+function wfDraw(chart){
+  const el = $("#run"); el.classList.toggle("on", !!WF.id && !!WF.stages.length); if (!WF.id || !WF.stages.length) return;
+  if (!el.firstChild) { el.innerHTML = `<div class="box"><div class="top"></div><div class="ch"><div class="chart"></div><p>Loss per epoch. An epoch that covers more report steps starts higher, so a rise where the steps grow is expected.</p></div></div>`; chart = true; }
+  const on = WF.stat === "running", ok = WF.ep.filter(e => e.sec), e = ok.at(-1), now = Date.now() / 1000, tr = WF.now === "train";
+  let pct = 4;
+  if (tr && e) { const used = ok.reduce((a, x) => a + x.sec, 0) + Math.min(Math.max(0, now - (e.end || now)), e.sec * 3), full = ok.reduce((a, x) => a + x.sec, 0) + (e.left ?? 0); pct = e.left != null ? Math.min(99, 100 * used / Math.max(full, 1)) : 100 * e.n / WF.all; }
+  const nm = WFNAME[WF.now] || "Starting", fin = tr && on && e?.left != null && e.end ? e.end + e.left : null;
+  const num = (k, v) => `<div><b>${v}</b><span>${k}</span></div>`;
+  el.querySelector(".top").innerHTML = `<div class="hd"><b>Norne workflow</b><span class="badge ${on ? "running" : WF.stat === "done" ? "done" : "failed"}">${on ? nm + ", " + span(now - WF.t0) + " since the start" : WF.stat === "done" ? "finished" : WF.stat + " at " + nm.toLowerCase()}</span>
+    ${fin ? `<span class="end">training ends at about <b>${clock(fin)}</b></span>` : ""}</div>
+    <div class="st">${WF.stages.map(s => { const c = s.done || WF.stat === "done" ? "done" : s.k === WF.now ? (on ? "now" : "bad") : ""; return `<div class="${c}" title="${WFNAME[s.k] || s.k}"><i><u ${c === "now" ? `style="width:${pct}%"` : ""}></u></i><span>${WFNAME[s.k] || s.k}</span></div>`; }).join("")}</div>
+    ${tr && e ? `<div class="nums">${num("epochs finished", `${e.n} of ${WF.all}`)}${e.loss != null ? num("loss", e.loss.toPrecision(4)) : ""}${e.steps ? num("report steps", e.steps) : ""}${num("last epoch", span(e.sec))}${on && e.end ? num("in this epoch", span(Math.max(0, now - e.end))) : ""}</div>` : ""}`;
+  el.querySelector(".ch").style.display = tr && e ? "" : "none";
+  if (chart && e) lineChart(el.querySelector(".chart"), [{name:"loss", color:"#76b900", pts:ok.filter(x => x.loss != null).map(x => [x.n, x.loss])}], {xlabel:"epoch", ylabel:"loss", height:210, vlines:WF.marks.filter(m => m[0] <= e.n)});
+}
+setInterval(() => { if (WF.id && WF.stat === "running") wfDraw(); }, 5000);
+
 function attachExtLog(tab){  // a step of this tab running outside the GUI (norne110.sh): tail its log
   const st = (NST.external || []).find(s => STEPS[s]?.tab === tab);
   const el = tabLog(tab);
   if (!el) return false;
+  const wf = NST.jobs?.workflow;
+  if (wf?.status === "running") {  // the whole workflow, started here: its log in every tab
+    wfShow(tab);
+    return true;
+  }
   if (!st) return attachLastLog(tab, el);
   if (TABLOG[tab]?.es) { TABLOG[tab].es.close(); }
   TABLOG[tab] = {id: "ext:" + st};
@@ -1676,7 +1814,7 @@ function lineChart(el, series, {logy=false, xlabel="", ylabel="", height=260, ma
   const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
   const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (fy(v) - y0) / (y1 - y0)) * (H - T - B);
   const ticks = [];
-  for (let i = 0; i <= 4; i++) { const yv = y0 + (y1 - y0) * i / 4; ticks.push(`<line x1="${L}" x2="${W-R}" y1="${T + (1 - i/4) * (H-T-B)}" y2="${T + (1 - i/4) * (H-T-B)}" stroke="#222"/><text x="${L-6}" y="${T + (1 - i/4) * (H-T-B) + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">${fmtNum(logy ? 10 ** yv : yv)}</text>`); }
+  for (let i = 0; i <= 4; i++) { const yv = y0 + (y1 - y0) * i / 4; ticks.push(`<line x1="${L}" x2="${W-R}" y1="${T + (1 - i/4) * (H-T-B)}" y2="${T + (1 - i/4) * (H-T-B)}" stroke="#222"/><text x="${L-6}" y="${T + (1 - i/4) * (H-T-B) + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">${fmtNum(+(logy ? 10 ** yv : yv).toPrecision(3))}</text>`); }
   const xst = Math.max(1, Math.ceil((x1 - x0) / 5));  // whole-number ticks, none repeated
   for (let xv = Math.ceil(x0); xv <= x1 + 1e-9; xv += xst) { ticks.push(`<text x="${X(xv)}" y="${H-B+16}" fill="#9a9a9a" font-size="11" text-anchor="middle">${Math.round(xv)}</text>`); }
   const vl = vlines.map(([x, t]) => `<line x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${H-B}" stroke="#555" stroke-dasharray="4 4"/><text x="${X(x)+4}" y="${T+11}" fill="#9a9a9a" font-size="11">${esc(t)}</text>`).join("");
